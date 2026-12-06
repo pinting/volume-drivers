@@ -303,9 +303,17 @@ func cleanFS(c *harness.Ctx, disk, what string, clean bool) {
 	}
 }
 
-// ejectClean removes a test disk safely (the volumes are dismounted cleanly) and unplugs it
+// ejectClean removes a test disk safely (the volumes are dismounted cleanly) and unplugs it.
+// Retries briefly if a background Windows service (Explorer/Defender) still holds a transient handle.
 func ejectClean(c *harness.Ctx, id string) {
-	out := ejector(c, id)
+	var out string
+	for tries := 0; tries < 5; tries++ {
+		out = ejector(c, id)
+		if strings.Contains(out, "EJECT_OK") {
+			break
+		}
+		time.Sleep(2 * time.Second)
+	}
 	c.Expect(strings.Contains(out, "EJECT_OK"), "safe removal of %s failed:\n%s", id, out)
 	c.Detach(id)
 	c.G.WaitDiskGone(vm.SerialOf(id), time.Minute)
