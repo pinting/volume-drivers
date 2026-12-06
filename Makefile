@@ -1,13 +1,15 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # Copyright (C) 2026 Dénes Tornyi
 #
-# make setup    install Windows from $(ISO) into vm/, unattended (FORCE=1 reinstalls)
-# make start    start the VM (QEMU and swtpm in the background)
-# make stop     shut it down
-# make build    the drivers (luks/, ext4/), the guest tools and the test runner
-# make check    host tests (FUZZ_SECONDS per fuzz target)
-# make test     integration tests in the VM (TEST_FLAGS)
-# make clean    remove the build outputs
+# make setup       install Windows from $(ISO) into vm/, unattended (FORCE=1 reinstalls)
+# make start       start the VM (QEMU and swtpm in the background)
+# make stop        shut it down
+# make build       the drivers (luks/, ext4/), the guest tools and the test runner
+# make check       host tests (FUZZ_SECONDS per fuzz target)
+# make test        integration tests in the VM (TEST_FLAGS, TEST_WORK)
+# make ramdisk-on  mount a tmpfs ($(RAMDISK_SIZE)) at $(TEST_WORK) for hot-plugged test images
+# make ramdisk-off unmount the tmpfs at $(TEST_WORK)
+# make clean       remove the build outputs
 
 # Each recipe runs as one bash script. Recipes call make, not $(MAKE): make -n would run
 # a whole script that mentions $(MAKE).
@@ -19,6 +21,8 @@ SHELL := bash
 
 ISO ?= $(CURDIR)/windows.iso
 TEST_FLAGS ?=
+TEST_WORK ?= $(CURDIR)/build/winluks-test
+RAMDISK_SIZE ?= 6G
 FUZZ_SECONDS ?= 20
 
 VM := $(CURDIR)/vm
@@ -76,7 +80,7 @@ stop_vm() {
 }
 endef
 
-.PHONY: build check test setup start stop clean $(if $(FORCE),$(VM)/.setup_done)
+.PHONY: build check test ramdisk-on ramdisk-off setup start stop clean $(if $(FORCE),$(VM)/.setup_done)
 
 build: $(GO_TOOLS)
 	make -C luks
@@ -94,7 +98,33 @@ check:
 	FUZZ_OUT=$(CURDIR)/build/fuzz bash tests/fuzz/run_fuzz.sh $(FUZZ_SECONDS) $(CURDIR)/build/host_tests/images
 
 test: build $(VM)/.setup_done
-	build/wltest run $(TEST_FLAGS)
+	mkdir -p $(TEST_WORK)
+	fstype=$$(df -T $(TEST_WORK) | awk 'NR==2 {print $$2}')
+	if [ "$$fstype" = "tmpfs" ] || [ "$$fstype" = "ramfs" ]; then
+		echo "Hot-plugged test images: RAM ($$fstype) at $(TEST_WORK)"
+	else
+		echo "Hot-plugged test images: DISK ($$fstype) at $(TEST_WORK) (run 'make ramdisk-on' to use RAM)"
+	fi
+	build/wltest run --work $(TEST_WORK) $(TEST_FLAGS)
+
+ramdisk-on:
+	mkdir -p $(TEST_WORK)
+	if mountpoint -q $(TEST_WORK); then
+		echo "RAM disk already mounted at $(TEST_WORK):"
+		df -hT $(TEST_WORK)
+	else
+		sudo mount -t tmpfs -o size=$(RAMDISK_SIZE),uid=$$(id -u),gid=$$(id -g),mode=0755 tmpfs $(TEST_WORK)
+		echo "Mounted $(RAMDISK_SIZE) RAM disk (tmpfs) at $(TEST_WORK):"
+		df -hT $(TEST_WORK)
+	fi
+
+ramdisk-off:
+	if mountpoint -q $(TEST_WORK); then
+		sudo umount $(TEST_WORK)
+		echo "Unmounted RAM disk at $(TEST_WORK) (now back on disk)."
+	else
+		echo "No RAM disk mounted at $(TEST_WORK)."
+	fi
 
 setup: $(VM)/.setup_done
 

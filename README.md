@@ -19,10 +19,10 @@ unattended into a KVM virtual machine and an integration suite in Go drives it f
 Linux. The suite creates disks on the host, hot-plugs them into the VM, lets Windows use
 them and checks the results on the host with independent tools.
 
-It tests [WinLUKS](https://github.com/pinting/winluks) (the `luks/` submodule), both the
-LUKS layer on its own and NTFS and exFAT on WinLUKS or on a plain disk. The btrfs and ext4
-drivers (`btrfs/`, `ext4/`) are next. [GOAL.md](GOAL.md) describes the environment and
-every test.
+It tests [WinLUKS](https://github.com/pinting/winluks) (the `luks/` submodule) and WinExt4
+(the `ext4/` submodule) across an orthogonal matrix of encryption layers (`--enc none,luks`)
+and file systems (`--fs none,ntfs,exfat,ext4`). [GOAL.md](GOAL.md) describes the environment
+and every test.
 
 Huge thanks to Matt Wu and KaHo Ng ([Ext2Fsd](https://github.com/matt-wu/Ext3Fsd)),
 Grzegorz Kostka ([lwext4](https://github.com/gkostka/lwext4)), Bo Branten
@@ -52,14 +52,33 @@ make build
 make check
 make check FUZZ_SECONDS=1800
 make test
-make test TEST_FLAGS="--layer luks"
-make test TEST_FLAGS="--layer fs --fs exfat --stack plain"
-make test TEST_FLAGS="--fs all --stack luks,plain"
+make test TEST_FLAGS="--enc luks --fs none"          # pure encryption driver tests (no FS)
+make test TEST_FLAGS="--enc none --fs ext4"          # ext4 driver without encryption
+make test TEST_FLAGS="--enc luks --fs ext4"          # ext4 stacked on WinLUKS
+make test TEST_FLAGS="--enc none,luks --fs none,all" # full encryption x FS matrix
 make test TEST_FLAGS="--only L3,F2 --keep-going"
-make test TEST_FLAGS="--verifier --keep-going"
+make test TEST_FLAGS="--enc none --fs ext4 --verifier --keep-going"
+make ramdisk-on                                      # mount 6 GiB tmpfs for hot-plugged test images
+make ramdisk-off                                     # unmount tmpfs (back to SSD/disk)
 make start
 make stop
 make clean
+```
+
+### Hot-plugged Test Images: Disk vs. RAM (`tmpfs`)
+
+By default, hot-plugged test disk images are created on disk under `build/winluks-test/`
+(override with `TEST_WORK=/path`, `WLTEST_WORK=/path`, or `--work /path`). Both `make test`
+and `wltest` print on startup whether the work directory is backed by **RAM (`tmpfs`)** or
+**disk**.
+
+To avoid SSD wear and speed up sync-heavy USB tests, mount a `tmpfs` RAM disk before running
+tests (the Windows OS image `vm/windows.qcow2` stays on disk):
+
+```bash
+make ramdisk-on                   # mounts 6G tmpfs at build/winluks-test (override RAMDISK_SIZE=10G for F12 hibernation)
+make test TEST_FLAGS="--enc none --fs ext4"
+make ramdisk-off                  # unmounts tmpfs when done
 ```
 
 `build/wltest list` prints which tests a given selection will run. `build/wlvm ps "<command>"`

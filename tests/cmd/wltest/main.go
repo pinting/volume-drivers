@@ -84,6 +84,7 @@ type cliFlags struct {
 	noDeploy  bool
 	seed      uint64
 	root      string
+	work      string
 }
 
 func parseFlags(cmd string, args []string) (cliFlags, map[string]bool) {
@@ -102,6 +103,7 @@ func parseFlags(cmd string, args []string) (cliFlags, map[string]bool) {
 	fl.BoolVar(&cfg.noDeploy, "no-deploy", false, "skip deploying builds into the VM")
 	fl.Uint64Var(&cfg.seed, "seed", 20261202, "base seed for generated test data")
 	fl.StringVar(&cfg.root, "root", "", "repository root (default: auto-detected from cwd)")
+	fl.StringVar(&cfg.work, "work", os.Getenv("WLTEST_WORK"), "scratch directory for hot-plugged test disk images and logs (default: build/winluks-test; env: WLTEST_WORK)")
 
 	flag.CommandLine = fl
 	_ = fl.Parse(args)
@@ -221,10 +223,11 @@ func main() {
 			fatalf("%v", err)
 		}
 	}
-	env, err := harness.NewEnv(root, cfg.seed)
+	env, err := harness.NewEnv(root, cfg.work, cfg.seed)
 	if err != nil {
 		fatalf("%v", err)
 	}
+	report.Logf("test work dir: %s [%s]", env.Work, harness.WorkBacking(env.Work))
 	if err := env.VM.Start(); err != nil {
 		fatalf("starting VM: %v", err)
 	}

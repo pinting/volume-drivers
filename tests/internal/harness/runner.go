@@ -11,6 +11,7 @@ import (
 	"runtime/debug"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"volume-drivers.test/internal/enc"
@@ -42,8 +43,11 @@ type Options struct {
 }
 
 // NewEnv initializes shared run state and creates the scratch directory.
-func NewEnv(root string, seed uint64) (*Env, error) {
-	work := filepath.Join(root, "build", "winluks-test")
+// If work is empty, it defaults to <root>/build/winluks-test.
+func NewEnv(root, work string, seed uint64) (*Env, error) {
+	if work == "" {
+		work = filepath.Join(root, "build", "winluks-test")
+	}
 	if err := os.MkdirAll(work, 0o755); err != nil {
 		return nil, err
 	}
@@ -54,6 +58,29 @@ func NewEnv(root string, seed uint64) (*Env, error) {
 		Seed:  seed,
 		cache: map[string]any{},
 	}, nil
+}
+
+// WorkBacking returns a human-readable description of whether path is backed by RAM
+// (tmpfs/ramfs) or persistent disk storage.
+func WorkBacking(path string) string {
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(path, &st); err != nil {
+		return "unknown"
+	}
+	const (
+		tmpfsMagic = 0x01021994
+		ramfsMagic = 0x858458f6
+	)
+	totalGiB := float64(st.Blocks) * float64(st.Bsize) / (1 << 30)
+	availGiB := float64(st.Bavail) * float64(st.Bsize) / (1 << 30)
+	switch st.Type {
+	case tmpfsMagic:
+		return fmt.Sprintf("RAM (tmpfs, %.1f GiB free / %.1f GiB total)", availGiB, totalGiB)
+	case ramfsMagic:
+		return "RAM (ramfs)"
+	default:
+		return fmt.Sprintf("disk (%.1f GiB free)", availGiB)
+	}
 }
 
 // cleanup restores the VM to an idle state, runs every registered encryption and file
