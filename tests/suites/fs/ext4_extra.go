@@ -502,8 +502,8 @@ try { $b2 = New-Object byte[] 2097152; [IO.File]::WriteAllBytes('%[1]s:\limited.
 	l = ext4VolumesOn(c, n, 1, "E12 casefold")[1].Letter()
 	out = runE4Test(c, fmt.Sprintf(`casefold %s:`, l), 5*time.Minute)
 	c.Expect(strings.Contains(out, "CASEFOLD_OK"), "E12 casefold: %s", out)
-	// Also churn 300 mixed-case files inside the +F dir so htree casefold hashes are verified by e2fsck!
-	out = runE4Test(c, fmt.Sprintf(`dirs %s:\win_cf 300`, l), 5*time.Minute)
+	// Also churn 300 mixed-case files inside a subdir of the +F dir (inherits +F) so htree casefold hashes are verified by e2fsck!
+	out = runE4Test(c, fmt.Sprintf(`dirs %s:\win_cf\sub 300`, l), 5*time.Minute)
 	c.Expect(strings.Contains(out, "DIRS_OK"), "E12 casefold dirs: %s", out)
 	dismountClean(c, "e12c", n, l)
 	cleanFS(c, diskc, "E12 casefold", true)
