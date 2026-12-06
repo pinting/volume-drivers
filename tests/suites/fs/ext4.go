@@ -605,7 +605,7 @@ $r`, l), 5*time.Minute).Stdout
 	wout := runE4Test(c, fmt.Sprintf(`names %s:\win_names`, l), 5*time.Minute)
 	c.Expect(strings.Contains(wout, "NAMES_OK"), "E3 write names:\n%s", wout)
 	seen := c.Ext4Walk(l + `:\`)
-	ejectVerify(c, "e3", disk, "E3 names write round-trip", seen, 512)
+	ejectVerify(c, "e3", n, l, disk, "E3 names write round-trip", seen, 512)
 	os.Remove(disk)
 }
 
@@ -679,7 +679,7 @@ $r`, l), 5*time.Minute).Stdout
 			e.Perm, e.UID, e.GID, e.Mtime, e.Nsec = want[path].Perm, want[path].UID, want[path].GID, want[path].Mtime, want[path].Nsec
 		}
 	}
-	ejectClean(c, "e6")
+	dismountClean(c, "e6", n, l)
 	imgs := ext4In(c, disk)
 	c.Expect(len(imgs) == 1, "E6 image count")
 	e2out, err := exec.Command("e2fsck", "-fn", imgs[0]).CombinedOutput()

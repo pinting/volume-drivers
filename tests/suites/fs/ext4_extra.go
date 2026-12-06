@@ -72,9 +72,22 @@ func makeMBRDisk(c *harness.Ctx, id string, p e4part, sector int) string {
 	return disk
 }
 
+// dismountClean cleanly dismounts an NVMe (or USB) ext4 disk without requiring USB eject.
+func dismountClean(c *harness.Ctx, id string, diskNum int, letters ...string) {
+	for _, l := range letters {
+		c.MustPS(fmt.Sprintf("fsutil volume dismount %s: | Out-Null; if ($LASTEXITCODE) { throw 'dismount failed' }", l), 5*time.Minute)
+	}
+	c.MustPS(fmt.Sprintf("Set-Disk -Number %d -IsOffline $true", diskNum), 5*time.Minute)
+	for _, l := range letters {
+		c.MustPS(fmt.Sprintf("for ($i = 0; $i -lt 60 -and (Test-Path %[1]s:\\); $i++) { Start-Sleep 1 }\n"+
+			"if (Test-Path %[1]s:\\) { throw '%[1]s: still there after offline' }", l), 5*time.Minute)
+	}
+	c.Detach(id)
+}
+
 // extractAndVerify removes the disk cleanly, runs e2fsck -fn, and compares Windows' walk with host core.
-func ejectVerify(c *harness.Ctx, id, disk, what string, seen ext4img.Tree, sector int) {
-	ejectClean(c, id)
+func ejectVerify(c *harness.Ctx, id string, diskNum int, letter, disk, what string, seen ext4img.Tree, sector int) {
+	dismountClean(c, id, diskNum, letter)
 	imgs := ext4In(c, disk)
 	c.Expect(len(imgs) == 1, "%s: expected 1 ext4 partition, got %d", what, len(imgs))
 	img := imgs[0]
@@ -90,26 +103,26 @@ func ejectVerify(c *harness.Ctx, id, disk, what string, seen ext4img.Tree, secto
 // ---- E4: Directories ----
 
 func ext4Dirs(c *harness.Ctx) {
-	// 1. 4 KiB blocks with largedir on NVMe (no quick-removal): 25k entries -> 2-level htree + churn
-	p1 := mkfsDir(c, "e4_4k", "", 256, "-O", "largedir,dir_index", "-N", "60000")
+	// 1. 4 KiB blocks with large_dir on NVMe (no quick-removal): 25k entries -> 2-level htree + churn
+	p1 := mkfsDir(c, "e4_4k", "", 256, "-O", "large_dir,dir_index", "-N", "60000")
 	disk1 := makeMBRDisk(c, "e4a", p1, 512)
 	os.Remove(p1.img)
 	n := c.Attach("e4a", disk1, harness.DiskOpts{NVMe: true})
 	l := ext4VolumesOn(c, n, 1, "E4 4k")[1].Letter()
 	out := runE4Test(c, fmt.Sprintf(`dirs %s:\wide 25000`, l), 20*time.Minute)
 	c.Expect(strings.Contains(out, "DIRS_OK"), "E4 wide: %s", out)
-	ejectVerify(c, "e4a", disk1, "E4 25k htree", nil, 512)
+	ejectVerify(c, "e4a", n, l, disk1, "E4 25k htree", nil, 512)
 	os.Remove(disk1)
 
-	// 2. 1 KiB blocks with largedir + long names: 4000 long names forces 3-level htree!
-	p2 := mkfsDir(c, "e4_3lvl", "", 256, "-b", "1024", "-O", "largedir,dir_index", "-N", "20000")
+	// 2. 1 KiB blocks with large_dir + long names: 4000 long names forces 3-level htree!
+	p2 := mkfsDir(c, "e4_3lvl", "", 256, "-b", "1024", "-O", "large_dir,dir_index", "-N", "20000")
 	disk2 := makeMBRDisk(c, "e4b", p2, 512)
 	os.Remove(p2.img)
 	n = c.Attach("e4b", disk2, harness.DiskOpts{NVMe: true})
 	l = ext4VolumesOn(c, n, 1, "E4 3-level")[1].Letter()
 	out = runE4Test(c, fmt.Sprintf(`dirs %s:\deep 4000 long`, l), 20*time.Minute)
 	c.Expect(strings.Contains(out, "DIRS_OK"), "E4 3-level: %s", out)
-	ejectClean(c, "e4b")
+	dismountClean(c, "e4b", n, l)
 	imgs := ext4In(c, disk2)
 	c.Expect(len(imgs) == 1, "E4 3-level image")
 	statOut, _ := exec.Command("debugfs", "-R", "htree_dump /deep", imgs[0]).CombinedOutput()
@@ -128,7 +141,7 @@ func ext4Dirs(c *harness.Ctx) {
 	out = runE4Test(c, fmt.Sprintf(`dirs %s:\inl 300`, l), 10*time.Minute)
 	c.Expect(strings.Contains(out, "DIRS_OK"), "E4 inline: %s", out)
 	seen := c.Ext4Walk(l + `:\`)
-	ejectVerify(c, "e4c", disk3, "E4 inline", seen, 512)
+	ejectVerify(c, "e4c", n, l, disk3, "E4 inline", seen, 512)
 	os.Remove(disk3)
 }
 
@@ -157,7 +170,7 @@ func ext4Files(c *harness.Ctx) {
 		out := runE4Test(c, fmt.Sprintf(`files %s:\ %s`, l, mode), 10*time.Minute)
 		c.Expect(strings.Contains(out, "_OK"), "E5 %s: %s", mode, out)
 	}
-	ejectVerify(c, "e5a", disk, "E5 4k", nil, 512)
+	ejectVerify(c, "e5a", n, l, disk, "E5 4k", nil, 512)
 	os.Remove(disk)
 
 	// 2. 1 KiB block ext2/ext3-style (indirect blocks, no extents) + >4 GiB file (triple indirect!)
@@ -170,7 +183,7 @@ func ext4Files(c *harness.Ctx) {
 	c.Expect(strings.Contains(out, "FILES_BIG1K_OK"), "E5 big1k: %s", out)
 	out = runE4Test(c, fmt.Sprintf(`files %s:\ truncate`, l), 10*time.Minute)
 	c.Expect(strings.Contains(out, "FILES_TRUNC_OK"), "E5 1k truncate: %s", out)
-	ejectVerify(c, "e5b", disk2, "E5 1k indirect", nil, 512)
+	ejectVerify(c, "e5b", n, l, disk2, "E5 1k indirect", nil, 512)
 	os.Remove(disk2)
 }
 
@@ -217,7 +230,7 @@ func ext4Xattrs(c *harness.Ctx) {
 	out := runE4Test(c, fmt.Sprintf(`xattrs %s:\ big`, l), 5*time.Minute)
 	c.Expect(strings.Contains(out, "XATTRS_OK"), "E7 xattrs: %s", out)
 	seen := c.Ext4Walk(l + `:\`)
-	ejectVerify(c, "e7", disk, "E7 xattrs", seen, 512)
+	ejectVerify(c, "e7", n, l, disk, "E7 xattrs", seen, 512)
 	os.Remove(disk)
 }
 
@@ -236,7 +249,7 @@ func ext4Journal(c *harness.Ctx) {
 	c.Expect(strings.HasPrefix(got, "JJJJJJ"), "E8 dirty journal wasn't replayed on rw mount: got %q", report.Head(got, 80))
 	c.MustPS(fmt.Sprintf(`[IO.File]::WriteAllText('%s:\after_replay.txt', 'ok')`, l), time.Minute)
 	seen := c.Ext4Walk(l + `:\`)
-	ejectVerify(c, "e8a", disk, "E8 dirty replay rw", seen, 512)
+	ejectVerify(c, "e8a", n, l, disk, "E8 dirty replay rw", seen, 512)
 	os.Remove(disk)
 
 	// 2. Power cut during a metadata storm on an nbdcache volatile-cache disk
@@ -367,13 +380,13 @@ func ext4Timestamps(c *harness.Ctx) {
 			out := runE4Test(c, fmt.Sprintf(`times %s:\`, l), 5*time.Minute)
 			c.Expect(strings.Contains(out, "TIMES_OK"), "E10 %s: %s", id, out)
 			seen := c.Ext4Walk(l + `:\`)
-			ejectVerify(c, id, disk, "E10 256-byte inodes", seen, 512)
+			ejectVerify(c, id, n, l, disk, "E10 256-byte inodes", seen, 512)
 		} else {
 			// 128-byte inodes have 32-bit signed seconds (1901-2038) and no crtime/nsec
 			c.MustPS(fmt.Sprintf(`[IO.File]::WriteAllText('%[1]s:\t128.txt', 'x'); `+
 				`[IO.File]::SetLastWriteTimeUtc('%[1]s:\t128.txt', [DateTime]::new(2025,6,15,12,0,0,[DateTimeKind]::Utc))`, l), time.Minute)
 			seen := c.Ext4Walk(l + `:\`)
-			ejectVerify(c, id, disk, "E10 128-byte inodes", seen, 512)
+			ejectVerify(c, id, n, l, disk, "E10 128-byte inodes", seen, 512)
 		}
 		os.Remove(disk)
 	}
@@ -443,7 +456,7 @@ try { $b2 = New-Object byte[] 2097152; [IO.File]::WriteAllBytes('%[1]s:\limited.
 [IO.File]::WriteAllBytes('%[1]s:\root_big.bin', (New-Object byte[] 2097152)); 'ROOT_OK'`, l), 2*time.Minute).Stdout
 	c.Expect(strings.Contains(qout, "HALF_OK") && strings.Contains(qout, "OVER_REFUSED") && strings.Contains(qout, "ROOT_OK"),
 		"E12 quota limits:\n%s", qout)
-	ejectClean(c, "e12q")
+	dismountClean(c, "e12q", n, l)
 	cleanFS(c, diskq, "E12 quota", true)
 	os.Remove(diskq)
 
@@ -468,7 +481,7 @@ try { $b2 = New-Object byte[] 2097152; [IO.File]::WriteAllBytes('%[1]s:\limited.
 	c.Expect(strings.Contains(out, "FILES_HOLES_OK"), "E12 bigalloc holes: %s", out)
 	out = runE4Test(c, fmt.Sprintf(`files %s:\ truncate`, l), 5*time.Minute)
 	c.Expect(strings.Contains(out, "FILES_TRUNC_OK"), "E12 bigalloc trunc: %s", out)
-	ejectClean(c, "e12b")
+	dismountClean(c, "e12b", n, l)
 	cleanFS(c, diskb, "E12 bigalloc", true)
 	os.Remove(diskb)
 
@@ -486,7 +499,7 @@ try { $b2 = New-Object byte[] 2097152; [IO.File]::WriteAllBytes('%[1]s:\limited.
 	// Also churn 300 mixed-case files inside the +F dir so htree casefold hashes are verified by e2fsck!
 	out = runE4Test(c, fmt.Sprintf(`dirs %s:\win_cf 300`, l), 5*time.Minute)
 	c.Expect(strings.Contains(out, "DIRS_OK"), "E12 casefold dirs: %s", out)
-	ejectClean(c, "e12c")
+	dismountClean(c, "e12c", n, l)
 	cleanFS(c, diskc, "E12 casefold", true)
 	os.Remove(diskc)
 
@@ -554,7 +567,7 @@ func ext4LargeVol(c *harness.Ctx) {
 	out := runE4Test(c, fmt.Sprintf(`large %s:`, l), 10*time.Minute)
 	c.Expect(strings.Contains(out, "LARGE_OK"), "E13 large: %s", out)
 	c.Logf("E13: %s", strings.TrimSpace(out))
-	ejectClean(c, "e13")
+	dismountClean(c, "e13", n, l)
 
 	// Verify superblock (64bit blocks > 2^32) and a backup superblock past 16 TiB
 	sb, err := image.ReadAt(disk, poff+1024, 1024)

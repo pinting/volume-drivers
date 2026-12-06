@@ -17,11 +17,14 @@ typedef NTSTATUS(NTAPI* fn_NtQueryInformationFile)(HANDLE, PIO_STATUS_BLOCK, PVO
 typedef NTSTATUS(NTAPI* fn_NtSetInformationFile)(HANDLE, PIO_STATUS_BLOCK, PVOID, ULONG, ULONG);
 typedef NTSTATUS(NTAPI* fn_NtQueryEaFile)(HANDLE, PIO_STATUS_BLOCK, PVOID, ULONG, BOOLEAN, PVOID, ULONG, PULONG, BOOLEAN);
 typedef NTSTATUS(NTAPI* fn_NtSetEaFile)(HANDLE, PIO_STATUS_BLOCK, PVOID, ULONG);
+typedef NTSTATUS(NTAPI* fn_NtCreateFile)(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, PIO_STATUS_BLOCK, PLARGE_INTEGER,
+                                         ULONG, ULONG, ULONG, ULONG, PVOID, ULONG);
 
 static fn_NtQueryInformationFile pNtQueryInfo;
 static fn_NtSetInformationFile pNtSetInfo;
 static fn_NtQueryEaFile pNtQueryEa;
 static fn_NtSetEaFile pNtSetEa;
+static fn_NtCreateFile pNtCreateFile;
 
 static void init_nt(void) {
     HMODULE nt = GetModuleHandleW(L"ntdll.dll");
@@ -29,6 +32,7 @@ static void init_nt(void) {
     pNtSetInfo = (fn_NtSetInformationFile)(void*)GetProcAddress(nt, "NtSetInformationFile");
     pNtQueryEa = (fn_NtQueryEaFile)(void*)GetProcAddress(nt, "NtQueryEaFile");
     pNtSetEa = (fn_NtSetEaFile)(void*)GetProcAddress(nt, "NtSetEaFile");
+    pNtCreateFile = (fn_NtCreateFile)(void*)GetProcAddress(nt, "NtCreateFile");
 }
 
 static void die(const char* what) {
@@ -109,10 +113,30 @@ static void pread_at(HANDLE h, uint64_t off, void* buf, DWORD len, const char* w
 /* ------------------------------------------------------------------------
  * names: E3 write round-trip
  * ------------------------------------------------------------------------ */
+static HANDLE nt_open_cs(HANDLE dir, const wchar_t* name, ACCESS_MASK acc, ULONG disp) {
+    UNICODE_STRING us;
+    us.Buffer = (PWSTR)name;
+    us.Length = us.MaximumLength = (USHORT)(wcslen(name) * sizeof(wchar_t));
+    OBJECT_ATTRIBUTES oa;
+    InitializeObjectAttributes(&oa, &us, 0 /* case-sensitive! */, dir, NULL);
+    IO_STATUS_BLOCK iosb;
+    HANDLE h = INVALID_HANDLE_VALUE;
+    NTSTATUS st = pNtCreateFile(&h, acc | SYNCHRONIZE, &oa, &iosb, NULL, FILE_ATTRIBUTE_NORMAL,
+                                FILE_SHARE_READ | FILE_SHARE_WRITE, disp, FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0);
+    if (st < 0)
+        return INVALID_HANDLE_VALUE;
+    return h;
+}
+
 static int cmd_names(const wchar_t* dir) {
+    init_nt();
     wchar_t base[512], p[1024];
     swprintf(base, 512, L"\\\\?\\%ls", dir);
     CreateDirectoryW(base, NULL);
+    HANDLE hdir = CreateFileW(base, FILE_LIST_DIRECTORY | FILE_ADD_FILE | SYNCHRONIZE,
+                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                              FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (hdir == INVALID_HANDLE_VALUE) die("open win_names dir");
 
     struct { const wchar_t* name; const char* val; } cases[] = {
         { L"日本語の書き込み", "jp" },
@@ -144,8 +168,14 @@ static int cmd_names(const wchar_t* dir) {
     };
 
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
-        swprintf(p, 1024, L"%ls\\%ls", base, cases[i].name);
-        write_file_str(p, cases[i].val, FILE_FLAG_POSIX_SEMANTICS);
+        HANDLE h = nt_open_cs(hdir, cases[i].name, GENERIC_WRITE, FILE_OVERWRITE_IF);
+        if (h == INVALID_HANDLE_VALUE) {
+            fprintf(stderr, "FAIL nt create %ls\n", cases[i].name);
+            return 2;
+        }
+        DWORD w = 0, len = (DWORD)strlen(cases[i].val);
+        if (!WriteFile(h, cases[i].val, len, &w, NULL) || w != len) die("write name case");
+        CloseHandle(h);
     }
     /* 255-byte ASCII name */
     wchar_t n255[260];
@@ -166,8 +196,7 @@ static int cmd_names(const wchar_t* dir) {
     wchar_t n256[260];
     for (int i = 0; i < 256; i++) n256[i] = L'x';
     n256[256] = 0;
-    swprintf(p, 1024, L"%ls\\%ls", base, n256);
-    HANDLE bad = CreateFileW(p, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_FLAG_POSIX_SEMANTICS, NULL);
+    HANDLE bad = nt_open_cs(hdir, n256, GENERIC_WRITE, FILE_OVERWRITE_IF);
     if (bad != INVALID_HANDLE_VALUE) {
         CloseHandle(bad);
         fprintf(stderr, "FAIL 256-byte name was allowed\n");
@@ -176,9 +205,21 @@ static int cmd_names(const wchar_t* dir) {
 
     /* read back every file case-sensitively */
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
-        swprintf(p, 1024, L"%ls\\%ls", base, cases[i].name);
-        check_file_str(p, cases[i].val, FILE_FLAG_POSIX_SEMANTICS);
+        HANDLE h = nt_open_cs(hdir, cases[i].name, GENERIC_READ, FILE_OPEN);
+        if (h == INVALID_HANDLE_VALUE) {
+            fprintf(stderr, "FAIL nt open %ls\n", cases[i].name);
+            return 2;
+        }
+        char buf[64] = { 0 };
+        DWORD r = 0;
+        if (!ReadFile(h, buf, sizeof(buf) - 1, &r, NULL)) die("read name case");
+        CloseHandle(h);
+        if (r != strlen(cases[i].val) || memcmp(buf, cases[i].val, r) != 0) {
+            fprintf(stderr, "FAIL content %ls: got %.*s want %s\n", cases[i].name, (int)r, buf, cases[i].val);
+            return 2;
+        }
     }
+    CloseHandle(hdir);
     swprintf(p, 1024, L"%ls\\%ls", base, n255);
     check_file_str(p, "len255", FILE_FLAG_POSIX_SEMANTICS);
     swprintf(p, 1024, L"%ls\\%ls", base, u255);

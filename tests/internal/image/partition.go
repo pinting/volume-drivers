@@ -47,8 +47,10 @@ func GPTDisk(path string, parts []Part, size int64) ([]int64, error) {
 			return nil, fmt.Errorf("sgdisk -i %d: no first sector", i+1)
 		}
 		lba, _ := strconv.ParseInt(m[1], 10, 64)
-		if err := CopyRegion(p.Source, 0, path, lba*512, p.Size, false); err != nil {
-			return nil, err
+		if p.Source != "" {
+			if err := CopyRegion(p.Source, 0, path, lba*512, p.Size, false); err != nil {
+				return nil, err
+			}
 		}
 		offs = append(offs, lba*512)
 	}
