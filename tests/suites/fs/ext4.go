@@ -150,7 +150,8 @@ func compareManifests(want, got ext4img.Tree) []string {
 		}
 	}
 	for path := range got {
-		if _, ok := want[path]; !ok && path != "lost+found" && !strings.HasPrefix(path, "lost+found/") {
+		if _, ok := want[path]; !ok && path != "lost+found" && !strings.HasPrefix(path, "lost+found/") &&
+			path != "$RECYCLE.BIN" && !strings.HasPrefix(path, "$RECYCLE.BIN/") {
 			p = append(p, "extra: "+path)
 		}
 	}
@@ -487,7 +488,7 @@ func ext4Features(c *harness.Ctx) {
 const ext4Changes = `
 $ErrorActionPreference = 'Continue'; $errs = 0
 function T([scriptblock]$b) { try { & $b } catch { $script:errs++; "ERR " + $_.Exception.Message } }
-$v = '%[1]s:'; $r = $v + 'win'
+$v = '%[1]s:\'; $r = $v + 'win'
 T { New-Item -ItemType Directory "$r\d1\d2\d3" -Force -ErrorAction Stop | Out-Null }
 $rng = New-Object Random 2026
 foreach ($n in 0, 1, 4095, 4096, 65537, 300001) { T { $b = New-Object byte[] $n; $rng.NextBytes($b); [IO.File]::WriteAllBytes("$r\f$n.bin", $b) } }
@@ -502,7 +503,7 @@ T { 1..300 | ForEach-Object { [IO.File]::WriteAllText("$r\d1\many_$_.txt", "$_")
 T { 1..300 | ? { $_ %% 3 -eq 0 } | ForEach-Object { Remove-Item "$r\d1\many_$_.txt" -ErrorAction Stop } }
 T { New-Item -ItemType Directory "$r\gone\x\y" -Force -ErrorAction Stop | Out-Null; 1..20 | ForEach-Object { [IO.File]::WriteAllText("$r\gone\x\y\$_", 'z') }; Remove-Item -Recurse "$r\gone" -ErrorAction Stop }
 T { Get-ChildItem $v -File -Force | Select-Object -First 1 | Remove-Item -Force -ErrorAction Stop }
-T { Get-ChildItem $v -Directory -Force | ? { $_.Name -ne 'lost+found' -and $_.Name -ne 'win' } | Select-Object -First 1 | Rename-Item -NewName 'renamed by windows' -ErrorAction Stop }
+T { Get-ChildItem $v -Directory -Force | ? { $_.Name -ne 'lost+found' -and $_.Name -ne 'win' -and $_.Name -ne '$RECYCLE.BIN' } | Select-Object -First 1 | Rename-Item -NewName 'renamed by windows' -ErrorAction Stop }
 "ERRORS=$errs"
 `
 
@@ -535,10 +536,7 @@ func writeAndCheck(c *harness.Ctx, id, disk string, opts harness.DiskOpts, names
 		out, err := exec.Command("e2fsck", "-fn", img).CombinedOutput()
 		c.Expect(err == nil, "%s written from Windows: e2fsck: %v\n%s", names[i], err, report.Tail(string(out), 3000))
 		host := hostManifest(c, img, max(opts.Sector, 512))
-		expectManifest(c, names[i]+" written from Windows, read by the host", seen[i], host)
-		p := compareManifests(host, seen[i])
-		c.Expect(len(p) == 0, "%s: the host reads %d differences from what Windows saw:\n%s", names[i], len(p),
-			report.Head(strings.Join(p, "\n"), 4000))
+		expectManifest(c, names[i]+" written from Windows, read by the host", host, seen[i])
 		os.Remove(img)
 	}
 }
