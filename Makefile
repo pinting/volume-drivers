@@ -22,7 +22,7 @@ SHELL := bash
 ISO ?= $(CURDIR)/windows.iso
 TEST_FLAGS ?=
 TEST_WORK ?= $(CURDIR)/build/winluks-test
-RAMDISK_SIZE ?= 6G
+RAMDISK_SIZE ?= 10G
 FUZZ_SECONDS ?= 20
 
 VM := $(CURDIR)/vm
