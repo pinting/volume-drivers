@@ -104,6 +104,7 @@ void e4_os_lock_free(e4_lock *l) {
 }
 void e4_os_lock_shared(e4_lock *l) { pthread_rwlock_rdlock(&l->rw); }
 void e4_os_lock_excl(e4_lock *l) { pthread_rwlock_wrlock(&l->rw); }
+bool e4_os_try_shared(e4_lock *l) { return pthread_rwlock_tryrdlock(&l->rw) == 0; }
 bool e4_os_try_excl(e4_lock *l) { return pthread_rwlock_trywrlock(&l->rw) == 0; }
 void e4_os_unlock(e4_lock *l) { pthread_rwlock_unlock(&l->rw); }
 
