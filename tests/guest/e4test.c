@@ -163,8 +163,6 @@ static int cmd_names(const wchar_t* dir) {
         { L" lead", "lead" },
         { L"...", "dots3" },
         { L"sib", "lower" },
-        { L"SIB", "upper" },
-        { L"Sib", "mixed" },
     };
 
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
@@ -220,6 +218,12 @@ static int cmd_names(const wchar_t* dir) {
         }
     }
     CloseHandle(hdir);
+    /* case-only rename: sib -> SIB */
+    swprintf(p, 1024, L"%ls\\sib", base);
+    wchar_t p2[1024];
+    swprintf(p2, 1024, L"%ls\\SIB", base);
+    if (!MoveFileW(p, p2)) die("case-only rename sib->SIB");
+    check_file_str(p2, "lower", 0);
     swprintf(p, 1024, L"%ls\\%ls", base, n255);
     check_file_str(p, "len255", FILE_FLAG_POSIX_SEMANTICS);
     swprintf(p, 1024, L"%ls\\%ls", base, u255);
@@ -1061,7 +1065,44 @@ static int cmd_large(const wchar_t* root) {
     return 0;
 }
 
+static int cmd_offline(const wchar_t* letter, int disknum) {
+    wchar_t dev[16];
+    swprintf(dev, 16, L"\\\\.\\%lc:", letter[0]);
+    HANDLE h = CreateFileW(dev, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                           OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) die("open volume for offline");
+    DWORD ret = 0;
+    for (int i = 0; i < 10; i++) {
+        if (DeviceIoControl(h, FSCTL_LOCK_VOLUME, NULL, 0, NULL, 0, &ret, NULL))
+            break;
+        Sleep(500);
+    }
+    if (!DeviceIoControl(h, FSCTL_DISMOUNT_VOLUME, NULL, 0, NULL, 0, &ret, NULL))
+        die("FSCTL_DISMOUNT_VOLUME");
+    /* Hold the locked/dismounted handle open while offlining the disk so nothing remounts it */
+    wchar_t cmd[256];
+    swprintf(cmd, 256, L"powershell.exe -NoProfile -Command \"Set-Disk -Number %d -IsOffline $true\"", disknum);
+    STARTUPINFOW si = { .cb = sizeof(si) };
+    PROCESS_INFORMATION pi = { 0 };
+    if (!CreateProcessW(NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
+        die("CreateProcess Set-Disk");
+    WaitForSingleObject(pi.hProcess, 60000);
+    DWORD ec = 1;
+    GetExitCodeProcess(pi.hProcess, &ec);
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+    CloseHandle(h);
+    if (ec != 0) {
+        fprintf(stderr, "FAIL Set-Disk offline exit=%lu\n", (unsigned long)ec);
+        return 2;
+    }
+    printf("OFFLINE_OK\n");
+    return 0;
+}
+
 int wmain(int argc, wchar_t** argv) {
+    if (argc >= 4 && !wcscmp(argv[1], L"offline"))
+        return cmd_offline(argv[2], _wtoi(argv[3]));
     if (argc >= 3 && !wcscmp(argv[1], L"names"))
         return cmd_names(argv[2]);
     if (argc >= 4 && !wcscmp(argv[1], L"dirs"))

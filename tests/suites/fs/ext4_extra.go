@@ -72,12 +72,18 @@ func makeMBRDisk(c *harness.Ctx, id string, p e4part, sector int) string {
 	return disk
 }
 
-// dismountClean cleanly dismounts an NVMe (or USB) ext4 disk without requiring USB eject.
+// dismountClean cleanly locks, dismounts, and offlines an NVMe (or USB) ext4 disk
+// while holding the dismounted handle so Windows cannot remount it before offline.
 func dismountClean(c *harness.Ctx, id string, diskNum int, letters ...string) {
-	for _, l := range letters {
-		c.MustPS(fmt.Sprintf("fsutil volume dismount %s: | Out-Null; if ($LASTEXITCODE) { throw 'dismount failed' }", l), 5*time.Minute)
+	if len(letters) == 1 {
+		out := runE4Test(c, fmt.Sprintf("offline %s %d", letters[0], diskNum), 5*time.Minute)
+		c.Expect(strings.Contains(out, "OFFLINE_OK"), "dismountClean %s failed:\n%s", id, out)
+	} else {
+		for _, l := range letters {
+			c.MustPS(fmt.Sprintf("fsutil volume dismount %s: | Out-Null; if ($LASTEXITCODE) { throw 'dismount failed' }", l), 5*time.Minute)
+		}
+		c.MustPS(fmt.Sprintf("Set-Disk -Number %d -IsOffline $true", diskNum), 5*time.Minute)
 	}
-	c.MustPS(fmt.Sprintf("Set-Disk -Number %d -IsOffline $true", diskNum), 5*time.Minute)
 	for _, l := range letters {
 		c.MustPS(fmt.Sprintf("for ($i = 0; $i -lt 60 -and (Test-Path %[1]s:\\); $i++) { Start-Sleep 1 }\n"+
 			"if (Test-Path %[1]s:\\) { throw '%[1]s: still there after offline' }", l), 5*time.Minute)
