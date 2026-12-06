@@ -14,15 +14,17 @@
 >
 > **WORK IN PROGRESS!**
 
-This repository is a collection of Windows storage drivers and a test environment. `make setup` installs Windows 11
-unattended into a KVM virtual machine and an integration suite in Go drives it from
-Linux. The suite creates disks on the host, hot-plugs them into the VM, lets Windows use
-them and checks the results on the host with independent tools.
+![Opening a LUKS2 disk containing an ext4 file system on Windows with WinLUKS and WinExt4](screenshot.png)
+
+This repository is a collection of Windows storage drivers and a test environment.
+`make setup` installs Windows 11 unattended into a KVM virtual machine and an integration
+suite in Go drives it from Linux. The suite creates disks on the host, hot-plugs them into
+the VM, lets Windows use them and checks the results on the host with independent tools.
 
 It tests [WinLUKS](https://github.com/pinting/winluks) (the `luks/` submodule) and WinExt4
-(the `ext4/` submodule) across an orthogonal matrix of encryption layers (`--enc none,luks`)
-and file systems (`--fs none,ntfs,exfat,ext4`). [GOAL.md](GOAL.md) describes the environment
-and every test.
+(the `ext4/` submodule) across combinations of encryption (`--enc none,luks`) and file
+systems (`--fs none,ntfs,exfat,ext4`). [GOAL.md](GOAL.md) describes the environment and
+every test.
 
 Huge thanks to Matt Wu and KaHo Ng ([Ext2Fsd](https://github.com/matt-wu/Ext3Fsd)),
 Grzegorz Kostka ([lwext4](https://github.com/gkostka/lwext4)), Bo Branten
@@ -30,6 +32,67 @@ Grzegorz Kostka ([lwext4](https://github.com/gkostka/lwext4)), Bo Branten
 ([WinBtrfs](https://github.com/maharmstone/btrfs)) and everyone else who worked on the
 Linux kernel, cryptsetup and the Btrfs file system. None of this would be possible
 without their work!
+
+## Installing the drivers on Windows
+
+These steps install WinLUKS and WinExt4 on a real Windows 10/11 (x64) machine, for example
+to open an ext4 file system inside a LUKS container. Both drivers are test-signed and
+experimental, so back up your disks first.
+
+1. Build the drivers on Linux (see [Setup](#setup) for the packages):
+
+   ```bash
+   make -C luks    # luks/dist/winluks.exe, luks/dist/winluks.sys
+   make -C ext4    # ext4/dist/winext4.sys, ext4/dist/winext4.inf
+   ```
+
+   Copy the four files into one folder on the Windows machine, for example `C:\winluks`.
+2. If BitLocker protects the system drive, suspend it (`manage-bde -protectors -disable C:`),
+   otherwise changing the boot configuration can trigger BitLocker recovery.
+3. Turn off Secure Boot in the UEFI firmware settings. Windows doesn't allow test signing
+   while Secure Boot is on.
+4. From an elevated prompt, turn on test signing and restart:
+
+   ```
+   bcdedit /set testsigning on
+   shutdown /r /t 0
+   ```
+
+5. Turn off Fast Startup (Control Panel > Power Options > Choose what the power buttons do)
+   or hibernation as a whole (`powercfg /h off`); `winluks open` refuses to run while Fast
+   Startup is on.
+6. Optionally exclude the folder and the installed drivers from Microsoft Defender so it
+   doesn't quarantine the freshly built binaries (PowerShell):
+   `Add-MpPreference -ExclusionPath C:\winluks,C:\Windows\System32\drivers\winluks.sys,C:\Windows\System32\drivers\winext4.sys`
+7. Install WinExt4 from an elevated prompt, then restart:
+
+   ```
+   rundll32 setupapi.dll,InstallHinfSection DefaultInstall.NTamd64 132 C:\winluks\winext4.inf
+   shutdown /r /t 0
+   ```
+
+8. Install WinLUKS from an elevated prompt (no restart needed; it prints the self-test result):
+
+   ```
+   C:\winluks\winluks.exe install C:\winluks\winluks.sys
+   ```
+
+9. Open the container. WinLUKS creates the decrypted volume and WinExt4 mounts the ext4 file
+   system on it with a drive letter:
+
+   ```
+   C:\winluks\winluks.exe list
+   C:\winluks\winluks.exe open disk1p1 --readonly
+   C:\winluks\winluks.exe close E:
+   ```
+
+   Drop `--readonly` once you trust the drivers.
+
+To uninstall, run `winluks close --all` and `winluks uninstall`, then
+`rundll32 setupapi.dll,InstallHinfSection DefaultUninstall.NTamd64 132 C:\winluks\winext4.inf`
+and restart. Afterwards turn test signing off with `bcdedit /set testsigning off`. The
+[WinLUKS](luks/README.md#installing) and [WinExt4](ext4/README.md#installing) READMEs
+describe each driver on its own.
 
 ## Setup
 
@@ -65,12 +128,12 @@ make stop
 make clean
 ```
 
-### Hot-plugged Test Images: Disk vs. RAM (`tmpfs`)
+### Hot-plugged test images: disk vs. RAM (`tmpfs`)
 
-By default, hot-plugged test disk images are created on disk under `build/winluks-test/`
-(override with `TEST_WORK=/path`, `WLTEST_WORK=/path`, or `--work /path`). Both `make test`
-and `wltest` print on startup whether the work directory is backed by **RAM (`tmpfs`)** or
-**disk**.
+By default, tests create hot-plugged disk images on disk under `build/winluks-test/`
+(override with `TEST_WORK=/path`, `WLTEST_WORK=/path` or `--work /path`). Both `make test`
+and `wltest` print on startup whether the work directory is backed by RAM (`tmpfs`) or
+disk.
 
 To avoid SSD wear and speed up sync-heavy USB tests, mount a `tmpfs` RAM disk before running
 tests (the Windows OS image `vm/windows.qcow2` stays on disk):
