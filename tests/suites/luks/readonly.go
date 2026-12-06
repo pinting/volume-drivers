@@ -20,7 +20,7 @@ import (
 )
 
 func init() {
-	harness.Register(harness.Test{ID: "L9", Name: "readonly-trim", Layer: harness.LayerLUKS, Run: readonlyTrim,
+	register(harness.Test{ID: "L9", Name: "readonly-trim", Run: readonlyTrim,
 		Title: "read-only (--readonly and write-protected media) refuses raw writes and leaves the disk unchanged; TRIM is " +
 			"refused unless allowed (--allow-discards or the header's persistent flag), and translated to the right ciphertext range"})
 }

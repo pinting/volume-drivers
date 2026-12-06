@@ -11,21 +11,40 @@ import (
 	"strings"
 	"time"
 
+	"volume-drivers.test/internal/enc"
+	"volume-drivers.test/internal/fs"
 	"volume-drivers.test/internal/hostexec"
-	"volume-drivers.test/internal/vm"
 )
 
-// Build outputs the suite deploys: the product, then the guest test tools.
+// distFiles gathers all built binaries (.exe, .sys, .inf) from every registered
+// encryption layer, file system driver, and the guest test tools directory.
 func (e *Env) distFiles() ([]string, error) {
+	var dirs []string
+	seen := map[string]bool{}
+	addDir := func(d string) {
+		if d != "" && !seen[d] {
+			seen[d] = true
+			dirs = append(dirs, d)
+		}
+	}
+	for _, layer := range enc.All() {
+		addDir(layer.DistDir(e.Root))
+	}
+	for _, drv := range fs.Drivers() {
+		addDir(drv.DistDir(e.Root))
+	}
+	addDir(filepath.Join(e.Root, "build", "guest"))
+
 	var files []string
-	for _, dir := range []string{filepath.Join(e.Root, "luks", "dist"), filepath.Join(e.Root, "ext4", "dist"), filepath.Join(e.Root, "build", "guest")} {
+	for _, dir := range dirs {
 		ents, err := os.ReadDir(dir)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w (run make build)", dir, err)
 		}
-		for _, x := range ents {
-			if strings.HasSuffix(x.Name(), ".exe") || strings.HasSuffix(x.Name(), ".sys") || strings.HasSuffix(x.Name(), ".inf") {
-				files = append(files, filepath.Join(dir, x.Name()))
+		for _, ent := range ents {
+			name := ent.Name()
+			if strings.HasSuffix(name, ".exe") || strings.HasSuffix(name, ".sys") || strings.HasSuffix(name, ".inf") {
+				files = append(files, filepath.Join(dir, name))
 			}
 		}
 	}
@@ -33,87 +52,61 @@ func (e *Env) distFiles() ([]string, error) {
 	return files, nil
 }
 
-// Deploy copies the current build into the guest and (re)installs the driver.
+// Deploy pushes all built drivers and guest tools into the VM and runs each registered
+// encryption layer's and file system driver's Deploy hook.
 func (e *Env) Deploy() (string, error) {
 	g := e.VM.Guest
 	files, err := e.distFiles()
 	if err != nil {
 		return "", err
 	}
-	// Defender's machine-learning heuristics take freshly built binaries without reputation
-	// for malware (blktest.exe and winluks.sys as Trojan:Win32/Bearfoos.A!ml) and delete them
-	// mid-run. Only the tool folders, the installed driver and our processes are excluded;
-	// the volumes under test stay scanned (IfsTest's Virus group relies on that).
-	_, _ = g.PS("Add-MpPreference -ExclusionPath 'C:\\winluks','C:\\fstests','C:\\ifstest','C:\\hlkstorage',"+
-		"'C:\\Windows\\System32\\drivers\\winluks.sys','C:\\Windows\\System32\\drivers\\winext4.sys' "+
-		"-ExclusionProcess 'winluks.exe','blktest.exe','fsx.exe','ejector.exe','e4diag.exe','e4test.exe' "+
-		"-ErrorAction SilentlyContinue; Remove-MpThreat -ErrorAction SilentlyContinue", 2*time.Minute)
+
+	// Exclude our tool folders, installed drivers, and test binaries from Defender's
+	// ML heuristics so freshly built unsigned binaries aren't quarantined mid-run.
+	// Mounted test volumes remain scanned (IfsTest's Virus group relies on it).
+	exclPaths := []string{`'C:\winluks'`, `'C:\fstests'`, `'C:\ifstest'`, `'C:\hlkstorage'`}
+	for _, layer := range enc.All() {
+		if d := layer.DriverName(); d != "" {
+			exclPaths = append(exclPaths, fmt.Sprintf(`'C:\Windows\System32\drivers\%s'`, d))
+		}
+	}
+	for _, drv := range fs.Drivers() {
+		if d := drv.DriverName(); d != "" {
+			exclPaths = append(exclPaths, fmt.Sprintf(`'C:\Windows\System32\drivers\%s'`, d))
+		}
+	}
+	exclScript := fmt.Sprintf(
+		"Add-MpPreference -ExclusionPath %s "+
+			"-ExclusionProcess 'winluks.exe','blktest.exe','fsx.exe','ejector.exe','e4diag.exe','e4test.exe' "+
+			"-ErrorAction SilentlyContinue; Remove-MpThreat -ErrorAction SilentlyContinue",
+		strings.Join(exclPaths, ","),
+	)
+	_, _ = g.PS(exclScript, 2*time.Minute)
+
 	if err := g.Push(g.ToolDir, files...); err != nil {
 		return "", err
 	}
-	_, _, _ = g.Winluks("close --all --force", vm.WinluksOpts{Timeout: 2 * time.Minute})
-	_, _, _ = g.Winluks("uninstall", vm.WinluksOpts{Timeout: 2 * time.Minute})
-	rc, out, err := g.Winluks("install", vm.WinluksOpts{Timeout: 2 * time.Minute})
-	if err != nil {
-		return "", err
-	}
-	if rc != 0 || !strings.Contains(out, "self-test passed") {
-		return "", fmt.Errorf("driver install failed: %s", out)
-	}
-	ext4, err := e.deployExt4()
-	if err != nil {
-		return "", err
-	}
-	return out + ext4, nil
-}
 
-// deployExt4 installs WinExt4 with its INF if its service is missing and replaces the
-// driver file if it changed. A file system driver can't be unloaded: the guest restarts
-// when the running driver isn't the new one.
-func (e *Env) deployExt4() (string, error) {
-	g := e.VM.Guest
-	if _, err := os.Stat(filepath.Join(e.Root, "ext4", "dist", "winext4.sys")); err != nil {
-		return "", nil // not built
-	}
-	r, err := g.PS(fmt.Sprintf(`$new = '%[1]s\winext4.sys'; $dst = "$env:SystemRoot\System32\drivers\winext4.sys"
-$reboot = $false
-if (-not (Get-Service winext4 -ErrorAction SilentlyContinue)) {
-  Start-Process -Wait rundll32.exe -ArgumentList 'setupapi.dll,InstallHinfSection DefaultInstall.NTamd64 128 %[1]s\winext4.inf'
-  if (-not (Get-Service winext4 -ErrorAction SilentlyContinue)) { throw 'installing winext4.inf made no service' }
-  $reboot = $true
-}
-if ((Get-FileHash $new).Hash -ne (Get-FileHash $dst -ErrorAction SilentlyContinue).Hash) {
-  if (Test-Path $dst) { Move-Item -Force $dst ('%[1]s\winext4-old-' + [guid]::NewGuid() + '.sys.del') }
-  Copy-Item $new $dst
-  $reboot = $true
-}
-if ((Get-Service winext4).Status -ne 'Running') { $reboot = $true }
-"REBOOT=$reboot"`, g.ToolDir), 5*time.Minute)
-	if err != nil {
-		return "", err
-	}
-	if r.Code != 0 {
-		return "", fmt.Errorf("installing WinExt4: %s", r.Stderr)
-	}
-	msg := "WinExt4: the driver is current\n"
-	if strings.Contains(r.Stdout, "REBOOT=True") {
-		if err := e.VM.Reboot(15 * time.Minute); err != nil {
-			return "", fmt.Errorf("restarting the guest for WinExt4: %w", err)
+	var out strings.Builder
+	for _, layer := range enc.All() {
+		msg, err := layer.Deploy(e.VM, e.Root)
+		if err != nil {
+			return "", fmt.Errorf("deploying encryption layer %s: %w", layer.Name(), err)
 		}
-		msg = "WinExt4: installed, guest restarted\n"
+		out.WriteString(msg)
 	}
-	st, err := g.PS(g.ToolDir+`\e4diag.exe stats; "RC=$LASTEXITCODE"`, time.Minute)
-	if err != nil {
-		return "", err
+	for _, drv := range fs.Drivers() {
+		msg, err := drv.Deploy(e.VM, e.Root)
+		if err != nil {
+			return "", fmt.Errorf("deploying file system driver %s: %w", drv.Name(), err)
+		}
+		out.WriteString(msg)
 	}
-	if !strings.Contains(st.Stdout, "RC=0") || !strings.Contains(st.Stdout, "self_test_failures=0") {
-		return "", fmt.Errorf("WinExt4 isn't running after its installation: %s %s", st.Stdout, st.Stderr)
-	}
-	return msg, nil
+	return out.String(), nil
 }
 
-// FetchSuite makes sure a third-party suite is downloaded (marker: a file it provides,
-// relative to build/), running its fetch script from tests/thirdparty if not.
+// FetchSuite ensures a third-party test suite is downloaded under build/, running its
+// fetch script from tests/thirdparty/ if marker is missing.
 func (c *Ctx) FetchSuite(script, marker string) string {
 	path := filepath.Join(c.Root, "build", marker)
 	if _, err := os.Stat(path); err == nil {
@@ -121,6 +114,6 @@ func (c *Ctx) FetchSuite(script, marker string) string {
 	}
 	r, err := hostexec.Run(nil, 2*time.Hour, filepath.Join(c.Root, "tests", "thirdparty", script))
 	c.Must(err, "%s", script)
-	c.Expect(r.Code == 0, "%s failed (it downloads the suite):\n%s", script, r.Output())
+	c.Expect(r.Code == 0, "%s failed:\n%s", script, r.Output())
 	return path
 }

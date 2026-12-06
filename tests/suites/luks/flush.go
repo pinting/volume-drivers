@@ -12,7 +12,7 @@ import (
 )
 
 func init() {
-	harness.Register(harness.Test{ID: "L5", Name: "flush", Layer: harness.LayerLUKS, Run: flush,
+	register(harness.Test{ID: "L5", Name: "flush", Run: flush,
 		Title: "flush propagation on a raw volume: every volume flush reaches the disk (a disk with a volatile write cache), " +
 			"plain writes aren't turned into FUA writes, nothing is left unflushed after close"})
 }

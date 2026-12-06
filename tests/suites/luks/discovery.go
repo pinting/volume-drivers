@@ -17,7 +17,7 @@ import (
 )
 
 func init() {
-	harness.Register(harness.Test{ID: "L1", Name: "discovery", Layer: harness.LayerLUKS, Run: discovery,
+	register(harness.Test{ID: "L1", Name: "discovery", Run: discovery,
 		Title: "discovery: list and dump on GPT, MBR and whole disks; open and close by every name form (UUID=, diskNpM, \\\\.\\PhysicalDriveN, letter, volume number)"})
 }
 

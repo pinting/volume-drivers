@@ -1,19 +1,13 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Package harness runs the integration tests: it expands the registered tests over the
-// selected file systems and stacks, gives each run a context (the VM, the guest, host
-// images and their cleanup), and records the results.
+// Package harness runs the integration tests over an orthogonal matrix of
+// encryption/block layers (internal/enc: "none", "luks", ...) and file systems
+// (internal/fs: "none" for raw block tests, "ntfs", "exfat", "ext4", ...).
 //
-// Every test targets one layer of the storage stack:
-//
-//	luks  the decrypted block device itself (raw volumes, no file system): data placement
-//	      and encryption, key handling, flushes, power cuts, removal, sizes, speed.
-//	fs    a file system on top of the volume: its integrity and behaviour through the
-//	      layer below, and the volume's lifecycle with a mounted file system (close,
-//	      removal, sleep, reboot). File system tests run once per selected file system and
-//	      stack: on WinLUKS ("luks"), and, where meaningful, on a plain disk without
-//	      encryption ("plain"), the baseline the differential tests compare against.
+// Each registered test declares whether it tests a raw block/encryption layer
+// (RawBlock: true, no file system) or a file system on top of a block layer
+// (RawBlock: false), plus optional constraints (OnlyEnc, OnlyFS, Needs).
 package harness
 
 import (
@@ -21,75 +15,71 @@ import (
 	"sort"
 	"strings"
 
+	"volume-drivers.test/internal/enc"
 	"volume-drivers.test/internal/fs"
 )
 
-// Layer is the part of the storage stack a test exercises.
-type Layer string
-
-const (
-	LayerLUKS Layer = "luks"
-	LayerFS   Layer = "fs"
-)
-
-// Stack is what lies under the file system in a file system test.
-type Stack string
-
-const (
-	StackLUKS  Stack = "luks"  // the file system on a WinLUKS volume
-	StackPlain Stack = "plain" // the file system on a plain disk partition, no encryption
-)
-
-// Encrypted reports whether the stack has WinLUKS in it.
-func (s Stack) Encrypted() bool { return s == StackLUKS }
-
-// Test is a registered test.
+// Test is a registered integration test.
 type Test struct {
-	ID    string // L3, F2: layer letter and number
-	Name  string // short slug: raw-oracle
-	Layer Layer
+	ID    string // short stable ID: L1..L13, F1..F17, E1..E16
+	Name  string // short slug: raw-oracle, interop, ext4-automount
 	Title string
 	Run   func(c *Ctx)
 
-	// Plain: a file system test that is meaningful without WinLUKS too (runs on the plain
-	// stack when it is selected). Tests of WinLUKS' own behaviour (close, removal, sleep)
-	// aren't.
-	Plain bool
-	// Needs: the file system capabilities the test needs (nil: any file system); NeedsWhat
-	// names them (for the skip message).
+	// RawBlock marks a pure block/encryption-layer test with NO file system (fs = none).
+	RawBlock bool
+
+	// OnlyEnc restricts the test to one encryption layer (e.g. "luks" for WinLUKS-specific
+	// lifecycle tests, or "none" for raw partition-layout tests). Empty means any layer.
+	OnlyEnc    string
+	OnlyEncWhy string // optional explanation shown when skipped for other encryption layers
+
+	// OnlyFS restricts the test to one file system (e.g. "ext4"). Empty means any FS.
+	OnlyFS string
+
+	// Needs checks file system capabilities required by this test; NeedsWhat names them.
 	Needs     func(fs.Caps) bool
 	NeedsWhat string
-	// NoPlainWhy: why a test without a plain variant has none (default: it tests WinLUKS itself).
-	NoPlainWhy string
-	// Reboots: the test restarts the guest or cuts its power. Such tests don't run under
-	// Driver Verifier (its settings would have to survive them).
+
+	// Reboots marks tests that restart or power-cut the VM (skipped under Driver Verifier).
 	Reboots bool
-	// LowResources: runs only in the low-resources simulation pass of a verifier run.
+	// LowResources marks tests that run only in Driver Verifier's fault-injection pass.
 	LowResources bool
-	// FSOnly: the test is about one file system (its Name()) and makes its own plain
-	// disks; it runs once, with that file system on the plain stack, when both are selected
-	FSOnly string
 }
 
 var registry []*Test
 
-// Register adds a test (from the suites' init functions).
+// Register adds a test to the global registry (called from suite init functions).
 func Register(t Test) {
-	for _, o := range registry {
-		// names may repeat across layers (--only flush selects both layers' flush tests)
-		if o.ID == t.ID || o.Name == t.Name && o.Layer == t.Layer {
-			panic("duplicate test " + t.ID + " " + t.Name)
+	for _, other := range registry {
+		if other.ID == t.ID || (other.Name == t.Name && other.RawBlock == t.RawBlock && other.OnlyFS == t.OnlyFS) {
+			panic("duplicate test registration: " + t.ID + " (" + t.Name + ")")
 		}
 	}
 	registry = append(registry, &t)
 }
 
-// Tests returns the registered tests, LUKS layer first, in ID order.
+// Tests returns all registered tests in deterministic order: raw block tests first,
+// then generic FS tests, then FS-specific tests, sorted by numeric ID within each group.
 func Tests() []*Test {
 	out := append([]*Test(nil), registry...)
+	group := func(t *Test) int {
+		switch {
+		case t.RawBlock:
+			return 0
+		case t.OnlyFS == "":
+			return 1
+		default:
+			return 2
+		}
+	}
 	sort.SliceStable(out, func(i, j int) bool {
-		if out[i].Layer != out[j].Layer {
-			return out[i].Layer == LayerLUKS
+		gi, gj := group(out[i]), group(out[j])
+		if gi != gj {
+			return gi < gj
+		}
+		if out[i].OnlyFS != out[j].OnlyFS {
+			return out[i].OnlyFS < out[j].OnlyFS
 		}
 		return idNum(out[i].ID) < idNum(out[j].ID)
 	})
@@ -98,93 +88,137 @@ func Tests() []*Test {
 
 func idNum(id string) int {
 	n := 0
-	fmt.Sscanf(strings.TrimLeft(id, "LF"), "%d", &n)
+	fmt.Sscanf(strings.TrimLeft(id, "LFE"), "%d", &n)
 	return n
 }
 
-// Instance is one run of a test: a file system test on one file system and stack.
+// Instance is one concrete test execution for a specific (Test, Enc, FS) tuple.
 type Instance struct {
-	Test  *Test
-	FS    fs.FileSystem // nil for LUKS layer tests
-	Stack Stack
+	Test *Test
+	Enc  enc.Layer     // never nil
+	FS   fs.FileSystem // nil for RawBlock tests
 }
 
-// Name identifies the instance: L3, or F2[ntfs@luks].
+// Name formats the instance identifier: e.g. "L3", "F1[ext4@none]", "F2[ntfs@luks]".
 func (i Instance) Name() string {
 	if i.FS == nil {
-		return i.Test.ID
+		if i.Test.OnlyEnc != "" {
+			return i.Test.ID
+		}
+		return fmt.Sprintf("%s[none@%s]", i.Test.ID, i.Enc.Name())
 	}
-	return fmt.Sprintf("%s[%s@%s]", i.Test.ID, i.FS.Name(), i.Stack)
+	return fmt.Sprintf("%s[%s@%s]", i.Test.ID, i.FS.Name(), i.Enc.Name())
 }
 
-// Selection is what to run.
+// LayerLabel returns a short display label for listings ("block" or "fs").
+func (i Instance) LayerLabel() string {
+	if i.FS == nil {
+		return "block"
+	}
+	return "fs"
+}
+
+// Selection specifies which (Enc x FS) combinations and tests to run.
 type Selection struct {
-	Layers []Layer
-	FS     []fs.FileSystem
-	Stacks []Stack
-	Only   []string // test IDs, names or instance names; empty: all
-	Skip   []string
+	Encs       []enc.Layer     // encryption/block layers (e.g. none, luks)
+	FS         []fs.FileSystem // file systems for FS tests (ntfs, exfat, ext4)
+	IncludeRaw bool            // include RawBlock (fs = none) tests
+	Only       []string        // filter by ID, Name, or Instance Name (empty = all)
+	Skip       []string        // exclude by ID, Name, or Instance Name
 }
 
-func matches(i Instance, pats []string) bool {
-	for _, p := range pats {
-		if strings.EqualFold(p, i.Test.ID) || strings.EqualFold(p, i.Test.Name) || strings.EqualFold(p, i.Name()) {
+// VerifierDrivers returns the deduplicated list of kernel driver names to enable in
+// Driver Verifier for the selected encryption layers and file systems.
+func (s Selection) VerifierDrivers() []string {
+	seen := map[string]bool{}
+	var drivers []string
+	add := func(name string) {
+		if name != "" && !seen[name] {
+			seen[name] = true
+			drivers = append(drivers, name)
+		}
+	}
+	for _, e := range s.Encs {
+		add(e.DriverName())
+	}
+	for _, f := range s.FS {
+		add(f.DriverName())
+	}
+	return drivers
+}
+
+// Skipped records an instance omitted from execution along with the reason.
+type Skipped struct {
+	Instance Instance
+	Why      string
+}
+
+func matchesPattern(inst Instance, patterns []string) bool {
+	name := inst.Name()
+	// Accept legacy "@plain]" spelling as an alias for "@none]".
+	alias := strings.ReplaceAll(name, "@none]", "@plain]")
+	for _, p := range patterns {
+		if strings.EqualFold(p, inst.Test.ID) ||
+			strings.EqualFold(p, inst.Test.Name) ||
+			strings.EqualFold(p, name) ||
+			strings.EqualFold(p, alias) {
 			return true
 		}
 	}
 	return false
 }
 
-// Skipped is an instance left out, and why.
-type Skipped struct {
-	Instance Instance
-	Why      string
-}
-
-// Expand lists the instances a selection runs (and the ones it leaves out for a reason).
+// Expand expands the selection into concrete runnable instances and skipped instances.
 func (s Selection) Expand(lowResources bool) ([]Instance, []Skipped) {
 	var run []Instance
 	var skipped []Skipped
-	hasLayer := func(l Layer) bool {
-		for _, x := range s.Layers {
-			if x == l {
-				return true
-			}
-		}
-		return false
-	}
+
 	for _, t := range Tests() {
-		if !hasLayer(t.Layer) || t.LowResources != lowResources {
+		if t.LowResources != lowResources {
 			continue
 		}
 		var cands []Instance
-		if t.Layer == LayerLUKS {
-			cands = []Instance{{Test: t, Stack: StackLUKS}}
+		if t.RawBlock {
+			if !s.IncludeRaw {
+				continue
+			}
+			for _, e := range s.Encs {
+				if t.OnlyEnc != "" && enc.Normalize(t.OnlyEnc) != e.Name() {
+					continue
+				}
+				cands = append(cands, Instance{Test: t, Enc: e})
+			}
 		} else {
 			for _, f := range s.FS {
-				for _, st := range s.Stacks {
-					cands = append(cands, Instance{Test: t, FS: f, Stack: st})
+				if t.OnlyFS != "" && t.OnlyFS != f.Name() {
+					continue
+				}
+				for _, e := range s.Encs {
+					cands = append(cands, Instance{Test: t, Enc: e, FS: f})
 				}
 			}
 		}
-		for _, i := range cands {
-			if len(s.Only) > 0 && !matches(i, s.Only) || matches(i, s.Skip) {
+
+		for _, inst := range cands {
+			if (len(s.Only) > 0 && !matchesPattern(inst, s.Only)) || matchesPattern(inst, s.Skip) {
 				continue
 			}
-			if t.FSOnly != "" && (i.FS == nil || i.FS.Name() != t.FSOnly || i.Stack != StackPlain) {
+			// FS-specific tests pinned to a single encryption layer (e.g. raw ext4 disk layouts)
+			// are silently omitted for other layers unless explicitly requested.
+			if t.OnlyFS != "" && t.OnlyEnc != "" && enc.Normalize(t.OnlyEnc) != inst.Enc.Name() {
 				continue
 			}
 			switch {
-			case i.FS != nil && i.Stack == StackPlain && !t.Plain:
-				why := t.NoPlainWhy
+			case t.OnlyEnc != "" && enc.Normalize(t.OnlyEnc) != inst.Enc.Name():
+				why := t.OnlyEncWhy
 				if why == "" {
-					why = "tests WinLUKS itself"
+					why = "requires encryption layer " + t.OnlyEnc
 				}
-				skipped = append(skipped, Skipped{i, "no plain-disk variant: " + why})
-			case i.FS != nil && t.Needs != nil && !t.Needs(i.FS.Caps()):
-				skipped = append(skipped, Skipped{i, i.FS.Windows() + " has no " + t.NeedsWhat})
+				skipped = append(skipped, Skipped{inst, why})
+			case inst.FS != nil && t.Needs != nil && !t.Needs(inst.FS.Caps()):
+				skipped = append(skipped, Skipped{inst, inst.FS.Windows() + " has no " + t.NeedsWhat})
 			default:
-				run = append(run, i)
+				run = append(run, inst)
 			}
 		}
 	}

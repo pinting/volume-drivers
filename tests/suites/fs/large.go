@@ -11,19 +11,28 @@ import (
 )
 
 func init() {
-	harness.Register(harness.Test{ID: "F13", Name: "large-volume", Layer: harness.LayerFS, Run: largeVolume,
-		NoPlainWhy: "plain disks get an MBR, which ends at 2 TiB",
-		Title: "a file system on a 3 TiB volume: format, write, chkdsk; its structures at both ends (e.g. NTFS's backup boot " +
-			"sector in the last sector) are where the host expects them"})
+	harness.Register(harness.Test{
+		ID:         "F13",
+		Name:       "large-volume",
+		Run:        largeVolume,
+		OnlyEnc:    "luks",
+		OnlyEncWhy: "plain disks use MBR, which caps at 2 TiB",
+		Title:      "3 TiB volume: format, write, chkdsk, and verify on-disk structures at both ends from the host",
+	})
 }
 
 func largeVolume(c *harness.Ctx) {
 	const size = 3 * TiB
-	v := c.NewVolume(harness.VolumeSpec{ID: "f13", Size: size, Format: luks.LUKS2("aes-xts-plain64", 512, 4096)})
+	v := c.NewVolume(harness.VolumeSpec{
+		ID:     "f13",
+		Size:   size,
+		Format: luks.LUKS2("aes-xts-plain64", 512, 4096),
+	})
 	c.MustPS("Set-Content -LiteralPath "+v.Path("big.txt")+" -Value 'on a 3 TiB volume'", 2*time.Minute)
 	c.ExpectChkdsk(v.Letter)
+
 	v.Unmount()
 	v.Unplug()
-	c.Must(c.FS.VerifyLayout(v.HostRead, size, v.Container.Sector), "%s layout on the 3 TiB volume", c.FS.Windows())
+	c.Must(c.FS.VerifyLayout(v.HostRead, size, v.Container.Sector), "%s layout on 3 TiB volume", c.FS.Windows())
 	v.Done()
 }

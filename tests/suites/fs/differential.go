@@ -9,53 +9,61 @@ import (
 	"sort"
 	"strings"
 
+	"volume-drivers.test/internal/enc"
 	"volume-drivers.test/internal/harness"
 )
 
-// Differential tests run a third-party suite, whose expectations were written for other
-// setups, on the file system on a plain disk (the baseline) and on WinLUKS: nothing that
-// passes on the plain disk may fail on WinLUKS. On the plain stack they only make (and
-// sanity-check) the baseline, which the WinLUKS instance reuses within a run.
+// Differential tests run a third-party file system suite on an unencrypted baseline volume
+// (enc = none) and on the active encryption layer: nothing that passes on the plain disk
+// may fail under encryption. When running on enc = none itself, the test produces and
+// sanity-checks the baseline (including host fsck verification).
 
-// Outcome is one test of a suite: whether it passed, and its message.
+// Outcome is the result of a single third-party test case.
 type Outcome struct {
 	OK     bool
 	State  string
 	Detail string
 }
 
-// Outcomes are a suite's results by test name.
+// Outcomes maps third-party test names to their outcomes.
 type Outcomes map[string]Outcome
 
 func (o Outcomes) passing() map[string]bool {
-	p := map[string]bool{}
+	pass := map[string]bool{}
 	for k, v := range o {
 		if v.OK {
-			p[k] = true
+			pass[k] = true
 		}
 	}
-	return p
+	return pass
 }
 
-// baseline runs a suite on the file system on a plain disk, once per run (the instances on
-// both stacks share it).
-func baseline(c *harness.Ctx, suite string, size int64, run func(v *harness.Volume) Outcomes) Outcomes {
-	return c.Cache(suite+"@"+c.FS.Name()+"@plain", func() any {
-		v := c.NewVolume(harness.VolumeSpec{ID: strings.ToLower(c.Test.ID) + "b", Size: size, Stack: harness.StackPlain, Label: "BASE"})
+// runBaseline runs suite on an unencrypted (enc.None) volume once per run and caches the results.
+func runBaseline(c *harness.Ctx, suite string, size int64, run func(v *harness.Volume) Outcomes) Outcomes {
+	key := fmt.Sprintf("%s@%s@none", suite, c.FS.Name())
+	return c.Cache(key, func() any {
+		v := c.NewVolume(harness.VolumeSpec{
+			ID:    strings.ToLower(c.Test.ID) + "b",
+			Size:  size,
+			Enc:   enc.None{},
+			Label: "BASE",
+		})
 		res := run(v)
+		c.ExpectChkdsk(v.Letter)
 		v.Unmount()
 		v.Unplug()
+		v.HostCheck()
 		os.Remove(v.Image)
 		return res
 	}).(Outcomes)
 }
 
-// differential runs a suite as a differential test: on the plain stack it checks that enough
-// passes for the comparison to mean something; on WinLUKS it runs the suite there too and
-// returns the regressions.
+// differential compares third-party suite outcomes on c.Enc against the enc.None baseline.
+// On enc.None it logs failing baseline tests and validates the minimum pass threshold.
 func differential(c *harness.Ctx, suite string, size int64, minPass int, run func(v *harness.Volume) Outcomes) []string {
-	base := baseline(c, suite, size, run)
-	ok := base.passing()
+	base := runBaseline(c, suite, size, run)
+	basePass := base.passing()
+
 	var failing []string
 	for k, v := range base {
 		if !v.OK {
@@ -63,42 +71,52 @@ func differential(c *harness.Ctx, suite string, size int64, minPass int, run fun
 		}
 	}
 	sort.Strings(failing)
-	if c.Stack == harness.StackPlain {
+
+	if !c.Enc.Encrypted() {
 		for _, k := range failing {
-			c.Logf("%s %s fails on the plain disk (not compared): %s", suite, k, head(base[k].Detail, 200))
+			c.Logf("%s %s fails on plain disk (not compared): %s", suite, k, head(base[k].Detail, 200))
 		}
-		c.Expect(len(ok) >= minPass, "%s: only %d tests pass on the plain disk: the comparison would prove little", suite, len(ok))
-		c.Logf("%s on plain %s: %d tests, %d pass", suite, c.FS.Windows(), len(base), len(ok))
+		c.Expect(len(basePass) >= minPass, "%s: only %d tests pass on plain disk (minimum %d)", suite, len(basePass), minPass)
+		c.Logf("%s on plain %s: %d tests, %d pass", suite, c.FS.Windows(), len(base), len(basePass))
 		return nil
 	}
-	c.Expect(len(ok) >= minPass, "%s: only %d tests pass on the plain disk: the comparison would prove little", suite, len(ok))
-	v := c.NewVolume(harness.VolumeSpec{ID: strings.ToLower(c.Test.ID) + "w", Size: size, Label: "WINLUKS"})
-	mine := run(v)
-	var regress []string
-	onlyMine := 0
-	for k := range ok {
-		if !mine[k].OK {
-			m := mine[k]
+
+	c.Expect(len(basePass) >= minPass, "%s: only %d tests pass on plain disk (minimum %d)", suite, len(basePass), minPass)
+	v := c.NewVolume(harness.VolumeSpec{
+		ID:    strings.ToLower(c.Test.ID) + "e",
+		Size:  size,
+		Label: strings.ToUpper(c.Enc.Name()),
+	})
+	actual := run(v)
+
+	var regressions []string
+	onlyEncrypted := 0
+	for k := range basePass {
+		if !actual[k].OK {
+			m := actual[k]
 			if m.State == "" {
 				m.State = "missing"
 			}
-			regress = append(regress, fmt.Sprintf("%s %s: plain passes, WinLUKS %s %s", suite, k, m.State, head(m.Detail, 300)))
+			regressions = append(regressions, fmt.Sprintf("%s %s: plain passes, %s %s %s",
+				suite, k, c.Enc.Name(), m.State, head(m.Detail, 300)))
 		}
 	}
-	for k, m := range mine {
-		if m.OK && !ok[k] {
-			onlyMine++
+	for k, m := range actual {
+		if m.OK && !basePass[k] {
+			onlyEncrypted++
 		}
 	}
-	sort.Strings(regress)
-	c.Logf("%s: %d tests; plain %s passes %d, WinLUKS %d; passing on plain only: %d, on WinLUKS only: %d",
-		suite, len(base), c.FS.Windows(), len(ok), len(mine.passing()), len(regress), onlyMine)
+	sort.Strings(regressions)
+	c.Logf("%s: %d tests; plain %s passes %d, %s %d; plain-only: %d, %s-only: %d",
+		suite, len(base), c.FS.Windows(), len(basePass), c.Enc.Name(), len(actual.passing()),
+		len(regressions), c.Enc.Name(), onlyEncrypted)
+
 	c.ExpectChkdsk(v.Letter)
 	v.Unmount()
 	v.Unplug()
 	v.HostCheck()
 	v.Done()
-	return regress
+	return regressions
 }
 
 func head(s string, n int) string {
@@ -108,11 +126,9 @@ func head(s string, n int) string {
 	return s
 }
 
-// minPass is a suite's sanity threshold: known for NTFS, any pass for other file systems
-// (whose results the suites weren't written for).
-func minPass(c *harness.Ctx, ntfs int) int {
+func minPass(c *harness.Ctx, ntfsMin int) int {
 	if c.FS.Name() == "ntfs" {
-		return ntfs
+		return ntfsMin
 	}
 	return 1
 }

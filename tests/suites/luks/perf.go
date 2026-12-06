@@ -17,7 +17,7 @@ import (
 )
 
 func init() {
-	harness.Register(harness.Test{ID: "L12", Name: "perf", Layer: harness.LayerLUKS, Run: perf,
+	register(harness.Test{ID: "L12", Name: "perf", Run: perf,
 		Title: "performance: throughput through WinLUKS (AES-NI, XTS) compared with the same NVMe disk raw; logged, and a " +
 			"failure only below a quarter of the raw speed"})
 }

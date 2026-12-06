@@ -32,8 +32,9 @@ func init() {
 	register(Ext4{name: "ext4"})
 }
 
-func (e Ext4) Name() string  { return e.name }
-func (Ext4) Windows() string { return "ext4" }
+func (e Ext4) Name() string     { return e.name }
+func (Ext4) Windows() string    { return "ext4" }
+func (Ext4) DriverName() string { return "winext4.sys" }
 func (Ext4) Caps() Caps {
 	return Caps{Journaled: true, Sparse: true, HostFiles: true, HostOnly: true, PartType: 0x83, OwnVolumes: true}
 }

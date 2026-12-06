@@ -18,10 +18,15 @@ import (
 )
 
 func init() {
-	harness.Register(harness.Test{ID: "F12", Name: "hibernation", Layer: harness.LayerFS, Run: hibernation, Reboots: true,
-		Title: "hibernation fail-safes: no opens while fast startup is on; before hibernation (also fast startup's hybrid " +
-			"shutdown) every volume is flushed, dismounted and its key wiped: not in memory when the machine is off, file " +
-			"systems complete and clean on the disk; Windows resumes; the containers reopen intact; sleep where offered"})
+	harness.Register(harness.Test{
+		ID:         "F12",
+		Name:       "hibernation",
+		Run:        hibernation,
+		OnlyEnc:    "luks",
+		OnlyEncWhy: "tests WinLUKS hibernation/fast-startup key-wipe fail-safes",
+		Reboots:    true,
+		Title:      "hibernation fail-safes: refuse opens under fast startup; flush/dismount/wipe keys before S4/hybrid shutdown; resume and reopen intact",
+	})
 }
 
 const powerKey = `HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power`

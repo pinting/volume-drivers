@@ -16,7 +16,7 @@ import (
 )
 
 func init() {
-	harness.Register(harness.Test{ID: "L4", Name: "parallel", Layer: harness.LayerLUKS, Run: parallel,
+	register(harness.Test{ID: "L4", Name: "parallel", Run: parallel,
 		Title: "parallel stress: four raw volumes (LUKS1/LUKS2, XTS/ESSIV, 512/4096-byte sectors) written at once from many threads, " +
 			"with a memory hog; every volume checked against its model in the guest and on the host"})
 }

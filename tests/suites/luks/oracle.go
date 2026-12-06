@@ -19,7 +19,7 @@ import (
 )
 
 func init() {
-	harness.Register(harness.Test{ID: "L3", Name: "raw-oracle", Layer: harness.LayerLUKS, Run: rawOracle,
+	register(harness.Test{ID: "L3", Name: "raw-oracle", Run: rawOracle,
 		Title: "raw block oracle: blktest on every cipher, sector size and layout (whole disk, GPT, MBR, 4Kn); edges, odd " +
 			"buffers, big transfers; decrypted by cryptsetup and compared with the model"})
 }

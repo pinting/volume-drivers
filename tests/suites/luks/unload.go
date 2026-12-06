@@ -14,7 +14,7 @@ import (
 )
 
 func init() {
-	harness.Register(harness.Test{ID: "L10", Name: "unload", Layer: harness.LayerLUKS, Run: unload,
+	register(harness.Test{ID: "L10", Name: "unload", Run: unload,
 		Title: "driver unload refused while a volume is open, works when idle; the driver reloads and opens again"})
 }
 

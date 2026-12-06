@@ -15,72 +15,100 @@ import (
 )
 
 func init() {
-	harness.Register(harness.Test{ID: "F4", Name: "flush", Layer: harness.LayerFS, Run: flushFS, Plain: true,
-		Title: "flush propagation through the file system: FlushFileBuffers on a file reaches the disk (a disk with a volatile " +
-			"write cache), write-through writes reach it as FUA or with a flush; on WinLUKS nothing is left unflushed after the close"})
-	harness.Register(harness.Test{ID: "F5", Name: "power-cut", Layer: harness.LayerFS, Run: powerCutFS, Plain: true, Reboots: true,
-		Needs: journaled, NeedsWhat: "metadata journal",
-		Title: "power cut with a volatile disk cache under a journal of acknowledged file operations: every acknowledged " +
-			"operation survives, chkdsk and the host's checker find the file system clean"})
+	harness.Register(harness.Test{
+		ID:    "F4",
+		Name:  "flush",
+		Run:   flushFS,
+		Title: "flush propagation: FlushFileBuffers and write-through reach the disk's volatile cache; dismount flushes pending writes",
+	})
+	harness.Register(harness.Test{
+		ID:        "F5",
+		Name:      "power-cut",
+		Run:       powerCutFS,
+		Reboots:   true,
+		Needs:     journaled,
+		NeedsWhat: "metadata journal",
+		Title:     "power cut with volatile disk cache under acknowledged file operations: every acknowledged op survives and volume stays consistent",
+	})
 }
 
 func flushFS(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "f4", Size: 128 * MiB, Cached: true})
-	cd := v.Cache
+	cache := v.Cache
 	time.Sleep(3 * time.Second)
-	s0 := cd.Stats()
-	c.MustPS(fmt.Sprintf("$f = [IO.File]::Open('%s','Create','ReadWrite','None'); $b = New-Object byte[] 1048576; "+
-		"$f.Write($b, 0, $b.Length); $f.Flush($true); $f.Close()", v.Path("flushme.bin")), 0)
-	s1 := cd.Stats()
-	c.Expect(s1.Flushes > s0.Flushes, "FlushFileBuffers on a file didn't reach the disk: %+v -> %+v", s0, s1)
+
+	// 1. FlushFileBuffers must propagate a cache flush down to the disk.
+	s0 := cache.Stats()
+	c.MustPS(harness.RenderPS(`
+$f = [IO.File]::Open('{{path}}', 'Create', 'ReadWrite', 'None')
+$buf = New-Object byte[] 1048576
+$f.Write($buf, 0, $buf.Length)
+$f.Flush($true)
+$f.Close()
+`, map[string]string{"path": v.Path("flushme.bin")}), 0)
+	s1 := cache.Stats()
+	c.Expect(s1.Flushes > s0.Flushes, "FlushFileBuffers did not reach the disk: %+v -> %+v", s0, s1)
 	c.Logf("file flush: flushes %d -> %d, pending atoms %d", s0.Flushes, s1.Flushes, s1.PendingAtoms)
 
-	// write-through (FILE_FLAG_WRITE_THROUGH) must reach the disk as FUA writes or flushes,
-	// without FlushFileBuffers
-	out := c.MustPS(fmt.Sprintf("$f = New-Object IO.FileStream('%s', [IO.FileMode]::Create, [IO.FileAccess]::ReadWrite, "+
-		"[IO.FileShare]::None, 4096, [IO.FileOptions]::WriteThrough); $b = New-Object byte[] 262144; "+
-		"$f.Write($b, 0, $b.Length); $f.Close(); 'WT_OK'", v.Path("wt.bin")), 0)
+	// 2. FILE_FLAG_WRITE_THROUGH must reach the disk as FUA or with a flush.
+	out := c.MustPS(harness.RenderPS(`
+$f = New-Object IO.FileStream('{{path}}', [IO.FileMode]::Create, [IO.FileAccess]::ReadWrite,
+    [IO.FileShare]::None, 4096, [IO.FileOptions]::WriteThrough)
+$buf = New-Object byte[] 262144
+$f.Write($buf, 0, $buf.Length)
+$f.Close()
+'WT_OK'
+`, map[string]string{"path": v.Path("wt.bin")}), 0)
 	c.Expect(strings.Contains(out, "WT_OK"), "write-through write failed: %s", out)
-	s2 := cd.Stats()
-	c.Logf("write-through: FUA writes %d -> %d, flushes %d -> %d, pending atoms %d", s1.FUAWrites, s2.FUAWrites, s1.Flushes, s2.Flushes, s2.PendingAtoms)
-	c.Expect(s2.FUAWrites > s1.FUAWrites || s2.Flushes > s1.Flushes, "a write-through write reached the disk neither as FUA nor with a flush: %+v -> %+v", s1, s2)
+	s2 := cache.Stats()
+	c.Logf("write-through: FUA %d -> %d, flushes %d -> %d, pending atoms %d",
+		s1.FUAWrites, s2.FUAWrites, s1.Flushes, s2.Flushes, s2.PendingAtoms)
+	c.Expect(s2.FUAWrites > s1.FUAWrites || s2.Flushes > s1.Flushes,
+		"write-through reached disk neither as FUA nor flush: %+v -> %+v", s1, s2)
 
+	// 3. Clean unmount must flush the disk.
 	v.Unmount()
-	s3 := cd.Stats()
+	s3 := cache.Stats()
 	if v.Encrypted() {
-		// closing flushes the disk below: WinLUKS' promise
-		c.Expect(s3.PendingAtoms == 0, "writes still unflushed on the disk after the dismount: %+v", s3)
+		c.Expect(s3.PendingAtoms == 0, "unflushed atoms left after closing encrypted volume: %+v", s3)
 	} else {
-		// a plain disk taken offline: whatever Windows leaves in the disk's cache is Windows' doing
-		c.Logf("plain disk taken offline: %d write(s) left in the disk's volatile cache", s3.PendingAtoms)
+		c.Logf("plain disk offlined: %d atom(s) remaining in disk volatile cache", s3.PendingAtoms)
 	}
-	c.Expect(s3.Flushes > s2.Flushes, "the dismount didn't flush the disk: %+v -> %+v", s2, s3)
+	c.Expect(s3.Flushes > s2.Flushes, "dismount did not flush the disk: %+v -> %+v", s2, s3)
+
 	v.Unplug()
 	v.HostCheck()
 	v.Done()
 }
 
 func powerCutFS(c *harness.Ctx) {
-	// fsx journal: creates, writes and renames files, logging each operation once it is
-	// durable (flushed); it writes ~10 MB/s and deletes little: room for minutes
 	v := c.NewVolume(harness.VolumeSpec{ID: "f5", Size: 1 * GiB, Cached: true})
-	ack := c.Tool("f5_jack.txt")
-	c.PS(fmt.Sprintf(`Remove-Item %s -ErrorAction SilentlyContinue; New-Item -ItemType Directory %s | Out-Null`, ack, v.Path("j")), 0)
+	ackFile := c.Tool("f5_jack.txt")
+	outFile := c.Tool("f5_jout.txt")
+	c.PS(fmt.Sprintf(`Remove-Item %s -ErrorAction SilentlyContinue; New-Item -ItemType Directory %s | Out-Null`,
+		ackFile, v.Path("j")), 0)
+
 	seed := c.Seed + 4242
-	pid := c.Spawn(fmt.Sprintf("%s journal %s %s %d 3600", c.Tool("fsx.exe"), v.Path("j"), ack, seed), c.Tool("f5_jout.txt"))
+	pid := c.Spawn(fmt.Sprintf("%s journal %s %s %d 3600", c.Tool("fsx.exe"), v.Path("j"), ackFile, seed), outFile)
 	time.Sleep(40 * time.Second)
-	c.Expect(c.G.Alive(pid), "fsx journal stopped before the power cut:\n%s", report.Tail(c.Text(c.Tool("f5_jout.txt")), 1500))
+	c.Expect(c.G.Alive(pid), "fsx journal stopped before power cut:\n%s", report.Tail(c.Text(outFile), 1500))
+
 	res, err := c.VM.PowerCut([]*nbdcache.Server{v.Cache}, seed, 0.5, 15*time.Minute)
 	c.Must(err, "power cut")
 	c.Logf("power cut: %v", res)
+
 	v.Rediscover()
-	ackText := c.Text(ack)
+	ackText := c.Text(ackFile)
 	v.Mount()
+
 	got := c.GuestTree(v.Path("j"))
-	problems, nacked, err := pattern.JournalCheck(seed, strings.ReplaceAll(strings.ReplaceAll(ackText, "\r\n", "\n"), "\n", "\r\n"), got)
-	c.Must(err, "checking the journal")
+	normalizedAck := strings.ReplaceAll(strings.ReplaceAll(ackText, "\r\n", "\n"), "\n", "\r\n")
+	problems, nacked, err := pattern.JournalCheck(seed, normalizedAck, got)
+	c.Must(err, "verifying fsx journal")
 	c.Expect(nacked > 0, "no journal operation was acknowledged")
-	c.Expect(len(problems) == 0, "%s lost acknowledged operations (%d acknowledged): %v", c.FS.Windows(), nacked, problems[:min(10, len(problems))])
+	c.Expect(len(problems) == 0, "%s lost acknowledged operations (%d acked): %v",
+		c.FS.Windows(), nacked, problems[:min(10, len(problems))])
+
 	c.ExpectChkdsk(v.Letter)
 	v.Unmount()
 	v.Unplug()

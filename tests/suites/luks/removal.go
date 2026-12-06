@@ -17,7 +17,7 @@ import (
 )
 
 func init() {
-	harness.Register(harness.Test{ID: "L7", Name: "surprise-removal", Layer: harness.LayerLUKS, Run: surpriseRemoval,
+	register(harness.Test{ID: "L7", Name: "surprise-removal", Run: surpriseRemoval,
 		Title: "surprise removal under raw write load: the volume is torn down, the writer gets errors, every acknowledged " +
 			"epoch is on the disk; a program with the raw volume open keeps safe removal and a close without --force from going ahead"})
 }

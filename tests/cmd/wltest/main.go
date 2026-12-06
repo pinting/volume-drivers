@@ -1,21 +1,24 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Command wltest runs WinLUKS' integration tests in the Windows test VM.
+// Command wltest runs the volume-drivers integration test suite in the Windows test VM.
 //
-//	wltest list   [selection]          what a selection would run
-//	wltest run    [selection] [flags]  deploy the build and run the tests
-//	wltest deploy                      copy the build into the VM, reinstall the driver
+//	wltest list   [selection]          print what a selection would run or skip
+//	wltest run    [selection] [flags]  deploy builds into the VM and run selected tests
+//	wltest deploy                      copy built drivers/tools into the VM and install them
 //
-// Selection:
+// Orthogonal selection (any encryption layer x any file system):
 //
-//	--layer luks,fs      the layers to test (default both)
-//	--fs ntfs,exfat      file systems for the fs layer (default ntfs; "all": every one known)
-//	--stack luks,plain   what is under the file system: WinLUKS and/or a plain disk (default luks)
-//	--only L3,F2[exfat@plain],fsx    tests by ID, name or instance; --skip likewise
+//	--enc none,luks          encryption/block layers to test (alias: --stack; plain = none)
+//	--fs  none,ntfs,exfat,ext4  file systems to test ("none" = raw block / pure encryption tests, "all" = every FS)
+//	--only L3,F2[ext4@none]  run only matching test IDs, names, or instance names (--skip excludes)
 //
-// LUKS only, no file system:  --layer luks
-// A file system without LUKS: --layer fs --stack plain
+// Examples:
+//
+//	Pure encryption driver (no FS):  wltest run --enc luks --fs none
+//	Ext4 driver without encryption:  wltest run --enc none --fs ext4
+//	Ext4 stacked on WinLUKS:         wltest run --enc luks --fs ext4
+//	Full matrix:                     wltest list --enc none,luks --fs none,all
 package main
 
 import (
@@ -27,10 +30,12 @@ import (
 	"strings"
 	"time"
 
+	"volume-drivers.test/internal/enc"
 	"volume-drivers.test/internal/fs"
 	"volume-drivers.test/internal/harness"
 	"volume-drivers.test/internal/report"
 
+	_ "volume-drivers.test/suites/ext4"
 	_ "volume-drivers.test/suites/fs"
 	_ "volume-drivers.test/suites/luks"
 )
@@ -42,30 +47,149 @@ func usage() {
 
 func splitList(s string) []string {
 	var out []string
-	for _, p := range strings.Split(s, ",") {
-		if p = strings.TrimSpace(p); p != "" {
-			out = append(out, p)
+	for _, part := range strings.Split(s, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
 		}
 	}
 	return out
 }
 
-// repoRoot walks up from the working directory to the repository (the one with vm/).
 func repoRoot() (string, error) {
-	d, err := os.Getwd()
+	dir, err := os.Getwd()
 	if err != nil {
 		return "", err
 	}
 	for {
-		if st, err := os.Stat(filepath.Join(d, "vm")); err == nil && st.IsDir() {
-			return d, nil
+		if st, err := os.Stat(filepath.Join(dir, "vm")); err == nil && st.IsDir() {
+			return dir, nil
 		}
-		p := filepath.Dir(d)
-		if p == d {
-			return "", errors.New("not inside the repository (no vm/ above the working directory); use --root")
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", errors.New("not inside the repository (no vm/ directory found above cwd); use --root")
 		}
-		d = p
+		dir = parent
 	}
+}
+
+type cliFlags struct {
+	encFlag   string
+	stackFlag string
+	fsFlag    string
+	layerFlag string
+	onlyFlag  string
+	skipFlag  string
+	keepGoing bool
+	verifier  bool
+	noDeploy  bool
+	seed      uint64
+	root      string
+}
+
+func parseFlags(cmd string, args []string) (cliFlags, map[string]bool) {
+	fl := flag.NewFlagSet(cmd, flag.ExitOnError)
+	fl.Usage = usage
+
+	var cfg cliFlags
+	fl.StringVar(&cfg.encFlag, "enc", "luks", "encryption/block layers ("+strings.Join(enc.Names(), ", ")+", or all; alias: plain=none)")
+	fl.StringVar(&cfg.stackFlag, "stack", "", "legacy alias for --enc (luks, plain)")
+	fl.StringVar(&cfg.fsFlag, "fs", "none,ntfs", "file systems (none = raw block/encryption only, "+strings.Join(fs.Names(), ", ")+", or all)")
+	fl.StringVar(&cfg.layerFlag, "layer", "", "legacy filter: luks (raw block only), fs (file systems only), or luks,fs")
+	fl.StringVar(&cfg.onlyFlag, "only", "", "run only these tests (IDs, names, or instance names, comma-separated)")
+	fl.StringVar(&cfg.skipFlag, "skip", "", "exclude these tests")
+	fl.BoolVar(&cfg.keepGoing, "keep-going", false, "continue after a test failure")
+	fl.BoolVar(&cfg.verifier, "verifier", false, "run under Driver Verifier (non-reboot tests), then low-resources fault-injection pass")
+	fl.BoolVar(&cfg.noDeploy, "no-deploy", false, "skip deploying builds into the VM")
+	fl.Uint64Var(&cfg.seed, "seed", 20261202, "base seed for generated test data")
+	fl.StringVar(&cfg.root, "root", "", "repository root (default: auto-detected from cwd)")
+
+	flag.CommandLine = fl
+	_ = fl.Parse(args)
+
+	set := map[string]bool{}
+	fl.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	return cfg, set
+}
+
+// buildSelection resolves CLI flags (including legacy --stack and --layer aliases)
+// into an orthogonal harness.Selection of (Enc layers x FS layers).
+func buildSelection(cfg cliFlags, set map[string]bool) (harness.Selection, error) {
+	sel := harness.Selection{
+		Only: splitList(cfg.onlyFlag),
+		Skip: splitList(cfg.skipFlag),
+	}
+
+	// 1. Encryption / block layers (--enc, or legacy --stack).
+	encSpec := cfg.encFlag
+	if set["stack"] && !set["enc"] {
+		encSpec = cfg.stackFlag
+	}
+	encNames := splitList(encSpec)
+	if len(encNames) == 1 && strings.EqualFold(encNames[0], "all") {
+		encNames = enc.Names()
+	}
+	seenEnc := map[string]bool{}
+	for _, name := range encNames {
+		layer, err := enc.Lookup(name)
+		if err != nil {
+			return sel, err
+		}
+		if !seenEnc[layer.Name()] {
+			seenEnc[layer.Name()] = true
+			sel.Encs = append(sel.Encs, layer)
+		}
+	}
+
+	// 2. File systems (--fs: "none" enables raw block tests, "all" enables all registered FSs).
+	fsNames := splitList(cfg.fsFlag)
+	seenFS := map[string]bool{}
+	for _, name := range fsNames {
+		switch strings.ToLower(name) {
+		case "none":
+			sel.IncludeRaw = true
+		case "all":
+			for _, f := range fs.All() {
+				if !seenFS[f.Name()] {
+					seenFS[f.Name()] = true
+					sel.FS = append(sel.FS, f)
+				}
+			}
+		default:
+			f, err := fs.Lookup(name)
+			if err != nil {
+				return sel, err
+			}
+			if !seenFS[f.Name()] {
+				seenFS[f.Name()] = true
+				sel.FS = append(sel.FS, f)
+			}
+		}
+	}
+
+	// 3. Legacy --layer filter (optional): narrows raw block vs FS tests.
+	if set["layer"] {
+		wantRaw, wantFS := false, false
+		for _, l := range splitList(cfg.layerFlag) {
+			switch strings.ToLower(l) {
+			case "luks", "block":
+				wantRaw = true
+			case "fs":
+				wantFS = true
+			default:
+				return sel, fmt.Errorf("unknown --layer %q (expected luks, block, or fs)", l)
+			}
+		}
+		sel.IncludeRaw = wantRaw
+		if !wantFS {
+			sel.FS = nil
+		}
+		if wantRaw && !set["enc"] && !set["stack"] && len(sel.Encs) == 0 {
+			luksLayer, _ := enc.Lookup("luks")
+			sel.Encs = []enc.Layer{luksLayer}
+		}
+	}
+
+	return sel, nil
 }
 
 func main() {
@@ -74,56 +198,15 @@ func main() {
 		os.Exit(2)
 	}
 	cmd := os.Args[1]
-	fl := flag.NewFlagSet(cmd, flag.ExitOnError)
-	fl.Usage = usage
-	layers := fl.String("layer", "luks,fs", "layers to test: luks (the block device, no file system), fs (a file system on a volume)")
-	fsList := fl.String("fs", "ntfs", "file systems for the fs layer ("+strings.Join(fs.Names(), ", ")+", or all)")
-	stacks := fl.String("stack", "luks", "under the file system: luks (WinLUKS), plain (a plain disk, no encryption)")
-	only := fl.String("only", "", "run only these tests (IDs, names or instance names, comma-separated)")
-	skip := fl.String("skip", "", "leave out these tests")
-	keepGoing := fl.Bool("keep-going", false, "go on after a failure")
-	verifier := fl.Bool("verifier", false, "run under Driver Verifier (tests that don't reboot), then the low-resources pass")
-	noDeploy := fl.Bool("no-deploy", false, "use what is installed in the VM")
-	seed := fl.Uint64("seed", 20261202, "seed of the generated data")
-	root := fl.String("root", "", "the repository (default: found from the working directory)")
-	flag.CommandLine = fl
-	_ = fl.Parse(os.Args[2:])
-
-	sel := harness.Selection{Only: splitList(*only), Skip: splitList(*skip)}
-	for _, l := range splitList(*layers) {
-		switch harness.Layer(l) {
-		case harness.LayerLUKS, harness.LayerFS:
-			sel.Layers = append(sel.Layers, harness.Layer(l))
-		default:
-			fatalf("unknown layer %q (luks, fs)", l)
-		}
-	}
-	names := splitList(*fsList)
-	if len(names) == 1 && names[0] == "all" {
-		names = fs.Names()
-	}
-	for _, n := range names {
-		if n == "none" {
-			continue
-		}
-		f, err := fs.Lookup(n)
-		if err != nil {
-			fatalf("%v", err)
-		}
-		sel.FS = append(sel.FS, f)
-	}
-	for _, s := range splitList(*stacks) {
-		switch harness.Stack(s) {
-		case harness.StackLUKS, harness.StackPlain:
-			sel.Stacks = append(sel.Stacks, harness.Stack(s))
-		default:
-			fatalf("unknown stack %q (luks, plain)", s)
-		}
+	cfg, set := parseFlags(cmd, os.Args[2:])
+	sel, err := buildSelection(cfg, set)
+	if err != nil {
+		fatalf("%v", err)
 	}
 
 	switch cmd {
 	case "list":
-		list(sel, *verifier)
+		printList(sel, cfg.verifier)
 		return
 	case "run", "deploy":
 	default:
@@ -131,24 +214,24 @@ func main() {
 		os.Exit(2)
 	}
 
-	r := *root
-	if r == "" {
-		var err error
-		if r, err = repoRoot(); err != nil {
+	root := cfg.root
+	if root == "" {
+		root, err = repoRoot()
+		if err != nil {
 			fatalf("%v", err)
 		}
 	}
-	env, err := harness.NewEnv(r, *seed)
+	env, err := harness.NewEnv(root, cfg.seed)
 	if err != nil {
 		fatalf("%v", err)
 	}
 	if err := env.VM.Start(); err != nil {
-		fatalf("starting the VM: %v", err)
+		fatalf("starting VM: %v", err)
 	}
 	if err := env.VM.DetachAll(); err != nil {
-		fatalf("%v", err)
+		fatalf("detaching stale disks: %v", err)
 	}
-	if cmd == "deploy" || !*noDeploy {
+	if cmd == "deploy" || !cfg.noDeploy {
 		out, err := env.Deploy()
 		if err != nil {
 			fatalf("deploy: %v", err)
@@ -159,98 +242,90 @@ func main() {
 		return
 	}
 
-	t0 := time.Now()
-	opts := harness.Options{Selection: sel, KeepGoing: *keepGoing}
+	started := time.Now()
+	opts := harness.Options{Selection: sel, KeepGoing: cfg.keepGoing}
 	var results []harness.Result
-	if *verifier {
-		insts, skipped := sel.Expand(false)
-		var run []harness.Instance
-		for _, i := range insts {
-			if i.Test.Reboots {
-				skipped = append(skipped, harness.Skipped{Instance: i, Why: "restarts the guest (Driver Verifier's settings would have to survive it)"})
-				continue
-			}
-			run = append(run, i)
-		}
-		logSkipped(skipped)
-		var vdrivers []string
-		wantLuks, wantExt4 := false, false
-		for _, l := range sel.Layers {
-			if l == harness.LayerLUKS {
-				wantLuks = true
-			}
-		}
-		for _, s := range sel.Stacks {
-			if s == harness.StackLUKS {
-				wantLuks = true
-			}
-		}
-		for _, f := range sel.FS {
-			if f.Name() == "ext4" {
-				wantExt4 = true
-			}
-		}
-		if wantLuks {
-			vdrivers = append(vdrivers, "winluks.sys")
-		}
-		if wantExt4 {
-			vdrivers = append(vdrivers, "winext4.sys")
-		}
-		// standard flags + I/O verification + deadlock detection + DMA checks + security checks
-		if err := env.Verifier(true, "0x209BB", "", vdrivers...); err != nil {
-			fatalf("verifier: %v", err)
-		}
-		opts.Label = "+verifier"
-		results = env.RunInstances(run, opts, nil)
-		// randomized low-resources simulation: failures are allowed, crashes aren't
-		low, lskipped := sel.Expand(true)
-		logSkipped(lskipped)
-		if len(low) > 0 {
-			if err := env.Verifier(true, "0x209BF", `200 '""' '""' 1`, vdrivers...); err != nil {
-				fatalf("verifier: %v", err)
-			}
-			results = env.RunInstances(low, opts, results)
-		}
-		if err := env.Verifier(false, "", ""); err != nil {
-			fatalf("verifier: %v", err)
-		}
+	if cfg.verifier {
+		results = runUnderVerifier(env, sel, opts)
 	} else {
 		insts, skipped := sel.Expand(false)
 		logSkipped(skipped)
 		results = env.RunInstances(insts, opts, nil)
 	}
-	if harness.Summary(results, t0) > 0 {
+	if harness.Summary(results, started) > 0 {
 		os.Exit(1)
 	}
 }
 
-func logSkipped(s []harness.Skipped) {
-	for _, x := range s {
-		report.Logf("skipping %s: %s", x.Instance.Name(), x.Why)
+func runUnderVerifier(env *harness.Env, sel harness.Selection, opts harness.Options) []harness.Result {
+	insts, skipped := sel.Expand(false)
+	var runnable []harness.Instance
+	for _, inst := range insts {
+		if inst.Test.Reboots {
+			skipped = append(skipped, harness.Skipped{
+				Instance: inst,
+				Why:      "reboots the guest (Driver Verifier settings would have to survive it)",
+			})
+			continue
+		}
+		runnable = append(runnable, inst)
+	}
+	logSkipped(skipped)
+
+	drivers := sel.VerifierDrivers()
+	if len(drivers) == 0 {
+		fatalf("verifier: selected --enc / --fs have no custom kernel drivers to verify")
+	}
+
+	// Standard flags + I/O verification + deadlock detection + DMA + security checks.
+	if err := env.Verifier(true, "0x209BB", "", drivers...); err != nil {
+		fatalf("verifier: %v", err)
+	}
+	opts.Label = "+verifier"
+	results := env.RunInstances(runnable, opts, nil)
+
+	// Randomized low-resources fault-injection pass.
+	low, lowSkipped := sel.Expand(true)
+	logSkipped(lowSkipped)
+	if len(low) > 0 {
+		if err := env.Verifier(true, "0x209BF", `200 '""' '""' 1`, drivers...); err != nil {
+			fatalf("verifier low-resources: %v", err)
+		}
+		results = env.RunInstances(low, opts, results)
+	}
+	if err := env.Verifier(false, "", ""); err != nil {
+		fatalf("resetting verifier: %v", err)
+	}
+	return results
+}
+
+func logSkipped(skipped []harness.Skipped) {
+	for _, s := range skipped {
+		report.Logf("skipping %s: %s", s.Instance.Name(), s.Why)
 	}
 }
 
-func list(sel harness.Selection, verifier bool) {
+func printList(sel harness.Selection, verifier bool) {
 	insts, skipped := sel.Expand(false)
-	low, lskipped := sel.Expand(true)
+	low, lowSkipped := sel.Expand(true)
 	if verifier {
 		insts = append(insts, low...)
 	}
-	for _, i := range insts {
-		flags := ""
-		if i.Test.Reboots {
-			flags = " (reboots)"
+	for _, inst := range insts {
+		note := ""
+		if inst.Test.Reboots {
+			note = " (reboots)"
 		}
-		if i.Test.LowResources {
-			flags = " (verifier low-resources pass)"
+		if inst.Test.LowResources {
+			note = " (verifier low-resources pass)"
 		}
-		fmt.Printf("%-18s %-5s %s%s\n", i.Name(), i.Test.Layer, i.Test.Title, flags)
+		fmt.Printf("%-20s %-5s %s%s\n", inst.Name(), inst.LayerLabel(), inst.Test.Title, note)
 	}
-	for _, x := range append(skipped, lskipped...) {
-		if x.Instance.Test.LowResources && !verifier {
+	for _, s := range append(skipped, lowSkipped...) {
+		if s.Instance.Test.LowResources && !verifier {
 			continue
 		}
-		fmt.Printf("%-18s skip  %s\n", x.Instance.Name(), x.Why)
+		fmt.Printf("%-20s skip  %s\n", s.Instance.Name(), s.Why)
 	}
 	if !verifier && len(low) > 0 {
 		fmt.Printf("(+%d low-resources instance(s) with --verifier)\n", len(low))

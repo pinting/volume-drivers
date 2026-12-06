@@ -18,7 +18,7 @@ import (
 )
 
 func init() {
-	harness.Register(harness.Test{ID: "L2", Name: "unlock", Layer: harness.LayerLUKS, Run: unlock,
+	register(harness.Test{ID: "L2", Name: "unlock", Run: unlock,
 		Title: "unlocking: passphrases, key slots (Argon2id up to 4 GiB, Argon2i, PBKDF2), key files, unicode; unsupported and " +
 			"damaged headers, the secondary header, detached headers (and on the wrong device), PARTUUID="})
 }

@@ -14,7 +14,7 @@ import (
 )
 
 func init() {
-	harness.Register(harness.Test{ID: "L8", Name: "access", Layer: harness.LayerLUKS, Run: access,
+	register(harness.Test{ID: "L8", Name: "access", Run: access,
 		Title: "access control: standard users can't control the driver, close volumes or read the decrypted volume raw; the " +
 			"ciphertext disk is exclusive while unlocked, even for administrators"})
 }

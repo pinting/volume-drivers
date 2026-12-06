@@ -17,7 +17,7 @@ import (
 )
 
 func init() {
-	harness.Register(harness.Test{ID: "L11", Name: "big-disk", Layer: harness.LayerLUKS, Run: bigDisk,
+	register(harness.Test{ID: "L11", Name: "big-disk", Run: bigDisk,
 		Title: "disks bigger than 2 TiB: data around byte 4 GiB, around sector 2^32 and at the end of a 3 TiB volume is " +
 			"encrypted as cryptsetup does; data the host encrypted far out reads back; IV wrap warning for -plain"})
 }

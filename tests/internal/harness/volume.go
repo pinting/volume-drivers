@@ -7,260 +7,221 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"time"
 
+	"volume-drivers.test/internal/enc"
+	"volume-drivers.test/internal/fs"
 	"volume-drivers.test/internal/image"
 	"volume-drivers.test/internal/luks"
 	"volume-drivers.test/internal/nbdcache"
 	"volume-drivers.test/internal/report"
 )
 
-// A Volume is a file system test's volume on the stack under test: a WinLUKS container
-// (the file system on the decrypted volume) or a plain disk (the file system on an MBR
-// partition). File system tests only use this, so they run on either stack unchanged.
-
-// VolumeSpec describes a volume to make.
+// VolumeSpec describes a file system volume to create on the active encryption layer.
 type VolumeSpec struct {
-	ID         string      // test disk id (unique within the test)
-	Size       int64       // the file system's size
-	Format     luks.Format // WinLUKS stack: the container's format (zero value: luks.Default())
-	DiskSector int         // the disk's logical sector size (default 512)
-	NVMe       bool        // an NVMe disk (TRIM, internal-disk behaviour) instead of USB
-	Removable  bool        // USB with the removable-media bit
-	Cached     bool        // through a disk with a volatile write cache (power cut tests)
-	HostMade   bool        // the file system is made on the host (Linux tools), not by Windows
-	HostFiles  image.Files // files the host puts in (with HostMade)
-	Label      string
-	// Stack overrides the test's stack (differential tests make a plain baseline volume
-	// next to the one under test).
-	Stack Stack
+	ID         string      // unique disk identifier within the test
+	Size       int64       // file system payload size in bytes
+	Format     luks.Format // encryption format when Enc is LUKS (zero = luks.Default())
+	DiskSector int         // disk logical sector size (default 512)
+	NVMe       bool        // attach as NVMe (TRIM, internal disk) instead of USB storage
+	Removable  bool        // set USB removable-media bit
+	Cached     bool        // serve through volatile-cache NBD server (power-cut tests)
+	HostMade   bool        // format the file system on the host via FS.Mkfs
+	HostFiles  image.Files // initial files populated during host-side Mkfs
+	Label      string      // volume label (truncated to 11 chars)
+	Enc        enc.Layer   // optional override (e.g. differential tests create an enc.None baseline)
 }
 
-// Volume is a mounted (or mountable) volume of the stack under test.
+// Volume is a mounted (or mountable) file system volume backed by any enc.Layer.
 type Volume struct {
 	c         *Ctx
 	Spec      VolumeSpec
-	Image     string           // the disk image on the host
-	Container *luks.Container  // the WinLUKS stack's container
-	Cache     *nbdcache.Server // with Spec.Cached
-	Disk      int              // the guest's disk number
-	Letter    string           // its drive letter
-	Number    int              // the WinLUKS volume number (WinLUKS stack)
-	Output    string           // what the last open printed (WinLUKS stack)
-	Stack     Stack
+	Enc       enc.Layer
+	FS        fs.FileSystem
+	Prepared  *enc.PreparedDisk
+	Image     string           // host path to the backing disk image
+	Container *luks.Container  // non-nil when backed by LUKS
+	Cache     *nbdcache.Server // non-nil when Spec.Cached is true
+	Disk      int              // guest disk number
+	Letter    string           // assigned drive letter (e.g. "P")
+	Number    int              // encryption-driver volume number (if applicable)
+	Output    string           // last mount/open command output
 	mounted   bool
 }
 
-// Encrypted reports whether the volume is a WinLUKS volume.
-func (v *Volume) Encrypted() bool { return v.Stack.Encrypted() }
+// Encrypted reports whether the volume sits on an encrypted block layer.
+func (v *Volume) Encrypted() bool { return v.Enc.Encrypted() }
 
-const plainPartStart = image.MiB // where plain disks' single partition starts
-
-// NewVolume makes a volume of the file system under test on the stack under test, plugs
-// it in and mounts it at a new drive letter.
-func (c *Ctx) NewVolume(s VolumeSpec) *Volume {
+// NewVolume prepares a disk on the selected encryption layer, attaches it to the VM,
+// and mounts (and formats, if Windows-made) the file system at a fresh drive letter.
+func (c *Ctx) NewVolume(spec VolumeSpec) *Volume {
 	if c.FS == nil {
-		c.Fatalf("NewVolume needs a file system under test")
+		c.Fatalf("NewVolume requires a file system under test")
 	}
-	if s.DiskSector == 0 {
-		s.DiskSector = 512
+	if spec.DiskSector == 0 {
+		spec.DiskSector = 512
 	}
-	if s.Format.Version == 0 {
-		s.Format = luks.Default()
+	if spec.Label == "" {
+		spec.Label = strings.ToUpper(spec.ID)
 	}
-	if s.Label == "" {
-		s.Label = strings.ToUpper(s.ID)
-	}
-	if len(s.Label) > 11 {
-		s.Label = s.Label[:11]
-	}
-	if s.Stack == "" {
-		s.Stack = c.Stack
+	if len(spec.Label) > 11 {
+		spec.Label = spec.Label[:11]
 	}
 	if c.FS.Caps().HostOnly {
-		s.HostMade = true // Windows can't format it
+		spec.HostMade = true // Windows cannot format this file system
 	}
-	v := &Volume{c: c, Spec: s, Letter: c.Letter(), Stack: s.Stack}
-	name := c.Test.ID + "_" + s.ID
-	if v.Encrypted() {
-		if s.HostMade {
-			v.Container = c.FSContainer(name, s.Format, s.Size, c.FS, s.HostFiles)
-		} else {
-			v.Container = c.Container(name, s.Format, s.Size, "")
+	layer := spec.Enc
+	if layer == nil {
+		layer = c.Enc
+	}
+
+	req := enc.DiskRequest{
+		WorkDir:    c.Work,
+		Name:       c.Test.ID + "_" + spec.ID,
+		Size:       spec.Size,
+		DiskSector: spec.DiskSector,
+		Label:      spec.Label,
+		HostMade:   spec.HostMade,
+		HostFiles:  spec.HostFiles,
+		FS:         c.FS,
+		LUKSFormat: spec.Format,
+		Passphrase: Passphrase,
+	}
+	prepared, err := layer.PrepareDisk(req)
+	c.Must(err, "preparing %s volume %s", layer.Name(), spec.ID)
+
+	v := &Volume{
+		c:         c,
+		Spec:      spec,
+		Enc:       layer,
+		FS:        c.FS,
+		Prepared:  prepared,
+		Image:     prepared.Image,
+		Container: prepared.Container,
+		Letter:    c.Letter(),
+	}
+	if prepared.Container != nil {
+		c.ProtectHeader(prepared.Container)
+	}
+	if spec.Cached {
+		atom := spec.DiskSector
+		if prepared.Container != nil {
+			atom = max(prepared.Container.Sector, atom)
 		}
-		c.ProtectHeader(v.Container)
-		v.Image = v.Container.Path
-	} else {
-		v.Image = c.Path(name + "_plain.img")
-		if s.HostMade {
-			part := c.Path(name + "_part.img")
-			c.Must(c.FS.Mkfs(part, s.Size, s.Label, s.DiskSector, s.HostFiles), "making %s on the host", c.FS.Windows())
-			pt := c.FS.Caps().PartType
-			if pt == 0 {
-				pt = 0x07
-			}
-			_, err := image.MBRDisk(v.Image, []image.Part{{Source: part, Size: s.Size, MBR: pt}}, s.Size+2*plainPartStart, s.DiskSector)
-			os.Remove(part)
-			c.Must(err, "making the plain disk")
-		} else {
-			c.Must(image.Sparse(v.Image, s.Size+2*plainPartStart), "making the plain disk")
-		}
+		v.Cache = c.CacheDisk(spec.ID, v.Image, atom)
 	}
-	if s.Cached {
-		v.Cache = c.CacheDisk(s.ID, v.Image, max(s.Format.EncSector(), s.DiskSector))
-	}
+
 	v.Plug()
-	if v.Encrypted() {
-		v.Mount()
-		if s.HostMade {
-			c.Expect(strings.Contains(v.Output, c.FS.Windows()), "%s: the host-made %s isn't recognized: %s", s.ID, c.FS.Windows(), v.Output)
-		} else {
-			c.Format(v.Letter, s.Label)
-		}
-	} else if s.HostMade {
-		v.Mount()
-	} else {
-		c.MustPS(fmt.Sprintf("Get-Disk -Number %d | Initialize-Disk -PartitionStyle MBR -PassThru | "+
-			"New-Partition -UseMaximumSize -DriveLetter %s | Out-Null", v.Disk, v.Letter), 10*time.Minute)
-		v.mounted = true
-		c.Format(v.Letter, s.Label)
-	}
+	v.mountWithInit(true)
 	return v
 }
 
-func (v *Volume) ownVolumes() bool {
-	return !v.Encrypted() && v.c.FS != nil && v.c.FS.Caps().OwnVolumes
-}
-
 func (v *Volume) diskOpts() DiskOpts {
-	return DiskOpts{Sector: v.Spec.DiskSector, NVMe: v.Spec.NVMe, Removable: v.Spec.Removable, Cache: v.Cache}
+	return DiskOpts{
+		Sector:    v.Spec.DiskSector,
+		NVMe:      v.Spec.NVMe,
+		Removable: v.Spec.Removable,
+		Cache:     v.Cache,
+	}
 }
 
-// Plug attaches the volume's disk (again).
-func (v *Volume) Plug() { v.Disk = v.c.Attach(v.Spec.ID, v.Image, v.diskOpts()) }
+func (v *Volume) mountTarget(initialize bool) enc.MountTarget {
+	return enc.MountTarget{
+		DiskNumber: v.Disk,
+		Letter:     v.Letter,
+		Label:      v.Spec.Label,
+		HostMade:   v.Spec.HostMade,
+		Initialize: initialize,
+		FS:         v.FS,
+		Passphrase: Passphrase,
+	}
+}
 
-// Unplug detaches the volume's disk (a surprise removal if it is mounted).
+func (v *Volume) mountWithInit(initialize bool) {
+	res, err := v.Enc.Mount(v.c.G, v.mountTarget(initialize))
+	v.c.Must(err, "mounting %s (%s@%s)", v.Spec.ID, v.FS.Name(), v.Enc.Name())
+	v.Number = res.VolumeNumber
+	v.Output = res.Output
+	v.mounted = true
+}
+
+// Plug attaches the volume's disk to the guest VM.
+func (v *Volume) Plug() {
+	v.Disk = v.c.Attach(v.Spec.ID, v.Image, v.diskOpts())
+}
+
+// Unplug detaches the volume's disk from the guest VM (surprise removal if mounted).
 func (v *Volume) Unplug() {
 	v.c.Detach(v.Spec.ID)
 	v.mounted = false
 }
 
-// Rediscover finds the disk again after the guest restarted.
+// Rediscover locates the volume's disk number again after a VM reboot or power cut.
 func (v *Volume) Rediscover() {
 	v.Disk = v.c.DiskNumber(v.Spec.ID)
 	v.mounted = !v.Encrypted()
 }
 
-// Dev is the volume's device in winluks.exe's terms (WinLUKS stack).
+// Dev returns the guest disk device identifier in winluks.exe syntax (e.g. "disk2").
 func (v *Volume) Dev() string { return fmt.Sprintf("disk%d", v.Disk) }
 
-// Mount makes the file system available at the volume's letter: opens the container, or
-// brings the plain disk online.
-func (v *Volume) Mount() {
-	c := v.c
-	if v.Encrypted() {
-		o := c.Open(v.Dev(), Passphrase, "--letter "+v.Letter)
-		v.Number, v.Output = o.Volume, o.Output
-	} else if v.ownVolumes() {
-		c.MustPS(fmt.Sprintf("Set-Disk -Number %d -IsOffline $false -ErrorAction SilentlyContinue", v.Disk), 5*time.Minute)
-		c.OwnVolumeLetter(v.Disk, 1, v.Letter)
-	} else {
-		c.MustPS(fmt.Sprintf("Set-Disk -Number %[1]d -IsOffline $false -ErrorAction SilentlyContinue\n"+
-			"$p = Get-Partition -DiskNumber %[1]d -PartitionNumber 1\n"+
-			"if ($p.DriveLetter -ne '%[2]s') { $p | Set-Partition -NewDriveLetter %[2]s }\n"+
-			"for ($i = 0; $i -lt 30 -and -not (Test-Path %[2]s:\\); $i++) { Start-Sleep 1 }\n"+
-			"if (-not (Test-Path %[2]s:\\)) { throw 'no file system at %[2]s:' }", v.Disk, v.Letter), 5*time.Minute)
-	}
-	v.mounted = true
-}
+// Mount makes the file system available at v.Letter.
+func (v *Volume) Mount() { v.mountWithInit(false) }
 
-// Unmount closes the container, or takes the plain disk offline (both flush and dismount
-// the file system).
+// Unmount cleanly flushes and dismounts the file system from the guest.
 func (v *Volume) Unmount() {
-	c := v.c
-	if v.Encrypted() {
-		c.Close(v.Letter + ":")
-	} else {
-		if v.ownVolumes() {
-			// the driver's volume isn't the partition's: Windows takes the partition away
-			// without asking it, so it's dismounted (cleanly) first
-			c.MustPS(fmt.Sprintf("fsutil volume dismount %s: | Out-Null; if ($LASTEXITCODE) { throw 'dismount failed' }", v.Letter), 5*time.Minute)
-		}
-		c.MustPS(fmt.Sprintf("Set-Disk -Number %d -IsOffline $true", v.Disk), 5*time.Minute)
-		if v.ownVolumes() {
-			// the driver tears its volume down when the partition goes away
-			c.MustPS(fmt.Sprintf("for ($i = 0; $i -lt 60 -and (Test-Path %[1]s:\\); $i++) { Start-Sleep 1 }\n"+
-				"if (Test-Path %[1]s:\\) { throw '%[1]s: is still there with its disk offline' }", v.Letter), 5*time.Minute)
-		}
-	}
+	v.c.Must(v.Enc.Unmount(v.c.G, v.mountTarget(false)), "unmounting %s (%s@%s)", v.Spec.ID, v.FS.Name(), v.Enc.Name())
 	v.mounted = false
 }
 
-// Remount unmounts and mounts again (the file system is read from the disk afresh).
+// Remount unmounts and mounts the volume again so cached data is re-read from disk.
 func (v *Volume) Remount() {
 	v.Unmount()
 	v.Mount()
 }
 
-// Path is a file on the volume.
+// Path builds an absolute guest path on the volume (e.g. `P:\dir\file.txt`).
 func (v *Volume) Path(rel string) string { return v.Letter + `:\` + rel }
 
-// Size is the file system's size.
+// Size returns the file system's usable byte size.
 func (v *Volume) Size() int64 {
-	if v.Container != nil {
-		return v.Container.PayloadSize
-	}
-	_, n, err := image.MBRPartition(v.Image, 1, v.Spec.DiskSector)
-	v.c.Must(err, "reading the partition table")
+	n, err := v.Enc.FSSize(v.Prepared)
+	v.c.Must(err, "reading volume size of %s", v.Spec.ID)
 	return n
 }
 
-// PlainImage writes the file system as the disk holds it (decrypted, or cut out of the
-// plain disk) to a new image; the caller removes it.
+// PlainImage extracts/decrypts the plaintext file system image to a scratch file on the host.
+// The caller is responsible for removing the returned file.
 func (v *Volume) PlainImage() string {
-	c := v.c
-	if v.Container != nil {
-		return c.Decrypt(v.Container)
-	}
-	off, n, err := image.MBRPartition(v.Image, 1, v.Spec.DiskSector)
-	c.Must(err, "reading the partition table")
-	out := c.Path(c.Test.ID + "_" + v.Spec.ID + "_fs.img")
-	c.Must(image.CopyRegion(v.Image, off, out, 0, n, true), "cutting out the file system")
+	out := v.c.Path(v.c.Test.ID + "_" + v.Spec.ID + "_fs.img")
+	v.c.Must(v.Enc.ExtractFS(v.Prepared, out), "extracting file system image of %s", v.Spec.ID)
 	return out
 }
 
-// HostRead reads n bytes at off of the file system as the disk holds it (for volumes too
-// big to copy).
+// HostRead reads n plaintext bytes at offset off directly on the host (for multi-TiB volumes).
 func (v *Volume) HostRead(off, n int64) ([]byte, error) {
-	if v.Container != nil {
-		return v.Container.DecryptRegion(off, n, "", 0)
-	}
-	po, _, err := image.MBRPartition(v.Image, 1, v.Spec.DiskSector)
-	if err != nil {
-		return nil, err
-	}
-	return image.ReadAt(v.Image, po+off, n)
+	return v.Enc.ReadFSRegion(v.Prepared, off, n)
 }
 
-// HostCheck checks the file system on the host (it must be unmounted and unplugged, or at
-// least flushed).
+// HostCheck extracts the file system image and verifies consistency with the host checker.
 func (v *Volume) HostCheck() {
 	img := v.PlainImage()
 	defer os.Remove(img)
 	v.c.HostCheckFS(img, v.Spec.ID)
 }
 
-// HostVerify checks the file system on the host and compares its files with expected
-// (paths starting with one of ignore may be extra).
+// HostVerify runs the host checker and compares every file against expected (ignoring prefixes in ignore).
 func (v *Volume) HostVerify(expected image.Tree, ignore ...string) {
-	c := v.c
 	img := v.PlainImage()
 	defer os.Remove(img)
-	c.HostCheckFS(img, v.Spec.ID)
-	got := c.HostReadFS(img)
-	p := image.Compare(expected, got, ignore...)
-	c.Expect(len(p) == 0, "%s: the files the host reads differ: %s", v.Spec.ID, report.Head(strings.Join(p, "; "), 1500))
+	v.c.HostCheckFS(img, v.Spec.ID)
+	got := v.c.HostReadFS(img)
+	diffs := image.Compare(expected, got, ignore...)
+	v.c.Expect(len(diffs) == 0, "%s: files read on host differ from expected: %s",
+		v.Spec.ID, report.Head(strings.Join(diffs, "; "), 1500))
 }
 
-// Done checks the container's header (WinLUKS stack) and deletes the image.
-func (v *Volume) Done() { v.c.DoneWith(v.Image) }
+// Done verifies encryption-layer metadata integrity and deletes the disk image.
+func (v *Volume) Done() {
+	v.c.Expect(v.Enc.CheckIntegrity(v.Prepared) == nil, "%s: encryption layer integrity check failed", v.Spec.ID)
+	v.c.DoneWith(v.Image)
+}

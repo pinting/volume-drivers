@@ -15,61 +15,109 @@ import (
 	"volume-drivers.test/internal/vm"
 )
 
-// The volume's lifecycle with a file system mounted on it: WinLUKS' own behaviour, so these
-// tests have no plain-disk variant.
+// Encrypted volume lifecycle tests with a mounted file system (WinLUKS-specific).
 
 func init() {
-	harness.Register(harness.Test{ID: "F3", Name: "close", Layer: harness.LayerFS, Run: closeSemantics,
-		Title: "close semantics: refused while files are open, forced close under handles and writes (the file system " +
-			"stays consistent), reopen, repeated cycles, forced close racing file creation"})
-	harness.Register(harness.Test{ID: "F6", Name: "removal", Layer: harness.LayerFS, Run: removal,
-		Title: "USB removal with a mounted file system: safe removal vetoed while a file is open, allowed when idle (Explorer " +
-			"showing it, the file system clean afterwards); surprise removal with an open file; re-plug and reopen"})
-	harness.Register(harness.Test{ID: "F11", Name: "explorer-close", Layer: harness.LayerFS, Run: explorerClose,
-		Title: "desktop: closing while Explorer shows the drive, from a service and from the user's desktop (Explorer lets go " +
-			"when the volume is locked)"})
-	harness.Register(harness.Test{ID: "F10", Name: "pagefile", Layer: harness.LayerFS, Run: pagefile, Needs: pagingFiles, NeedsWhat: "paging files",
-		Title: "a paging file on an unlocked volume is refused (its contents would outlive the key)"})
+	harness.Register(harness.Test{
+		ID:         "F3",
+		Name:       "close",
+		Run:        closeSemantics,
+		OnlyEnc:    "luks",
+		OnlyEncWhy: "tests WinLUKS close semantics",
+		Title:      "close semantics: refused when busy, forced close under active handles/writes keeps FS consistent, repeated mount cycles, forced close racing file creation",
+	})
+	harness.Register(harness.Test{
+		ID:         "F6",
+		Name:       "removal",
+		Run:        removal,
+		OnlyEnc:    "luks",
+		OnlyEncWhy: "tests WinLUKS PnP USB removal",
+		Title:      "USB removal with mounted FS: safe removal vetoed when open and succeeds with Explorer showing drive; surprise removal tears down cleanly; replug works",
+	})
+	harness.Register(harness.Test{
+		ID:         "F11",
+		Name:       "explorer-close",
+		Run:        explorerClose,
+		OnlyEnc:    "luks",
+		OnlyEncWhy: "tests WinLUKS close while Explorer holds drive handles",
+		Title:      "closing while Explorer shows the drive (from Session 0 service and interactive desktop)",
+	})
+	harness.Register(harness.Test{
+		ID:         "F10",
+		Name:       "pagefile",
+		Run:        pagefile,
+		OnlyEnc:    "luks",
+		OnlyEncWhy: "tests WinLUKS paging-file refusal",
+		Needs:      pagingFiles,
+		NeedsWhat:  "paging files",
+		Title:      "paging file creation on an unlocked volume is refused (contents would outlive the key)",
+	})
 }
 
 func closeSemantics(c *harness.Ctx) {
 	files := image.Files{"keep.bin": pattern.Bytes(c.Seed, 5, 2*MiB+17)}
-	hkeep := files.Tree()["keep.bin"]
+	keepHash := files.Tree()["keep.bin"]
+
 	v := c.NewVolume(harness.VolumeSpec{ID: "f3", Size: 256 * MiB})
 	putFiles(c, v, files)
 
+	testBusyCloseRefused(c, v, keepHash)
+	testForcedCloseUnderActiveWrites(c, v, keepHash)
+	testRepeatedMountCycles(c, v)
+	testForcedCloseRacingCreation(c, v, keepHash)
+
+	v.Unplug()
+	v.HostCheck()
+	v.Done()
+}
+
+func testBusyCloseRefused(c *harness.Ctx, v *harness.Volume, keepHash string) {
 	holder, err := c.G.HoldOpen(v.Path("held.txt"), 10*time.Minute)
-	c.Must(err, "holding a file open")
+	c.Must(err, "holding file open")
+	defer c.G.Kill(holder)
+
 	out := c.CloseRC(v.Letter+":", false, 4)
 	c.Expect(strings.Contains(out, "in use"), "busy close message: %s", out)
-	c.Expect(strings.Contains(c.Status(), "active"), "volume closed although busy")
-	c.Expect(c.SHA(v.Path("keep.bin")) == hkeep, "file unreadable after a refused close")
+	c.Expect(strings.Contains(c.Status(), "active"), "volume closed despite open handle")
+	c.Expect(c.SHA(v.Path("keep.bin")) == keepHash, "keep.bin unreadable after refused close")
+}
 
-	// a writer that keeps writing through an open handle
+func testForcedCloseUnderActiveWrites(c *harness.Ctx, v *harness.Volume, keepHash string) {
+	holder, err := c.G.HoldOpen(v.Path("held2.txt"), 10*time.Minute)
+	c.Must(err, "holding file open")
+	defer c.G.Kill(holder)
+
 	wlog := c.Tool("f3_writer.log")
-	writer, err := c.G.Spawn(fmt.Sprintf(`powershell -NoProfile -Command "$b = New-Object byte[] 65536; `+
-		`$f = [IO.File]::Open('%s','OpenOrCreate','ReadWrite','ReadWrite'); `+
-		`while ($true) { try { $f.Write($b, 0, $b.Length); $f.Flush($true); Add-Content %s ok } `+
-		`catch { Add-Content %s ('ERR ' + $_.Exception.Message); break }; Start-Sleep -Milliseconds 50 }"`, v.Path("writer.bin"), wlog, wlog))
-	c.Must(err, "starting the writer")
+	writerCmd := harness.RenderPS(`powershell -NoProfile -Command "`+
+		`$b = New-Object byte[] 65536; `+
+		`$f = [IO.File]::Open('{{path}}','OpenOrCreate','ReadWrite','ReadWrite'); `+
+		`while ($true) { try { $f.Write($b, 0, $b.Length); $f.Flush($true); Add-Content {{log}} ok } `+
+		`catch { Add-Content {{log}} ('ERR ' + $_.Exception.Message); break }; Start-Sleep -Milliseconds 50 }"`,
+		map[string]string{"path": v.Path("writer.bin"), "log": wlog})
+	writer, err := c.G.Spawn(writerCmd)
+	c.Must(err, "starting continuous writer")
+	defer c.G.Kill(writer)
+
 	time.Sleep(5 * time.Second)
 	c.ForceClose(v.Letter + ":")
 	time.Sleep(5 * time.Second)
+
 	text := c.Text(wlog)
-	c.Expect(strings.Contains(text, "ok") && strings.Contains(text, "ERR"), "the writer should have succeeded, then failed after the forced close:\n%s", report.Tail(text, 500))
-	c.Expect(c.G.Alive(holder), "the process holding a file died (it should just have a dead handle)")
-	c.G.Kill(holder)
-	c.G.Kill(writer)
+	c.Expect(strings.Contains(text, "ok") && strings.Contains(text, "ERR"),
+		"writer should have written, then failed after forced close:\n%s", report.Tail(text, 500))
+	c.Expect(c.G.Alive(holder), "process holding file died instead of receiving dead handle")
 
 	v.Mount()
 	c.ExpectChkdsk(v.Letter)
-	c.Expect(c.SHA(v.Path("keep.bin")) == hkeep, "file damaged by the forced close")
+	c.Expect(c.SHA(v.Path("keep.bin")) == keepHash, "keep.bin damaged by forced close")
 	v.Unmount()
+}
 
-	// repeated open/write/close cycles
+func testRepeatedMountCycles(c *harness.Ctx, v *harness.Volume) {
 	for i := 0; i < 12; i++ {
 		v.Mount()
-		c.MustPS(fmt.Sprintf("Set-Content -LiteralPath %s -Value 'cycle %d' -NoNewline", v.Path(fmt.Sprintf("cycle_%d.txt", i)), i), 2*time.Minute)
+		c.MustPS(fmt.Sprintf("Set-Content -LiteralPath %s -Value 'cycle %d' -NoNewline",
+			v.Path(fmt.Sprintf("cycle_%d.txt", i)), i), 2*time.Minute)
 		v.Unmount()
 	}
 	v.Mount()
@@ -78,60 +126,66 @@ func closeSemantics(c *harness.Ctx) {
 		c.Expect(got == fmt.Sprintf("cycle %d", i), "cycle %d: content lost (%q)", i, got)
 	}
 	v.Unmount()
+}
 
-	// forced close racing a burst of file creation
-	for r := 0; r < 4; r++ {
+func testForcedCloseRacingCreation(c *harness.Ctx, v *harness.Volume, keepHash string) {
+	for round := 0; round < 4; round++ {
 		v.Mount()
-		burst := c.Spawn(fmt.Sprintf("%s fill %s %d", c.Tool("fsx.exe"), v.Path(fmt.Sprintf("fill%d", r)), c.Seed+uint64(r)), c.Tool("f3_fill.txt"))
-		time.Sleep(time.Duration(3+r) * time.Second)
+		burst := c.Spawn(fmt.Sprintf("%s fill %s %d", c.Tool("fsx.exe"), v.Path(fmt.Sprintf("fill%d", round)), c.Seed+uint64(round)),
+			c.Tool("f3_fill.txt"))
+		time.Sleep(time.Duration(3+round) * time.Second)
 		c.ForceClose(v.Letter + ":")
 		time.Sleep(3 * time.Second)
 		c.G.Kill(burst)
+
 		v.Mount()
 		ok, out := c.Chkdsk(v.Letter)
-		c.Expect(ok, "forced close during writes (round %d) left %s inconsistent:\n%s", r, c.FS.Windows(), report.Tail(out, 2000))
-		c.Expect(c.SHA(v.Path("keep.bin")) == hkeep, "untouched file damaged by a forced close during writes")
+		c.Expect(ok, "forced close during writes (round %d) left %s inconsistent:\n%s",
+			round, c.FS.Windows(), report.Tail(out, 2000))
+		c.Expect(c.SHA(v.Path("keep.bin")) == keepHash, "untouched file damaged by forced close during writes")
 		c.ForceClose(v.Letter + ":")
 	}
-	v.Unplug()
-	v.HostCheck()
-	v.Done()
 }
 
 func removal(c *harness.Ctx) {
 	files := image.Files{"a.bin": pattern.Bytes(c.Seed, 11, 777777)}
-	ha := files.Tree()["a.bin"]
+	hashA := files.Tree()["a.bin"]
+
 	v := c.NewVolume(harness.VolumeSpec{ID: "f6", Size: 128 * MiB, Removable: true})
 	putFiles(c, v, files)
+
+	// Safe removal vetoed while a file is open.
 	holder, err := c.G.HoldOpen(v.Path("held.txt"), 10*time.Minute)
-	c.Must(err, "holding a file open")
+	c.Must(err, "holding file open")
 	out := ejector(c, "f6")
-	c.Expect(strings.Contains(out, "EJECT_VETOED"), "safe removal wasn't vetoed with an open file:\n%s", out)
-	c.Expect(strings.Contains(c.Status(), "active"), "the volume went away although removal was vetoed")
-	c.Expect(c.SHA(v.Path("a.bin")) == ha, "volume unusable after a vetoed removal")
+	c.Expect(strings.Contains(out, "EJECT_VETOED"), "safe removal not vetoed with open file:\n%s", out)
+	c.Expect(strings.Contains(c.Status(), "active"), "volume closed despite vetoed removal")
+	c.Expect(c.SHA(v.Path("a.bin")) == hashA, "volume unreadable after vetoed removal")
 	c.G.Kill(holder)
 	time.Sleep(3 * time.Second)
-	// an Explorer window on the drive doesn't count: it lets go on the disk's query-remove
+
+	// Safe removal succeeds even with Explorer showing the drive.
 	explorerOn(c, v.Letter, "f6")
 	out = ejector(c, "f6")
-	c.Expect(strings.Contains(out, "EJECT_OK"), "safe removal of an idle volume (Explorer showing it) failed:\n%s", out)
+	c.Expect(strings.Contains(out, "EJECT_OK"), "safe removal with Explorer open failed:\n%s", out)
 	time.Sleep(3 * time.Second)
-	c.ExpectNoneOpen("the volume survived the safe removal")
+	c.ExpectNoneOpen("volume survived safe removal")
 	v.Unplug()
 	v.HostCheck()
 
-	// surprise removal of the mounted volume with an open file, then re-plug
+	// Surprise removal with an open handle, then replug and verify data intact.
 	v.Plug()
 	v.Mount()
 	holder, err = c.G.HoldOpen(v.Path("held2.txt"), 10*time.Minute)
-	c.Must(err, "holding a file open")
+	c.Must(err, "holding file open")
 	v.Unplug()
 	time.Sleep(10 * time.Second)
-	c.ExpectNoneOpen("the mounted volume wasn't torn down after the surprise removal")
+	c.ExpectNoneOpen("mounted volume not torn down after surprise removal")
 	c.G.Kill(holder)
+
 	v.Plug()
 	v.Mount()
-	c.Expect(c.SHA(v.Path("a.bin")) == ha, "data damaged after the surprise removal and re-plug")
+	c.Expect(c.SHA(v.Path("a.bin")) == hashA, "data damaged after surprise removal and replug")
 	v.Unmount()
 	v.Unplug()
 	v.Done()
@@ -139,28 +193,28 @@ func removal(c *harness.Ctx) {
 
 func explorerClose(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "f11", Size: 64 * MiB})
-	// from session 0 the remove-pending broadcast doesn't reach Explorer: only the file
-	// system's lock notification (through our target device relation) can make it let go
+
+	// Closing from Session 0 while Explorer displays the drive.
 	explorerOn(c, v.Letter, "service")
 	rc, out := c.Winluks("close "+v.Letter+":", vm.WinluksOpts{})
-	c.Expect(rc == 0, "closing from a service session with Explorer on the drive failed (exit code %d):\n%s", rc, out)
+	c.Expect(rc == 0, "closing from Session 0 with Explorer open failed (rc=%d):\n%s", rc, out)
 	held := explorerHandles(c, v.Letter)
-	c.Expect(held <= 0, "Explorer still holds %d handle(s) on the closed drive", held)
+	c.Expect(held <= 0, "Explorer still holds %d handle(s) on closed drive", held)
 
-	// from the user's desktop
+	// Closing from the interactive user desktop.
 	v.Mount()
 	explorerOn(c, v.Letter, "desktop")
 	outFile := c.Tool("f11_close.txt")
 	rc, err := c.G.RunInteractive(fmt.Sprintf("%s close %s: > %s 2>&1", c.Tool("winluks.exe"), v.Letter, outFile), true, 5*time.Minute)
-	c.Must(err, "closing from the desktop")
-	c.Expect(rc == 0, "closing from the desktop with Explorer on the drive failed (exit code %d):\n%s", rc, c.Text(outFile))
-	c.ExpectNoneOpen("the volume is still open")
+	c.Must(err, "closing from desktop")
+	c.Expect(rc == 0, "closing from desktop with Explorer open failed (rc=%d):\n%s", rc, c.Text(outFile))
+	c.ExpectNoneOpen("volume remained open after desktop close")
 	c.PS("Unregister-ScheduledTask -TaskName wlinteractive -Confirm:$false -ErrorAction SilentlyContinue", 0)
 }
 
 func pagefile(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "f10", Size: 128 * MiB})
 	out := c.PS(fmt.Sprintf("& %s pagefile %s 64", c.Tool("fsx.exe"), v.Path("pagefile.sys")), 0).Stdout
-	c.Expect(strings.Contains(out, "PAGEFILE_REFUSED"), "a paging file was created on the unlocked volume:\n%s", out)
+	c.Expect(strings.Contains(out, "PAGEFILE_REFUSED"), "paging file allowed on unlocked volume:\n%s", out)
 	v.Unmount()
 }

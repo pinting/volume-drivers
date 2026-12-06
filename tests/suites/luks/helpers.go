@@ -27,6 +27,13 @@ const (
 	pw  = harness.Passphrase
 )
 
+// register registers a pure LUKS raw-block test (no file system: fs=none, enc=luks).
+func register(t harness.Test) {
+	t.RawBlock = true
+	t.OnlyEnc = "luks"
+	harness.Register(t)
+}
+
 func blktest(c *harness.Ctx, args string, timeout time.Duration) string {
 	r := c.PS(fmt.Sprintf(`& %s %s; "RC=$LASTEXITCODE"`, c.Tool("blktest.exe"), args), timeout)
 	out := r.Stdout

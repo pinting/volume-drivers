@@ -23,8 +23,9 @@ type ExFAT struct{}
 
 func init() { register(ExFAT{}) }
 
-func (ExFAT) Name() string    { return "exfat" }
-func (ExFAT) Windows() string { return "exFAT" }
+func (ExFAT) Name() string       { return "exfat" }
+func (ExFAT) Windows() string    { return "exFAT" }
+func (ExFAT) DriverName() string { return "" }
 func (ExFAT) Caps() Caps      { return Caps{} }
 
 func (ExFAT) Mkfs(img string, size int64, label string, sector int, files image.Files) error {

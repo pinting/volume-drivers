@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+// Copyright (C) 2026 Dénes Tornyi
+
+package harness
+
+import (
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"volume-drivers.test/internal/fs"
+	"volume-drivers.test/internal/image"
+	"volume-drivers.test/internal/luks"
+	"volume-drivers.test/internal/pattern"
+	"volume-drivers.test/internal/vm"
+)
+
+// LUKS-specific convenience helpers on Ctx, used by pure LUKS tests and LUKS-specific
+// volume lifecycle tests.
+
+// Container creates a LUKS container with the default passphrase.
+func (c *Ctx) Container(name string, f luks.Format, payload int64, plain string) *luks.Container {
+	return c.ContainerWith(name, f, payload, plain, Passphrase)
+}
+
+// ContainerWith creates a LUKS container with a custom passphrase.
+func (c *Ctx) ContainerWith(name string, f luks.Format, payload int64, plain, pass string) *luks.Container {
+	ct, err := luks.Create(name, c.Path(name+".luks"), []byte(pass), f, payload, plain)
+	c.Must(err, "creating container %s", name)
+	return ct
+}
+
+// PatternContainer creates a LUKS container whose payload contains blktest's gen-0 pattern.
+func (c *Ctx) PatternContainer(name string, f luks.Format, payload int64, seed uint64) *luks.Container {
+	plain := c.Path(name + "_plain.img")
+	c.Must(pattern.WriteImage(plain, payload, seed), "writing pattern image")
+	defer os.Remove(plain)
+	return c.Container(name, f, payload, plain)
+}
+
+// FSContainer creates a LUKS container holding a host-made file system.
+func (c *Ctx) FSContainer(name string, f luks.Format, payload int64, fsys fs.FileSystem, files image.Files) *luks.Container {
+	plain := c.Path(name + "_plain.img")
+	defer os.Remove(plain)
+	label := strings.ToUpper(name)
+	if len(label) > 11 {
+		label = label[:11]
+	}
+	c.Must(fsys.Mkfs(plain, payload, label, f.EncSector(), files), "making %s for %s", fsys.Windows(), name)
+	return c.Container(name, f, payload, plain)
+}
+
+// ProtectHeader registers the container's LUKS header as a protected region.
+func (c *Ctx) ProtectHeader(ct *luks.Container) {
+	c.Protect(ct.Name, ct.Path, 0, ct.DataOffset)
+}
+
+// RewriteHeader verifies the current header, mutates its LUKS2 JSON, and re-protects it.
+func (c *Ctx) RewriteHeader(ct *luks.Container, edit func(md map[string]any)) {
+	c.checkProtected(ct.Path)
+	c.Must(luks.RewriteJSON(ct.Path, edit), "rewriting LUKS2 header of %s", ct.Name)
+	c.Protect(ct.Name+" (rewritten)", ct.Path, 0, ct.DataOffset)
+}
+
+// Decrypt decrypts a LUKS container payload to a scratch file on the host.
+func (c *Ctx) Decrypt(ct *luks.Container) string {
+	out := c.Path(ct.Name + "_dec.img")
+	c.Must(ct.DecryptTo(out, "", 0), "decrypting %s", ct.Name)
+	return out
+}
+
+// Pass returns a pointer to a passphrase string for vm.WinluksOpts.
+func Pass(s string) *string { return &s }
+
+// Opened describes a container opened via winluks.exe.
+type Opened struct {
+	Volume int
+	Letter string
+	Output string
+}
+
+var (
+	volNumRE = regexp.MustCompile(`\(volume (\d+)`)
+	letterRE = regexp.MustCompile(` as ([A-Z]):`)
+)
+
+// Winluks runs winluks.exe in the guest and returns its exit code and combined output.
+func (c *Ctx) Winluks(args string, o vm.WinluksOpts) (int, string) {
+	rc, out, err := c.G.Winluks(args, o)
+	c.Must(err, "winluks %s", args)
+	return rc, out
+}
+
+// Open opens a LUKS container and asserts success.
+func (c *Ctx) Open(dev, pass, args string) Opened {
+	rc, out := c.Winluks("open "+dev+" "+args, vm.WinluksOpts{Passphrase: &pass})
+	c.Expect(rc == 0, "open %s %s: exit code %d, expected 0:\n%s", dev, args, rc, out)
+	m := volNumRE.FindStringSubmatch(out)
+	c.Expect(m != nil, "open %s: no volume number in:\n%s", dev, out)
+	vol, _ := strconv.Atoi(m[1])
+	o := Opened{Volume: vol, Output: out}
+	if l := letterRE.FindStringSubmatch(out); l != nil {
+		o.Letter = l[1]
+	}
+	return o
+}
+
+// OpenFails runs winluks open expecting a specific non-zero exit code.
+func (c *Ctx) OpenFails(dev, pass, args string, wantRC int) string {
+	got, out := c.Winluks("open "+dev+" "+args, vm.WinluksOpts{Passphrase: &pass})
+	c.Expect(got == wantRC, "open %s %s: exit code %d, expected %d:\n%s", dev, args, got, wantRC, out)
+	return out
+}
+
+// Close closes a WinLUKS volume cleanly.
+func (c *Ctx) Close(target string) string { return c.CloseRC(target, false, 0) }
+
+// ForceClose forcibly closes a WinLUKS volume even while files are open.
+func (c *Ctx) ForceClose(target string) string { return c.CloseRC(target, true, 0) }
+
+// CloseRC runs winluks close expecting exit code wantRC.
+func (c *Ctx) CloseRC(target string, force bool, wantRC int) string {
+	args := "close " + target
+	if force {
+		args += " --force"
+	}
+	got, out := c.Winluks(args, vm.WinluksOpts{})
+	c.Expect(got == wantRC, "%s: exit code %d, expected %d:\n%s", args, got, wantRC, out)
+	return out
+}
+
+// Status returns the output of `winluks status`.
+func (c *Ctx) Status() string {
+	_, out := c.Winluks("status", vm.WinluksOpts{Timeout: 2 * time.Minute})
+	return out
+}
+
+// ExpectNoneOpen asserts that no WinLUKS containers are currently open.
+func (c *Ctx) ExpectNoneOpen(why string) {
+	st := c.Status()
+	c.Expect(strings.Contains(st, "no containers are open"), "%s:\n%s", why, st)
+}

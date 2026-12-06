@@ -24,8 +24,9 @@ type NTFS struct{}
 
 func init() { register(NTFS{}) }
 
-func (NTFS) Name() string    { return "ntfs" }
-func (NTFS) Windows() string { return "NTFS" }
+func (NTFS) Name() string       { return "ntfs" }
+func (NTFS) Windows() string    { return "NTFS" }
+func (NTFS) DriverName() string { return "" }
 func (NTFS) Caps() Caps {
 	return Caps{Journaled: true, ACLs: true, Streams: true, Sparse: true, HostFiles: true, PagingFiles: true, Trim: true}
 }

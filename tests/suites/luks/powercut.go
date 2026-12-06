@@ -17,7 +17,7 @@ import (
 )
 
 func init() {
-	harness.Register(harness.Test{ID: "L6", Name: "power-cut", Layer: harness.LayerLUKS, Run: powerCut, Reboots: true,
+	register(harness.Test{ID: "L6", Name: "power-cut", Run: powerCut, Reboots: true,
 		Title: "power cut with a volatile disk cache under raw write load: every acknowledged (flushed) epoch survives; the check " +
 			"is shown to see the writes the cut dropped"})
 }

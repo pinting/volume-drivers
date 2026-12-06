@@ -308,6 +308,26 @@ func (g *Guest) AnalyzeDump(path string) string {
 	return g.Out(fmt.Sprintf("& '%s' -z '%s' -c '!analyze -v; q' 2>&1 | Select-Object -Last 120", cdb, path), 15*time.Minute)
 }
 
+// PurgeStandbyList writes out modified pages and drops the Windows standby list so
+// cached file objects from recently closed/unplugged volumes release their device refs.
+func (g *Guest) PurgeStandbyList() {
+	const script = `
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class WlPurge {
+  [DllImport("ntdll.dll")] public static extern int NtSetSystemInformation(int c, ref int i, int l);
+  [DllImport("ntdll.dll")] public static extern int RtlAdjustPrivilege(int p, bool e, bool t, out bool w);
+}
+'@
+$wasOn = $false
+[WlPurge]::RtlAdjustPrivilege(13, $true, $false, [ref]$wasOn) | Out-Null
+$cmd = 3; [WlPurge]::NtSetSystemInformation(80, [ref]$cmd, 4) | Out-Null
+$cmd = 4; [WlPurge]::NtSetSystemInformation(80, [ref]$cmd, 4) | Out-Null
+`
+	g.Out(script, 2*time.Minute)
+}
+
 func head(s string, n int) string {
 	if len(s) <= n {
 		return s

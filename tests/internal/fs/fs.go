@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	"volume-drivers.test/internal/image"
+	"volume-drivers.test/internal/vm"
 )
 
 // Caps are what a file system offers; tests that need a capability skip file systems
@@ -44,8 +45,9 @@ type Caps struct {
 
 // FileSystem is a file system under test.
 type FileSystem interface {
-	Name() string    // lower-case id: ntfs, exfat, ext4
-	Windows() string // what format /FS:, the CLI and Get-Volume call it: NTFS, exFAT, ext4
+	Name() string       // lower-case id: ntfs, exfat, ext4
+	Windows() string    // what format /FS:, the CLI and Get-Volume call it: NTFS, exFAT, ext4
+	DriverName() string // kernel driver binary name for Driver Verifier ("" for built-in Windows FSDs)
 	Caps() Caps
 
 	// Mkfs makes an image of size bytes on the host, with files in its root (if Caps.HostFiles).
@@ -60,6 +62,23 @@ type FileSystem interface {
 	// ChkdskTolerates says whether a read-only chkdsk that reported problems only reported
 	// ones known to be harmless for an image made by the host tools; why: a log line.
 	ChkdskTolerates(output string) (ok bool, why string)
+}
+
+// Driver is an optional interface implemented by third-party Windows file system drivers
+// (e.g. WinExt4, or a future WinBtrfs) that ship their own .sys/.inf, manage their own
+// volume devices, and expose diagnostic logs and leak counters.
+type Driver interface {
+	FileSystem
+	// DistDir returns the directory containing the driver's built .sys/.inf binaries.
+	DistDir(repoRoot string) string
+	// Deploy installs or updates the driver inside the test VM.
+	Deploy(m *vm.Machine, repoRoot string) (string, error)
+	// Cleanup verifies the driver holds no leaked mounts/devices/pool after disks are unplugged.
+	Cleanup(g *vm.Guest, expectCorruption bool) (driverLog string, problems []string)
+	// MountOwnVolume waits for the driver's auto-mounted volume on (disk, part) and assigns letter.
+	MountOwnVolume(g *vm.Guest, disk, part int, letter string) error
+	// UnmountOwnVolume cleanly dismounts the volume at letter, offlines disk, and waits for teardown.
+	UnmountOwnVolume(g *vm.Guest, disk int, letter string) error
 }
 
 // ErrNoHostFiles is returned by Mkfs when the host tools can't add files.
@@ -86,6 +105,27 @@ func Names() []string {
 	}
 	sort.Strings(n)
 	return n
+}
+
+// All returns every registered file system in name order.
+func All() []FileSystem {
+	names := Names()
+	out := make([]FileSystem, 0, len(names))
+	for _, n := range names {
+		out = append(out, registry[n])
+	}
+	return out
+}
+
+// Drivers returns all registered file systems that implement Driver.
+func Drivers() []Driver {
+	var out []Driver
+	for _, f := range All() {
+		if d, ok := f.(Driver); ok {
+			out = append(out, d)
+		}
+	}
+	return out
 }
 
 // Recognized is how winluks.exe reports a volume it opened with this file system on it.
