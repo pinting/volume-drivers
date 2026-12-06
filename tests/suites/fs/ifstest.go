@@ -27,7 +27,7 @@ const ifsGuest = `C:\ifstest`
 // some tests need; /u /U: the user ifscfg.exe creates; -d: the file system driver's device.
 const ifsArgs = "/N 23456789AB /T /m /E -R /j /r C: -d %s /u ifstest /U *rw53w52"
 
-var ifsDriver = map[string]string{"ntfs": `\Ntfs`, "exfat": `\exfat`}
+var ifsDriver = map[string]string{"ntfs": `\Ntfs`, "exfat": `\exfat`, "ext4": `\WinExt4`}
 
 const ifsRunPS = `
 $ErrorActionPreference = 'Continue'

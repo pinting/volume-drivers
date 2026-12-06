@@ -143,7 +143,7 @@ func (h *hibState) checkOff(when string) func() error {
 		}
 		c.Logf("%s: no volume key in memory at the power-off", when)
 		for _, v := range h.vols {
-			v.HostVerify(h.expect, "fsx_", "System Volume Information")
+			v.HostVerify(h.expect, "fsx_", "System Volume Information", "$RECYCLE.BIN")
 		}
 		c.Logf("%s: the file systems are clean and complete on the disks while the machine is off", when)
 		return nil
@@ -295,7 +295,7 @@ func hibernationRun(c *harness.Ctx, s3 bool) {
 	for _, v := range h.vols {
 		v.Unmount()
 		v.Unplug()
-		v.HostVerify(h.expect, "fsx_", "System Volume Information")
+		v.HostVerify(h.expect, "fsx_", "System Volume Information", "$RECYCLE.BIN")
 		v.Done()
 	}
 }

@@ -46,7 +46,7 @@ func (e *Env) Deploy() (string, error) {
 	// the volumes under test stay scanned (IfsTest's Virus group relies on that).
 	_, _ = g.PS("Add-MpPreference -ExclusionPath 'C:\\winluks','C:\\fstests','C:\\ifstest','C:\\hlkstorage',"+
 		"'C:\\Windows\\System32\\drivers\\winluks.sys','C:\\Windows\\System32\\drivers\\winext4.sys' "+
-		"-ExclusionProcess 'winluks.exe','blktest.exe','fsx.exe','ejector.exe','e4diag.exe' "+
+		"-ExclusionProcess 'winluks.exe','blktest.exe','fsx.exe','ejector.exe','e4diag.exe','e4test.exe' "+
 		"-ErrorAction SilentlyContinue; Remove-MpThreat -ErrorAction SilentlyContinue", 2*time.Minute)
 	if err := g.Push(g.ToolDir, files...); err != nil {
 		return "", err
@@ -78,7 +78,7 @@ func (e *Env) deployExt4() (string, error) {
 	r, err := g.PS(fmt.Sprintf(`$new = '%[1]s\winext4.sys'; $dst = "$env:SystemRoot\System32\drivers\winext4.sys"
 $reboot = $false
 if (-not (Get-Service winext4 -ErrorAction SilentlyContinue)) {
-  Start-Process -Wait rundll32.exe -ArgumentList 'setupapi.dll,InstallHinfSection DefaultInstall.NTamd64 132 %[1]s\winext4.inf'
+  Start-Process -Wait rundll32.exe -ArgumentList 'setupapi.dll,InstallHinfSection DefaultInstall.NTamd64 128 %[1]s\winext4.inf'
   if (-not (Get-Service winext4 -ErrorAction SilentlyContinue)) { throw 'installing winext4.inf made no service' }
   $reboot = $true
 }

@@ -599,6 +599,16 @@ $r`, l), 5*time.Minute).Stdout
 	}
 	c.Detach("e3")
 	sameImage(c, disk, h, "names")
+
+	// Write round-trip: Windows creates Unicode, forbidden-char escapes, invalid UTF-8 escapes,
+	// 255-byte names, reserved device names, trailing dots/spaces, and case-sensitive siblings
+	n = c.Attach("e3", disk, harness.DiskOpts{NVMe: true})
+	l = ext4VolumesOn(c, n, 1, "names write")[1].Letter()
+	wout := runE4Test(c, fmt.Sprintf(`names %s:\win_names`, l), 5*time.Minute)
+	c.Expect(strings.Contains(wout, "NAMES_OK"), "E3 write names:\n%s", wout)
+	seen := c.Ext4Walk(l + `:\`)
+	ejectVerify(c, "e3", disk, "E3 names write round-trip", seen, 512)
+	os.Remove(disk)
 }
 
 // ---- E6 ----
@@ -659,6 +669,34 @@ $r`, l), 5*time.Minute).Stdout
 	c.Expect(len(ids) == 3 && ids[1] == ids[2], "links: hard links have different file IDs:\n%s", out)
 	c.Detach("e6")
 	sameImage(c, disk, h, "links")
+
+	// Write round-trip: Windows creates hard links, relative/drive-letter/slow/LX symlinks
+	n = c.Attach("e6", disk, harness.DiskOpts{NVMe: true})
+	l = ext4VolumesOn(c, n, 1, "links write")[1].Letter()
+	wout := runE4Test(c, fmt.Sprintf(`links %s:\`, l), 5*time.Minute)
+	c.Expect(strings.Contains(wout, "LINKS_OK"), "E6 write links:\n%s", wout)
+	seen := c.Ext4Walk(l + `:\`)
+	for path, e := range seen {
+		if e.Typ == 'c' || e.Typ == 'b' {
+			e.Perm, e.UID, e.GID, e.Mtime, e.Nsec = want[path].Perm, want[path].UID, want[path].GID, want[path].Mtime, want[path].Nsec
+		}
+	}
+	ejectClean(c, "e6")
+	imgs := ext4In(c, disk)
+	c.Expect(len(imgs) == 1, "E6 image count")
+	e2out, err := exec.Command("e2fsck", "-fn", imgs[0]).CombinedOutput()
+	c.Expect(err == nil, "E6 e2fsck: %v\n%s", err, report.Tail(string(e2out), 3000))
+	host := hostManifest(c, imgs[0], 512)
+	c.Expect(host["sym_drv"] != nil && host["sym_drv"].Content == "->/mnt/c/Windows/win.ini",
+		"E6 drive symlink on Linux: got %+v", host["sym_drv"])
+	c.Expect(host["sym_lx"] != nil && host["sym_lx"].Content == "->/usr/local/bin/example",
+		"E6 LX symlink on Linux: got %+v", host["sym_lx"])
+	c.Expect(host["sym_rel"] != nil && host["sym_rel"].Content == "->hard1.txt",
+		"E6 rel symlink on Linux: got %+v", host["sym_rel"])
+	c.Expect(host["hard1.txt"] != nil && host["hard1.txt"].Links == 1,
+		"E6 hard link on Linux: got %+v", host["hard1.txt"])
+	os.Remove(imgs[0])
+	os.Remove(disk)
 }
 
 // ---- E14 ----

@@ -173,8 +173,31 @@ func main() {
 			run = append(run, i)
 		}
 		logSkipped(skipped)
+		var vdrivers []string
+		wantLuks, wantExt4 := false, false
+		for _, l := range sel.Layers {
+			if l == harness.LayerLUKS {
+				wantLuks = true
+			}
+		}
+		for _, s := range sel.Stacks {
+			if s == harness.StackLUKS {
+				wantLuks = true
+			}
+		}
+		for _, f := range sel.FS {
+			if f.Name() == "ext4" {
+				wantExt4 = true
+			}
+		}
+		if wantLuks {
+			vdrivers = append(vdrivers, "winluks.sys")
+		}
+		if wantExt4 {
+			vdrivers = append(vdrivers, "winext4.sys")
+		}
 		// standard flags + I/O verification + deadlock detection + DMA checks + security checks
-		if err := env.Verifier(true, "0x209BB", ""); err != nil {
+		if err := env.Verifier(true, "0x209BB", "", vdrivers...); err != nil {
 			fatalf("verifier: %v", err)
 		}
 		opts.Label = "+verifier"
@@ -183,7 +206,7 @@ func main() {
 		low, lskipped := sel.Expand(true)
 		logSkipped(lskipped)
 		if len(low) > 0 {
-			if err := env.Verifier(true, "0x209BF", `200 '""' '""' 1`); err != nil {
+			if err := env.Verifier(true, "0x209BF", `200 '""' '""' 1`, vdrivers...); err != nil {
 				fatalf("verifier: %v", err)
 			}
 			results = env.RunInstances(low, opts, results)

@@ -121,6 +121,9 @@ $(VM)/.setup_done: | $(WLVM)
 	$(call qemu,$(OVMF).fd)
 	$(PS) --wait 90
 	$(PS) 'bcdedit.exe /set testsigning on | Out-Null; if ($$LASTEXITCODE -ne 0) { throw "bcdedit failed" }; hostname; bcdedit.exe /enum "{current}" | Select-String testsigning'
+	$(PS) 'Restart-Computer -Force' || true
+	sleep 15
+	$(PS) --wait 120
 	touch $@
 	echo "VM ready."
 

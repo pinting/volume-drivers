@@ -18,7 +18,7 @@ endif()
 
 set(CMAKE_C_STANDARD 11)
 
-foreach(tool blktest fsx ejector e4diag)
+foreach(tool blktest fsx ejector e4diag e4test)
     add_executable(${tool} ${tool}.c)
     target_compile_definitions(${tool} PRIVATE _WIN32_WINNT=0x0A00)
     target_compile_options(${tool} PRIVATE -Wall -Wextra -Wno-unused-parameter -O2 -municode)

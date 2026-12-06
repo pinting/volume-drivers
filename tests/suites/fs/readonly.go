@@ -108,7 +108,7 @@ func readonlyTrimFS(c *harness.Ctx) {
 			c.Logf("%s doesn't TRIM on its own: nothing more to check", c.FS.Windows())
 		}
 	}
-	v.HostVerify(sums, "System Volume Information")
+	v.HostVerify(sums, "System Volume Information", "$RECYCLE.BIN")
 
 	// the persistent allow-discards flag in the LUKS2 header
 	c.RewriteHeader(v.Container, func(md map[string]any) { luks.Obj(md, "config")["flags"] = []any{"allow-discards"} })

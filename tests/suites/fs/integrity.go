@@ -64,7 +64,7 @@ func interop(c *harness.Ctx) {
 		c.ExpectChkdsk(v.Letter)
 		v.Unmount()
 		v.Unplug()
-		v.HostVerify(want, "System Volume Information")
+		v.HostVerify(want, "System Volume Information", "$RECYCLE.BIN")
 		v.Done()
 	}
 }
@@ -109,7 +109,7 @@ func reboot(c *harness.Ctx) {
 	for _, v := range vols {
 		v.Unmount()
 		v.Unplug()
-		v.HostVerify(tree.Prefixed("tree"), "System Volume Information")
+		v.HostVerify(tree.Prefixed("tree"), "System Volume Information", "$RECYCLE.BIN")
 		v.Done()
 	}
 }

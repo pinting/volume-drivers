@@ -235,11 +235,14 @@ func (e *Env) saveResults(results []Result) {
 	_ = os.WriteFile(filepath.Join(e.Work, "results.json"), b, 0o644)
 }
 
-// Verifier turns Driver Verifier on (flags, optional low-resources faults) or off, and reboots.
-func (e *Env) Verifier(on bool, flags, faults string) error {
+// Verifier turns Driver Verifier on (flags, optional low-resources faults, driver names) or off, and reboots.
+func (e *Env) Verifier(on bool, flags, faults string, drivers ...string) error {
 	g := e.VM.Guest
 	script := "verifier /reset"
 	if on {
+		if len(drivers) == 0 {
+			drivers = []string{"winluks.sys"}
+		}
 		// One command: /faults alone resets the flags, /flags alone the faults. faults: the
 		// low resources simulation's probability (1/10000), pool tags, applications and minutes
 		// after boot before the first deliberate failure.
@@ -247,7 +250,7 @@ func (e *Env) Verifier(on bool, flags, faults string) error {
 		if faults != "" {
 			script += " /faults " + faults
 		}
-		script += " /driver winluks.sys"
+		script += " /driver " + strings.Join(drivers, " ")
 	}
 	if _, err := g.PS(script, 2*time.Minute); err != nil {
 		return err
