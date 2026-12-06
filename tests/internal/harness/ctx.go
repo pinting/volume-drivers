@@ -157,10 +157,8 @@ func (c *Ctx) Attach(id, img string, o DiskOpts) int {
 	c.Must(c.VM.Attach(id, img, o), "attaching %s", id)
 	diskNum, err := c.G.WaitDisk(o.Serial, time.Minute)
 	c.Must(err, "attaching %s", id)
-	if o.NVMe {
-		// Windows remembers the Offline state for a reused PCIe hotplug NVMe port.
-		c.PS(fmt.Sprintf("Set-Disk -Number %d -IsOffline $false -ErrorAction SilentlyContinue", diskNum), time.Minute)
-	}
+	// Windows remembers the Offline state for reused PCIe hotplug NVMe ports and USB serials.
+	c.PS(fmt.Sprintf("Set-Disk -Number %d -IsOffline $false -ErrorAction SilentlyContinue", diskNum), time.Minute)
 	if o.Cache != nil {
 		c.Must(c.G.EnableWriteCache(o.Serial), "enabling write cache on %s", id)
 		diskNum, err = c.G.WaitDisk(o.Serial, time.Minute)
