@@ -4,9 +4,10 @@
 
 Prove that a Windows storage driver is safe for daily use: data round-trips exactly,
 flushes reach the disk, power cuts lose nothing that was acknowledged, removal, shutdown,
-hibernation, low memory and Driver Verifier are handled, and nothing leaks. The driver
-under test is [WinLUKS](https://github.com/pinting/winluks) (`luks/`, a submodule; its design is in
-`luks/GOAL.md`).
+hibernation, low memory and Driver Verifier are handled, and nothing leaks. The drivers
+under test are [WinLUKS](https://github.com/pinting/winluks) (`luks/`, a submodule; its
+design is in `luks/GOAL.md`) and [WinExt4](https://github.com/pinting/winext4) (`ext4/`, a
+submodule; its design is in `ext4/GOAL.md`).
 
 Everything runs from a Linux host: a Windows 11 VM under KVM, disks made on the host and
 hot-plugged into it, and results checked on the host with tools independent of the code
@@ -16,8 +17,8 @@ under test.
 cryptsetup itself (offline `reencrypt`, rootless, with a known volume key under a
 native `luksFormat` header), never by our code. File systems are made and checked by
 independent tools as well: `mkntfs`, `ntfscp` and `ntfsfix` (ntfs-3g), 7-Zip,
-`mkfs.exfat` and `fsck.exfat` (exfatprogs), a small exFAT reader, and Windows `format`
-and `chkdsk`.
+`mkfs.exfat` and `fsck.exfat` (exfatprogs), a small exFAT reader, `mkfs.ext4`, `e2fsck` and
+`debugfs` (e2fsprogs), and Windows `format` and `chkdsk`.
 
 ## 2. The VM
 
@@ -53,12 +54,15 @@ keys, screenshots, the host audit.
 
 ## 4. Test plan
 
-**Layers.** Each test exercises one layer. The LUKS layer (L) uses the decrypted volume
-raw, without a file system. The file system layer (F) runs per file system (NTFS, exFAT;
-ext4 later) and per stack: the file system on WinLUKS, or on a plain disk without
-encryption, which is the baseline for differential tests and shows whether a failure is
-WinLUKS' or the file system's. Tests of WinLUKS' own lifecycle with a mounted file
-system have no plain variant.
+**Layers.** Each test exercises one layer across an orthogonal matrix of encryption layers
+(`--enc none,luks`) and file systems (`--fs none,ntfs,exfat,ext4`). The LUKS layer (L) uses
+the decrypted volume raw, without a file system. The file system layer (F) runs per file
+system (NTFS, exFAT, ext4) on WinLUKS or on a plain disk without encryption (`none`), which
+is the baseline for differential tests and isolates whether a failure is WinLUKS' or the file
+system's. Tests of WinLUKS' own lifecycle with a mounted file system have no plain variant.
+The ext4 layer (E1–E16, documented in `ext4/GOAL.md`) tests ext4-specific on-disk features,
+automounting, corruption resilience, >16 TiB volumes, and Driver Verifier low-resources
+simulation directly on WinExt4.
 
 | # | Test | Proves |
 |---|---|---|
@@ -115,7 +119,7 @@ driver log shows no self-test failure or leak, and no crash dump appeared.
 | `internal/pattern` | blktest's data pattern and schedule, fsx's journal model (bit-compatible with the guest tools) |
 | `internal/image` | sparse images, regions, GPT/MBR disks, file trees |
 | `internal/guesttools` | command lines and output of the guest tools |
-| `suites/luks`, `suites/fs` | the tests |
+| `suites/luks`, `suites/fs`, `suites/ext4` | the tests (L1–L12, F1–F17, E1–E16) |
 ## 6. The earlier Python suite
 
 The suite was first written in Python (T1–T24, NTFS only, the layers mixed within

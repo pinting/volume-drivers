@@ -58,7 +58,7 @@ make test TEST_FLAGS="--enc luks --fs ext4"          # ext4 stacked on WinLUKS
 make test TEST_FLAGS="--enc none,luks --fs none,all" # full encryption x FS matrix
 make test TEST_FLAGS="--only L3,F2 --keep-going"
 make test TEST_FLAGS="--enc none --fs ext4 --verifier --keep-going"
-make ramdisk-on                                      # mount 6 GiB tmpfs for hot-plugged test images
+make ramdisk-on                                      # mount 10 GiB tmpfs for hot-plugged test images
 make ramdisk-off                                     # unmount tmpfs (back to SSD/disk)
 make start
 make stop
@@ -76,7 +76,7 @@ To avoid SSD wear and speed up sync-heavy USB tests, mount a `tmpfs` RAM disk be
 tests (the Windows OS image `vm/windows.qcow2` stays on disk):
 
 ```bash
-make ramdisk-on                   # mounts 6G tmpfs at build/winluks-test (override RAMDISK_SIZE=10G for F12 hibernation)
+make ramdisk-on                   # mounts 10G tmpfs at build/winluks-test (override RAMDISK_SIZE=...)
 make test TEST_FLAGS="--enc none --fs ext4"
 make ramdisk-off                  # unmounts tmpfs when done
 ```
