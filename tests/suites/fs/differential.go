@@ -9,7 +9,7 @@ import (
 	"sort"
 	"strings"
 
-	"volume-drivers.test/internal/enc"
+	"volume-drivers.test/internal/targets/enc"
 	"volume-drivers.test/internal/harness"
 )
 

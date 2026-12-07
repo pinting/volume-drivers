@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"volume-drivers.test/internal/vm"
+	"volume-drivers.test/internal/runtime/vm"
 )
 
 // stdUser is the unprivileged account the access tests use (made on demand).

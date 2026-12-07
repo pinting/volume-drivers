@@ -102,24 +102,36 @@ driver log shows no self-test failure or leak, and no crash dump appeared.
 
 ## 5. Layout of the Go code
 
-| Package | Role |
+The Go packages under `tests/` are organized into clear stage and target groups so dependencies between common utilities, VM runtime, encryption/filesystem targets, orchestration harness, and test suites are explicit:
+
+| Group / Package | Role |
 |---|---|
-| `cmd/wltest` | the command line: selection (`--layer`, `--fs`, `--stack`, `--only`, `--skip`), `list`, `run`, `deploy`, `--verifier` |
-| `cmd/wlvm` | the VM by hand: `wlvm ps` (PowerShell in the guest), `status`, `key`/`type`, `screen` (screendump + OCR), `powerdown`, `audit` (the host can run the VM and build) |
+| `cmd/wltest` | the command line: selection (`--enc`, `--fs`, `--only`, `--skip`), `list`, `run`, `deploy`, `--verifier` |
+| `cmd/wlvm` | the VM by hand: `wlvm ps` (PowerShell in the guest), `status`, `key`/`type`, `screen` (screendump + OCR), `powerdown`, `audit` |
 | `cmd/unitgen` | the unit tests' inputs: sector-cipher vectors, the driver's self-test vectors, the cryptsetup-made LUKS images and their manifest |
 | `cmd/srcpatch` | adapts downloaded third-party sources (winfstest, WinFsp's fsx) to MinGW-w64 and Python 3 |
-| `internal/harness` | test registry, expansion over file systems and stacks, the test context (`Ctx`: images, disks, guest commands, checks that fail the test), `Volume` (the stack abstraction), the runner (cleanup, leak and crash checks, results.json), deploy, Driver Verifier |
-| `internal/vm` | the VM: QEMU lifecycle over QMP, boot recovery, hot-plug of USB/NVMe disks, power cuts, hibernation, memory dumps; the guest over WinRM (PowerShell, winluks.exe, processes, files, hashes, crash dumps) |
-| `internal/winrm` | a WS-Management client (shells, commands, chunked stdin, streamed output) and PowerShell on top |
-| `internal/qmp` | QEMU's machine protocol |
-| `internal/kvmaudit` | runs a tiny real-mode guest on /dev/kvm; checks the host's tools and firmware |
-| `internal/nbdcache` | an NBD disk with a volatile write cache, for power cuts that really lose unflushed writes |
-| `internal/luks` | containers made by cryptsetup, decrypted by cryptsetup, header surgery, volume keys, the host's sector crypto (Go's AES, golang.org/x/crypto's XTS; checked against cryptsetup), key search in memory dumps |
-| `internal/fs` | the file systems under test: host tools (make, check, read), layout checks, chkdsk tolerances, capabilities |
-| `internal/pattern` | blktest's data pattern and schedule, fsx's journal model (bit-compatible with the guest tools) |
-| `internal/image` | sparse images, regions, GPT/MBR disks, file trees |
-| `internal/guesttools` | command lines and output of the guest tools |
-| `suites/luks`, `suites/fs`, `suites/ext4` | the tests (L1–L12, F1–F17, E1–E16) |
+| **Stage 0: `internal/common/`** | target-independent utilities |
+| `internal/common/hostexec` | running Linux host commands |
+| `internal/common/report` | structured logging and output formatting |
+| `internal/common/image` | sparse images, regions, GPT/MBR disks, file trees |
+| `internal/common/pattern` | blktest's data pattern and schedule, fsx's journal model (bit-compatible with the guest tools) |
+| **Stage 1: `internal/runtime/`** | VM and guest execution runtime |
+| `internal/runtime/kvmaudit` | runs a tiny real-mode guest on `/dev/kvm`; checks host tools and firmware |
+| `internal/runtime/qmp` | QEMU Machine Protocol client |
+| `internal/runtime/winrm` | WS-Management client (shells, commands, chunked stdin, streamed output) and PowerShell on top |
+| `internal/runtime/nbdcache` | an NBD disk with a volatile write cache, for power cuts that really lose unflushed writes |
+| `internal/runtime/vm` | QEMU lifecycle over QMP, boot recovery, hot-plug disks, power cuts, hibernation, memory dumps, guest operations over WinRM |
+| `internal/runtime/guesttools` | command lines and output parsing for the guest tools |
+| **Stage 2: `internal/targets/`** | encryption and per-file-system target modules |
+| `internal/targets/luks` | cryptsetup containers, header surgery, volume keys, host sector crypto, memory-dump key search |
+| `internal/targets/enc` | encryption/block layer abstraction (`none` and `luks`) |
+| `internal/targets/fs` | `FileSystem` and `Driver` interfaces, capabilities, and registry |
+| `internal/targets/fs/ntfs` | NTFS host tools (`mkntfs`, `ntfscp`, `ntfsfix`, 7-Zip), layout verification, chkdsk tolerances |
+| `internal/targets/fs/exfat` | exFAT host tools (`mkfs.exfat`, `fsck.exfat`) and spec-based Go reader |
+| `internal/targets/fs/ext4` | ext4 host tools (`mkfs.ext4`, `e2fsck`, `debugfs`), WinExt4 deployment, cleanup, and guest inspection |
+| `internal/targets/fs/ext4img` | ext4 source tree builder, 30-profile feature matrix, `e4walk` builder and manifest parser |
+| **Stage 3: `internal/harness`** | test registry, orthogonal `(Enc × FS)` expansion, `Ctx`, `Volume`, runner, deploy, Driver Verifier |
+| **Stage 4: `suites/` & `unit/`** | `suites/luks` (L1–L12), `suites/fs` (F1–F17), `suites/ext4` (E1–E16), and `unit/ext4` (host core unit tests) |
 ## 6. The earlier Python suite
 
 The suite was first written in Python (T1–T24, NTFS only, the layers mixed within

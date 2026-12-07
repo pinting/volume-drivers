@@ -9,11 +9,11 @@ import (
 	"regexp"
 	"strings"
 
-	"volume-drivers.test/internal/fs"
+	"volume-drivers.test/internal/targets/fs/ntfs"
 	"volume-drivers.test/internal/harness"
-	"volume-drivers.test/internal/image"
-	"volume-drivers.test/internal/luks"
-	"volume-drivers.test/internal/vm"
+	"volume-drivers.test/internal/common/image"
+	"volume-drivers.test/internal/targets/luks"
+	"volume-drivers.test/internal/runtime/vm"
 )
 
 func init() {
@@ -38,7 +38,7 @@ func discovery(c *harness.Ctx) {
 	c.Must(c3.ct.AddKey(second, luks.FastKDF...), "adding a key slot")
 	c4 := mk("l1_l1whole", luks.LUKS1("aes-xts-plain64", 512, "sha512"), 32*MiB, 4)
 	plain := c.Path("l1_plainntfs.img") // a partition that isn't LUKS
-	c.Must(fs.NTFS{}.Mkfs(plain, 32*MiB, "PLAINNTFS", 512, nil), "making a plain partition")
+	c.Must(ntfs.NTFS{}.Mkfs(plain, 32*MiB, "PLAINNTFS", 512, nil), "making a plain partition")
 
 	diskA := c.Path("l1_gpt.img")
 	offA, err := image.GPTDisk(diskA, []image.Part{{Source: c1.ct.Path, Size: c1.ct.TotalSize(), GPT: "8300"},

@@ -7,9 +7,13 @@ import (
 	"slices"
 	"testing"
 
-	"volume-drivers.test/internal/enc"
-	"volume-drivers.test/internal/fs"
 	"volume-drivers.test/internal/harness"
+	"volume-drivers.test/internal/targets/enc"
+	"volume-drivers.test/internal/targets/fs"
+
+	_ "volume-drivers.test/internal/targets/fs/exfat"
+	_ "volume-drivers.test/internal/targets/fs/ext4"
+	_ "volume-drivers.test/internal/targets/fs/ntfs"
 )
 
 func mustEnc(t *testing.T, name string) enc.Layer {

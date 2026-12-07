@@ -11,16 +11,17 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SRC="$(cd "$HERE/../../luks/src" && pwd)"
 WORK="${WORK:-$(mktemp -d)}"
-mkdir -p "$WORK"
+BIN_DIR="${BIN_DIR:-$WORK}"
+mkdir -p "$WORK" "$BIN_DIR"
 INC="-I$SRC/common -I$SRC/lib -I$SRC/lib/argon2"
 ARGON2="$SRC/lib/argon2/argon2.c $SRC/lib/argon2/core.c $SRC/lib/argon2/encoding.c $SRC/lib/argon2/opt.c $SRC/lib/argon2/thread.c $SRC/lib/argon2/blake2/blake2b.c"
 LIB="$SRC/lib/luks_af.c $SRC/lib/luks_hash.c $SRC/lib/luks_header.c $SRC/lib/luks_json.c $SRC/lib/luks_util.c $SRC/common/luks_crypto.c $SRC/common/sha256.c"
 
-(cd "$HERE/.." && go build -o "$WORK/unitgen" ./cmd/unitgen)
-"$WORK/unitgen" crypto-vectors > "$WORK/vectors.txt"
-"$WORK/unitgen" luks-images "$WORK/images"
+(cd "$HERE/.." && go build -o "$BIN_DIR/unitgen" ./cmd/unitgen)
+"$BIN_DIR/unitgen" crypto-vectors > "$WORK/vectors.txt"
+"$BIN_DIR/unitgen" luks-images "$WORK/images"
 # the driver's self-test vectors are committed: they must be what unitgen makes
-"$WORK/unitgen" selftest | diff -u "$SRC/common/luks_selftest_vectors.h" - >/dev/null || {
+"$BIN_DIR/unitgen" selftest | diff -u "$SRC/common/luks_selftest_vectors.h" - >/dev/null || {
     echo "luks/src/common/luks_selftest_vectors.h is stale: tests/cmd/unitgen selftest > luks/src/common/luks_selftest_vectors.h" >&2; exit 1; }
 
 # Sanitizer build, then the release build's -O3 without sanitizers: UBSan's
@@ -32,20 +33,20 @@ for flavor in asan o3; do
         CFLAGS="-O3 -Wall -Wextra"
     fi
     echo "== crypto engine ($flavor) =="
-    gcc $CFLAGS $INC -o "$WORK/luks_crypto_test_$flavor" "$HERE/luks_crypto_test.c" "$SRC/common/sha256.c"
-    "$WORK/luks_crypto_test_$flavor" "$WORK/vectors.txt"
+    gcc $CFLAGS $INC -o "$BIN_DIR/luks_crypto_test_$flavor" "$HERE/luks_crypto_test.c" "$SRC/common/sha256.c"
+    "$BIN_DIR/luks_crypto_test_$flavor" "$WORK/vectors.txt"
     echo "== driver crypto self-test ($flavor) =="
-    gcc $CFLAGS $INC -o "$WORK/selftest_$flavor" "$HERE/selftest_main.c" "$SRC/common/luks_crypto.c" "$SRC/common/luks_selftest.c" "$SRC/common/sha256.c"
-    "$WORK/selftest_$flavor"
+    gcc $CFLAGS $INC -o "$BIN_DIR/selftest_$flavor" "$HERE/selftest_main.c" "$SRC/common/luks_crypto.c" "$SRC/common/luks_selftest.c" "$SRC/common/sha256.c"
+    "$BIN_DIR/selftest_$flavor"
     echo "== libluks ($flavor) =="
-    gcc $CFLAGS $INC -pthread -o "$WORK/luks_user_test_$flavor" "$HERE/luks_user_test.c" $LIB $ARGON2
-    "$WORK/luks_user_test_$flavor" "$WORK/images/manifest.txt"
+    gcc $CFLAGS $INC -pthread -o "$BIN_DIR/luks_user_test_$flavor" "$HERE/luks_user_test.c" $LIB $ARGON2
+    "$BIN_DIR/luks_user_test_$flavor" "$WORK/images/manifest.txt"
 done
 
 echo "== detached-header device check =="
 F="$WORK/foreign"
 rm -rf "$F"; mkdir -p "$F"
-gcc -O2 -Wall -Wextra -fsanitize=address,undefined $INC -o "$F/test" "$HERE/luks_foreign_test.c" "$SRC/common/luks_foreign.c"
+gcc -O2 -Wall -Wextra -fsanitize=address,undefined $INC -o "$BIN_DIR/luks_foreign_test" "$HERE/luks_foreign_test.c" "$SRC/common/luks_foreign.c"
 mk() { truncate -s 64M "$F/$1"; }
 mk ntfs; mkfs.ntfs -q -F -f "$F/ntfs" >/dev/null 2>&1
 mk exfat; mkfs.exfat "$F/exfat" >/dev/null
@@ -58,9 +59,9 @@ mk luks; echo -n pw | cryptsetup luksFormat -q --type luks2 --pbkdf pbkdf2 --pbk
 mk zero
 head -c 64M /dev/urandom > "$F/random"
 uuid=$(cryptsetup luksUUID "$F/luks" | tr -d -)
-"$F/test" 512 - found "$F"/ntfs "$F"/exfat "$F"/fat32 "$F"/fat16 "$F"/ext4 "$F"/gpt "$F"/mbr "$F"/luks
-"$F/test" 4096 - found "$F"/gpt "$F"/mbr
-"$F/test" 512 "$uuid" clean "$F"/luks "$F"/zero "$F"/random
-"$F/test" random
+"$BIN_DIR/luks_foreign_test" 512 - found "$F"/ntfs "$F"/exfat "$F"/fat32 "$F"/fat16 "$F"/ext4 "$F"/gpt "$F"/mbr "$F"/luks
+"$BIN_DIR/luks_foreign_test" 4096 - found "$F"/gpt "$F"/mbr
+"$BIN_DIR/luks_foreign_test" 512 "$uuid" clean "$F"/luks "$F"/zero "$F"/random
+"$BIN_DIR/luks_foreign_test" random
 
 echo "host tests passed; work directory: $WORK"

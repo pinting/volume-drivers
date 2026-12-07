@@ -30,10 +30,14 @@ import (
 	"strings"
 	"time"
 
-	"volume-drivers.test/internal/enc"
-	"volume-drivers.test/internal/fs"
+	"volume-drivers.test/internal/common/report"
 	"volume-drivers.test/internal/harness"
-	"volume-drivers.test/internal/report"
+	"volume-drivers.test/internal/targets/enc"
+	"volume-drivers.test/internal/targets/fs"
+
+	_ "volume-drivers.test/internal/targets/fs/exfat"
+	_ "volume-drivers.test/internal/targets/fs/ext4"
+	_ "volume-drivers.test/internal/targets/fs/ntfs"
 
 	_ "volume-drivers.test/suites/ext4"
 	_ "volume-drivers.test/suites/fs"
@@ -103,7 +107,7 @@ func parseFlags(cmd string, args []string) (cliFlags, map[string]bool) {
 	fl.BoolVar(&cfg.noDeploy, "no-deploy", false, "skip deploying builds into the VM")
 	fl.Uint64Var(&cfg.seed, "seed", 20261202, "base seed for generated test data")
 	fl.StringVar(&cfg.root, "root", "", "repository root (default: auto-detected from cwd)")
-	fl.StringVar(&cfg.work, "work", os.Getenv("WLTEST_WORK"), "scratch directory for hot-plugged test disk images and logs (default: build/winluks-test; env: WLTEST_WORK)")
+	fl.StringVar(&cfg.work, "work", os.Getenv("WLTEST_WORK"), "scratch directory for hot-plugged test disk images and logs (default: "+harness.DefaultWorkDir+"; env: WLTEST_WORK)")
 
 	flag.CommandLine = fl
 	_ = fl.Parse(args)

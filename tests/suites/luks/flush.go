@@ -6,9 +6,9 @@ package luks
 import (
 	"fmt"
 
-	"volume-drivers.test/internal/guesttools"
+	"volume-drivers.test/internal/runtime/guesttools"
 	"volume-drivers.test/internal/harness"
-	"volume-drivers.test/internal/luks"
+	"volume-drivers.test/internal/targets/luks"
 )
 
 func init() {

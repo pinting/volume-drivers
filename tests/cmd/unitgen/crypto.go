@@ -10,7 +10,7 @@ import (
 	"math/rand/v2"
 	"strings"
 
-	"volume-drivers.test/internal/luks"
+	"volume-drivers.test/internal/targets/luks"
 )
 
 // specs maps the C tests' mode names to dm-crypt cipher specs, with 64-bit and with 32-bit

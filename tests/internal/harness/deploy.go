@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"volume-drivers.test/internal/enc"
-	"volume-drivers.test/internal/fs"
-	"volume-drivers.test/internal/hostexec"
+	"volume-drivers.test/internal/targets/enc"
+	"volume-drivers.test/internal/targets/fs"
+	"volume-drivers.test/internal/common/hostexec"
 )
 
 // distFiles gathers all built binaries (.exe, .sys, .inf) from every registered

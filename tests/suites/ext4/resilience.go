@@ -14,11 +14,11 @@ import (
 	"strings"
 	"time"
 
-	"volume-drivers.test/internal/ext4img"
-	"volume-drivers.test/internal/fs"
+	"volume-drivers.test/internal/targets/fs/ext4img"
+	ext4fs "volume-drivers.test/internal/targets/fs/ext4"
 	"volume-drivers.test/internal/harness"
-	"volume-drivers.test/internal/report"
-	"volume-drivers.test/internal/vm"
+	"volume-drivers.test/internal/common/report"
+	"volume-drivers.test/internal/runtime/vm"
 )
 
 func init() {
@@ -92,9 +92,9 @@ func testCorruptImages(c *harness.Ctx) {
 
 		diskNum := c.Attach(id, disk, harness.DiskOpts{ReadOnly: true})
 		time.Sleep(10 * time.Second) // give provider time to probe all partitions
-		mounted := map[int]fs.Ext4Volume{}
+		mounted := map[int]ext4fs.Volume{}
 		for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(3 * time.Second) {
-			if vols, err := fs.ListExt4Volumes(c.G); err == nil {
+			if vols, err := ext4fs.ListVolumes(c.G); err == nil {
 				for _, v := range vols {
 					if v.Disk == diskNum {
 						mounted[v.Part] = v
@@ -314,7 +314,7 @@ func testLowResources(c *harness.Ctx) {
 
 func waitForOptionalMount(c *harness.Ctx, diskNum int, timeout time.Duration) string {
 	for deadline := time.Now().Add(timeout); time.Now().Before(deadline); time.Sleep(2 * time.Second) {
-		if vols, err := fs.ListExt4Volumes(c.G); err == nil {
+		if vols, err := ext4fs.ListVolumes(c.G); err == nil {
 			for _, v := range vols {
 				if v.Disk == diskNum && v.Letter() != "" {
 					return v.Letter()

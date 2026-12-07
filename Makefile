@@ -1,15 +1,13 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # Copyright (C) 2026 Dénes Tornyi
 #
-# make setup       install Windows from $(ISO) into vm/, unattended (FORCE=1 reinstalls)
-# make start       start the VM (QEMU and swtpm in the background)
-# make stop        shut it down
-# make build       the drivers (luks/, ext4/), the guest tools and the test runner
-# make check       host tests (FUZZ_SECONDS per fuzz target)
-# make test        integration tests in the VM (TEST_FLAGS, TEST_WORK)
-# make ramdisk-on  mount a tmpfs ($(RAMDISK_SIZE)) at $(TEST_WORK) for hot-plugged test images
-# make ramdisk-off unmount the tmpfs at $(TEST_WORK)
-# make clean       remove the build outputs
+# make setup  install Windows from $(ISO) into vm/, unattended (FORCE=1 reinstalls)
+# make start  start the VM (QEMU and swtpm in the background)
+# make stop   shut it down
+# make build  the drivers (luks/, ext4/), the guest tools and the test runner
+# make check  host tests (FUZZ_SECONDS per fuzz target)
+# make test   integration tests in the VM (TEST_FLAGS, TEST_WORK)
+# make clean  remove build outputs and scratch test data
 
 # Each recipe runs as one bash script. Recipes call make, not $(MAKE): make -n would run
 # a whole script that mentions $(MAKE).
@@ -21,16 +19,12 @@ SHELL := bash
 
 ISO ?= $(CURDIR)/windows.iso
 TEST_FLAGS ?=
-TEST_WORK ?= $(CURDIR)/build/winluks-test
-RAMDISK_SIZE ?= 10G
+TEST_WORK ?= /tmp/volume-drivers
 FUZZ_SECONDS ?= 20
 
 VM := $(CURDIR)/vm
 WLVM := $(CURDIR)/build/wlvm
-VMCTL := $(WLVM)
 PS := $(WLVM) ps
-AUDIT := $(WLVM) audit
-GO_TOOLS := build/wltest build/wlvm
 
 # QEMU: q35 with KVM, OVMF, a TPM 2.0 (swtpm), an xHCI controller and PCIe root ports for hot-plugged
 # test disks, S3/S4; QMP on vm/qmp.sock; WinRM, RDP and VNC on 127.0.0.1 only.
@@ -42,22 +36,22 @@ INSTALL := -global driver=cfi.pflash01,property=secure,value=on $(OVMF).secboot.
 	-drive id=cd_unattend,if=none,file=$(VM)/autounattend.iso,media=cdrom,readonly=on -device ide-cd,drive=cd_unattend,bus=ide.3
 define qemu
 rm -f $(VM)/swtpm.sock $(VM)/qmp.sock $(VM)/qemu.pid $(VM)/swtpm.pid
-swtpm socket --tpmstate dir=$(VM)/tpm --ctrl type=unixio,path=$(VM)/swtpm.sock --tpm2 --daemon \
-	--pid file=$(VM)/swtpm.pid --log file=$(VM)/swtpm.log,level=1
+swtpm socket --tpmstate dir=$(4) --ctrl type=unixio,path=$(VM)/swtpm.sock --tpm2 --daemon \
+	--pid file=$(VM)/swtpm.pid --log file=$(5)/swtpm.log,level=1
 for i in {1..30}; do [ -S $(VM)/swtpm.sock ] && break; sleep 0.1; done
 [ -S $(VM)/swtpm.sock ] || { echo "swtpm did not start" >&2; exit 1; }
 qemu-system-x86_64 -name volume-drivers -enable-kvm -machine q35,smm=on,accel=kvm \
 	-global ICH9-LPC.disable_s3=0 -global ICH9-LPC.disable_s4=0 \
 	-cpu host,hv_relaxed,hv_spinlocks=0x1fff,hv_vapic,hv_time,hv_vpindex,hv_synic,hv_stimer,hv_reset \
-	-smp 6,sockets=1,cores=6,threads=1 -m 8G $(1) -drive if=pflash,format=raw,unit=1,file=$(VM)/OVMF_VARS.fd \
+	-smp 6,sockets=1,cores=6,threads=1 -m 8G $(1) -drive if=pflash,format=raw,unit=1,file=$(3) \
 	-chardev socket,id=chrtpm,path=$(VM)/swtpm.sock -tpmdev emulator,id=tpm0,chardev=chrtpm -device tpm-crb,tpmdev=tpm0 \
-	-drive id=disk0,if=none,file=$(VM)/windows.qcow2,format=qcow2,cache=writeback -device ide-hd,drive=disk0,bus=ide.0,bootindex=1 \
+	-drive id=disk0,if=none,file=$(2),format=qcow2,cache=writeback -device ide-hd,drive=disk0,bus=ide.0,bootindex=1 \
 	-netdev user,id=net0,hostfwd=tcp:127.0.0.1:3389-:3389,hostfwd=tcp:127.0.0.1:5985-:5985 -device e1000e,netdev=net0 \
 	-vga std -usb -device usb-tablet -device qemu-xhci,id=xhci \
 	-device pcie-root-port,id=rp1,chassis=1,slot=1 -device pcie-root-port,id=rp2,chassis=2,slot=2 \
-	-display vnc=127.0.0.1:0 -qmp unix:$(VM)/qmp.sock,server=on,wait=off -serial file:$(VM)/serial.log -rtc base=utc \
-	-msg timestamp=on -action shutdown=pause,panic=pause -D $(VM)/qemu.log -d guest_errors \
-	-daemonize -pidfile $(VM)/qemu.pid $${WL_START_PAUSED:+-S} </dev/null 2>>$(VM)/qemu.stderr || {
+	-display vnc=127.0.0.1:0 -qmp unix:$(VM)/qmp.sock,server=on,wait=off -serial file:$(5)/serial.log -rtc base=utc \
+	-msg timestamp=on -action shutdown=pause,panic=pause -D $(5)/qemu.log -d guest_errors \
+	-daemonize -pidfile $(VM)/qemu.pid $${WL_START_PAUSED:+-S} </dev/null 2>>$(5)/qemu.stderr || {
 	kill $$(cat $(VM)/swtpm.pid) 2>/dev/null; exit 1; }
 endef
 
@@ -67,11 +61,11 @@ stop_vm() {
 	pid=$$(cat $(VM)/qemu.pid 2>/dev/null || true)
 	running() { [ -n "$$pid" ] && kill -0 $$pid 2>/dev/null; }
 	if [ -S $(VM)/qmp.sock ]; then
-		$(VMCTL) --sock $(VM)/qmp.sock powerdown >/dev/null 2>&1 || true
+		$(WLVM) --sock $(VM)/qmp.sock powerdown >/dev/null 2>&1 || true
 		for i in {1..45}; do running || break; sleep 1; done
 	fi
 	if running; then
-		$(VMCTL) --sock $(VM)/qmp.sock quit >/dev/null 2>&1 || kill $$pid 2>/dev/null || true
+		$(WLVM) --sock $(VM)/qmp.sock quit >/dev/null 2>&1 || kill $$pid 2>/dev/null || true
 		for i in {1..20}; do running || break; sleep 0.5; done
 	fi
 	kill $$(cat $(VM)/swtpm.pid 2>/dev/null) 2>/dev/null || true
@@ -80,93 +74,76 @@ stop_vm() {
 }
 endef
 
-.PHONY: build check test ramdisk-on ramdisk-off setup start stop clean $(if $(FORCE),$(VM)/.setup_done)
+.PHONY: build check test setup start stop clean
 
-build: $(GO_TOOLS)
+build:
 	make -C luks
 	make -C ext4
 	cmake -G Ninja -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc -DCMAKE_BUILD_TYPE=Release \
 		-S tests/guest -B build/guest >/dev/null
 	cmake --build build/guest
-
-$(GO_TOOLS) &: $(shell find tests -name '*.go') tests/go.mod
-	cd tests && go vet ./... && go build -o ../build/ ./cmd/wltest ./cmd/wlvm
+	(cd tests && go vet ./... && go build -o ../build/ ./cmd/wltest ./cmd/wlvm)
 
 check:
-	WORK=$(CURDIR)/build/host_tests bash tests/unit/run_host_tests.sh
-	(cd tests && go test ./...)
-	FUZZ_OUT=$(CURDIR)/build/fuzz bash tests/fuzz/run_fuzz.sh $(FUZZ_SECONDS) $(CURDIR)/build/host_tests/images
+	mkdir -p $(TEST_WORK) build/gotmp
+	BIN_DIR=$(CURDIR)/build/host_tests WORK=$(TEST_WORK)/host_tests bash tests/unit/run_host_tests.sh
+	(cd tests && GOTMPDIR=$(CURDIR)/build/gotmp go test ./...)
+	FUZZ_BIN=$(CURDIR)/build/fuzz FUZZ_OUT=$(TEST_WORK)/fuzz bash tests/fuzz/run_fuzz.sh $(FUZZ_SECONDS) $(TEST_WORK)/host_tests/images
 
-test: build $(VM)/.setup_done
+test: build
+	[ -f $(VM)/.setup_done ] || make setup
 	mkdir -p $(TEST_WORK)
-	fstype=$$(df -T $(TEST_WORK) | awk 'NR==2 {print $$2}')
-	if [ "$$fstype" = "tmpfs" ] || [ "$$fstype" = "ramfs" ]; then
-		echo "Hot-plugged test images: RAM ($$fstype) at $(TEST_WORK)"
-	else
-		echo "Hot-plugged test images: DISK ($$fstype) at $(TEST_WORK) (run 'make ramdisk-on' to use RAM)"
-	fi
 	build/wltest run --work $(TEST_WORK) $(TEST_FLAGS)
 
-ramdisk-on:
-	mkdir -p $(TEST_WORK)
-	if mountpoint -q $(TEST_WORK); then
-		echo "RAM disk already mounted at $(TEST_WORK):"
-		df -hT $(TEST_WORK)
-	else
-		sudo mount -t tmpfs -o size=$(RAMDISK_SIZE),uid=$$(id -u),gid=$$(id -g),mode=0755 tmpfs $(TEST_WORK)
-		echo "Mounted $(RAMDISK_SIZE) RAM disk (tmpfs) at $(TEST_WORK):"
-		df -hT $(TEST_WORK)
-	fi
-
-ramdisk-off:
-	if mountpoint -q $(TEST_WORK); then
-		sudo umount $(TEST_WORK)
-		echo "Unmounted RAM disk at $(TEST_WORK) (now back on disk)."
-	else
-		echo "No RAM disk mounted at $(TEST_WORK)."
-	fi
-
-setup: $(VM)/.setup_done
-
-$(VM)/.setup_done: | $(WLVM)
-	$(AUDIT) >/dev/null
+setup:
+	[ -f $(VM)/.setup_done ] && [ -z "$(FORCE)" ] && { echo "VM already set up (use FORCE=1 to reinstall)."; exit 0; }
+	[ -x $(WLVM) ] || (cd tests && go build -o ../build/ ./cmd/wlvm)
+	$(WLVM) audit >/dev/null
 	[ -f "$(ISO)" ] || { echo "$(ISO) not found: put a Windows 11 ISO there or set ISO=" >&2; exit 1; }
 	$(stop_vm)
 	trap '[ $$? = 0 ] || { echo "Setup failed, stopping the VM." >&2; stop_vm; }' EXIT
 	stop_vm >/dev/null
-	rm -rf $(VM)/tpm $(VM)/windows.qcow2 $(VM)/OVMF_VARS.fd $(VM)/autounattend.iso $(VM)/serial.log
+	rm -rf $(VM)/tpm $(VM)/windows.qcow2 $(VM)/OVMF_VARS.fd $(VM)/autounattend.iso $(VM)/serial.log $(VM)/.setup_done
 	mkdir -p $(VM)/tpm
 	swtpm_setup --tpmstate $(VM)/tpm --tpm2 --overwrite >/dev/null
 	cp /usr/share/OVMF/OVMF_VARS_4M.ms.fd $(VM)/OVMF_VARS.fd
 	qemu-img create -f qcow2 $(VM)/windows.qcow2 64G >/dev/null
 	xorriso -as mkisofs -R -J -V AUTOUNATTEND -o $(VM)/autounattend.iso $(VM)/unattend_src >/dev/null 2>&1
 	echo "Installing Windows unattended, with Secure Boot and a TPM (5-8 minutes)..."
-	$(call qemu,$(INSTALL))
-	for i in {1..10}; do sleep 1; $(VMCTL) key spc >/dev/null 2>&1 || true; done # boot from the DVD
+	$(call qemu,$(INSTALL),$(VM)/windows.qcow2,$(VM)/OVMF_VARS.fd,$(VM)/tpm,$(VM))
+	for i in {1..10}; do sleep 1; $(WLVM) key spc >/dev/null 2>&1 || true; done # boot from the DVD
 	for i in {1..90}; do grep -aqs -- ---WIN11_KVM_READY_END--- $(VM)/serial.log && break; sleep 10; done
 	grep -aqs -- ---WIN11_KVM_READY_END--- $(VM)/serial.log || { echo "Timed out waiting for Windows setup." >&2; exit 1; }
 	strings $(VM)/serial.log | sed -n '/---WIN11_KVM_READY_BEGIN---/,/---WIN11_KVM_READY_END---/p'
 	echo "Restarting without Secure Boot, with test signing on..."
 	stop_vm >/dev/null
-	$(call qemu,$(OVMF).fd)
+	$(call qemu,$(OVMF).fd,$(VM)/windows.qcow2,$(VM)/OVMF_VARS.fd,$(VM)/tpm,$(VM))
 	$(PS) --wait 90
 	$(PS) 'bcdedit.exe /set testsigning on | Out-Null; if ($$LASTEXITCODE -ne 0) { throw "bcdedit failed" }; hostname; bcdedit.exe /enum "{current}" | Select-String testsigning'
 	$(PS) 'Restart-Computer -Force' || true
 	sleep 15
 	$(PS) --wait 120
-	touch $@
+	touch $(VM)/.setup_done
 	echo "VM ready."
 
-start: $(VM)/.setup_done
+start:
+	[ -f $(VM)/.setup_done ] || make setup
 	if [ -f $(VM)/qemu.pid ] && kill -0 $$(cat $(VM)/qemu.pid) 2>/dev/null; then echo "The VM is running."; exit 0; fi
-	$(call qemu,$(OVMF).fd)
-	echo "VM started: VNC 127.0.0.1:5900, RDP 127.0.0.1:3389, WinRM 127.0.0.1:5985"
+	mkdir -p $(TEST_WORK)/vm/tpm
+	if [ ! -f $(TEST_WORK)/vm/windows.qcow2 ]; then
+		cp -a $(VM)/tpm/. $(TEST_WORK)/vm/tpm/
+		cp -f $(VM)/OVMF_VARS.fd $(TEST_WORK)/vm/OVMF_VARS.fd
+		qemu-img create -f qcow2 -b $(VM)/windows.qcow2 -F qcow2 $(TEST_WORK)/vm/windows.qcow2 >/dev/null
+	fi
+	$(call qemu,$(OVMF).fd,$(TEST_WORK)/vm/windows.qcow2,$(TEST_WORK)/vm/OVMF_VARS.fd,$(TEST_WORK)/vm/tpm,$(TEST_WORK)/vm)
+	echo "VM started (tmpfs overlay in $(TEST_WORK)/vm): VNC 127.0.0.1:5900, RDP 127.0.0.1:3389, WinRM 127.0.0.1:5985"
 
-stop: | $(WLVM)
+stop:
+	[ -x $(WLVM) ] || (cd tests && go build -o ../build/ ./cmd/wlvm)
 	$(stop_vm)
 	stop_vm
 
 clean:
-	rm -rf build
+	rm -rf build $(TEST_WORK)
 	make -C luks clean
 	make -C ext4 clean

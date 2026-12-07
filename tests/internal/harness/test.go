@@ -15,8 +15,8 @@ import (
 	"sort"
 	"strings"
 
-	"volume-drivers.test/internal/enc"
-	"volume-drivers.test/internal/fs"
+	"volume-drivers.test/internal/targets/enc"
+	"volume-drivers.test/internal/targets/fs"
 )
 
 // Test is a registered integration test.

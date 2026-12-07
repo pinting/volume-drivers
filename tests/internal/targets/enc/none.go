@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+// Copyright (C) 2026 Dénes Tornyi
+
+package enc
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"volume-drivers.test/internal/targets/fs"
+	"volume-drivers.test/internal/common/image"
+	"volume-drivers.test/internal/common/report"
+	"volume-drivers.test/internal/runtime/vm"
+)
+
+// None is the pass-through block layer with no encryption: a plain MBR-partitioned disk.
+type None struct{}
+
+func init() { register(None{}) }
+
+const plainPartitionStart = image.MiB
+
+func (None) Name() string        { return "none" }
+func (None) DriverName() string  { return "" }
+func (None) Encrypted() bool     { return false }
+func (None) DistDir(string) string { return "" }
+
+func (None) Deploy(*vm.Machine, string) (string, error) { return "", nil }
+func (None) Cleanup(*vm.Guest) (string, []string)       { return "", nil }
+func (None) CheckIntegrity(*PreparedDisk) error         { return nil }
+
+func (None) PrepareDisk(req DiskRequest) (*PreparedDisk, error) {
+	sector := req.DiskSector
+	if sector == 0 {
+		sector = 512
+	}
+	imgPath := filepath.Join(req.WorkDir, req.Name+"_plain.img")
+	totalSize := req.Size + 2*plainPartitionStart
+
+	if req.HostMade && req.FS != nil {
+		partPath := filepath.Join(req.WorkDir, req.Name+"_part.img")
+		defer os.Remove(partPath)
+		if err := req.FS.Mkfs(partPath, req.Size, req.Label, sector, req.HostFiles); err != nil {
+			return nil, fmt.Errorf("making %s on host: %w", req.FS.Windows(), err)
+		}
+		partType := req.FS.Caps().PartType
+		if partType == 0 {
+			partType = 0x07
+		}
+		if _, err := image.MBRDisk(imgPath, []image.Part{{Source: partPath, Size: req.Size, MBR: partType}}, totalSize, sector); err != nil {
+			return nil, fmt.Errorf("wrapping %s in MBR disk: %w", req.FS.Windows(), err)
+		}
+	} else {
+		if err := image.Sparse(imgPath, totalSize); err != nil {
+			return nil, fmt.Errorf("creating sparse plain disk: %w", err)
+		}
+	}
+	return &PreparedDisk{Image: imgPath, DiskSector: sector}, nil
+}
+
+func (None) Mount(g *vm.Guest, target MountTarget) (*MountResult, error) {
+	if target.Initialize && !target.HostMade {
+		script := fmt.Sprintf(`
+$ErrorActionPreference = 'Stop'
+Get-Disk -Number %d | Initialize-Disk -PartitionStyle MBR -PassThru |
+    New-Partition -UseMaximumSize -DriveLetter %s | Out-Null
+`, target.DiskNumber, target.Letter)
+		if _, err := g.MustPS(script, 10*time.Minute); err != nil {
+			return nil, fmt.Errorf("initializing MBR disk %d: %w", target.DiskNumber, err)
+		}
+		if err := formatVolume(g, target.Letter, target.FS, target.Label); err != nil {
+			return nil, err
+		}
+		return &MountResult{}, nil
+	}
+
+	if target.FS != nil && target.FS.Caps().OwnVolumes {
+		if drv, ok := target.FS.(fs.Driver); ok {
+			if err := drv.MountOwnVolume(g, target.DiskNumber, 1, target.Letter); err != nil {
+				return nil, err
+			}
+			return &MountResult{}, nil
+		}
+	}
+
+	script := fmt.Sprintf(`
+$ErrorActionPreference = 'Stop'
+Set-Disk -Number %[1]d -IsOffline $false -ErrorAction SilentlyContinue
+$part = Get-Partition -DiskNumber %[1]d -PartitionNumber 1
+if ($part.DriveLetter -ne '%[2]s') {
+    $part | Set-Partition -NewDriveLetter %[2]s
+}
+for ($i = 0; $i -lt 30 -and -not (Test-Path %[2]s:\); $i++) { Start-Sleep 1 }
+if (-not (Test-Path %[2]s:\)) { throw 'no file system mounted at %[2]s:' }
+`, target.DiskNumber, target.Letter)
+	if _, err := g.MustPS(script, 5*time.Minute); err != nil {
+		return nil, fmt.Errorf("mounting plain disk %d at %s:: %w", target.DiskNumber, target.Letter, err)
+	}
+	return &MountResult{}, nil
+}
+
+func (None) Unmount(g *vm.Guest, target MountTarget) error {
+	if target.FS != nil && target.FS.Caps().OwnVolumes {
+		if drv, ok := target.FS.(fs.Driver); ok {
+			return drv.UnmountOwnVolume(g, target.DiskNumber, target.Letter)
+		}
+	}
+	_, err := g.MustPS(fmt.Sprintf("Set-Disk -Number %d -IsOffline $true", target.DiskNumber), 5*time.Minute)
+	return err
+}
+
+func (None) ExtractFS(disk *PreparedDisk, outPath string) error {
+	off, size, err := image.MBRPartition(disk.Image, 1, disk.DiskSector)
+	if err != nil {
+		return fmt.Errorf("reading MBR partition table: %w", err)
+	}
+	return image.CopyRegion(disk.Image, off, outPath, 0, size, true)
+}
+
+func (None) ReadFSRegion(disk *PreparedDisk, off, n int64) ([]byte, error) {
+	partOff, _, err := image.MBRPartition(disk.Image, 1, disk.DiskSector)
+	if err != nil {
+		return nil, err
+	}
+	return image.ReadAt(disk.Image, partOff+off, n)
+}
+
+func (None) FSSize(disk *PreparedDisk) (int64, error) {
+	_, size, err := image.MBRPartition(disk.Image, 1, disk.DiskSector)
+	return size, err
+}
+
+func formatVolume(g *vm.Guest, letter string, fsys fs.FileSystem, label string) error {
+	cmd := fmt.Sprintf(`format %s: /FS:%s /Q /Y /V:%s 2>&1 | Out-String; "RC=$LASTEXITCODE"`,
+		letter, fsys.Windows(), label)
+	r, err := g.PS(cmd, 30*time.Minute)
+	if err != nil {
+		return err
+	}
+	if !strings.Contains(r.Stdout, "RC=0") {
+		return fmt.Errorf("format %s: as %s failed:\n%s", letter, fsys.Windows(), report.Tail(r.Stdout, 2000))
+	}
+	return nil
+}

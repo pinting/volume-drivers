@@ -12,12 +12,12 @@ import (
 	"strings"
 	"time"
 
-	"volume-drivers.test/internal/enc"
-	"volume-drivers.test/internal/fs"
-	"volume-drivers.test/internal/image"
-	"volume-drivers.test/internal/nbdcache"
-	"volume-drivers.test/internal/report"
-	"volume-drivers.test/internal/vm"
+	"volume-drivers.test/internal/targets/enc"
+	"volume-drivers.test/internal/targets/fs"
+	"volume-drivers.test/internal/common/image"
+	"volume-drivers.test/internal/runtime/nbdcache"
+	"volume-drivers.test/internal/common/report"
+	"volume-drivers.test/internal/runtime/vm"
 )
 
 // Passphrase is the default passphrase for test containers.
@@ -26,7 +26,7 @@ const Passphrase = enc.DefaultPassphrase
 // Env holds state shared across all test instances in a run.
 type Env struct {
 	Root string      // repository root
-	Work string      // build/winluks-test: scratch images, logs, results
+	Work string      // /tmp/volume-drivers (default): scratch images, logs, results
 	VM   *vm.Machine // Windows test VM controller
 	Seed uint64      // base deterministic seed
 

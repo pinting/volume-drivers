@@ -42,11 +42,11 @@ experimental, so back up your disks first.
 1. Build the drivers on Linux (see [Setup](#setup) for the packages):
 
    ```bash
-   make -C luks    # luks/dist/winluks.exe, luks/dist/winluks.sys
-   make -C ext4    # ext4/dist/winext4.sys, ext4/dist/winext4.inf
+   make -C luks    # luks/dist/{winluks.sys,winluks.exe,winlukstray.exe,install.bat,uninstall.bat}
+   make -C ext4    # ext4/dist/{winext4.sys,winext4.inf,install.bat,uninstall.bat}
    ```
 
-   Copy the four files into one folder on the Windows machine, for example `C:\winluks`.
+   Copy `luks/dist/` and `ext4/dist/` onto the Windows machine.
 2. If BitLocker protects the system drive, suspend it (`manage-bde -protectors -disable C:`),
    otherwise changing the boot configuration can trigger BitLocker recovery.
 3. Turn off Secure Boot in the UEFI firmware settings. Windows doesn't allow test signing
@@ -61,38 +61,77 @@ experimental, so back up your disks first.
 5. Turn off Fast Startup (Control Panel > Power Options > Choose what the power buttons do)
    or hibernation as a whole (`powercfg /h off`); `winluks open` refuses to run while Fast
    Startup is on.
-6. Optionally exclude the folder and the installed drivers from Microsoft Defender so it
+6. Optionally exclude `C:\opt\bin` and the installed drivers from Microsoft Defender so it
    doesn't quarantine the freshly built binaries (PowerShell):
-   `Add-MpPreference -ExclusionPath C:\winluks,C:\Windows\System32\drivers\winluks.sys,C:\Windows\System32\drivers\winext4.sys`
-7. Install WinExt4 from an elevated prompt, then restart:
+   `Add-MpPreference -ExclusionPath C:\opt\bin,C:\Windows\System32\drivers\winluks.sys,C:\Windows\System32\drivers\winext4.sys`
+7. Run `install.bat` from the WinExt4 folder (auto-elevates via UAC; copies files to
+   `C:\opt\bin`, adds it to `PATH`, and installs `winext4.inf`), then restart:
 
    ```
-   rundll32 setupapi.dll,InstallHinfSection DefaultInstall.NTamd64 132 C:\winluks\winext4.inf
+   install.bat
    shutdown /r /t 0
    ```
 
-8. Install WinLUKS from an elevated prompt (no restart needed; it prints the self-test result):
+8. Run `install.bat` from the WinLUKS folder (auto-elevates via UAC; copies `winluks.sys`,
+   `winluks.exe`, `winlukstray.exe`, and `uninstall-winluks.bat` to `C:\opt\bin`, installs
+   and starts the demand-start driver, adds `C:\opt\bin` to `PATH`, registers the logon
+   auto-start tray task, and starts `winlukstray.exe` — no restart needed).
+9. Open the container from the WinLUKS tray icon or from an elevated prompt. WinLUKS creates
+   the decrypted volume and WinExt4 mounts the ext4 file system on it with a drive letter:
 
    ```
-   C:\winluks\winluks.exe install C:\winluks\winluks.sys
-   ```
-
-9. Open the container. WinLUKS creates the decrypted volume and WinExt4 mounts the ext4 file
-   system on it with a drive letter:
-
-   ```
-   C:\winluks\winluks.exe list
-   C:\winluks\winluks.exe open disk1p1 --readonly
-   C:\winluks\winluks.exe close E:
+   winluks list
+   winluks open disk1p1 --readonly
+   winluks close E:
    ```
 
    Drop `--readonly` once you trust the drivers.
 
-To uninstall, run `winluks close --all` and `winluks uninstall`, then
-`rundll32 setupapi.dll,InstallHinfSection DefaultUninstall.NTamd64 132 C:\winluks\winext4.inf`
-and restart. Afterwards turn test signing off with `bcdedit /set testsigning off`. The
+To uninstall, close every volume (`winluks close --all`) and run
+`C:\opt\bin\uninstall-winluks.bat` and `C:\opt\bin\uninstall-winext4.bat`, then restart.
+Afterwards turn test signing off with `bcdedit /set testsigning off`. The
 [WinLUKS](luks/README.md#installing) and [WinExt4](ext4/README.md#installing) READMEs
 describe each driver on its own.
+
+## Performance
+
+Measured inside the Windows 11 (x64) KVM test VM (6 vCPUs with host-passthrough AES-NI &
+SSE4.2, 8 GiB RAM) on identical 3 GiB virtual NVMe disks backed by Linux `tmpfs` (eliminating
+host SSD variance so driver and file-system overhead is measured directly). Encrypted
+configurations all use **256-bit AES-XTS** (`LUKS2 aes-xts-plain64`, 512-bit XTS key, 4096 B
+sectors for WinLUKS; `XtsAes256` 100% encrypted for BitLocker); all volumes use 4 KiB blocks /
+clusters.
+
+| Workload | NTFS | NTFS + WinLUKS | ext4 (WinExt4) | ext4 + WinLUKS | NTFS + BitLocker |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| **Large file (512 MiB, unbuffered direct I/O)** | | | | | |
+| Seq Read 1 MiB (QD8) | 8,780 MB/s | 8,816 MB/s | 5,895 MB/s | 2,663 MB/s | 6,129 MB/s |
+| Seq Write 1 MiB (QD8) | 2,206 MB/s | 1,792 MB/s | 1,962 MB/s | 2,296 MB/s | 1,939 MB/s |
+| Rand Read 4 KiB (QD1) | 58.5 MB/s (15.0k IOPS) | 59.1 MB/s (15.1k IOPS) | 56.2 MB/s (14.4k IOPS) | 58.0 MB/s (14.8k IOPS) | 48.5 MB/s (12.4k IOPS) |
+| Rand Read 4 KiB (QD32) | 77.0 MB/s (19.7k IOPS) | 76.6 MB/s (19.6k IOPS) | 56.0 MB/s (14.3k IOPS) | 57.5 MB/s (14.7k IOPS) | 70.7 MB/s (18.1k IOPS) |
+| Rand Write 4 KiB (QD1) | 56.8 MB/s (14.6k IOPS) | 57.4 MB/s (14.7k IOPS) | 53.4 MB/s (13.7k IOPS) | 54.1 MB/s (13.9k IOPS) | 45.8 MB/s (11.7k IOPS) |
+| Rand Write 4 KiB (QD32) | 73.4 MB/s (18.8k IOPS) | 74.0 MB/s (18.9k IOPS) | 53.4 MB/s (13.7k IOPS) | 51.7 MB/s (13.2k IOPS) | 212.7 MB/s (54.5k IOPS) |
+| **Large file (512 MiB, buffered / Cache Manager)** | | | | | |
+| Buffered Seq Read 1 MiB | 7,923 MB/s | 8,526 MB/s | 8,980 MB/s | 8,787 MB/s | 8,125 MB/s |
+| Buffered Seq Write 1 MiB (+ flush) | 527 MB/s | 1,208 MB/s | 1,220 MB/s | 1,302 MB/s | 542 MB/s |
+| **Small files (2,000 × 4 KiB)** | | | | | |
+| Create + Write + Close | 7,733 files/s | 7,496 files/s | 323 files/s | 355 files/s | 7,066 files/s |
+| Unbuffered Read (`NO_BUFFERING`) | 4,390 files/s | 4,409 files/s | 6,519 files/s | 6,650 files/s | 4,146 files/s |
+| Delete | 10,585 files/s | 15,879 files/s | 17,799 files/s | 17,647 files/s | 11,757 files/s |
+
+Notes:
+* **WinLUKS raw block overhead (`L12`):** on a raw NVMe disk, WinLUKS reaches **92–101%** of
+  unencrypted speed (8,993 MB/s seq read vs 9,095 MB/s raw; 3,051 MB/s seq write vs 3,008 MB/s
+  raw) using 8-way pipelined AES-NI XTS, inline small-read decryption (`<= 64 KiB`), and an
+  async fast-write slot pool.
+* **NTFS + WinLUKS vs. NTFS + BitLocker:** WinLUKS matches plain NTFS on sequential reads
+  (8,816 vs 8,780 MB/s, +44% over BitLocker's 6,129 MB/s) and QD1 random I/O (+22–25% over
+  BitLocker); BitLocker leads on QD32 random writes via deferred write batching.
+* **WinExt4 trade-offs:** WinExt4 uses zero-relock `IoBuildPartialMdl` direct I/O and hardware
+  SSE4.2 CRC32C, reaching ~5.9 GB/s direct sequential read and beating NTFS on small-file
+  unbuffered reads and deletes. Direct random QD32 stays near QD1 because WinExt4's lower I/O
+  path issues synchronous IRPs per request, and small-file creation (~323–355 files/s) reflects
+  synchronous jbd2 journal commits per file creation for crash durability.
 
 ## Setup
 
@@ -121,28 +160,22 @@ make test TEST_FLAGS="--enc luks --fs ext4"          # ext4 stacked on WinLUKS
 make test TEST_FLAGS="--enc none,luks --fs none,all" # full encryption x FS matrix
 make test TEST_FLAGS="--only L3,F2 --keep-going"
 make test TEST_FLAGS="--enc none --fs ext4 --verifier --keep-going"
-make ramdisk-on                                      # mount 10 GiB tmpfs for hot-plugged test images
-make ramdisk-off                                     # unmount tmpfs (back to SSD/disk)
 make start
 make stop
 make clean
 ```
 
-### Hot-plugged test images: disk vs. RAM (`tmpfs`)
+### Test storage layout
 
-By default, tests create hot-plugged disk images on disk under `build/winluks-test/`
-(override with `TEST_WORK=/path`, `WLTEST_WORK=/path` or `--work /path`). Both `make test`
-and `wltest` print on startup whether the work directory is backed by RAM (`tmpfs`) or
-disk.
-
-To avoid SSD wear and speed up sync-heavy USB tests, mount a `tmpfs` RAM disk before running
-tests (the Windows OS image `vm/windows.qcow2` stays on disk):
-
-```bash
-make ramdisk-on                   # mounts 10G tmpfs at build/winluks-test (override RAMDISK_SIZE=...)
-make test TEST_FLAGS="--enc none --fs ext4"
-make ramdisk-off                  # unmounts tmpfs when done
-```
+Occasionally changed base VM images (`windows.qcow2`, `OVMF_VARS.fd`, TPM state) live in
+`vm/` and are only written during `make setup`. At runtime, `make start` and `make test` boot
+`vm/windows.qcow2` read-only through a copy-on-write overlay under `/tmp/volume-drivers/vm/`
+so guest `C:\` writes (`pagefile.sys`, `hiberfil.sys`, Defender, reboots) stay in RAM and
+never wear the host SSD. All other frequently changing scratch data — hot-plugged test disk
+images, stress-test artifacts, host unit-test images and fuzzing corpora — also defaults to
+`/tmp/volume-drivers` (backed by `tmpfs` in Docker and most Linux setups; override with
+`TEST_WORK=/path`, `WLTEST_WORK=/path` or `--work /path`). `wltest` prints on startup whether
+the work directory is backed by RAM (`tmpfs`) or disk.
 
 `build/wltest list` prints which tests a given selection will run. `build/wlvm ps "<command>"`
 runs PowerShell in the guest. `build/wlvm` can also check the VM's state, press keys, take

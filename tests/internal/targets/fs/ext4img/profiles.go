@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+// Copyright (C) 2026 Dénes Tornyi
+
+package ext4img
+
+// Profile is one image of the matrix.
+type Profile struct {
+	Name   string
+	Mkfs   []string
+	SizeMB int
+	Sector int // the device's sector size (0: 512)
+	O      Opts
+	// after Mkfs: debugfs -w commands, then e2fsck -fyD when Rehash is set
+	Debugfs []string
+	Rehash  bool
+	Fix     bool     // e2fsck -fy after Mkfs: mkfs -d leaves quota usage and EA inode i_blocks wrong
+	Tune    []string // tune2fs arguments after mkfs
+}
+
+// SourceKey names the source tree variant a profile needs (profiles with the same key
+// share one tree).
+func (p Profile) SourceKey() string {
+	switch {
+	case p.O.Casefold:
+		return "cf"
+	case p.O.LongNames > 0:
+		return "long"
+	case p.O.BigXattr:
+		return "ea"
+	}
+	return "base"
+}
+
+// Profiles is the image matrix.
+func Profiles() []Profile {
+	base := Opts{SmallFiles: 600}
+	withLong := base
+	withLong.LongNames = 3000
+	ea := base
+	ea.BigXattr = true
+	cf := base
+	cf.Casefold = true
+	return []Profile{
+		{Name: "default", SizeMB: 128, O: base},
+		{Name: "4k-sectors", SizeMB: 128, Sector: 4096, O: base},
+		{Name: "1k", Mkfs: []string{"-b", "1024"}, SizeMB: 128, O: base},
+		{Name: "2k", Mkfs: []string{"-b", "2048"}, SizeMB: 128, O: base},
+		{Name: "64k", Mkfs: []string{"-b", "65536"}, SizeMB: 512, O: base},
+		{Name: "inode128", Mkfs: []string{"-I", "128"}, SizeMB: 128, O: base},
+		{Name: "inode1024", Mkfs: []string{"-I", "1024"}, SizeMB: 128, O: base},
+		{Name: "ext2", Mkfs: []string{"-t", "ext2"}, SizeMB: 128, O: base},
+		{Name: "ext2-1k", Mkfs: []string{"-t", "ext2", "-b", "1024"}, SizeMB: 128, O: base},
+		{Name: "ext3", Mkfs: []string{"-t", "ext3"}, SizeMB: 128, O: base},
+		{Name: "32bit-nocsum", Mkfs: []string{"-O", "^64bit,^metadata_csum"}, SizeMB: 128, O: base},
+		{Name: "noflex", Mkfs: []string{"-O", "^flex_bg"}, SizeMB: 128, O: base},
+		{Name: "meta_bg", Mkfs: []string{"-O", "meta_bg,^resize_inode"}, SizeMB: 128, O: base},
+		{Name: "bigalloc", Mkfs: []string{"-O", "bigalloc", "-C", "16384"}, SizeMB: 256, O: base},
+		{Name: "inline_data", Mkfs: []string{"-O", "inline_data"}, SizeMB: 128, O: base},
+		{Name: "nojournal", Mkfs: []string{"-O", "^has_journal"}, SizeMB: 128, O: base},
+		{Name: "sparse_super2", Mkfs: []string{"-O", "sparse_super2"}, SizeMB: 128, O: base},
+		{Name: "quota", Mkfs: []string{"-O", "quota,project"}, SizeMB: 128, O: base, Fix: true},
+		{Name: "quota-ea", Mkfs: []string{"-O", "quota,project,ea_inode"}, SizeMB: 128, O: ea, Fix: true},
+		{Name: "mmp", Mkfs: []string{"-O", "mmp"}, SizeMB: 128, O: base},
+		{Name: "encrypt-verity", Mkfs: []string{"-O", "encrypt,verity"}, SizeMB: 128, O: base},
+		{Name: "ea_inode", Mkfs: []string{"-O", "ea_inode"}, SizeMB: 128, O: ea, Fix: true},
+		{Name: "htree-1k", Mkfs: []string{"-b", "1024"}, SizeMB: 256, O: withLong, Rehash: true},
+		{Name: "htree-4k", SizeMB: 128, O: withLong, Rehash: true},
+		{Name: "htree-tea-unsigned-nocsum", Mkfs: []string{"-O", "^metadata_csum"}, SizeMB: 128, O: withLong,
+			Tune: []string{"-E", "hash_alg=tea"}, Debugfs: []string{"set_super_value flags 2"}, Rehash: true},
+		{Name: "htree-legacy", SizeMB: 128, O: withLong, Tune: []string{"-E", "hash_alg=legacy"}, Rehash: true},
+		{Name: "casefold", Mkfs: []string{"-O", "casefold"}, SizeMB: 128, O: cf,
+			Debugfs: []string{"set_inode_field /cf flags 0x40000000"}, Rehash: true},
+		{Name: "casefold-strict", Mkfs: []string{"-O", "casefold", "-E", "encoding_flags=strict"}, SizeMB: 128, O: cf,
+			Debugfs: []string{"set_inode_field /cf flags 0x40000000"}, Rehash: true},
+		{Name: "timestamps-devices", SizeMB: 128, O: base, Debugfs: []string{
+			"set_inode_field /a.txt mtime 0x80000000",
+			"set_inode_field /a.txt mtime_extra 0x5",
+			"set_inode_field /tiny mtime 0xffffffff",
+			"set_inode_field /tiny mtime_extra 0x0",
+			"set_inode_field /empty mtime 0x7fffffff",
+			"set_inode_field /empty mtime_extra 0xfffffffb",
+			"mknod null c 1 3",
+			"mknod sda b 8 0",
+			"mknod bigdev c 300 1000",
+		}},
+		{Name: "journal-replay", SizeMB: 128, O: base},
+	}
+}

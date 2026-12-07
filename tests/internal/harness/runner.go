@@ -14,11 +14,11 @@ import (
 	"syscall"
 	"time"
 
-	"volume-drivers.test/internal/enc"
-	"volume-drivers.test/internal/fs"
-	"volume-drivers.test/internal/image"
-	"volume-drivers.test/internal/report"
-	"volume-drivers.test/internal/vm"
+	"volume-drivers.test/internal/targets/enc"
+	"volume-drivers.test/internal/targets/fs"
+	"volume-drivers.test/internal/common/image"
+	"volume-drivers.test/internal/common/report"
+	"volume-drivers.test/internal/runtime/vm"
 )
 
 // Result records the outcome of one test instance.
@@ -42,11 +42,15 @@ type Options struct {
 	Label     string // suffix appended to instance names (e.g. "+verifier")
 }
 
+// DefaultWorkDir is the default scratch directory for hot-plugged test disk images,
+// logs, and intermediate test outputs (on Linux /tmp is typically a tmpfs).
+const DefaultWorkDir = "/tmp/volume-drivers"
+
 // NewEnv initializes shared run state and creates the scratch directory.
-// If work is empty, it defaults to <root>/build/winluks-test.
+// If work is empty, it defaults to DefaultWorkDir.
 func NewEnv(root, work string, seed uint64) (*Env, error) {
 	if work == "" {
-		work = filepath.Join(root, "build", "winluks-test")
+		work = DefaultWorkDir
 	}
 	if err := os.MkdirAll(work, 0o755); err != nil {
 		return nil, err

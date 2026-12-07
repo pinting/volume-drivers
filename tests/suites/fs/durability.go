@@ -9,9 +9,9 @@ import (
 	"time"
 
 	"volume-drivers.test/internal/harness"
-	"volume-drivers.test/internal/nbdcache"
-	"volume-drivers.test/internal/pattern"
-	"volume-drivers.test/internal/report"
+	"volume-drivers.test/internal/runtime/nbdcache"
+	"volume-drivers.test/internal/common/pattern"
+	"volume-drivers.test/internal/common/report"
 )
 
 func init() {

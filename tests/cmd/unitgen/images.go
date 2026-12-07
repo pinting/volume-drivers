@@ -15,9 +15,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"volume-drivers.test/internal/hostexec"
-	"volume-drivers.test/internal/image"
-	"volume-drivers.test/internal/luks"
+	"volume-drivers.test/internal/common/hostexec"
+	"volume-drivers.test/internal/common/image"
+	"volume-drivers.test/internal/targets/luks"
 )
 
 // LUKS images for luks_user_test, made with the real cryptsetup (luksFormat, luksAddKey and

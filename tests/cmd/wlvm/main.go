@@ -30,10 +30,10 @@ import (
 	"time"
 	"unicode"
 
-	"volume-drivers.test/internal/kvmaudit"
-	"volume-drivers.test/internal/qmp"
-	"volume-drivers.test/internal/vm"
-	"volume-drivers.test/internal/winrm"
+	"volume-drivers.test/internal/runtime/kvmaudit"
+	"volume-drivers.test/internal/runtime/qmp"
+	"volume-drivers.test/internal/runtime/vm"
+	"volume-drivers.test/internal/runtime/winrm"
 )
 
 const usage = `usage: wlvm [--sock QMP_SOCKET] COMMAND [ARGS]
