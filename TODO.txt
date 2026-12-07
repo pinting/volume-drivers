@@ -1,0 +1,61 @@
+WinExt4 Performance Optimizations TODO
+======================================
+
+Baseline (Windows 11 x64 VM, 6 vCPUs AES-NI + SSE4.2, 8 GiB RAM, 3 GiB NVMe on tmpfs):
+- ext4 (WinExt4):   Seq R 5,895 MB/s | Seq W 1,962 MB/s | Rand R QD1/QD32 56.2 / 56.0 MB/s | Rand W QD1/QD32 53.4 / 53.4 MB/s | Small create/read/del 323 / 6,519 / 17,799 files/s
+- ext4 + WinLUKS:   Seq R 2,663 MB/s | Seq W 2,296 MB/s | Rand R QD1/QD32 58.0 / 57.5 MB/s | Rand W QD1/QD32 54.1 / 51.7 MB/s | Small create/read/del 355 / 6,650 / 17,647 files/s
+
+
+1. Async Direct I/O Path (QD32 Random I/O & ext4 + WinLUKS Direct Seq Read)
+---------------------------------------------------------------------------
+Why:
+  e4_kdev_mdl_io() currently dispatches one lower IRP and blocks synchronously on
+  KeWaitForSingleObject while holding FCB/inode locks. That serializes queued
+  OVERLAPPED direct I/Os (QD32 stays near QD1) and stalls ext4 + WinLUKS direct
+  sequential reads (QD8 collapses to 1 in-flight request across WinLUKS).
+
+Plan:
+  [ ] 1.1 Add per-FCB in-flight async direct I/O counter + drain synchronization
+          (wait for pending async direct I/Os under exclusive fcb->main before
+          truncate, hole punch, dismount, purge, or FCB teardown).
+  [ ] 1.2 Add e4_kdev_mdl_io_async() in ext4/src/driver/os_kernel.c supporting
+          single-extent and multi-extent partial-MDL lower IRPs with atomic
+          completion, clean resource/ref release, and zero-relock direct I/O.
+  [ ] 1.3 Wire read_direct() and write_inplace_mdl() in read.c / write.c to use
+          the async path for pure E4_MAP_DATA extents (falling back cleanly to
+          the synchronous path for holes, unwritten extents, inline data,
+          overlay blocks, or low-memory conditions).
+  [ ] 1.4 Build winext4.sys and verify with host tests & unit/ext4; commit.
+
+
+2. Small-File Creation Optimizations (Create + Write 4 KiB + Close)
+-------------------------------------------------------------------
+Why:
+  Windows CreateFile defaults to case-insensitive lookups. On standard
+  non-casefold ext4 directories, dir_index htree hashes exact case so
+  case-insensitive lookups scan the whole directory linearly (O(N^2) across N
+  file creations in one folder). In addition, Create + Write 4 KiB + Close
+  currently triggers multiple transactions per file (create + prealloc +
+  cleanup touch_modified / mtime update).
+
+Plan:
+  [ ] 2.1 Bounded per-directory case-insensitive 64-bit name-hash lookup index
+          in PagedPool (~16 bytes/slot, built lazily once a directory exceeds
+          1 block, capped at 8 MiB volume-wide, low-memory safe — falls back to
+          linear scan on allocation failure, kept coherent on create/unlink/
+          rename/dismount).
+  [ ] 2.2 Reduce per-file transactions on small-file Create + Write + Close
+          (eliminate redundant touch_modified() / e4_setattr() transactions and
+          coalesce metadata updates / allocation while preserving full jbd2
+          crash durability and e2fsck cleanliness).
+  [ ] 2.3 Build winext4.sys and run full host checks (make check); commit.
+
+
+3. Verification, Re-Benchmarking & Documentation
+------------------------------------------------
+  [ ] 3.1 Run VM integration tests (on tmpfs CoW overlay, 0 SSD writes):
+          E3 (names/CI), E4 (large htree dirs), E5 (extents/truncate),
+          E8 (journal power cut), F2/F4/F5/F16 on ext4@none, and F2 on ext4@luks.
+  [ ] 3.2 Re-benchmark ext4 (WinExt4) and ext4 + WinLUKS with fsbench.exe.
+  [ ] 3.3 Update README.md performance table and notes with measured results;
+          update TODO.txt and commit cleanly.
