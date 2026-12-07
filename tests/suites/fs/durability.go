@@ -82,7 +82,7 @@ $f.Close()
 }
 
 func powerCutFS(c *harness.Ctx) {
-	v := c.NewVolume(harness.VolumeSpec{ID: "f5", Size: 1 * GiB, Cached: true})
+	v := c.NewVolume(harness.VolumeSpec{ID: "f5", Size: 2 * GiB, Cached: true})
 	ackFile := c.Tool("f5_jack.txt")
 	outFile := c.Tool("f5_jout.txt")
 	c.PS(fmt.Sprintf(`Remove-Item %s -ErrorAction SilentlyContinue; New-Item -ItemType Directory %s | Out-Null`,
