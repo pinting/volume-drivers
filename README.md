@@ -104,19 +104,19 @@ clusters.
 | Workload | NTFS | NTFS + WinLUKS | ext4 (WinExt4) | ext4 + WinLUKS | NTFS + BitLocker |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | **Large file (512 MiB, unbuffered direct I/O)** | | | | | |
-| Seq Read 1 MiB (QD8) | 8,780 MB/s | 8,816 MB/s | 5,895 MB/s | 2,663 MB/s | 6,129 MB/s |
-| Seq Write 1 MiB (QD8) | 2,206 MB/s | 1,792 MB/s | 1,962 MB/s | 2,296 MB/s | 1,939 MB/s |
-| Rand Read 4 KiB (QD1) | 58.5 MB/s (15.0k IOPS) | 59.1 MB/s (15.1k IOPS) | 56.2 MB/s (14.4k IOPS) | 58.0 MB/s (14.8k IOPS) | 48.5 MB/s (12.4k IOPS) |
-| Rand Read 4 KiB (QD32) | 77.0 MB/s (19.7k IOPS) | 76.6 MB/s (19.6k IOPS) | 56.0 MB/s (14.3k IOPS) | 57.5 MB/s (14.7k IOPS) | 70.7 MB/s (18.1k IOPS) |
-| Rand Write 4 KiB (QD1) | 56.8 MB/s (14.6k IOPS) | 57.4 MB/s (14.7k IOPS) | 53.4 MB/s (13.7k IOPS) | 54.1 MB/s (13.9k IOPS) | 45.8 MB/s (11.7k IOPS) |
-| Rand Write 4 KiB (QD32) | 73.4 MB/s (18.8k IOPS) | 74.0 MB/s (18.9k IOPS) | 53.4 MB/s (13.7k IOPS) | 51.7 MB/s (13.2k IOPS) | 212.7 MB/s (54.5k IOPS) |
+| Seq Read 1 MiB (QD8) | 8,780 MB/s | 8,816 MB/s | 8,780 MB/s | 8,896 MB/s | 6,129 MB/s |
+| Seq Write 1 MiB (QD8) | 2,206 MB/s | 1,792 MB/s | 2,150 MB/s | 2,449 MB/s | 1,939 MB/s |
+| Rand Read 4 KiB (QD1) | 58.5 MB/s (15.0k IOPS) | 59.1 MB/s (15.1k IOPS) | 58.7 MB/s (15.0k IOPS) | 59.0 MB/s (15.1k IOPS) | 48.5 MB/s (12.4k IOPS) |
+| Rand Read 4 KiB (QD32) | 77.0 MB/s (19.7k IOPS) | 76.6 MB/s (19.6k IOPS) | 74.9 MB/s (19.2k IOPS) | 75.5 MB/s (19.3k IOPS) | 70.7 MB/s (18.1k IOPS) |
+| Rand Write 4 KiB (QD1) | 56.8 MB/s (14.6k IOPS) | 57.4 MB/s (14.7k IOPS) | 46.1 MB/s (11.8k IOPS) | 45.5 MB/s (11.7k IOPS) | 45.8 MB/s (11.7k IOPS) |
+| Rand Write 4 KiB (QD32) | 73.4 MB/s (18.8k IOPS) | 74.0 MB/s (18.9k IOPS) | 70.0 MB/s (17.9k IOPS) | 68.5 MB/s (17.5k IOPS) | 212.7 MB/s (54.5k IOPS) |
 | **Large file (512 MiB, buffered / Cache Manager)** | | | | | |
-| Buffered Seq Read 1 MiB | 7,923 MB/s | 8,526 MB/s | 8,980 MB/s | 8,787 MB/s | 8,125 MB/s |
-| Buffered Seq Write 1 MiB (+ flush) | 527 MB/s | 1,208 MB/s | 1,220 MB/s | 1,302 MB/s | 542 MB/s |
+| Buffered Seq Read 1 MiB | 7,923 MB/s | 8,526 MB/s | 8,901 MB/s | 8,741 MB/s | 8,125 MB/s |
+| Buffered Seq Write 1 MiB (+ flush) | 527 MB/s | 1,208 MB/s | 1,397 MB/s | 1,479 MB/s | 542 MB/s |
 | **Small files (2,000 × 4 KiB)** | | | | | |
-| Create + Write + Close | 7,733 files/s | 7,496 files/s | 323 files/s | 355 files/s | 7,066 files/s |
-| Unbuffered Read (`NO_BUFFERING`) | 4,390 files/s | 4,409 files/s | 6,519 files/s | 6,650 files/s | 4,146 files/s |
-| Delete | 10,585 files/s | 15,879 files/s | 17,799 files/s | 17,647 files/s | 11,757 files/s |
+| Create + Write + Close | 7,733 files/s | 7,496 files/s | 2,042 files/s | 1,969 files/s | 7,066 files/s |
+| Unbuffered Read (`NO_BUFFERING`) | 4,390 files/s | 4,409 files/s | 5,579 files/s | 5,596 files/s | 4,146 files/s |
+| Delete | 10,585 files/s | 15,879 files/s | 20,456 files/s | 20,168 files/s | 11,757 files/s |
 
 Notes:
 * **WinLUKS raw block overhead (`L12`):** on a raw NVMe disk, WinLUKS reaches **92–101%** of
@@ -126,11 +126,15 @@ Notes:
 * **NTFS + WinLUKS vs. NTFS + BitLocker:** WinLUKS matches plain NTFS on sequential reads
   (8,816 vs 8,780 MB/s, +44% over BitLocker's 6,129 MB/s) and QD1 random I/O (+22–25% over
   BitLocker); BitLocker leads on QD32 random writes via deferred write batching.
-* **WinExt4 trade-offs:** WinExt4 uses zero-relock `IoBuildPartialMdl` direct I/O and hardware
-  SSE4.2 CRC32C, reaching ~5.9 GB/s direct sequential read and beating NTFS on small-file
-  unbuffered reads and deletes. Direct random QD32 stays near QD1 because WinExt4's lower I/O
-  path issues synchronous IRPs per request, and small-file creation (~323–355 files/s) reflects
-  synchronous jbd2 journal commits per file creation for crash durability.
+* **WinExt4:** uses asynchronous zero-relock `IoBuildPartialMdl` direct/paging I/O, hardware
+  SSE4.2 CRC32C, a bounded per-directory case-insensitive 64-bit hash cache (capped at 8 MiB
+  `PagedPool` per volume), an O(1) FCB hash table, and 64-bit word-skipping pending-free bitmap
+  allocation. It matches NTFS on direct sequential read (~8.8–8.9 GB/s, even stacked on
+  WinLUKS) and scales cleanly on QD32 random reads/writes (~75 / 70 MB/s), while beating NTFS
+  on buffered sequential writes, small-file unbuffered reads, and small-file deletes (~20k
+  files/s). Small-file creation (~2,000 files/s) still runs eager `fallocate` unwritten-extent
+  allocation on first cached write so out-of-space errors fail `WriteFile` immediately rather
+  than in the lazy writer.
 
 ## Setup
 

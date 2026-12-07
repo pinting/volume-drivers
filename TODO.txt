@@ -53,9 +53,19 @@ Plan:
 
 3. Verification, Re-Benchmarking & Documentation
 ------------------------------------------------
-  [ ] 3.1 Run VM integration tests (on tmpfs CoW overlay, 0 SSD writes):
+  [x] 3.1 Run VM integration tests (on tmpfs CoW overlay, 0 SSD writes):
           E3 (names/CI), E4 (large htree dirs), E5 (extents/truncate),
-          E8 (journal power cut), F2/F4/F5/F16 on ext4@none, and F2 on ext4@luks.
-  [ ] 3.2 Re-benchmark ext4 (WinExt4) and ext4 + WinLUKS with fsbench.exe.
-  [ ] 3.3 Update README.md performance table and notes with measured results;
+          E8 (journal power cut), F2/F4/F5/F16 on ext4@none, and F2 on ext4@luks;
+          plus additional fixes discovered during benchmarking & verification:
+          - 64-bit word-skipping pending-free bitmap scan in alloc.c (eliminates
+            per-bit txlist_lock contention after large deletes)
+          - Tear down idle standby DataSectionObject on sole non-cached writer
+            in write.c so QD32 direct random writes use the async path
+          - Call e4_release_frees() and retry on ENOSPC in map.c / namei.c
+  [x] 3.2 Re-benchmark ext4 (WinExt4) and ext4 + WinLUKS with fsbench.exe.
+  [x] 3.3 Update README.md performance table and notes with measured results;
           update TODO.txt and commit cleanly.
+
+Measured Results (After Optimizations, 0 bytes written to vm/windows.qcow2):
+- ext4 (WinExt4):   Seq R 8,780 MB/s (+49%) | Seq W 2,150 MB/s (+10%) | Rand R QD1/QD32 58.7 / 74.9 MB/s (+34%) | Rand W QD32 70.0 MB/s (+31%) | Small create/read/del 2,042 (6.3x) / 5,579 / 20,456 files/s
+- ext4 + WinLUKS:   Seq R 8,896 MB/s (+234%, 3.34x) | Seq W 2,449 MB/s (+7%) | Rand R QD1/QD32 59.0 / 75.5 MB/s (+31%) | Rand W QD32 68.5 MB/s (+32%) | Small create/read/del 1,969 (5.5x) / 5,596 / 20,168 files/s
