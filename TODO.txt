@@ -39,16 +39,16 @@ Why:
   cleanup touch_modified / mtime update).
 
 Plan:
-  [ ] 2.1 Bounded per-directory case-insensitive 64-bit name-hash lookup index
+  [x] 2.1 Bounded per-directory case-insensitive 64-bit name-hash lookup index
           in PagedPool (~16 bytes/slot, built lazily once a directory exceeds
           1 block, capped at 8 MiB volume-wide, low-memory safe — falls back to
           linear scan on allocation failure, kept coherent on create/unlink/
-          rename/dismount).
-  [ ] 2.2 Reduce per-file transactions on small-file Create + Write + Close
-          (eliminate redundant touch_modified() / e4_setattr() transactions and
-          coalesce metadata updates / allocation while preserving full jbd2
-          crash durability and e2fsck cleanliness).
-  [ ] 2.3 Build winext4.sys and run full host checks (make check); commit.
+          rename/dismount), plus O(1) FCB hash table (256 buckets).
+  [x] 2.2 Reduce per-file transactions on small-file Create + Write + Close
+          (skip redundant same-tick touch_modified() e4_setattr() transactions,
+          keep new inodes warm across e4_fcb_get, fast-path extending prealloc,
+          and combine scratch allocations).
+  [x] 2.3 Build winext4.sys and run full host checks (make check); commit.
 
 
 3. Verification, Re-Benchmarking & Documentation
