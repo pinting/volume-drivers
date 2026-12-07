@@ -23,8 +23,7 @@ the VM, lets Windows use them and checks the results on the host with independen
 
 It tests [WinLUKS](https://github.com/pinting/winluks) (the `luks/` submodule) and WinExt4
 (the `ext4/` submodule) across combinations of encryption (`--enc none,luks`) and file
-systems (`--fs none,ntfs,exfat,ext4`). [GOAL.md](GOAL.md) describes the environment and
-every test.
+systems (`--fs none,ntfs,exfat,ext4`).
 
 Huge thanks to Matt Wu and KaHo Ng ([Ext2Fsd](https://github.com/matt-wu/Ext3Fsd)),
 Grzegorz Kostka ([lwext4](https://github.com/gkostka/lwext4)), Bo Branten
