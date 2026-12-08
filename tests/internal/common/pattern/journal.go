@@ -54,9 +54,10 @@ func hexSHA(b []byte) string {
 
 // JournalCheck replays the acknowledged operations of a journal run (ackText: the ack log,
 // CRLF line ends; a line without its terminator wasn't completely written) and compares the
-// directory's files (got: name -> sha256). It returns the problems and the number of
-// acknowledged operations.
-func JournalCheck(seed uint64, ackText string, got map[string]string) ([]string, int, error) {
+// directory's files (got: name -> sha256). splitReplace: the file system may leave a replace
+// that a power cut interrupted halfway (config.dat gone, config.tmp complete). It returns the
+// problems and the number of acknowledged operations.
+func JournalCheck(seed uint64, ackText string, got map[string]string, splitReplace bool) ([]string, int, error) {
 	lines := strings.Split(ackText, "\r\n")
 	lines = lines[:len(lines)-1]
 	var acks []journalOp
@@ -89,35 +90,7 @@ func JournalCheck(seed uint64, ackText string, got map[string]string) ([]string,
 		next = &expected[len(acks)]
 	}
 
-	files := map[string][]byte{}
-	var config []byte
-	for _, a := range acks {
-		k := a.k
-		switch a.op {
-		case 'F':
-			files[journalName(k)] = Bytes(seed, uint64(1000000+k), journalSize(seed, k))
-		case 'O':
-			t := k - 3
-			tsize := journalSize(seed, t)
-			off := int(U64(seed, uint64(3000000+k)) % uint64(tsize))
-			ln := int(1 + U64(seed, uint64(3000000+k+500000))%70000)
-			if off+ln > tsize {
-				ln = tsize - off
-			}
-			if cur, ok := files[journalName(t)]; ok && off < len(cur) {
-				ln = min(ln, len(cur)-off)
-				copy(cur[off:off+ln], Bytes(seed, uint64(3000000+k+900000), ln))
-			}
-		case 'R':
-			config = Bytes(seed, uint64(4000000+k), 100000+k)
-		case 'T':
-			if cur, ok := files[journalName(k-6)]; ok {
-				files[journalName(k-6)] = cur[:len(cur)/2]
-			}
-		case 'D':
-			delete(files, journalName(k-10))
-		}
-	}
+	files, config := journalReplay(seed, acks)
 
 	uncertain := map[string]bool{"config.tmp": true} // a leftover temporary file is fine
 	configAllowed := map[string]bool{}
@@ -139,7 +112,11 @@ func JournalCheck(seed uint64, ackText string, got map[string]string) ([]string,
 			uncertain[journalName(k-10)] = true
 		case 'R':
 			uncertain["config.dat"] = true
-			configAllowed[hexSHA(Bytes(seed, uint64(4000000+k), 100000+k))] = true
+			pending := hexSHA(Bytes(seed, uint64(4000000+k), 100000+k))
+			configAllowed[pending] = true
+			if splitReplace && got["config.tmp"] == pending {
+				configAllowed[""] = true // the new version is whole, under its temporary name
+			}
 		}
 	}
 
@@ -169,4 +146,39 @@ func JournalCheck(seed uint64, ackText string, got map[string]string) ([]string,
 		}
 	}
 	return problems, len(acks), nil
+}
+
+// journalReplay returns the files and the config.dat contents that the acknowledged
+// operations leave.
+func journalReplay(seed uint64, acks []journalOp) (map[string][]byte, []byte) {
+	files := map[string][]byte{}
+	var config []byte
+	for _, a := range acks {
+		k := a.k
+		switch a.op {
+		case 'F':
+			files[journalName(k)] = Bytes(seed, uint64(1000000+k), journalSize(seed, k))
+		case 'O':
+			t := k - 3
+			tsize := journalSize(seed, t)
+			off := int(U64(seed, uint64(3000000+k)) % uint64(tsize))
+			ln := int(1 + U64(seed, uint64(3000000+k+500000))%70000)
+			if off+ln > tsize {
+				ln = tsize - off
+			}
+			if cur, ok := files[journalName(t)]; ok && off < len(cur) {
+				ln = min(ln, len(cur)-off)
+				copy(cur[off:off+ln], Bytes(seed, uint64(3000000+k+900000), ln))
+			}
+		case 'R':
+			config = Bytes(seed, uint64(4000000+k), 100000+k)
+		case 'T':
+			if cur, ok := files[journalName(k-6)]; ok {
+				files[journalName(k-6)] = cur[:len(cur)/2]
+			}
+		case 'D':
+			delete(files, journalName(k-10))
+		}
+	}
+	return files, config
 }

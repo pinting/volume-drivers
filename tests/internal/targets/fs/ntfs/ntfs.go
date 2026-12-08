@@ -29,7 +29,8 @@ func (NTFS) Name() string       { return "ntfs" }
 func (NTFS) Windows() string    { return "NTFS" }
 func (NTFS) DriverName() string { return "" }
 func (NTFS) Caps() fs.Caps {
-	return fs.Caps{Journaled: true, ACLs: true, Streams: true, Sparse: true, HostFiles: true, PagingFiles: true, Trim: true}
+	return fs.Caps{Journaled: true, ACLs: true, Streams: true, Sparse: true, HostFiles: true, PagingFiles: true, Trim: true,
+		SplitReplace: true}
 }
 
 func (NTFS) Mkfs(img string, size int64, label string, sector int, files image.Files) error {

@@ -103,7 +103,7 @@ func powerCutFS(c *harness.Ctx) {
 
 	got := c.GuestTree(v.Path("j"))
 	normalizedAck := strings.ReplaceAll(strings.ReplaceAll(ackText, "\r\n", "\n"), "\n", "\r\n")
-	problems, nacked, err := pattern.JournalCheck(seed, normalizedAck, got)
+	problems, nacked, err := pattern.JournalCheck(seed, normalizedAck, got, c.FS.Caps().SplitReplace)
 	c.Must(err, "verifying fsx journal")
 	c.Expect(nacked > 0, "no journal operation was acknowledged")
 	c.Expect(len(problems) == 0, "%s lost acknowledged operations (%d acked): %v",

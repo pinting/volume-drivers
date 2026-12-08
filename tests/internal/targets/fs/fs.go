@@ -41,6 +41,10 @@ type Caps struct {
 	// (WinExt4's volume provider), so plain disks aren't given letters by the test: it
 	// waits for the driver's volume and moves its letter
 	OwnVolumes bool
+	// SplitReplace: a power cut can stop a rename over an existing file halfway, the target
+	// deleted and the source not renamed yet (NTFS's MoveFileEx(MOVEFILE_REPLACE_EXISTING),
+	// even with MOVEFILE_WRITE_THROUGH: seen on plain disks, experiment X1 of 2026-12-08)
+	SplitReplace bool
 }
 
 // FileSystem is a file system under test.
