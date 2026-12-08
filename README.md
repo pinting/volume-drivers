@@ -94,7 +94,7 @@ describe each driver on its own.
 
 ## Performance
 
-Measured with `fsbench.exe` (test `P1`, median of 3 runs) inside the Windows 11 x64 KVM test
+Measured with `fsbench.exe` (test `P1`, median of 5 runs) inside the Windows 11 x64 KVM test
 VM (6 vCPUs with host-passthrough AES-NI and SSE4.2, **4 GiB RAM**) on identical 3 GiB virtual
 NVMe disks backed by the host's `tmpfs`, which takes the host SSD out of the measurement and
 leaves the driver and file system overhead. The encrypted columns use **256-bit AES-XTS**
@@ -104,49 +104,56 @@ encrypted, for BitLocker); all volumes use 4 KiB blocks or clusters.
 | Workload | NTFS | NTFS + WinLUKS | ext4 (WinExt4) | ext4 + WinLUKS | NTFS + BitLocker |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | **512 MiB file, unbuffered (overlapped)** | | | | | |
-| Sequential write, 1 MiB, QD8 (file sized first, as CopyFile does) | 2,125 MiB/s | 2,389 MiB/s | 2,793 MiB/s | 2,708 MiB/s | 1,951 MiB/s |
-| Sequential read, 1 MiB, QD8 | 9,013 MiB/s | 9,177 MiB/s | 9,049 MiB/s | 9,268 MiB/s | 4,998 MiB/s |
-| Random read 4 KiB, QD1 / QD32 (IOPS) | 15.4k / 20.5k | 15.1k / 20.3k | 15.6k / 20.8k | 15.7k / 20.9k | 13.1k / 17.8k |
-| Random write 4 KiB, QD1 / QD32 (IOPS) | 15.0k / 19.5k | 14.9k / 19.4k | 15.2k / 20.0k | 14.9k / 19.6k | 12.6k / 61.9k |
+| Sequential write, 1 MiB, QD8 (file sized first, as CopyFile does) | 1,965 MiB/s | 2,546 MiB/s | 2,492 MiB/s | 2,633 MiB/s | 1,827 MiB/s |
+| Sequential read, 1 MiB, QD8 | 8,723 MiB/s | 11,301 MiB/s | 15,939 MiB/s | 11,512 MiB/s | 5,290 MiB/s |
+| Random read 4 KiB, QD1 / QD32 (IOPS) | 15.0k / 20.4k | 14.8k / 66.0k | 15.3k / 61.0k | 15.2k / 60.8k | 12.4k / 17.8k |
+| Random write 4 KiB, QD1 / QD32 (IOPS) | 14.4k / 18.8k | 14.3k / 62.8k | 15.0k / 58.1k | 14.5k / 61.4k | 12.0k / 58.5k |
 | **512 MiB file, buffered (Cache Manager)** | | | | | |
-| Sequential write, 1 MiB (+ flush) | 731 MiB/s | 733 MiB/s | 1,785 MiB/s | 1,398 MiB/s | 448 MiB/s |
-| Sequential read, 1 MiB | 9,378 MiB/s | 8,813 MiB/s | 8,478 MiB/s | 8,554 MiB/s | 9,138 MiB/s |
+| Sequential write, 1 MiB (+ flush): range over a day of runs | 493–898 MiB/s | 415–2,067 MiB/s | 1,241–1,376 MiB/s | 1,151–1,431 MiB/s | 455–762 MiB/s |
+| Sequential read, 1 MiB | 7,759 MiB/s | 7,729 MiB/s | 7,950 MiB/s | 7,849 MiB/s | 7,618 MiB/s |
 | **2,000 files of 4 KiB in one directory** | | | | | |
-| Create + write + close | 10,266/s | 10,677/s | 21,232/s | 21,115/s | 10,001/s |
-| Enumerate (FindFirstFile, entries) | 4.44M/s | 4.35M/s | 3.87M/s | 3.80M/s | 4.28M/s |
-| Stat (GetFileAttributesEx) | 255k/s | 241k/s | 288k/s | 285k/s | 250k/s |
-| Open + unbuffered read + close | 4,667/s | 4,655/s | 6,101/s | 6,099/s | 4,212/s |
-| Rename | 10,849/s | 11,561/s | 15,014/s | 15,149/s | 11,513/s |
-| Delete | 19,122/s | 19,566/s | 40,261/s | 40,340/s | 20,340/s |
+| Create + write + close | 10,817/s | 11,044/s | 20,745/s | 21,816/s | 10,513/s |
+| Enumerate (FindFirstFile, entries) | 4.16M/s | 4.35M/s | 4.30M/s | 4.53M/s | 4.14M/s |
+| Stat (GetFileAttributesEx) | 251k/s | 236k/s | 279k/s | 291k/s | 244k/s |
+| Open + unbuffered read + close | 4,553/s | 4,461/s | 5,971/s | 5,940/s | 3,886/s |
+| Rename | 11,138/s | 11,439/s | 14,885/s | 14,660/s | 11,645/s |
+| Delete | 18,589/s | 18,816/s | 40,751/s | 40,967/s | 19,473/s |
 
 Notes:
-* **WinLUKS on a raw disk (`L12`):** sequential 1 MiB QD8 writes and reads run at 102% and
-  101% of the plain disk (2,747 vs 2,687 MB/s, 9,173 vs 9,042 MB/s); random 4 KiB I/O at
-  87–94%. The cipher is 8-way pipelined AES-NI XTS and runs at `DISPATCH_LEVEL` in short
-  chunks, so that no register holding round keys is saved where it can't be wiped (see the
-  WinLUKS README).
-* **WinLUKS vs. BitLocker:** WinLUKS keeps up with plain NTFS everywhere, which puts it over 80%
-  ahead of BitLocker on sequential reads and 15–19% on 4 KiB QD1 I/O. BitLocker's QD32
-  random writes are three times faster (it batches them), the one row where it leads.
-  That NTFS inside WinLUKS writes sequentially a little faster than plain NTFS (4–12% in
-  every run) comes from the volume stack, not from the cipher, and has a price: a plain
-  partition carries Windows' volume filters (`volsnap` for shadow copies, `fvevol` for
-  BitLocker, which sees every I/O even on unencrypted volumes), while the WinLUKS volume, a
-  device of its own outside the PnP volume stack, gets none of them, so it has no shadow
-  copies (no Previous Versions, no VSS snapshots for backup tools). Crash safety doesn't
-  depend on them: flushes and write-through writes reach the disk either way (tests `F4`,
-  `L5`, power cuts in `F5`, `L6`). Other rows where one or the other leads swap places from
-  run to run.
-* **WinExt4** is ahead of NTFS or within run-to-run noise of it (the buffered sequential
-  rows move by up to 40% between runs, for NTFS as much as for ext4) everywhere but directory
-  enumeration, where it reaches 87%: unbuffered I/O goes straight to the disk asynchronously
-  (writes into blocks still to allocate, as when a file is sized and then written by
-  CopyFile, run in worker threads with unwritten extents), `GetFileAttributesEx` is
-  answered without opening the file (`FastIoQueryOpen`), listings take the attributes from
-  cached inodes under a single lock, and inodes, directory blocks and case-insensitive name
-  lookups are cached. NTFS keeps a copy of the attributes in the directory index; ext4 sorts
-  every directory block by name hash as it lists it, the remaining difference (0.26 vs.
-  0.23 µs an entry).
+* **Queue depth:** on this VM a single thread sending requests to the virtual NVMe disk is
+  CPU-bound at about 20k IOPS (every request costs an exit to QEMU and a completion
+  interrupt), which is where plain NTFS stays at QD32. WinLUKS and WinExt4 send queued
+  requests down from worker threads on several CPUs, as BitLocker does for writes, and
+  reach about three times as much. A large write that NTFS sends on its own (it extends a
+  file one write at a time) is shared out between the WinLUKS workers in 512 KiB pieces and
+  encrypted on several CPUs at once.
+* **WinLUKS on a raw disk (`L12`):** sequential 1 MiB QD8 writes and reads at 104% and 148%
+  of the plain disk (3,224 vs 3,086 MB/s, 13,412 vs 9,054 MB/s), random 4 KiB QD1 at 94–95%
+  and QD32 at 318–329%. The cipher is 8-way pipelined AES-NI XTS and runs at
+  `DISPATCH_LEVEL` in short chunks, so that no register holding round keys is saved where it
+  can't be wiped (see the WinLUKS README).
+* **WinLUKS vs. BitLocker:** WinLUKS is level with or ahead of BitLocker in every row: twice
+  its sequential read speed, 39% faster sequential writes, 3.7 times its QD32 random reads,
+  QD32 random writes level (62.8k vs 58.5k), 20% faster QD1 I/O. That NTFS inside WinLUKS is
+  faster than plain NTFS comes from the points above and from the volume stack, and has a
+  price: a plain partition carries Windows' volume filters (`volsnap` for shadow copies,
+  `fvevol` for BitLocker, which sees every I/O even on unencrypted volumes), while the
+  WinLUKS volume, a device of its own outside the PnP volume stack, gets none of them, so it
+  has no shadow copies (no Previous Versions, no VSS snapshots for backup tools). Crash
+  safety doesn't depend on them: flushes and write-through writes reach the disk either way
+  (tests `F4`, `L5`, power cuts in `F5`, `L6`).
+* **WinExt4** is ahead of NTFS or level with it everywhere: unbuffered I/O goes straight to
+  the disk asynchronously (writes into blocks still to allocate, as when a file is sized and
+  then written by CopyFile, run in worker threads with unwritten extents),
+  `GetFileAttributesEx` is answered without opening the file (`FastIoQueryOpen`), listings
+  take the attributes from cached inodes under a single lock and keep recently listed
+  directory blocks sorted by name hash, and inodes, directory blocks and case-insensitive
+  name lookups are cached. Freed clusters are TRIMmed once the journal can't bring them back.
+* **Buffered sequential writes** depend on the state of the guest's memory and of the
+  host's `tmpfs` more than on the drivers: the same build of NTFS + WinLUKS measured
+  827–2,067 MiB/s in three runs in a row, and plain NTFS and NTFS + WinLUKS measured 493 and
+  494 MiB/s in two runs one after the other, so that row shows the range over a day of runs.
+  The other rows repeat within a few percent.
 
 ## Setup
 
@@ -197,13 +204,13 @@ the work directory is backed by RAM (`tmpfs`) or disk.
 | What | Where | Size |
 | --- | --- | --- |
 | Base image (`windows.qcow2`, read-only at runtime) | `vm/` on the SSD | 29.1 GiB allocated (64 GiB virtual), plus 0.5 MiB OVMF vars and the TPM state |
-| Guest `C:` overlay (copy-on-write) | `/tmp/volume-drivers/vm/` | ~0.4 GiB after boot and deploy; ~1.4 GiB after a full matrix run and ~2 GiB after a day of runs (it grows with what Windows writes to `C:`: paging file, Defender definitions) |
-| Test disk images and scratch, per test | `/tmp/volume-drivers/t/<test>/` | removed when the test passes, kept when it fails (the oldest failures are pruned past 6 GiB); the largest peak is ~6.7 GiB (`F5`, the power-cut test's sparse 4 GiB volume plus its reference copy), then ~4.6 GiB (`F12`, a RAM dump of the 4 GiB guest besides its volumes); LUKS images stay sparse (only what holds data is encrypted, so the 3 TiB volume of `F13` takes ~150 MiB) |
+| Guest `C:` overlay (copy-on-write) | `/tmp/volume-drivers/vm/` | ~0.4 GiB after boot and deploy; ~1.4 GiB after a full matrix run and ~2.2 GiB after a day of runs (it grows with what Windows writes to `C:`: paging file, Defender definitions) |
+| Test disk images and scratch, per test | `/tmp/volume-drivers/t/<test>/` | removed when the test passes, kept when it fails (the oldest failures are pruned past 6 GiB); the largest peak is 3.5–8.9 GiB (`F5`, the power-cut test's sparse 4 GiB volume plus its reference copy; TRIM of freed clusters punches holes in the images and keeps it lower), then ~4.6 GiB (`F12`, a RAM dump of the 4 GiB guest besides its volumes); LUKS images stay sparse (only what holds data is encrypted, so the 3 TiB volume of `F13` takes ~150 MiB) |
 | Shared inputs (ext4 source trees) | `/tmp/volume-drivers/shared/` | ~100 MiB, wiped at the start of a run |
 | Host unit-test images and fuzz corpora (`make check`) | `/tmp/volume-drivers/host_tests`, `/tmp/volume-drivers/fuzz` | ~610 MiB and ~230 MiB (the fuzz corpora grow a little with each run) |
 
 Base image apart (it stays on the SSD and is only read), the worst case in `/tmp` is about
-2 + 6.7 + 0.1 + 0.8 ≈ 9.6 GiB, so a full `make test` run stays well inside a 24 GiB `tmpfs`: every test prints its own
+2.2 + 8.9 + 0.1 + 0.8 ≈ 12 GiB, so a full `make test` run stays well inside a 24 GiB `tmpfs`: every test prints its own
 peak and the free space left (`work peak 426 MiB, 22.8 GiB free`), and the summary repeats
 them. The overlay keeps everything the guest writes until it is thrown away: `make reset`
 stops the VM and deletes it (the next start makes a new one from the base image). The harness
