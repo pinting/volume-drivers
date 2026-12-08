@@ -37,7 +37,7 @@ func (e Ext4) Name() string     { return e.name }
 func (Ext4) Windows() string    { return "ext4" }
 func (Ext4) DriverName() string { return "winext4.sys" }
 func (Ext4) Caps() fs.Caps {
-	return fs.Caps{Journaled: true, Sparse: true, HostFiles: true, HostOnly: true, PartType: 0x83, OwnVolumes: true}
+	return fs.Caps{Journaled: true, Sparse: true, HostFiles: true, HostOnly: true, PartType: 0x83, OwnVolumes: true, Trim: true}
 }
 
 // Mkfs makes the file system; files (paths with / for subdirectories) are put in by

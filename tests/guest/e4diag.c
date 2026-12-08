@@ -47,9 +47,10 @@ static int stats(void) {
         return 3;
     }
     printf("version=%s\nmounted=%u\nvolume_devices=%u\nself_test_failures=%u\npool_allocations=%lld\npool_bytes=%lld\n"
-           "corruption_errors=%llu\nio_errors=%llu\n",
+           "corruption_errors=%llu\nio_errors=%llu\ntrim_ranges=%llu\n",
            st.version_string, st.mounted, st.volume_devices, st.self_test_failures, (long long)st.pool_allocations,
-           (long long)st.pool_bytes, (unsigned long long)st.corruption_errors, (unsigned long long)st.io_errors);
+           (long long)st.pool_bytes, (unsigned long long)st.corruption_errors, (unsigned long long)st.io_errors,
+           (unsigned long long)st.trim_ranges);
     CloseHandle(h);
     return 0;
 }

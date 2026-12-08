@@ -295,6 +295,34 @@ int e4_os_write(void *dev, uint64_t off, const void *buf, size_t len, unsigned f
     return 0;
 }
 
+/* A TRIM writes a poison pattern through the simulated disk (with its volatile cache and
+ * power cuts): a cluster discarded while still in use then shows up as damage in the
+ * comparisons and e2fsck runs of the tests. E4_HOST_DISCARD=0: a device without TRIM. */
+int e4_os_discard(void *dev, const uint64_t *r, unsigned n) {
+    static uint8_t *poison;
+    const size_t chunk = 1 << 20;
+    const char *e = getenv("E4_HOST_DISCARD");
+
+    if (e && !strcmp(e, "0"))
+        return E4_ERR_UNSUPP;
+    if (!poison) {
+        poison = malloc(chunk);
+        if (!poison)
+            abort();
+        memset(poison, 0xD5, chunk);
+    }
+    for (unsigned i = 0; i < n; i++)
+        for (uint64_t off = r[2 * i], left = r[2 * i + 1]; left;) {
+            size_t len = left < chunk ? (size_t)left : chunk;
+            int err = e4_os_write(dev, off, poison, len, 0);
+            if (err)
+                return err;
+            off += len;
+            left -= len;
+        }
+    return 0;
+}
+
 int e4_os_flush(void *dev) {
     struct e4h_dev *d = dev;
     if (cache_n && cache_flush(d->fd))
