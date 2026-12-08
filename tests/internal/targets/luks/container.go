@@ -117,9 +117,82 @@ func segment0(path string, extra ...string) (segInfo, error) {
 	return segInfo{offset: o, sector: s.SectorSize, ivTweak: t}, nil
 }
 
-// encryptPayload has cryptsetup encrypt a scratch copy of the plaintext with the same volume
-// key, then moves only the ciphertext into the container.
+// cryptChunk is the granule of the sparse payload conversions: what lies in one is converted
+// whole if any of it holds data.
+const cryptChunk = 64 << 10
+
+// payloadRanges calls fn with the chunk-aligned runs of the payload (offsets from its start)
+// that hold data in path, where the payload starts at base.
+func (c *Container) payloadRanges(path string, base int64, fn func(off, n int64) error) error {
+	next := int64(0) // runs can share a chunk: convert it once
+	return image.DataRanges(path, base, c.PayloadSize, func(off, n int64) error {
+		start := max(next, (off-base)&^(cryptChunk-1))
+		end := min(c.PayloadSize, (off-base+n+cryptChunk-1)&^(cryptChunk-1))
+		if start >= end {
+			return nil
+		}
+		next = end
+		return fn(start, end-start)
+	})
+}
+
+// convert reads the payload runs that hold data from src (payload at srcBase), en- or
+// decrypts them and writes them to dst (payload at dstBase); skip leaves out chunks.
+func (c *Container) convert(cr *Crypter, src string, srcBase int64, dst string, dstBase int64, encrypt bool,
+	skip func([]byte) bool) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+	buf := make([]byte, 4<<20)
+	return c.payloadRanges(src, srcBase, func(off, length int64) error {
+		for end := off + length; off < end; {
+			n := min(int64(len(buf)), end-off)
+			if k, err := in.ReadAt(buf[:n], srcBase+off); int64(k) < n {
+				return fmt.Errorf("%s is shorter than the container (at %d): %v", src, srcBase+off+int64(k), err)
+			}
+			for i := int64(0); i < n; i += cryptChunk {
+				chunk := buf[i:min(n, i+cryptChunk)]
+				if skip != nil && skip(chunk) {
+					continue
+				}
+				res, err := cr.Crypt(off+i, chunk, encrypt)
+				if err != nil {
+					return err
+				}
+				if _, err := out.WriteAt(res, dstBase+off+i); err != nil {
+					return err
+				}
+			}
+			off += n
+		}
+		return nil
+	})
+}
+
+// encryptPayload encrypts the plaintext into the container with the volume key, the parts of
+// it that hold data only: a hole stays a hole, which reads back as noise through the cipher,
+// as the unwritten parts of a fresh LUKS device do (luksFormat doesn't wipe), so a mostly
+// empty multi-TiB volume costs only its data in tmpfs. File systems are made without
+// assuming zeros (mkfs.ext4 -E nodiscard). Ciphers our code lacks go through cryptsetup.
 func (c *Container) encryptPayload(plain, vk string) error {
+	cr, err := c.NewCrypter()
+	if err != nil {
+		return c.encryptWithCryptsetup(plain, vk)
+	}
+	return c.convert(cr, plain, 0, c.Path, c.DataOffset, true, nil)
+}
+
+// encryptWithCryptsetup has cryptsetup encrypt a scratch copy of the plaintext with the same
+// volume key, then moves only the ciphertext into the container (all of the payload: the
+// scratch copy is dense).
+func (c *Container) encryptWithCryptsetup(plain, vk string) error {
 	scratch := c.Path + ".scratch"
 	defer os.Remove(scratch)
 	if err := image.CopyRegion(plain, 0, scratch, 0, c.PayloadSize, true); err != nil {
@@ -154,9 +227,28 @@ func (c *Container) HeaderHash(disk string, base int64) (string, error) {
 	return image.RegionSHA256(disk, base, c.DataOffset)
 }
 
-// DecryptTo decrypts the payload with cryptsetup (offline reencrypt --decrypt) into plain;
-// disk/base: where the container sits ("" and 0: its own image).
+// DecryptTo decrypts the payload into plain, a sparse image; disk/base: where the container
+// sits ("" and 0: its own image). It decrypts with the volume key it knows (the cipher code
+// that crypt_test checks against cryptsetup) and leaves out what was never written (an
+// all-zero chunk of ciphertext, which no written data encrypts to), so a mostly empty
+// volume costs little tmpfs; ciphers that code lacks go through cryptsetup.
 func (c *Container) DecryptTo(plain, disk string, base int64) error {
+	if disk == "" {
+		disk = c.Path
+	}
+	cr, err := c.NewCrypter()
+	if err != nil {
+		return c.DecryptWithCryptsetup(plain, disk, base)
+	}
+	if err := image.Sparse(plain, c.PayloadSize); err != nil {
+		return err
+	}
+	return c.convert(cr, disk, base+c.DataOffset, plain, 0, false, image.AllZero)
+}
+
+// DecryptWithCryptsetup is DecryptTo by cryptsetup (offline reencrypt --decrypt): an image
+// copy, a dense decrypted one and the result.
+func (c *Container) DecryptWithCryptsetup(plain, disk string, base int64) error {
 	if disk == "" {
 		disk = c.Path
 	}

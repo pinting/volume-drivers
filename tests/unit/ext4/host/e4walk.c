@@ -598,9 +598,11 @@ static int run_line(char *line) {
             err = split(v[2], &dir, &name);
         if (!err) {
             e4_ilock_excl(dir);
-            e4_ilock_excl(in);
+            if (in != dir)
+                e4_ilock_excl(in);
             err = e4_link(dir, name, strlen(name), in);
-            e4_iunlock(in);
+            if (in != dir)
+                e4_iunlock(in);
             e4_iunlock(dir);
         }
     } else if (!strcmp(op, "unlink")) {
@@ -610,9 +612,11 @@ static int run_line(char *line) {
             err = resolve(v[1], &in);
         if (!err) {
             e4_ilock_excl(dir);
-            e4_ilock_excl(in);
+            if (in != dir)
+                e4_ilock_excl(in);
             err = e4_unlink(dir, name, strlen(name), in);
-            e4_iunlock(in);
+            if (in != dir)
+                e4_iunlock(in);
             e4_iunlock(dir);
         }
     } else if (!strcmp(op, "rename")) {
@@ -628,20 +632,23 @@ static int run_line(char *line) {
                 err = e;
         }
         if (!err) {
-            e4_ilock_excl(dir);
-            if (dir2 != dir)
-                e4_ilock_excl(dir2);
-            e4_ilock_excl(in);
-            if (victim && victim != in)
-                e4_ilock_excl(victim);
+            /* each inode once: an invalid rename (a directory into itself, onto its
+             * parent) names one inode twice, and the core's locks aren't recursive */
+            struct e4_inode *lk[4] = {dir, dir2, in, victim};
+            int nl = 0;
+            for (int i = 0; i < 4; i++) {
+                bool dup = !lk[i];
+                for (int j = 0; j < nl && !dup; j++)
+                    dup = lk[j] == lk[i];
+                if (!dup)
+                    lk[nl++] = lk[i];
+            }
+            for (int i = 0; i < nl; i++)
+                e4_ilock_excl(lk[i]);
             err = e4_rename(dir, name, strlen(name), in, dir2, name2, strlen(name2), victim,
                             n > 3 && !strcmp(v[3], "noreplace") ? E4_RENAME_NOREPLACE : 0);
-            if (victim && victim != in)
-                e4_iunlock(victim);
-            e4_iunlock(in);
-            if (dir2 != dir)
-                e4_iunlock(dir2);
-            e4_iunlock(dir);
+            while (nl > 0)
+                e4_iunlock(lk[--nl]);
         }
     } else if (!strcmp(op, "setxattr") || !strcmp(op, "rmxattr")) {
         NEED(!strcmp(op, "setxattr") ? 4 : 2);

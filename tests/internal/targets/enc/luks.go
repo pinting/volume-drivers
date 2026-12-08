@@ -44,11 +44,65 @@ func (LUKS) Deploy(m *vm.Machine, _ string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if rc != 0 && strings.Contains(out, "error 32") {
+		// the old driver is still loaded (stop pending: cached pages of a closed volume
+		// hold its device object): its image can be renamed, not replaced. Move it away
+		// and reboot, as WinExt4's deploy does.
+		report.Logf("WinLUKS: the old driver is still loaded, replacing it across a reboot")
+		g.PurgeStandbyList()
+		_, _ = g.PS(fmt.Sprintf(`$d = "$env:SystemRoot\System32\drivers\winluks.sys"
+if (Test-Path $d) { Move-Item -Force $d ('%s\winluks-old-' + [guid]::NewGuid() + '.sys.del') }`, g.ToolDir), time.Minute)
+		if err := m.Reboot(15 * time.Minute); err != nil {
+			return "", fmt.Errorf("rebooting to replace WinLUKS: %w", err)
+		}
+		// right after the boot the first start may still fail (seen: error 2): retry
+		for attempt := 0; attempt < 3; attempt++ {
+			_, _, _ = g.Winluks("uninstall", vm.WinluksOpts{Timeout: 2 * time.Minute})
+			if rc, out, err = g.Winluks("install", vm.WinluksOpts{Timeout: 2 * time.Minute}); err != nil {
+				return "", err
+			}
+			if rc == 0 {
+				break
+			}
+			time.Sleep(5 * time.Second)
+		}
+	}
 	if rc != 0 || !strings.Contains(out, "self-test passed") {
 		return "", fmt.Errorf("WinLUKS install failed (rc=%d): %s", rc, out)
 	}
 	return out, nil
 }
+
+// imageLoaded prints LOADED if winluks.sys is still mapped in the kernel 20 s after the
+// driver stopped, else the seconds it took to go (UNLOADED <s>). The image outlives
+// STOPPED until the last reference to its deleted device objects goes: a few seconds after
+// an NTFS volume closes (lazy closes of the file system's stream files); after WinExt4
+// mounts, not before the next boot (still there after minutes).
+const imageLoaded = `
+Add-Type -TypeDefinition @"
+using System; using System.Text; using System.Runtime.InteropServices;
+public static class WlDrv {
+  [DllImport("psapi.dll")] public static extern bool EnumDeviceDrivers([Out] IntPtr[] a, int cb, out int needed);
+  [DllImport("psapi.dll", CharSet=CharSet.Unicode)] public static extern int GetDeviceDriverBaseNameW(IntPtr b, StringBuilder s, int n);
+}
+"@
+function Mapped {
+  $a = New-Object IntPtr[] 2048; $n = 0
+  [WlDrv]::EnumDeviceDrivers($a, 8 * $a.Length, [ref]$n) | Out-Null
+  for ($i = 0; $i -lt $n / 8; $i++) {
+    $sb = New-Object Text.StringBuilder 260
+    [WlDrv]::GetDeviceDriverBaseNameW($a[$i], $sb, 260) | Out-Null
+    if ($sb.ToString() -ieq "winluks.sys") { return $true }
+  }
+  return $false
+}
+$t0 = Get-Date
+while (Mapped) {
+  if (((Get-Date) - $t0).TotalSeconds -ge 20) { "LOADED"; return }
+  Start-Sleep 1
+}
+"UNLOADED {0:N0}" -f ((Get-Date) - $t0).TotalSeconds
+`
 
 func (LUKS) Cleanup(g *vm.Guest) (string, []string) {
 	var problems []string
@@ -83,6 +137,19 @@ for ($i = 0; $i -lt 15; $i++) {
 	}
 	if !strings.Contains(out, "STOPPED") {
 		problems = append(problems, "idle WinLUKS driver did not unload (leaked device object?): "+strings.TrimSpace(out))
+	} else if img := g.Out(imageLoaded, 3*time.Minute); !strings.Contains(img, "UNLOADED") {
+		// STOPPED, yet the image stays: DriverUnload ran, but a deleted volume device object
+		// is still referenced, and until it goes no new instance can load ("can't open the
+		// driver", error 2). After WinExt4 mounts on a WinLUKS volume one such reference
+		// stays for long (until the next boot, as far as anyone waited) outside our drivers
+		// (the volume's I/O and VPB counts are zero). Restart so that the next test starts
+		// with a driver that loads (cold: many warm resets wear out the emulated TPM).
+		report.Logf("WinLUKS is stopped but its image is still loaded (a closed volume's device object is referenced outside our drivers): restarting the VM")
+		if err := g.ColdReboot(15 * time.Minute); err != nil {
+			problems = append(problems, "rebooting to unload WinLUKS: "+err.Error())
+		}
+	} else if secs := strings.TrimPrefix(strings.TrimSpace(img), "UNLOADED "); secs != "0" {
+		report.Logf("WinLUKS's image unloaded %s s after the driver stopped", secs)
 	}
 
 	for _, line := range strings.Split(driverLog, "\n") {

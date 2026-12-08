@@ -42,6 +42,7 @@ type Ctx struct {
 	FS   fs.FileSystem // active file system (nil for RawBlock tests)
 	G    *vm.Guest     // administrator guest session
 	Seed uint64        // per-test deterministic seed
+	Work string        // this instance's scratch directory (<run work>/t/<instance>), removed when it passes
 
 	// ExpectDriverCorruption tells file system driver cleanup that corrupt-image errors
 	// in the kernel log are expected for this test (e.g. E11).
@@ -93,6 +94,10 @@ func (c *Ctx) Logf(format string, args ...any) { report.Logf(format, args...) }
 
 // Path returns a path inside the run's scratch directory.
 func (c *Ctx) Path(name string) string { return filepath.Join(c.Work, name) }
+
+// SharedPath returns a path in the run's shared scratch directory, for artifacts cached
+// across test instances (Cache); it outlives the per-test directories.
+func (e *Env) SharedPath(name string) string { return filepath.Join(e.Work, "shared", name) }
 
 // Tool returns the guest path to a deployed test tool binary.
 func (c *Ctx) Tool(name string) string { return c.G.ToolDir + `\` + name }
@@ -211,6 +216,18 @@ func (c *Ctx) MustPS(script string, timeout time.Duration) string {
 	out, err := c.G.MustPS(script, timeout)
 	c.Must(err, "PowerShell")
 	return out
+}
+
+// GuestMemMiB returns the guest's physical memory and the part of it that is free, in MiB
+// (memory-pressure tests size their hogs from it, so they work with any VM_MEM).
+func (c *Ctx) GuestMemMiB() (total, free int) {
+	out := c.MustPS(`$os = Get-CimInstance Win32_OperatingSystem; "$([int]($os.TotalVisibleMemorySize/1024)) $([int]($os.FreePhysicalMemory/1024))"`, time.Minute)
+	f := strings.Fields(out)
+	if len(f) >= 2 {
+		total, _ = strconv.Atoi(f[0])
+		free, _ = strconv.Atoi(f[1])
+	}
+	return total, free
 }
 
 // SHA computes the SHA-256 hex digest of a file inside the guest.

@@ -45,6 +45,8 @@ type Test struct {
 	Reboots bool
 	// LowResources marks tests that run only in Driver Verifier's fault-injection pass.
 	LowResources bool
+	// Bench marks benchmarks: they run only when --only names them.
+	Bench bool
 }
 
 var registry []*Test
@@ -88,7 +90,7 @@ func Tests() []*Test {
 
 func idNum(id string) int {
 	n := 0
-	fmt.Sscanf(strings.TrimLeft(id, "LFE"), "%d", &n)
+	fmt.Sscanf(strings.TrimLeft(id, "LFEP"), "%d", &n)
 	return n
 }
 
@@ -200,7 +202,7 @@ func (s Selection) Expand(lowResources bool) ([]Instance, []Skipped) {
 		}
 
 		for _, inst := range cands {
-			if (len(s.Only) > 0 && !matchesPattern(inst, s.Only)) || matchesPattern(inst, s.Skip) {
+			if (len(s.Only) > 0 && !matchesPattern(inst, s.Only)) || matchesPattern(inst, s.Skip) || (t.Bench && len(s.Only) == 0) {
 				continue
 			}
 			// FS-specific tests pinned to a single encryption layer (e.g. raw ext4 disk layouts)

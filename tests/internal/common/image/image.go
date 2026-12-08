@@ -8,9 +8,11 @@ package image
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"syscall"
 )
 
 // Size units.
@@ -61,9 +63,8 @@ func CopyRegion(src string, srcOff int64, dst string, dstOff, length int64, crea
 			return fmt.Errorf("%s is shorter than expected (at %d): %v", src, srcOff+int64(k), err)
 		}
 		if allZero(buf[:n]) {
-			// keep holes in sparse images (the target region is zero only if the file was
-			// created here or already is a hole: write anyway unless create)
-			if !create {
+			// keep holes: a zero chunk is written only where the target holds data
+			if !create && !isHole(out, dstOff, n) {
 				if _, err := out.WriteAt(buf[:n], dstOff); err != nil {
 					return err
 				}
@@ -77,6 +78,52 @@ func CopyRegion(src string, srcOff int64, dst string, dstOff, length int64, crea
 	}
 	return nil
 }
+
+// isHole reports whether [off, off+n) of f holds no data (SEEK_DATA finds none before its end).
+func isHole(f *os.File, off, n int64) bool {
+	const seekData = 3
+	next, err := f.Seek(off, seekData)
+	if err != nil {
+		return errors.Is(err, syscall.ENXIO) // no data after off
+	}
+	return next >= off+n
+}
+
+// DataRanges calls fn(off, n) for each run of [off, off+length) of path that may hold data,
+// in order, skipping holes (SEEK_DATA/SEEK_HOLE; where those aren't supported, all of it).
+func DataRanges(path string, off, length int64, fn func(off, n int64) error) error {
+	const seekData, seekHole = 3, 4
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	end := off + length
+	for off < end {
+		d, err := f.Seek(off, seekData)
+		if err != nil {
+			if errors.Is(err, syscall.ENXIO) {
+				return nil // only holes from off on
+			}
+			return fn(off, end-off)
+		}
+		if d >= end {
+			return nil
+		}
+		h, err := f.Seek(d, seekHole)
+		if err != nil || h > end {
+			h = end
+		}
+		if err := fn(d, h-d); err != nil {
+			return err
+		}
+		off = h
+	}
+	return nil
+}
+
+// AllZero reports whether b holds only zero bytes.
+func AllZero(b []byte) bool { return allZero(b) }
 
 func allZero(b []byte) bool {
 	for _, c := range b {

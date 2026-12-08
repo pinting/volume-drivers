@@ -6,6 +6,7 @@
 #   fsx.exe      file exerciser, durability journal, fill, memory hog, handle counts, paging file
 #   ejector.exe  asks for a disk's safe removal, as the tray icon does
 #   e4diag.exe   WinExt4's counters and debug log (its control device)
+#   fsbench.exe  file system benchmark (test P1)
 # Built by make build into build/guest.
 
 cmake_minimum_required(VERSION 3.16)
@@ -18,7 +19,7 @@ endif()
 
 set(CMAKE_C_STANDARD 11)
 
-foreach(tool blktest fsx ejector e4diag e4test)
+foreach(tool blktest fsx ejector e4diag e4test fsbench)
     add_executable(${tool} ${tool}.c)
     target_compile_definitions(${tool} PRIVATE _WIN32_WINNT=0x0A00)
     target_compile_options(${tool} PRIVATE -Wall -Wextra -Wno-unused-parameter -O2 -municode)

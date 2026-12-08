@@ -77,11 +77,31 @@ func (e *Env) Deploy() (string, error) {
 	}
 	exclScript := fmt.Sprintf(
 		"Add-MpPreference -ExclusionPath %s "+
-			"-ExclusionProcess 'winluks.exe','blktest.exe','fsx.exe','ejector.exe','e4diag.exe','e4test.exe' "+
+			"-ExclusionProcess 'winluks.exe','blktest.exe','fsx.exe','ejector.exe','e4diag.exe','e4test.exe','fsbench.exe' "+
 			"-ErrorAction SilentlyContinue; Remove-MpThreat -ErrorAction SilentlyContinue",
 		strings.Join(exclPaths, ","),
 	)
 	_, _ = g.PS(exclScript, 2*time.Minute)
+
+	// The guest's C: is a copy-on-write overlay in host RAM (tmpfs): Windows Update would
+	// download over a gigabyte into it after every boot. Turn it off (the base image stays
+	// as it is: this is redone on each overlay), drop what it downloaded and hand the freed
+	// space back to the host (TRIM punches it out of the overlay).
+	_, _ = g.PS(`$p = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU'
+New-Item $p -Force | Out-Null
+Set-ItemProperty $p NoAutoUpdate 1 -Type DWord
+$d = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization'
+New-Item $d -Force | Out-Null
+Set-ItemProperty $d DODownloadMode 0 -Type DWord
+foreach ($s in 'wuauserv','UsoSvc','DoSvc') {
+  Stop-Service $s -Force -ErrorAction SilentlyContinue
+  Set-Service $s -StartupType Disabled -ErrorAction SilentlyContinue
+}
+$dl = 'C:\Windows\SoftwareDistribution\Download'
+if (Get-ChildItem $dl -Force -ErrorAction SilentlyContinue) {
+  Remove-Item "$dl\*" -Recurse -Force -ErrorAction SilentlyContinue
+  Optimize-Volume -DriveLetter C -ReTrim -ErrorAction SilentlyContinue
+}`, 5*time.Minute)
 
 	if err := g.Push(g.ToolDir, files...); err != nil {
 		return "", err

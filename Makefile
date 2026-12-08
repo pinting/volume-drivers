@@ -21,13 +21,19 @@ ISO ?= $(CURDIR)/windows.iso
 TEST_FLAGS ?=
 TEST_WORK ?= /tmp/volume-drivers
 FUZZ_SECONDS ?= 20
+# Guest RAM and vCPUs. 4 GiB is enough for every I/O test; the L2 Argon2id slot at the LUKS2
+# maximum (4 GiB) is checked only when the guest has more (VM_MEM=6G).
+VM_MEM ?= 4G
+VM_CPUS ?= 6
 
 VM := $(CURDIR)/vm
 WLVM := $(CURDIR)/build/wlvm
 PS := $(WLVM) ps
 
 # QEMU: q35 with KVM, OVMF, a TPM 2.0 (swtpm), an xHCI controller and PCIe root ports for hot-plugged
-# test disks, S3/S4; QMP on vm/qmp.sock; WinRM, RDP and VNC on 127.0.0.1 only.
+# test disks, S3/S4; QMP on vm/qmp.sock; WinRM, RDP and VNC on 127.0.0.1 only. The system disk is an
+# SSD to Windows (rotation_rate=1) with TRIM passed down (discard=unmap), so what the guest frees on C:
+# is freed in the copy-on-write overlay on tmpfs too.
 # $(call qemu,ARGS) starts swtpm and QEMU in the background. WL_START_PAUSED=1 starts the
 # CPUs stopped (-S), so test disks can be plugged in before the firmware runs.
 OVMF := -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M
@@ -43,9 +49,10 @@ for i in {1..30}; do [ -S $(VM)/swtpm.sock ] && break; sleep 0.1; done
 qemu-system-x86_64 -name volume-drivers -enable-kvm -machine q35,smm=on,accel=kvm \
 	-global ICH9-LPC.disable_s3=0 -global ICH9-LPC.disable_s4=0 \
 	-cpu host,hv_relaxed,hv_spinlocks=0x1fff,hv_vapic,hv_time,hv_vpindex,hv_synic,hv_stimer,hv_reset \
-	-smp 6,sockets=1,cores=6,threads=1 -m 8G $(1) -drive if=pflash,format=raw,unit=1,file=$(3) \
+	-smp $(VM_CPUS),sockets=1,cores=$(VM_CPUS),threads=1 -m $(VM_MEM) $(1) -drive if=pflash,format=raw,unit=1,file=$(3) \
 	-chardev socket,id=chrtpm,path=$(VM)/swtpm.sock -tpmdev emulator,id=tpm0,chardev=chrtpm -device tpm-crb,tpmdev=tpm0 \
-	-drive id=disk0,if=none,file=$(2),format=qcow2,cache=writeback -device ide-hd,drive=disk0,bus=ide.0,bootindex=1 \
+	-drive id=disk0,if=none,file=$(2),format=qcow2,cache=writeback,discard=unmap,detect-zeroes=unmap \
+	-device ide-hd,drive=disk0,bus=ide.0,bootindex=1,rotation_rate=1 \
 	-netdev user,id=net0,hostfwd=tcp:127.0.0.1:3389-:3389,hostfwd=tcp:127.0.0.1:5985-:5985 -device e1000e,netdev=net0 \
 	-vga std -usb -device usb-tablet -device qemu-xhci,id=xhci \
 	-device pcie-root-port,id=rp1,chassis=1,slot=1 -device pcie-root-port,id=rp2,chassis=2,slot=2 \
@@ -74,7 +81,7 @@ stop_vm() {
 }
 endef
 
-.PHONY: build check test setup start stop clean
+.PHONY: build check test setup start stop reset clean
 
 build:
 	make -C luks
@@ -142,6 +149,13 @@ stop:
 	[ -x $(WLVM) ] || (cd tests && go build -o ../build/ ./cmd/wlvm)
 	$(stop_vm)
 	stop_vm
+
+# throws away the guest's tmpfs overlay (everything written to C: since the base image)
+reset:
+	[ -x $(WLVM) ] || (cd tests && go build -o ../build/ ./cmd/wlvm)
+	$(stop_vm)
+	stop_vm
+	rm -rf $(TEST_WORK)/vm
 
 clean:
 	rm -rf build $(TEST_WORK)

@@ -264,6 +264,25 @@ func (m *Machine) Reboot(timeout time.Duration) error {
 	return err
 }
 
+// ColdReboot shuts Windows down and boots it in a fresh QEMU and TPM emulator, plugging the
+// test disks back in: what Reboot falls back to, without the warm reset that now and then
+// leaves the firmware or the boot manager stuck (seen after many in one QEMU process).
+func (m *Machine) ColdReboot(timeout time.Duration) error {
+	_, _ = m.Guest.PS("shutdown.exe /s /t 0 /f", 30*time.Second)
+	if st := m.WaitStatus(3*time.Minute, "shutdown"); st != "shutdown" {
+		m.BootRecoveries = append(m.BootRecoveries, "Windows didn't power off for a cold reboot ("+st+"): QEMU quit")
+	}
+	disks, err := m.restart(false, nil)
+	if err != nil {
+		return err
+	}
+	if !m.WaitBoot(timeout) {
+		return fmt.Errorf("VM didn't come back after a cold reboot: %s", m.Diagnose("coldreboot"))
+	}
+	_, err = m.replug(disks, nil)
+	return err
+}
+
 // HardReset presses reset: no flush, no shutdown.
 func (m *Machine) HardReset(timeout time.Duration) error {
 	if err := m.QMP("system_reset", nil, nil); err != nil {

@@ -46,7 +46,11 @@ func (e Ext4) Mkfs(img string, size int64, label string, sector int, files image
 	if err := image.Sparse(img, size); err != nil {
 		return err
 	}
-	args := []string{"-F", "-q", "-L", label, "-E", "root_owner=0:0"}
+	// nodiscard: mke2fs punches holes in an image file and then counts on them reading
+	// zeros (it leaves the inode tables and the journal unwritten and marks the tables
+	// zeroed), which isn't so once the image is encrypted sparsely (see luks.Container), nor
+	// on a real dm-crypt device
+	args := []string{"-F", "-q", "-L", label, "-E", "root_owner=0:0,nodiscard"}
 	if sector > 1024 {
 		args = append(args, "-b", strconv.Itoa(max(sector, 4096)))
 	}

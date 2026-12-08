@@ -7,6 +7,8 @@
 //   e4diag log      the driver's debug log since the last read
 //   e4diag volumes  the mounted ext4 volumes, one per line: volume GUID path, the disk and
 //                   partition number under it, drive letters and mount points, label
+//   e4diag perf CMD runs CMD (a command line) and prints where WinExt4's time went meanwhile:
+//                   IRPs by major function, fast I/O, the core's synchronous device I/O
 //   e4diag walk DIR the tree under DIR in the manifest format of the host's e4walk (path,
 //                   type, perm, uid, gid, inode, size, crc32c/->target/major,minor,
 //                   user xattrs, mtime, links), read through the Windows APIs: the VM tests
@@ -407,7 +409,91 @@ static int volumes(void) {
     return 0;
 }
 
+static int get_stats(HANDLE h, winext4_stats* st) {
+    DWORD ret;
+    if (!DeviceIoControl(h, IOCTL_WINEXT4_GET_STATS, NULL, 0, st, sizeof(*st), &ret, NULL) || ret < sizeof(*st)) {
+        fprintf(stderr, "IOCTL_WINEXT4_GET_STATS: error %lu (an older driver?)\n", GetLastError());
+        return 3;
+    }
+    return 0;
+}
+
+static void perf_line(const char* what, uint64_t n, uint64_t ticks, double freq) {
+    if (n)
+        printf("%-24s %10llu %10.1f ms %9.1f us\n", what, (unsigned long long)n, ticks * 1e3 / freq, ticks * 1e6 / freq / n);
+}
+
+/* runs the rest of the command line and prints the counters' deltas */
+static int perf(void) {
+    static const char* majors[WINEXT4_PERF_MAJORS] = {
+        "CREATE", "CREATE_NAMED_PIPE", "CLOSE", "READ", "WRITE", "QUERY_INFORMATION", "SET_INFORMATION",
+        "QUERY_EA", "SET_EA", "FLUSH_BUFFERS", "QUERY_VOLUME_INFORMATION", "SET_VOLUME_INFORMATION",
+        "DIRECTORY_CONTROL", "FILE_SYSTEM_CONTROL", "DEVICE_CONTROL", "INTERNAL_DEVICE_CONTROL", "SHUTDOWN",
+        "LOCK_CONTROL", "CLEANUP", "CREATE_MAILSLOT", "QUERY_SECURITY", "SET_SECURITY", "POWER", "SYSTEM_CONTROL",
+        "DEVICE_CHANGE", "QUERY_QUOTA", "SET_QUOTA", "PNP"};
+    static const char* fast[4] = {"fast read", "fast write", "fast query", "fast other"};
+    static const char* dev[3] = {"device read", "device write", "device flush"};
+    HANDLE h = open_driver();
+    winext4_stats a, b;
+    wchar_t* cmd = GetCommandLineW();
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+    LARGE_INTEGER f, t0, t1;
+    DWORD code = 0;
+    int quoted = 0;
+
+    ZeroMemory(&si, sizeof(si));
+    si.cb = sizeof(si);
+    /* skip "e4diag perf " (the program name may be quoted) */
+    for (int words = 0; *cmd && words < 2;) {
+        if (*cmd == L'"')
+            quoted = !quoted;
+        else if (*cmd == L' ' && !quoted) {
+            words++;
+            while (*cmd == L' ')
+                cmd++;
+            continue;
+        }
+        cmd++;
+    }
+    if (get_stats(h, &a))
+        return 3;
+    QueryPerformanceCounter(&t0);
+    if (!CreateProcessW(NULL, cmd, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi)) {
+        fprintf(stderr, "can't run %ls: error %lu\n", cmd, GetLastError());
+        return 3;
+    }
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    GetExitCodeProcess(pi.hProcess, &code);
+    QueryPerformanceCounter(&t1);
+    QueryPerformanceFrequency(&f);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    if (get_stats(h, &b))
+        return 3;
+    CloseHandle(h);
+    double freq = (double)b.perf_freq;
+    printf("PERF wall %.1f ms, exit code %lu\n%-24s %10s %13s %12s\n", (t1.QuadPart - t0.QuadPart) * 1e3 / f.QuadPart,
+           code, "what", "count", "total", "average");
+    for (int i = 0; i < WINEXT4_PERF_MAJORS; i++)
+        perf_line(majors[i], b.irp_count[i] - a.irp_count[i], b.irp_ticks[i] - a.irp_ticks[i], freq);
+    for (int i = 0; i < 4; i++)
+        perf_line(fast[i], b.fast_count[i] - a.fast_count[i], b.fast_ticks[i] - a.fast_ticks[i], freq);
+    for (int i = 0; i < 3; i++)
+        perf_line(dev[i], b.dev_count[i] - a.dev_count[i], b.dev_ticks[i] - a.dev_ticks[i], freq);
+    for (int i = 0; i < 8; i++) {
+        char what[16];
+        snprintf(what, sizeof(what), "probe %d", i);
+        perf_line(what, b.probe_count[i] - a.probe_count[i], b.probe_ticks[i] - a.probe_ticks[i], freq);
+    }
+    printf("device bytes read %llu, written %llu\n", (unsigned long long)(b.dev_bytes[0] - a.dev_bytes[0]),
+           (unsigned long long)(b.dev_bytes[1] - a.dev_bytes[1]));
+    return (int)code;
+}
+
 int wmain(int argc, wchar_t** argv) {
+    if (argc >= 3 && !wcscmp(argv[1], L"perf"))
+        return perf();
     if (argc == 2 && !wcscmp(argv[1], L"volumes"))
         return volumes();
     if (argc == 3 && !wcscmp(argv[1], L"walk"))
@@ -416,6 +502,6 @@ int wmain(int argc, wchar_t** argv) {
         return stats();
     if (argc == 2 && !wcscmp(argv[1], L"log"))
         return read_log();
-    fprintf(stderr, "usage: e4diag stats | log | volumes | walk DIR\n");
+    fprintf(stderr, "usage: e4diag stats | log | volumes | walk DIR | perf COMMAND...\n");
     return 1;
 }

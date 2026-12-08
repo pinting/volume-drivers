@@ -59,6 +59,13 @@ func unlock(c *harness.Ctx) {
 		{5, "pbkdf2-sha512 1M", []string{"--pbkdf", "pbkdf2", "--hash", "sha512", "--pbkdf-force-iterations", "1000000"}},
 		{6, "argon2id 4 GiB x4", []string{"--pbkdf", "argon2id", "--pbkdf-memory", "4194304", "--pbkdf-parallel", "4", "--pbkdf-force-iterations", "4"}},
 	}
+	// Argon2id at 4 GiB needs a guest with more memory than that (VM_MEM=6G): a smaller one
+	// would only measure its paging file, and every search of all slots (a wrong
+	// passphrase) would run into it, so the slot isn't made at all
+	if totalMiB, _ := c.GuestMemMiB(); totalMiB < 5632 {
+		c.Logf("%s: left out, the guest has %d MiB (run with VM_MEM=6G)", kdfSlots[3].what, totalMiB)
+		kdfSlots = kdfSlots[:3]
+	}
 	for _, k := range kdfSlots {
 		f := c.Path(fmt.Sprintf("l2_kdf%d.txt", k.slot))
 		c.Must(os.WriteFile(f, []byte(fmt.Sprintf("kdf slot %d passphrase", k.slot)), 0o644), "writing a passphrase")
@@ -175,10 +182,25 @@ func unlock(c *harness.Ctx) {
 	// a detached header pointed at the wrong device (disk numbers shift when disks come and
 	// go): one with a file system or a partition table is refused, by the CLI and by the
 	// driver (CLI check skipped), and nothing on it changes
-	plain := plainDisk(c, "l2plain", 64*MiB, c.Letter())
+	pl := c.Letter()
+	plain := plainDisk(c, "l2plain", 64*MiB, pl)
 	np := c.DiskNumber("l2plain")
-	before, err := image.FileSHA256(plain)
-	c.Must(err, "hashing the plain disk")
+	// Windows writes to a freshly formatted, mounted NTFS volume on its own for a while (its
+	// log, System Volume Information): the snapshot waits until that has settled
+	var before string
+	for i := 0; ; i++ {
+		c.MustPS("Write-VolumeCache "+pl, time.Minute)
+		h1, err := image.FileSHA256(plain)
+		c.Must(err, "hashing the plain disk")
+		time.Sleep(3 * time.Second)
+		c.MustPS("Write-VolumeCache "+pl, time.Minute)
+		h2, err := image.FileSHA256(plain)
+		c.Must(err, "hashing the plain disk")
+		if h1 == h2 || i == 10 {
+			before = h2
+			break
+		}
+	}
 	for _, w := range []struct{ dev, what string }{{fmt.Sprintf("disk%dp1", np), "an NTFS partition"}, {fmt.Sprintf("disk%d", np), "a partitioned whole disk"}} {
 		args := "open " + w.dev + " --header " + c.Tool("l2_header.img") + " --no-letter"
 		rc, out := c.Winluks(args, vm.WinluksOpts{Passphrase: p(pw)})

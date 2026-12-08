@@ -30,6 +30,7 @@ type Result struct {
 	Title   string `json:"title"`
 	Status  string `json:"status"` // PASS, FAIL, ERROR
 	Seconds int    `json:"seconds"`
+	WorkMiB int    `json:"work_mib"` // peak scratch disk usage
 	Message string `json:"message,omitempty"`
 }
 
@@ -53,6 +54,14 @@ func NewEnv(root, work string, seed uint64) (*Env, error) {
 		work = DefaultWorkDir
 	}
 	if err := os.MkdirAll(work, 0o755); err != nil {
+		return nil, err
+	}
+	// scratch left by an earlier run (per-test directories, shared caches); the VM overlay
+	// in <work>/vm stays
+	for _, d := range []string{"t", "shared"} {
+		_ = os.RemoveAll(filepath.Join(work, d))
+	}
+	if err := os.MkdirAll(filepath.Join(work, "shared"), 0o755); err != nil {
 		return nil, err
 	}
 	return &Env{
@@ -85,6 +94,68 @@ func WorkBacking(path string) string {
 	default:
 		return fmt.Sprintf("disk (%.1f GiB free)", availGiB)
 	}
+}
+
+// DiskUsage returns the bytes allocated under path (sparse files count only what they hold).
+func DiskUsage(path string) int64 {
+	var total int64
+	_ = filepath.Walk(path, func(_ string, fi os.FileInfo, err error) error {
+		if err == nil {
+			if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+				total += st.Blocks * 512
+			}
+		}
+		return nil
+	})
+	return total
+}
+
+func freeBytes(path string) int64 {
+	var st syscall.Statfs_t
+	if syscall.Statfs(path, &st) != nil {
+		return -1
+	}
+	return int64(st.Bavail) * int64(st.Bsize)
+}
+
+// pruneFailedWork removes the scratch directories kept from failed tests, oldest first,
+// while the work file system has less than minFree bytes free.
+func (e *Env) pruneFailedWork(minFree int64) {
+	dirs, _ := os.ReadDir(filepath.Join(e.Work, "t"))
+	sort.Slice(dirs, func(i, j int) bool {
+		a, _ := dirs[i].Info()
+		b, _ := dirs[j].Info()
+		return a != nil && b != nil && a.ModTime().Before(b.ModTime())
+	})
+	for _, d := range dirs {
+		if f := freeBytes(e.Work); f < 0 || f >= minFree {
+			return
+		}
+		p := filepath.Join(e.Work, "t", d.Name())
+		report.Logf("work: removing %s (kept from a failed test) to free space", p)
+		_ = os.RemoveAll(p)
+	}
+}
+
+// peakWatch samples the disk usage of dir every few seconds until stop is closed and
+// returns the largest value seen.
+func peakWatch(dir string, stop <-chan struct{}) <-chan int64 {
+	res := make(chan int64, 1)
+	go func() {
+		peak := DiskUsage(dir)
+		t := time.NewTicker(3 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-stop:
+				res <- max(peak, DiskUsage(dir))
+				return
+			case <-t.C:
+				peak = max(peak, DiskUsage(dir))
+			}
+		}
+	}()
+	return res
 }
 
 // cleanup restores the VM to an idle state, runs every registered encryption and file
@@ -152,7 +223,15 @@ func (e *Env) runOne(inst Instance, label string) Result {
 		FS:   inst.FS,
 		G:    e.VM.Guest,
 		Seed: seed,
+		Work: filepath.Join(e.Work, "t", safeName(name)),
 	}
+	e.pruneFailedWork(6 << 30)
+	_ = os.RemoveAll(c.Work)
+	if err := os.MkdirAll(c.Work, 0o755); err != nil {
+		report.Logf("creating %s: %v", c.Work, err)
+	}
+	stopPeak := make(chan struct{})
+	peakRes := peakWatch(c.Work, stopPeak)
 
 	dumpsBefore := map[string]bool{}
 	for _, d := range c.Bugchecks() {
@@ -221,8 +300,20 @@ func (e *Env) runOne(inst Instance, label string) Result {
 		e.VM.BootRecoveries = nil
 	}
 
+	close(stopPeak)
+	peak := <-peakRes
+	workNote := fmt.Sprintf("work peak %.0f MiB", float64(peak)/(1<<20))
+	if status == "PASS" {
+		_ = os.RemoveAll(c.Work)
+	} else {
+		workNote += ", kept in " + c.Work
+	}
+	if f := freeBytes(e.Work); f >= 0 {
+		workNote += fmt.Sprintf(", %.1f GiB free", float64(f)/(1<<30))
+	}
+
 	dt := time.Since(t0)
-	summaryLine := fmt.Sprintf("===== %s: %s (%.0f s)", name, status, dt.Seconds())
+	summaryLine := fmt.Sprintf("===== %s: %s (%.0f s, %s)", name, status, dt.Seconds(), workNote)
 	if msg != "" {
 		summaryLine += "\n" + msg
 	}
@@ -235,6 +326,7 @@ func (e *Env) runOne(inst Instance, label string) Result {
 		Title:   inst.Test.Title,
 		Status:  status,
 		Seconds: int(dt.Seconds()),
+		WorkMiB: int(peak >> 20),
 		Message: msg,
 	}
 	if inst.FS != nil {
@@ -297,7 +389,7 @@ func Summary(results []Result, started time.Time) int {
 	report.Logf("===== summary")
 	bad := 0
 	for _, r := range results {
-		report.Logf("%-24s %-5s %5d s  %s", r.Test, r.Status, r.Seconds, report.Head(r.Title, 150))
+		report.Logf("%-24s %-5s %5d s %6d MiB  %s", r.Test, r.Status, r.Seconds, r.WorkMiB, report.Head(r.Title, 120))
 	}
 	for _, r := range results {
 		if r.Status != "PASS" {

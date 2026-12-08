@@ -66,6 +66,9 @@ func (g *Guest) Out(script string, timeout time.Duration) string {
 	return r.Stdout
 }
 
+// ColdReboot shuts the guest down and starts it in a fresh QEMU (see Machine.ColdReboot).
+func (g *Guest) ColdReboot(timeout time.Duration) error { return g.m.ColdReboot(timeout) }
+
 // Wait waits until WinRM answers.
 func (g *Guest) Wait(timeout time.Duration) bool {
 	deadline := time.Now().Add(timeout)

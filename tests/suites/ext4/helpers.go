@@ -48,7 +48,7 @@ func e4walker(c *harness.Ctx) string {
 
 func e4source(c *harness.Ctx, opts ext4img.Opts, key string) string {
 	return c.Cache("e4src-"+key, func() any {
-		dir := c.Path("e4src-" + key)
+		dir := c.SharedPath("e4src-" + key)
 		os.RemoveAll(dir)
 		c.Must(ext4img.MakeSource(dir, opts), "making ext4 source tree %s", key)
 		return dir

@@ -88,25 +88,120 @@ void *e4_os_alloc(size_t size) { return malloc(size ? size : 1); }
 void *e4_os_zalloc(size_t size) { return calloc(1, size ? size : 1); }
 void e4_os_free(void *p) { free(p); }
 
+/* A reader/writer lock that knows its exclusive owner, so a recursive acquisition (which
+ * a pthread rwlock answers with EDEADLK, after which the unlocks corrupt it) stops the
+ * program with a message instead of hanging it later. */
 struct e4_lock {
-    pthread_rwlock_t rw;
+    pthread_mutex_t m;
+    pthread_cond_t cv;
+    pthread_t owner;            /* the exclusive owner while excl > 0 */
+    unsigned excl;              /* 1 while held exclusively */
+    unsigned shared;            /* shared holders */
 };
 
 e4_lock *e4_os_lock_new(void) {
-    e4_lock *l = malloc(sizeof(*l));
-    if (l)
-        pthread_rwlock_init(&l->rw, NULL);
+    e4_lock *l = calloc(1, sizeof(*l));
+    if (l) {
+        pthread_mutex_init(&l->m, NULL);
+        pthread_cond_init(&l->cv, NULL);
+    }
     return l;
 }
 void e4_os_lock_free(e4_lock *l) {
-    pthread_rwlock_destroy(&l->rw);
+    if (l->excl || l->shared) {
+        fprintf(stderr, "e4walk: freeing a held lock (%u exclusive, %u shared)\n", l->excl, l->shared);
+        abort();
+    }
+    pthread_cond_destroy(&l->cv);
+    pthread_mutex_destroy(&l->m);
     free(l);
 }
-void e4_os_lock_shared(e4_lock *l) { pthread_rwlock_rdlock(&l->rw); }
-void e4_os_lock_excl(e4_lock *l) { pthread_rwlock_wrlock(&l->rw); }
-bool e4_os_try_shared(e4_lock *l) { return pthread_rwlock_tryrdlock(&l->rw) == 0; }
-bool e4_os_try_excl(e4_lock *l) { return pthread_rwlock_trywrlock(&l->rw) == 0; }
-void e4_os_unlock(e4_lock *l) { pthread_rwlock_unlock(&l->rw); }
+static bool mine(e4_lock *l) { return l->excl && pthread_equal(l->owner, pthread_self()); }
+/* the core's locks aren't recursive (e4_os.h): taking one again would deadlock with a
+ * plain rwlock, or corrupt it; say so at once */
+static void recursion(const char *what) {
+    fprintf(stderr, "e4walk: a lock this thread holds exclusively taken again (%s)\n", what);
+    abort();
+}
+static bool lock_shared(e4_lock *l, bool wait) {
+    pthread_mutex_lock(&l->m);
+    if (mine(l))
+        recursion("shared");
+    while (l->excl && wait)
+        pthread_cond_wait(&l->cv, &l->m);
+    bool ok = !l->excl;
+    if (ok)
+        l->shared++;
+    pthread_mutex_unlock(&l->m);
+    return ok;
+}
+static bool lock_excl(e4_lock *l, bool wait) {
+    pthread_mutex_lock(&l->m);
+    if (mine(l))
+        recursion("exclusive");
+    while ((l->excl || l->shared) && wait)
+        pthread_cond_wait(&l->cv, &l->m);
+    bool ok = !l->excl && !l->shared;
+    if (ok) {
+        l->owner = pthread_self();
+        l->excl = 1;
+    }
+    pthread_mutex_unlock(&l->m);
+    return ok;
+}
+void e4_os_lock_shared(e4_lock *l) { lock_shared(l, true); }
+void e4_os_lock_excl(e4_lock *l) { lock_excl(l, true); }
+bool e4_os_try_shared(e4_lock *l) { return lock_shared(l, false); }
+bool e4_os_try_excl(e4_lock *l) { return lock_excl(l, false); }
+void e4_os_unlock(e4_lock *l) {
+    pthread_mutex_lock(&l->m);
+    if (mine(l))
+        l->excl--;
+    else if (l->shared)
+        l->shared--;
+    else {
+        fprintf(stderr, "e4walk: releasing a lock that isn't held\n");
+        abort();
+    }
+    if (!l->excl && !l->shared)
+        pthread_cond_broadcast(&l->cv);
+    pthread_mutex_unlock(&l->m);
+}
+
+/* an error-checking mutex: a recursive lock or a foreign unlock stops the program */
+struct e4_mutex {
+    pthread_mutex_t m;
+};
+e4_mutex *e4_os_mutex_new(void) {
+    e4_mutex *m = malloc(sizeof(*m));
+    pthread_mutexattr_t a;
+    if (!m)
+        return NULL;
+    pthread_mutexattr_init(&a);
+    pthread_mutexattr_settype(&a, PTHREAD_MUTEX_ERRORCHECK);
+    pthread_mutex_init(&m->m, &a);
+    pthread_mutexattr_destroy(&a);
+    return m;
+}
+void e4_os_mutex_free(e4_mutex *m) {
+    if (pthread_mutex_destroy(&m->m)) {
+        fprintf(stderr, "e4walk: freeing a held mutex\n");
+        abort();
+    }
+    free(m);
+}
+void e4_os_mutex_lock(e4_mutex *m) {
+    if (pthread_mutex_lock(&m->m)) {
+        fprintf(stderr, "e4walk: a mutex taken again by its holder\n");
+        abort();
+    }
+}
+void e4_os_mutex_unlock(e4_mutex *m) {
+    if (pthread_mutex_unlock(&m->m)) {
+        fprintf(stderr, "e4walk: releasing a mutex that isn't held\n");
+        abort();
+    }
+}
 
 int e4_os_read(void *dev, uint64_t off, void *buf, size_t len) {
     struct e4h_dev *d = dev;

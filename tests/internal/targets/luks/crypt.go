@@ -137,15 +137,22 @@ func (c *Container) DecryptRegion(off, length int64, disk string, base int64) ([
 		return nil, err
 	}
 	defer f.Close()
-	b := make([]byte, length)
-	if _, err := f.ReadAt(b, base+c.DataOffset+off); err != nil {
-		return nil, err
-	}
 	cr, err := c.NewCrypter()
 	if err != nil {
 		return nil, err
 	}
-	return cr.Crypt(off, b, false)
+	// whole encryption sectors around the region (a file system's superblock is 1 KiB in)
+	sec := int64(cr.sector)
+	start, end := off/sec*sec, (off+length+sec-1)/sec*sec
+	b := make([]byte, end-start)
+	if _, err := f.ReadAt(b, base+c.DataOffset+start); err != nil {
+		return nil, err
+	}
+	dec, err := cr.Crypt(start, b, false)
+	if err != nil {
+		return nil, err
+	}
+	return dec[off-start : off-start+length], nil
 }
 
 // EncryptRegion encrypts plaintext into the payload at off (the inverse of DecryptRegion).
