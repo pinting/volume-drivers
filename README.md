@@ -104,20 +104,20 @@ encrypted, for BitLocker); all volumes use 4 KiB blocks or clusters.
 | Workload | NTFS | NTFS + WinLUKS | ext4 (WinExt4) | ext4 + WinLUKS | NTFS + BitLocker |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | **512 MiB file, unbuffered (overlapped)** | | | | | |
-| Sequential write, 1 MiB, QD8 (file sized first, as CopyFile does) | 2,324 MiB/s | 2,414 MiB/s | 2,865 MiB/s | 2,808 MiB/s | 2,065 MiB/s |
-| Sequential read, 1 MiB, QD8 | 9,004 MiB/s | 9,100 MiB/s | 9,242 MiB/s | 9,101 MiB/s | 5,719 MiB/s |
-| Random read 4 KiB, QD1 / QD32 (IOPS) | 15.4k / 20.3k | 15.5k / 20.3k | 15.6k / 21.4k | 15.9k / 21.5k | 12.9k / 18.3k |
-| Random write 4 KiB, QD1 / QD32 (IOPS) | 15.3k / 19.4k | 15.3k / 19.9k | 15.3k / 19.9k | 15.2k / 19.4k | 12.8k / 63.7k |
+| Sequential write, 1 MiB, QD8 (file sized first, as CopyFile does) | 2,125 MiB/s | 2,389 MiB/s | 2,793 MiB/s | 2,708 MiB/s | 1,951 MiB/s |
+| Sequential read, 1 MiB, QD8 | 9,013 MiB/s | 9,177 MiB/s | 9,049 MiB/s | 9,268 MiB/s | 4,998 MiB/s |
+| Random read 4 KiB, QD1 / QD32 (IOPS) | 15.4k / 20.5k | 15.1k / 20.3k | 15.6k / 20.8k | 15.7k / 20.9k | 13.1k / 17.8k |
+| Random write 4 KiB, QD1 / QD32 (IOPS) | 15.0k / 19.5k | 14.9k / 19.4k | 15.2k / 20.0k | 14.9k / 19.6k | 12.6k / 61.9k |
 | **512 MiB file, buffered (Cache Manager)** | | | | | |
-| Sequential write, 1 MiB (+ flush) | 531 MiB/s | 665 MiB/s | 1,863 MiB/s | 1,409 MiB/s | 686 MiB/s |
-| Sequential read, 1 MiB | 9,659 MiB/s | 9,032 MiB/s | 8,669 MiB/s | 8,535 MiB/s | 9,062 MiB/s |
+| Sequential write, 1 MiB (+ flush) | 731 MiB/s | 733 MiB/s | 1,785 MiB/s | 1,398 MiB/s | 448 MiB/s |
+| Sequential read, 1 MiB | 9,378 MiB/s | 8,813 MiB/s | 8,478 MiB/s | 8,554 MiB/s | 9,138 MiB/s |
 | **2,000 files of 4 KiB in one directory** | | | | | |
-| Create + write + close | 10,222/s | 10,561/s | 21,188/s | 20,682/s | 9,812/s |
-| Enumerate (FindFirstFile, entries) | 4.38M/s | 4.46M/s | 3.05M/s | 2.89M/s | 4.28M/s |
-| Stat (GetFileAttributesEx) | 259k/s | 248k/s | 294k/s | 298k/s | 258k/s |
-| Open + unbuffered read + close | 4,503/s | 4,759/s | 6,082/s | 6,195/s | 4,352/s |
-| Rename | 11,991/s | 11,575/s | 14,420/s | 14,884/s | 7,664/s |
-| Delete | 19,929/s | 19,400/s | 39,862/s | 40,489/s | 20,204/s |
+| Create + write + close | 10,266/s | 10,677/s | 21,232/s | 21,115/s | 10,001/s |
+| Enumerate (FindFirstFile, entries) | 4.44M/s | 4.35M/s | 3.87M/s | 3.80M/s | 4.28M/s |
+| Stat (GetFileAttributesEx) | 255k/s | 241k/s | 288k/s | 285k/s | 250k/s |
+| Open + unbuffered read + close | 4,667/s | 4,655/s | 6,101/s | 6,099/s | 4,212/s |
+| Rename | 10,849/s | 11,561/s | 15,014/s | 15,149/s | 11,513/s |
+| Delete | 19,122/s | 19,566/s | 40,261/s | 40,340/s | 20,340/s |
 
 Notes:
 * **WinLUKS on a raw disk (`L12`):** sequential 1 MiB QD8 writes and reads run at 102% and
@@ -125,18 +125,28 @@ Notes:
   87–94%. The cipher is 8-way pipelined AES-NI XTS and runs at `DISPATCH_LEVEL` in short
   chunks, so that no register holding round keys is saved where it can't be wiped (see the
   WinLUKS README).
-* **WinLUKS vs. BitLocker:** WinLUKS keeps up with plain NTFS everywhere, which puts it 59%
-  ahead of BitLocker on sequential reads and 20% on 4 KiB QD1 I/O. BitLocker's QD32 random
-  writes are three times faster (it batches them), the one row where it leads.
-* **WinExt4** is ahead of NTFS or within run-to-run noise of it (buffered reads vary by about
-  10% between runs) on everything but enumeration: unbuffered I/O goes
-  straight to the disk asynchronously (writes into blocks still to allocate, as when a file
-  is sized and then written by CopyFile, run in worker threads with unwritten extents), the
-  attribute queries of `GetFileAttributesEx` are answered without opening the file
-  (`FastIoQueryOpen`), and inodes, directory blocks and case-insensitive name lookups are
-  cached. Listing a directory reads every entry's inode (NTFS keeps a copy of the attributes
-  in the index), which makes enumeration about a third slower; a 2,000-file directory still
-  lists in under a millisecond.
+* **WinLUKS vs. BitLocker:** WinLUKS keeps up with plain NTFS everywhere, which puts it over 80%
+  ahead of BitLocker on sequential reads and 15–19% on 4 KiB QD1 I/O. BitLocker's QD32
+  random writes are three times faster (it batches them), the one row where it leads.
+  That NTFS inside WinLUKS writes sequentially a little faster than plain NTFS (4–12% in
+  every run) comes from the volume stack, not from the cipher, and has a price: a plain
+  partition carries Windows' volume filters (`volsnap` for shadow copies, `fvevol` for
+  BitLocker, which sees every I/O even on unencrypted volumes), while the WinLUKS volume, a
+  device of its own outside the PnP volume stack, gets none of them, so it has no shadow
+  copies (no Previous Versions, no VSS snapshots for backup tools). Crash safety doesn't
+  depend on them: flushes and write-through writes reach the disk either way (tests `F4`,
+  `L5`, power cuts in `F5`, `L6`). Other rows where one or the other leads swap places from
+  run to run.
+* **WinExt4** is ahead of NTFS or within run-to-run noise of it (the buffered sequential
+  rows move by up to 40% between runs, for NTFS as much as for ext4) everywhere but directory
+  enumeration, where it reaches 87%: unbuffered I/O goes straight to the disk asynchronously
+  (writes into blocks still to allocate, as when a file is sized and then written by
+  CopyFile, run in worker threads with unwritten extents), `GetFileAttributesEx` is
+  answered without opening the file (`FastIoQueryOpen`), listings take the attributes from
+  cached inodes under a single lock, and inodes, directory blocks and case-insensitive name
+  lookups are cached. NTFS keeps a copy of the attributes in the directory index; ext4 sorts
+  every directory block by name hash as it lists it, the remaining difference (0.26 vs.
+  0.23 µs an entry).
 
 ## Setup
 
