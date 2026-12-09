@@ -200,6 +200,9 @@ func (g *Guest) HoldOpen(path string, d time.Duration) (int, error) {
 		}
 		time.Sleep(time.Second)
 	}
+	if !g.Alive(pid) {
+		return 0, fmt.Errorf("couldn't open %s to hold it (the process ended)", path)
+	}
 	return 0, fmt.Errorf("the process holding %s didn't start", path)
 }
 

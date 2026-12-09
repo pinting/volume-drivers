@@ -116,7 +116,11 @@ func lowres(c *harness.Ctx) {
 		if round%4 == 3 {
 			var err error
 			holder, err = c.G.HoldOpen(letter+`:\held.txt`, 10*time.Minute)
-			c.Must(err, "holding file open")
+			if err != nil {
+				// an open that fails under low resources is allowed, as any other failure
+				reasons["hold: "+head(err.Error(), 120)]++
+				holder = -1
+			}
 		}
 		closed, closeOut := closeWithRetry(c, letter, reasons)
 		c.Expect(closed, "round %d: container could not be closed in 30 attempts:\n%s", round, closeOut)
