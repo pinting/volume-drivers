@@ -140,6 +140,9 @@ func (m *Machine) Hung() bool {
 // test disks are dropped: the test that hung is over.
 func (m *Machine) Recover(timeout time.Duration) error {
 	shot := m.Diagnose("recover")
+	if m.Hung() {
+		shot += "; " + m.hangReport()
+	}
 	if pid := m.pid(); pid > 0 {
 		_ = syscall.Kill(pid, syscall.SIGKILL) // a blocked main loop ignores SIGTERM
 		for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(500 * time.Millisecond) {
@@ -305,4 +308,37 @@ func sortedKeys[V any](m map[string]V) []string {
 		}
 	}
 	return keys
+}
+
+// hangReport writes what can be seen of a hung QEMU without ptrace (Yama forbids attaching
+// a debugger): each thread's state and kernel wait channel, and the counters of the cache
+// disks' NBD servers (a main loop stuck draining a request the server never answered shows
+// a client and a request count that doesn't move). Returns where it went.
+func (m *Machine) hangReport() string {
+	var b strings.Builder
+	pid := m.pid()
+	tasks, _ := filepath.Glob(fmt.Sprintf("/proc/%d/task/*", pid))
+	for _, t := range tasks {
+		comm, _ := os.ReadFile(filepath.Join(t, "comm"))
+		wchan, _ := os.ReadFile(filepath.Join(t, "wchan"))
+		stat, _ := os.ReadFile(filepath.Join(t, "stat"))
+		state := ""
+		if i := strings.LastIndexByte(string(stat), ')'); i >= 0 && i+2 < len(stat) {
+			state = string(stat[i+2 : i+3])
+		}
+		fmt.Fprintf(&b, "thread %s %-16s %s %s\n", filepath.Base(t), strings.TrimSpace(string(comm)), state, wchan)
+	}
+	for id, d := range m.disks {
+		if d.Opts.Cache != nil {
+			st := d.Opts.Cache.Stats()
+			fmt.Fprintf(&b, "disk %s: NBD cache %+v\n", id, st)
+			time.Sleep(2 * time.Second)
+			fmt.Fprintf(&b, "disk %s: 2 s later %+v\n", id, d.Opts.Cache.Stats())
+		}
+	}
+	path := filepath.Join(m.Work, "qemu_hang_"+time.Now().Format("150405")+".txt")
+	if err := os.WriteFile(path, []byte(b.String()), 0o644); err != nil {
+		return "hang report: " + err.Error()
+	}
+	return "hang report " + path
 }

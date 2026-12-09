@@ -111,8 +111,15 @@ func SerialOf(id string) string {
 }
 
 // Detach unplugs test disk id (a surprise removal for the guest) and releases its image.
-func (m *Machine) Detach(id string) error {
-	defer delete(m.disks, id)
+func (m *Machine) Detach(id string) (err error) {
+	defer func() {
+		// a disk whose QMP commands timed out stays listed for Recover's hang report (and
+		// DetachAll); Recover forgets it
+		var ne interface{ Timeout() bool }
+		if err == nil || !errors.As(err, &ne) || !ne.Timeout() {
+			delete(m.disks, id)
+		}
+	}()
 	q, err := qmp.Dial(m.qmpSock())
 	if err != nil {
 		return err
