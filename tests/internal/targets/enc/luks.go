@@ -140,11 +140,10 @@ for ($i = 0; $i -lt 15; $i++) {
 	} else if img := g.Out(imageLoaded, 3*time.Minute); !strings.Contains(img, "UNLOADED") {
 		// STOPPED, yet the image stays: DriverUnload ran, but a deleted volume device object
 		// is still referenced, and until it goes no new instance can load ("can't open the
-		// driver", error 2). After WinExt4 mounts on a WinLUKS volume one such reference
-		// stays for long (until the next boot, as far as anyone waited) outside our drivers
-		// (the volume's I/O and VPB counts are zero). Restart so that the next test starts
+		// driver", error 2). That's a reference leak (WinExt4 once kept the one the I/O
+		// manager takes for each mount): a failure. Restart so that the next test starts
 		// with a driver that loads (cold: many warm resets wear out the emulated TPM).
-		report.Logf("WinLUKS is stopped but its image is still loaded (a closed volume's device object is referenced outside our drivers): restarting the VM")
+		problems = append(problems, "WinLUKS is stopped but its image stayed loaded for 20 s: a closed volume's device object is still referenced")
 		if err := g.ColdReboot(15 * time.Minute); err != nil {
 			problems = append(problems, "rebooting to unload WinLUKS: "+err.Error())
 		}
