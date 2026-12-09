@@ -223,6 +223,19 @@ size is then ~4.1 GiB on the host. 4 GiB covers every test except the Argon2id k
 LUKS2's maximum memory cost (4 GiB): `L2` leaves that slot out unless the guest has more
 memory (`make test VM_MEM=6G TEST_FLAGS="--only L2"`, after `make stop`).
 
+How little the VM can do with, measured on the I/O-heaviest tests (`P1`, `F2`, `F4`, `F5`, `F9`,
+`F12`, `E9`, `L3`, `L4`, `L6`, `L12`; guest memory sampled every 30 s): the idle guest commits
+~1.55 GiB, and under load at most ~1.75 GiB.
+
+| `VM_MEM` | QEMU on the host | Tests | Benchmarks |
+| --- | ---: | --- | --- |
+| 4G (default) | ~4.1 GiB | all pass (full matrix) | the table above |
+| 3G | ~3.1 GiB | all of these pass, and the first 45 of the full matrix | as at 4 GiB |
+| 2G | ~2.1 GiB | all of these pass (free memory falls to ~0.2 GiB) | buffered reads and writes about halve (NTFS 3.8 GB/s read, 246 MiB/s write) and NTFS+LUKS sequential writes lose ~40%: Windows' file cache is squeezed |
+
+So 3 GiB is the least that keeps the benchmarks honest, and 2 GiB is enough for correctness
+testing; `F12`'s RAM dump in `/tmp` shrinks with the guest (~3.6 GiB peak at 3 GiB).
+
 `build/wltest list` prints which tests a given selection will run. `build/wlvm ps "<command>"`
 runs PowerShell in the guest. `build/wlvm` can also check the VM's state, press keys, take
 screenshots and power the VM down (see `build/wlvm --help`).
