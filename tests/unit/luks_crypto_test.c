@@ -191,6 +191,7 @@ static int run_vectors(const char* path) {
     size_t cap = 0;
     ssize_t len;
     int count = 0;
+    const bool wide = have_vaes;
 
     if (!f) {
         perror(path);
@@ -238,7 +239,9 @@ static int run_vectors(const char* path) {
         CHECK(ptlen == ctlen && ptlen % ss == 0, "vector length");
         CHECK(luks_crypto_init(&ctx, LUKS_CIPHER_AES, m, ss, key, (uint32_t)keylen) == LUKS_CRYPTO_OK, "init %s keylen %zu", mode, keylen);
 
-        for (hw = 0; hw <= (have_aesni ? 1 : 0); hw++) {
+        // hw 0: software; 1: AES-NI; 2: AES-NI with the VAES path for XTS
+        for (hw = 0; hw <= (have_aesni ? (wide ? 2 : 1) : 0); hw++) {
+            have_vaes = hw == 2;
             luks_crypto_encrypt_sectors(&ctx, start_iv, pt, buf, ptlen, hw);
             CHECK(memcmp(buf, ct, ctlen) == 0, "encrypt %s ss=%u iv=%" PRIu64 " keylen=%zu hw=%d", mode, ss, start_iv, keylen, hw);
 
@@ -253,6 +256,7 @@ static int run_vectors(const char* path) {
             CHECK(memcmp(buf, pt, ptlen) == 0, "in-place decrypt %s hw=%d", mode, hw);
         }
 
+        have_vaes = wide;
         luks_crypto_wipe(&ctx);
         free(keyh); free(pth); free(cth); free(pt); free(ct); free(buf);
         count++;
@@ -281,7 +285,7 @@ int main(int argc, char** argv) {
     int n = 0;
 
     luks_crypto_detect_cpu();
-    printf("AES-NI: %s\n", have_aesni ? "yes" : "no");
+    printf("AES-NI: %s, VAES: %s\n", have_aesni ? "yes" : "no", have_vaes ? "yes" : "no");
 
     test_sbox();
     test_fips197(false);

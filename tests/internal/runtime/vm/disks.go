@@ -22,6 +22,7 @@ type DiskOpts struct {
 	NVMe      bool // an NVMe disk on a PCIe hotplug port instead of USB storage (Windows doesn't TRIM USB disks)
 	Serial    string
 	Cache     *nbdcache.Server // served through a volatile-cache NBD disk instead of the image file
+	NoDiscard bool             // TRIM is accepted but leaves the image's storage allocated (benchmarks)
 }
 
 // Disk is a plugged-in test disk.
@@ -66,8 +67,12 @@ func (m *Machine) Attach(id, image string, o DiskOpts) error {
 	if o.Cache != nil {
 		file = map[string]any{"driver": "nbd", "server": map[string]any{"type": "unix", "path": o.Cache.Socket}, "export": "disk"}
 	}
+	discard := "unmap"
+	if o.NoDiscard {
+		discard = "ignore"
+	}
 	if _, err := q.Cmd("blockdev-add", qmp.Args{"driver": "raw", "node-name": "n" + id, "read-only": o.ReadOnly,
-		"discard": "unmap", "file": file, "cache": map[string]any{"direct": false}}); err != nil {
+		"discard": discard, "file": file, "cache": map[string]any{"direct": false}}); err != nil {
 		return err
 	}
 	d := &Disk{Image: image, Opts: o}

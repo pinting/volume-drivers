@@ -37,6 +37,22 @@ func Sparse(path string, size int64) error {
 	return f.Close()
 }
 
+// Preallocate gives every block of an existing file storage (the holes stay zeros), so that
+// writes into it don't allocate: the host's tmpfs allocates a page per 4 KiB written into a
+// hole, which benchmarks would otherwise count against whichever volume writes into holes.
+func Preallocate(path string) error {
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	return syscall.Fallocate(int(f.Fd()), 0, 0, st.Size())
+}
+
 // CopyRegion copies length bytes from src at srcOff to dst at dstOff; create makes dst a
 // new sparse file of dstOff+length bytes first.
 func CopyRegion(src string, srcOff int64, dst string, dstOff, length int64, create bool) error {

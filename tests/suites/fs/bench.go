@@ -73,7 +73,7 @@ func bench(c *harness.Ctx) {
 	if !nvme {
 		column += "_usb"
 	}
-	v := c.NewVolume(harness.VolumeSpec{ID: "p1", Size: 3 * GiB, NVMe: nvme, Label: "BENCH"})
+	v := c.NewVolume(harness.VolumeSpec{ID: "p1", Size: 3 * GiB, NVMe: nvme, Label: "BENCH", Preallocate: true})
 	benchSave(c, column, benchRun(c, v.Letter+":"))
 	v.Unmount()
 	v.Unplug()
@@ -83,7 +83,7 @@ func bench(c *harness.Ctx) {
 		return
 	}
 	// the same NTFS volume under BitLocker, fully encrypted (not used-space-only)
-	bl := c.NewVolume(harness.VolumeSpec{ID: "p1bl", Size: 3 * GiB, NVMe: true, Label: "BENCHBL"})
+	bl := c.NewVolume(harness.VolumeSpec{ID: "p1bl", Size: 3 * GiB, NVMe: true, Label: "BENCHBL", Preallocate: true})
 	c.MustPS(fmt.Sprintf(`
 $ErrorActionPreference = 'Stop'
 $pw = ConvertTo-SecureString 'BenchPass123!' -AsPlainText -Force

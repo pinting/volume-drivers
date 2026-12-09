@@ -29,6 +29,9 @@ type VolumeSpec struct {
 	HostFiles  image.Files // initial files populated during host-side Mkfs
 	Label      string      // volume label (truncated to 11 chars)
 	Enc        enc.Layer   // optional override (e.g. differential tests create an enc.None baseline)
+	// Preallocate: the image takes its full size in the work directory and TRIM leaves it
+	// allocated, so no write lands in a hole of the host's tmpfs (benchmarks)
+	Preallocate bool
 }
 
 // Volume is a mounted (or mountable) file system volume backed by any enc.Layer.
@@ -88,6 +91,9 @@ func (c *Ctx) NewVolume(spec VolumeSpec) *Volume {
 	}
 	prepared, err := layer.PrepareDisk(req)
 	c.Must(err, "preparing %s volume %s", layer.Name(), spec.ID)
+	if spec.Preallocate {
+		c.Must(image.Preallocate(prepared.Image), "preallocating %s", prepared.Image)
+	}
 
 	v := &Volume{
 		c:         c,
@@ -121,6 +127,7 @@ func (v *Volume) diskOpts() DiskOpts {
 		NVMe:      v.Spec.NVMe,
 		Removable: v.Spec.Removable,
 		Cache:     v.Cache,
+		NoDiscard: v.Spec.Preallocate,
 	}
 }
 
