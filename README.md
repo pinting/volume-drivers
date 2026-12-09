@@ -204,13 +204,13 @@ the work directory is backed by RAM (`tmpfs`) or disk.
 | What | Where | Size |
 | --- | --- | --- |
 | Base image (`windows.qcow2`, read-only at runtime) | `vm/` on the SSD | 29.1 GiB allocated (64 GiB virtual), plus 0.5 MiB OVMF vars and the TPM state |
-| Guest `C:` overlay (copy-on-write) | `/tmp/volume-drivers/vm/` | ~0.4 GiB after boot and deploy; ~1.4 GiB after a full matrix run and ~2.2 GiB after a day of runs (it grows with what Windows writes to `C:`: paging file, Defender definitions) |
+| Guest `C:` overlay (copy-on-write) | `/tmp/volume-drivers/vm/` | ~0.4 GiB after boot and deploy; ~3.1 GiB after a full matrix run (measured on a fresh overlay; earlier runs saw 1.4–2.2 GiB) (it grows with what Windows writes to `C:`: paging file, Defender definitions) |
 | Test disk images and scratch, per test | `/tmp/volume-drivers/t/<test>/` | removed when the test passes, kept when it fails (the oldest failures are pruned past 6 GiB); the largest peak is 3.5–8.9 GiB (`F5`, the power-cut test's sparse 4 GiB volume plus its reference copy; TRIM of freed clusters punches holes in the images and keeps it lower), then ~4.6 GiB (`F12`, a RAM dump of the 4 GiB guest besides its volumes); LUKS images stay sparse (only what holds data is encrypted, so the 3 TiB volume of `F13` takes ~150 MiB) |
 | Shared inputs (ext4 source trees) | `/tmp/volume-drivers/shared/` | ~100 MiB, wiped at the start of a run |
 | Host unit-test images and fuzz corpora (`make check`) | `/tmp/volume-drivers/host_tests`, `/tmp/volume-drivers/fuzz` | ~610 MiB and ~230 MiB (the fuzz corpora grow a little with each run) |
 
 Base image apart (it stays on the SSD and is only read), the worst case in `/tmp` is about
-2.2 + 8.9 + 0.1 + 0.8 ≈ 12 GiB, so a full `make test` run stays well inside a 24 GiB `tmpfs`: every test prints its own
+3.1 + 8.9 + 0.1 + 0.8 ≈ 13 GiB, so a full `make test` run stays well inside a 24 GiB `tmpfs`: every test prints its own
 peak and the free space left (`work peak 426 MiB, 22.8 GiB free`), and the summary repeats
 them. The overlay keeps everything the guest writes until it is thrown away: `make reset`
 stops the VM and deletes it (the next start makes a new one from the base image). The harness
