@@ -153,7 +153,9 @@ func runCrashRound(t *testing.T, walker, work, base, empty string, orig ext4img.
 		t.Fatalf("round %d: the uncut run: exit %d\n%s", round, code, tail(se))
 	}
 	total, _ := strconv.Atoi(wm[1])
-	cut := 1 + rand.New(rand.NewSource(seed+int64(round))).Intn(total)
+	// (the cut comes instead of the write after this one: there has to be one. The commits that
+	// the time brings make the number of writes differ a little from run to run.)
+	cut := 1 + rand.New(rand.NewSource(seed+int64(round))).Intn(max(1, total-5))
 
 	copyFile(base, img)
 	out, se, code := walkerRun(walker, []string{"E4_TRACE_LINES=1", fmt.Sprintf("E4_CRASH_AFTER_WRITES=%d", cut),
