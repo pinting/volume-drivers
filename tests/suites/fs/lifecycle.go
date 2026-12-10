@@ -197,15 +197,21 @@ func removal(c *harness.Ctx) {
 // programs write: the file system may be unable to dismount then, and must let go of the
 // deleted volume all the same (the runner checks that the driver unloads afterwards).
 func testRemovalRacingForcedClose(c *harness.Ctx, v *harness.Volume) {
-	for round := 0; round < 8; round++ {
+	for round := 0; round < 9; round++ {
 		v.Plug()
 		v.Mount()
 		writer := c.Spawn(fmt.Sprintf("%s fsx %s %d 1000000 8388608 %s", c.Tool("fsx.exe"), v.Path("race.bin"),
 			c.Seed+uint64(round), c.Tool("f6_model.bin")), c.Tool("f6_fsx.txt"))
 		time.Sleep(4 * time.Second)
 		c.Expect(c.G.Alive(writer), "fsx stopped before the removal (round %d): %s", round, fsxVerdict(c.Text(c.Tool("f6_fsx.txt"))))
-		closer := c.Spawn(fmt.Sprintf("%s close %s: --force", c.Tool("winluks.exe"), v.Letter), c.Tool("f6_close.txt"))
-		time.Sleep(time.Duration(round) * 120 * time.Millisecond)
+		closer := 0
+		// Every third time the disk goes without a close. Not with NTFS: pulled out while files
+		// are being written, it doesn't always let go of the old mount, and the driver stays
+		// loaded until the next boot (see the WinLUKS README).
+		if round%3 != 0 || c.FS.Name() == "ntfs" {
+			closer = c.Spawn(fmt.Sprintf("%s close %s: --force", c.Tool("winluks.exe"), v.Letter), c.Tool("f6_close.txt"))
+			time.Sleep(time.Duration(round) * 100 * time.Millisecond)
+		}
 		v.Unplug()
 		open := true
 		for i := 0; i < 20 && open; i++ {
@@ -214,7 +220,9 @@ func testRemovalRacingForcedClose(c *harness.Ctx, v *harness.Volume) {
 		}
 		c.Expect(!open, "round %d: the volume is still open after a forced close and a removal:\n%s", round, c.Status())
 		c.G.Kill(writer)
-		c.G.Kill(closer)
+		if closer != 0 {
+			c.G.Kill(closer)
+		}
 	}
 }
 
