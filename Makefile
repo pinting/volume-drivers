@@ -94,7 +94,9 @@ build:
 check:
 	mkdir -p $(TEST_WORK) build/gotmp
 	BIN_DIR=$(CURDIR)/build/host_tests WORK=$(TEST_WORK)/host_tests bash tests/unit/run_host_tests.sh
-	(cd tests && GOTMPDIR=$(CURDIR)/build/gotmp go test ./...)
+	# GOTMPDIR is for the test binaries alone (/tmp may be noexec): the tests' own temporary
+	# files, which t.TempDir puts there too if it is set, belong in /tmp
+	(cd tests && GOTMPDIR=$(CURDIR)/build/gotmp go test -exec "env -u GOTMPDIR" ./...)
 	FUZZ_BIN=$(CURDIR)/build/fuzz FUZZ_OUT=$(TEST_WORK)/fuzz bash tests/fuzz/run_fuzz.sh $(FUZZ_SECONDS) $(TEST_WORK)/host_tests/images
 
 test: build
