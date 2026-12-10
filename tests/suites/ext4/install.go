@@ -93,7 +93,6 @@ Remove-Item -Recurse -Force C:\inst -ErrorAction SilentlyContinue`, 2*time.Minut
 		return strings.Join(append(lines, "path "+n, "task "+file), "\n")
 	}
 	expect := func(when string, installed bool) {
-		// the last uninstaller deletes itself a second after it ends
 		got, want := "", state(installed)
 		for i := 0; i < 10; i++ {
 			if got = installState(c); got == want {
@@ -111,7 +110,14 @@ Remove-Item -Recurse -Force C:\inst -ErrorAction SilentlyContinue`, 2*time.Minut
 	install := func() { must(`C:\inst\ext4\install.bat`); must(`C:\inst\luks\install.bat`) }
 	reboot := func() { c.Must(c.VM.Reboot(15*time.Minute), "rebooting") }
 
-	// over the drivers that are installed and running
+	// over the drivers that are installed and running, another winext4.sys first: the one in
+	// System32 has to be replaced each time
+	c.MustPS(`New-Item -ItemType Directory -Force C:\inst\other | Out-Null
+Copy-Item C:\inst\ext4\* C:\inst\other
+Add-Content C:\inst\other\winext4.sys 'another'`, 2*time.Minute)
+	must(`C:\inst\other\install.bat`)
+	same := c.MustPS(`(Get-FileHash C:\inst\other\winext4.sys).Hash -eq (Get-FileHash "$env:SystemRoot\System32\drivers\winext4.sys").Hash`, 2*time.Minute)
+	c.Expect(strings.TrimSpace(same) == "True", "E19: install.bat over a running driver didn't copy winext4.sys")
 	install()
 	expect("after installing over running drivers", true)
 
@@ -124,6 +130,7 @@ Remove-Item -Recurse -Force C:\inst -ErrorAction SilentlyContinue`, 2*time.Minut
 	// a fresh installation: WinExt4, a restart, WinLUKS
 	must(`C:\inst\ext4\install.bat`)
 	reboot()
+	c.Expect(strings.Contains(c.PS(`C:\winluks\e4diag.exe stats`, time.Minute).Stdout, "self_test_failures=0"), "E19: the freshly installed WinExt4 doesn't run")
 	must(`C:\inst\luks\install.bat`)
 	expect("after a fresh installation", true)
 
