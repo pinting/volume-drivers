@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"volume-drivers.test/internal/targets/fs/ext4img"
@@ -36,14 +37,13 @@ func TestStress(t *testing.T) {
 		{"casefold", 64, []string{"-O", "casefold", "-E", "encoding=utf8"}},
 		{"no-journal", 64, []string{"-O", "^has_journal"}},
 		{"ext3", 64, []string{"-t", "ext3"}},
+		// deleted files still open then are freed: nothing is left for the next mount
 		{"shutdown", 64, nil},
+		{"shutdown-list", 64, []string{"-O", "^orphan_file"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			bins := []string{asan, tsan}
-			if c.name == "shutdown" {
-				bins = bins[:1]
-			}
 			for i, bin := range bins {
 				img := filepath.Join(t.TempDir(), "img")
 				if err := os.WriteFile(img, nil, 0o644); err != nil {
@@ -54,7 +54,7 @@ func TestStress(t *testing.T) {
 				}
 				run(t, "mkfs.ext4", append(append([]string{}, c.mkfs...), "-q", "-F", img)...)
 				args := []string{"-w", img, "stress", "6", "4", "1"}
-				if c.name == "shutdown" {
+				if strings.HasPrefix(c.name, "shutdown") {
 					args = append(args, "shutdown")
 				}
 				cmd := exec.Command(bin, args...)
@@ -62,13 +62,6 @@ func TestStress(t *testing.T) {
 					filepath.Join(repoRoot(), "tests", "unit", "ext4", "host", "tsan.supp"))
 				if out, err := cmd.CombinedOutput(); err != nil {
 					t.Fatalf("run %d: %v\n%s", i, err, tail(string(out)))
-				}
-				if c.name == "shutdown" {
-					// files were open, deleted: the next mount finishes them
-					cmd := exec.Command(bin, "-w", img, "run", "/dev/null")
-					if out, err := cmd.CombinedOutput(); err != nil {
-						t.Fatalf("mounting again: %v\n%s", err, tail(string(out)))
-					}
 				}
 				run(t, "e2fsck", "-fn", img)
 			}

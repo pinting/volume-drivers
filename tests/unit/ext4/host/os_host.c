@@ -330,6 +330,11 @@ int e4_os_flush(void *dev) {
     return fdatasync(d->fd) ? E4_ERR_IO : 0;
 }
 
+void *e4_os_self(void) {
+    static __thread char self;
+    return &self;
+}
+
 void e4_os_now(int64_t *sec, uint32_t *nsec) {
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
