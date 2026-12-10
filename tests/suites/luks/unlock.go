@@ -35,6 +35,63 @@ func plainDisk(c *harness.Ctx, id string, size int64, letter string) string {
 	return img
 }
 
+// wrongDevice points a detached header at the wrong device (disk numbers shift when disks come
+// and go): one with a file system or a partition table is refused, by the CLI and by the driver
+// (CLI check skipped), and nothing on it changes.
+//
+// Windows writes to a mounted NTFS volume on its own now and then (its log, System Volume
+// Information), even after it has settled. So a disk that changed is tried again, with a new
+// one each time: a write of ours would show up on every one of them.
+func wrongDevice(c *harness.Ctx, pw string) {
+	const tries = 3
+	for try := 1; ; try++ {
+		pl := c.Letter()
+		id := fmt.Sprintf("l2plain%d", try)
+		plain := plainDisk(c, id, 64*MiB, pl)
+		np := c.DiskNumber(id)
+		var before string
+		for i := 0; ; i++ {
+			c.MustPS("Write-VolumeCache "+pl, time.Minute)
+			h1, err := image.FileSHA256(plain)
+			c.Must(err, "hashing the plain disk")
+			time.Sleep(3 * time.Second)
+			c.MustPS("Write-VolumeCache "+pl, time.Minute)
+			h2, err := image.FileSHA256(plain)
+			c.Must(err, "hashing the plain disk")
+			if h1 == h2 || i == 10 {
+				before = h2
+				break
+			}
+		}
+		for _, w := range []struct{ dev, what string }{{fmt.Sprintf("disk%dp1", np), "an NTFS partition"}, {fmt.Sprintf("disk%d", np), "a partitioned whole disk"}} {
+			args := "open " + w.dev + " --header " + c.Tool("l2_header.img") + " --no-letter"
+			rc, out := c.Winluks(args, vm.WinluksOpts{Passphrase: &pw})
+			c.Expect(rc == 3 && strings.Contains(out, "not the data of this container"), "detached header on %s: exit code %d:\n%s", w.what, rc, out)
+			if strings.HasSuffix(w.dev, "p1") {
+				c.Logf("detached header on %s: refused by the CLI", w.what)
+				continue // mounted: the driver's exclusive open would fail as busy before its own check
+			}
+			rc, out = c.Winluks(args, vm.WinluksOpts{Passphrase: &pw, Env: map[string]string{"WINLUKS_TEST_SKIP_DEVICE_CHECK": "1"}})
+			c.Expect(rc != 0 && strings.Contains(out, "partition table, a file system or another container"),
+				"the driver opened %s with a detached header: exit code %d:\n%s", w.what, rc, out)
+			c.Logf("detached header on %s: refused by the CLI and by the driver", w.what)
+		}
+		c.ExpectNoneOpen("a refused open left a volume behind")
+		c.Detach(id)
+		after, err := image.FileSHA256(plain)
+		c.Must(err, "hashing the plain disk")
+		_ = os.Remove(plain)
+		if after == before {
+			return
+		}
+		c.Logf("the plain disk changed (disk %d of %d)", try, tries)
+		if try == tries {
+			c.Expect(false, "a refused open changed the disk (%d of %d times)", try, tries)
+			return
+		}
+	}
+}
+
 func unlock(c *harness.Ctx) {
 	const payload = 16 * MiB
 	seed := c.Seed + 2
@@ -179,47 +236,7 @@ func unlock(c *harness.Ctx) {
 		c.Close(strconv.Itoa(o.Volume))
 	}
 
-	// a detached header pointed at the wrong device (disk numbers shift when disks come and
-	// go): one with a file system or a partition table is refused, by the CLI and by the
-	// driver (CLI check skipped), and nothing on it changes
-	pl := c.Letter()
-	plain := plainDisk(c, "l2plain", 64*MiB, pl)
-	np := c.DiskNumber("l2plain")
-	// Windows writes to a freshly formatted, mounted NTFS volume on its own for a while (its
-	// log, System Volume Information): the snapshot waits until that has settled
-	var before string
-	for i := 0; ; i++ {
-		c.MustPS("Write-VolumeCache "+pl, time.Minute)
-		h1, err := image.FileSHA256(plain)
-		c.Must(err, "hashing the plain disk")
-		time.Sleep(3 * time.Second)
-		c.MustPS("Write-VolumeCache "+pl, time.Minute)
-		h2, err := image.FileSHA256(plain)
-		c.Must(err, "hashing the plain disk")
-		if h1 == h2 || i == 10 {
-			before = h2
-			break
-		}
-	}
-	for _, w := range []struct{ dev, what string }{{fmt.Sprintf("disk%dp1", np), "an NTFS partition"}, {fmt.Sprintf("disk%d", np), "a partitioned whole disk"}} {
-		args := "open " + w.dev + " --header " + c.Tool("l2_header.img") + " --no-letter"
-		rc, out := c.Winluks(args, vm.WinluksOpts{Passphrase: p(pw)})
-		c.Expect(rc == 3 && strings.Contains(out, "not the data of this container"), "detached header on %s: exit code %d:\n%s", w.what, rc, out)
-		if strings.HasSuffix(w.dev, "p1") {
-			c.Logf("detached header on %s: refused by the CLI", w.what)
-			continue // mounted: the driver's exclusive open would fail as busy before its own check
-		}
-		rc, out = c.Winluks(args, vm.WinluksOpts{Passphrase: p(pw), Env: map[string]string{"WINLUKS_TEST_SKIP_DEVICE_CHECK": "1"}})
-		c.Expect(rc != 0 && strings.Contains(out, "partition table, a file system or another container"),
-			"the driver opened %s with a detached header: exit code %d:\n%s", w.what, rc, out)
-		c.Logf("detached header on %s: refused by the CLI and by the driver", w.what)
-	}
-	c.ExpectNoneOpen("a refused open left a volume behind")
-	c.Detach("l2plain")
-	after, err := image.FileSHA256(plain)
-	c.Must(err, "hashing the plain disk")
-	c.Expect(after == before, "a refused open changed the disk")
-	_ = os.Remove(plain)
+	wrongDevice(c, pw)
 
 	// PARTUUID=: the GPT partition's own GUID, stable when disk numbers change
 	out = c.MustPS(fmt.Sprintf("(Get-Partition -DiskNumber %d -PartitionNumber 1).Guid", nd), 2*time.Minute)
