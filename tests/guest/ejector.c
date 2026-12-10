@@ -7,10 +7,12 @@
  *       Finds the disk whose device instance ID contains <serial>, walks up to the removable
  *       ancestor (the USB device) and asks PnP to eject it, as Explorer's "Eject" does.
  *       Prints EJECT_OK, or EJECT_VETOED <veto type> <veto name>, or EJECT_FAILED <cr>.
+ *       After a veto by a volume: the processes that have files on it open (right afterwards).
  *       Exit code: 0 ejected, 1 vetoed, 2 other failure. */
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <winternl.h>
 #include <cfgmgr32.h>
 #include <stdio.h>
 #include <wchar.h>
@@ -18,6 +20,47 @@
 static const wchar_t* veto_names[] = { L"Unknown", L"LegacyDevice", L"PendingClose", L"WindowsApp", L"WindowsService",
                                        L"OutstandingOpen", L"Device", L"Driver", L"IllegalDeviceRequest", L"InsufficientPower",
                                        L"NonDisableable", L"LegacyDriver", L"InsufficientRights", L"AlreadyRemoved" };
+
+static GUID volume_guid = { 0x53f5630d, 0xb6bf, 0x11d0, { 0x94, 0xf2, 0x00, 0xa0, 0xc9, 0x1e, 0xfb, 0x8b } };
+
+typedef struct {
+    ULONG n;
+    ULONG_PTR pid[256];
+} process_ids;
+
+// the processes with files open on the volume with this device instance ID
+static void print_holders(wchar_t* id) {
+    wchar_t path[1024] = L"";
+    NTSTATUS(NTAPI * query)(HANDLE, void*, void*, ULONG, ULONG) =
+        (void*)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQueryInformationFile");
+    static process_ids ids;
+    ULONG_PTR iosb[2];
+    NTSTATUS st;
+    HANDLE h;
+
+    if (CM_Get_Device_Interface_ListW(&volume_guid, id, path, 1024, CM_GET_DEVICE_INTERFACE_LIST_PRESENT) != CR_SUCCESS || !path[0])
+        return;
+    h = CreateFileW(path, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) {
+        printf("holders: can't open %ls: %lu\n", path, GetLastError());
+        return;
+    }
+    st = query(h, iosb, &ids, sizeof(ids), 47 /* FileProcessIdsUsingFileInformation */);
+    printf("holders (%08lx):", (unsigned long)st);
+    for (ULONG i = 0; st >= 0 && i < ids.n && i < 256; i++) {
+        wchar_t image[MAX_PATH] = L"?";
+        DWORD len = MAX_PATH;
+        HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, (DWORD)ids.pid[i]);
+
+        if (p) {
+            QueryFullProcessImageNameW(p, 0, image, &len);
+            CloseHandle(p);
+        }
+        printf(" %lu=%ls", (unsigned long)ids.pid[i], image);
+    }
+    printf("\n");
+    CloseHandle(h);
+}
 
 int wmain(int argc, wchar_t** argv) {
     ULONG len;
@@ -92,6 +135,7 @@ int wmain(int argc, wchar_t** argv) {
         if (veto != PNP_VetoTypeUnknown || cr == CR_REMOVE_VETOED) {
             printf("EJECT_VETOED %ls %ls\n", (unsigned)veto < sizeof(veto_names) / sizeof(veto_names[0]) ? veto_names[veto] : L"?",
                    veto_name[0] ? veto_name : L"-");
+            print_holders(veto_name);
             return 1;
         }
 
