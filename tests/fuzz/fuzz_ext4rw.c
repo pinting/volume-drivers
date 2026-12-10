@@ -119,7 +119,8 @@ static void patch(const struct seed *s, const uint8_t *p) {
 }
 
 static const char *const names[] = {"a",  "d",      "h",    "frag", "l",  "slow", "x",   "big", "sparse", "new1", "new2",
-                                    "n1", "n2long", "file", "..",   "in", "D",    "ea2", "e",   "lost+found"};
+                                    "n1", "n2long", "file", "..",   "in", "D",    "ea2", "e",   "lost+found",
+                                    "it", "id",     "ix",   "sub",  "f",  "cf",   "CF",  "K\xc3\xb6",  "k\x6f\xcc\x88"};
 static char namebuf[256];
 static const char *name_of(unsigned i, unsigned *len) {
     if (i >= 128) { /* the htree directory's names, and long new ones */
@@ -262,9 +263,10 @@ static void op(const uint8_t *p) {
     case 12: case 13: {
         static const unsigned sizes[] = {1, 20, 60, 300, 900, 1500, 3500, 20000};
         memset(buf, p[3], sizes[p[4] % 8]);
-        sprintf(tmp, "x%u", p[3] % 5);
+        static const char *const xn[] = {"x1", "x30", "big", "small", "i", "x400", "x0"};
+        sprintf(tmp, "%s", xn[p[3] % 7]);
         e4_ilock_excl(in);
-        e4_xattr_set(in, p[3] & 16 ? E4_XATTR_INDEX_SECURITY : E4_XATTR_INDEX_USER, tmp, 2, p[4] & 8 ? NULL : buf,
+        e4_xattr_set(in, p[3] & 16 ? E4_XATTR_INDEX_SECURITY : E4_XATTR_INDEX_USER, tmp, (unsigned)strlen(tmp), p[4] & 8 ? NULL : buf,
                      p[4] & 8 ? 0 : sizes[p[4] % 8], 0);
         e4_iunlock(in);
         break;
@@ -311,6 +313,13 @@ static void op(const uint8_t *p) {
             ca.target = (const char *)buf;
             ca.target_len = p[4] & 4 ? 30 : 200;
             e4_ilock_excl(in);
+            /* sometimes many of them: the directory grows, and becomes a hash tree */
+            for (unsigned i = 0; (p[4] & 0xF8) == 0xF8 && i < 60; i++) {
+                int l = sprintf(tmp, "grow%u-%u-%0*d", p[3], i, i % 3 ? 20 : 150, 0);
+                if (e4_create(in, tmp, (unsigned)l, &ca, &in2))
+                    break;
+                e4_iput(in2);
+            }
             int err = e4_create(in, n, len, &ca, &in2);
             e4_iunlock(in);
             if (!err)
@@ -364,7 +373,37 @@ static void op(const uint8_t *p) {
         break;
     }
     case 31:
-        if (a)
+        if (p[3] < 40 && t == E4_S_IFDIR && (in2 = find(in, n, len))) { /* the driver's reparse points */
+            struct e4_attr at;
+            e4_getattr(in2, &at);
+            if (in2 != in && (at.mode & E4_S_IFMT) == E4_S_IFREG && !at.encrypted && !at.size) {
+                struct e4_inode *v[2] = {in, in2};
+                unsigned nv = 2;
+                lock_all(v, &nv);
+                e4_make_symlink(in, n, len, in2, "target/of/link", 14);
+                while (nv)
+                    e4_iunlock(v[--nv]);
+            }
+            e4_iput(in2);
+        } else if (p[3] < 60) {
+            if (!e4_reserve_clusters(fs, p[4]))
+                e4_unreserve_clusters(fs, p[4]);
+            if (p[4] == 7)
+                e4_set_label(fs, "label", 5);
+        } else if (p[3] < 120) {
+            struct e4_attr at;
+            int64_t sz2;
+            bool xa;
+            e4_cached_attr(fs, e4_ino(in), &at, &sz2, &xa);
+            if (t == E4_S_IFREG) {
+                off &= ~4095ull;
+                memset(buf, 1, 4096);
+                e4_ilock_shared(in);
+                if (!e4_read_needs_core(in))
+                    e4_write_inplace(in, off, buf, 4096, 0, &done);
+                e4_iunlock(in);
+            }
+        } else if (a)
             put(a, NULL);
         break;
     }

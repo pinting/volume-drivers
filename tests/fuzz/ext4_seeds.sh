@@ -28,13 +28,26 @@ script() { # $1: the last line
     [ -z "$1" ] || echo "$1"
 }
 
+# what e4walk can't make: inline files and directories, values in inodes of their own
+SRC="$DIR/src"
+mkdir -p "$SRC/id/sub"
+echo tiny > "$SRC/it"; echo tiny > "$SRC/id/f"; ln -s target "$SRC/id/l"; seq 1 30 > "$SRC/ix"
+chmod 755 "$SRC/id"
+
 i=0
 while read -r size opts; do
     for end in "" crash; do
         img="$DIR/$(printf s%02d $i)${end:+j}.img"
         truncate -s "$size" "$img"
         # shellcheck disable=SC2086
-        mkfs.ext4 -q -F $opts "$img" >/dev/null 2>&1 || { echo "mkfs.ext4 $opts failed" >&2; rm "$img"; continue; }
+        mkfs.ext4 -q -F $opts -d "$SRC" "$img" >/dev/null 2>&1 || { echo "mkfs.ext4 $opts failed" >&2; rm "$img"; continue; }
+        head -c 5000 /dev/zero | tr '\0' v > "$DIR/value"
+        case "$opts" in
+        *casefold*) printf 'mkdir cf\nset_inode_field cf flags 0x40080000\n' ;;
+        *ea_inode*) printf 'ea_set -f %s ix user.big\nea_set ix user.small hello\nea_set it user.i x\n' "$DIR/value" ;;
+        *) echo "ea_set it user.i x" ;;
+        esac | debugfs -w -f - "$img" >/dev/null 2>&1
+        e2fsck -fy "$img" >/dev/null 2>&1 || true # quotas, and block counts debugfs gets wrong
         rc=0; script "$end" | "$E4WALK" -w "$img" run - >"$DIR/log" 2>&1 || rc=$?
         # a crash leaves with its own code; a script that failed half way is a seed all the same
         [ -n "$end" ] || [ $rc = 0 ] || { echo "seed $i ($opts): exit code $rc: $(tail -1 "$DIR/log")" >&2; }
@@ -54,4 +67,4 @@ done <<'O'
 3M -b 1024 -N 256 -J size=1 -O metadata_csum,orphan_file,inline_data
 3M -b 1024 -N 256 -J size=1 -O metadata_csum_seed,quota,64bit
 O
-rm -f "$DIR/log"
+rm -rf "$DIR/log" "$DIR/value" "$SRC"
