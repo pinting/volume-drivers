@@ -175,7 +175,7 @@ func hibernationRun(c *harness.Ctx, s3 bool) {
 	// an internal (NVMe) and a USB disk, both formatted by Windows
 	setHiberboot(c, false)
 	h.vols = []*harness.Volume{
-		c.NewVolume(harness.VolumeSpec{ID: "f12n", Size: 256 * MiB, NVMe: true}),
+		c.NewVolume(harness.VolumeSpec{ID: "f12n", Size: 256 * MiB, NVMe: fsxOnNVMe(c)}),
 		c.NewVolume(harness.VolumeSpec{ID: "f12u", Size: 160 * MiB, Format: luks.LUKS1("aes-xts-plain64", 512, "sha256")}),
 	}
 	for _, v := range h.vols {

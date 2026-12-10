@@ -32,7 +32,7 @@ func init() {
 		Run:        removal,
 		OnlyEnc:    "luks",
 		OnlyEncWhy: "tests WinLUKS PnP USB removal",
-		Title:      "USB removal with mounted FS: safe removal vetoed when open and succeeds with Explorer showing drive; surprise removal tears down cleanly; replug works",
+		Title:      "USB removal with mounted FS: safe removal vetoed when open and succeeds with Explorer showing drive; surprise removal tears down cleanly, also during a forced close; replug works",
 	})
 	harness.Register(harness.Test{
 		ID:         "F11",
@@ -188,7 +188,34 @@ func removal(c *harness.Ctx) {
 	c.Expect(c.SHA(v.Path("a.bin")) == hashA, "data damaged after surprise removal and replug")
 	v.Unmount()
 	v.Unplug()
+
+	testRemovalRacingForcedClose(c, v)
 	v.Done()
+}
+
+// testRemovalRacingForcedClose pulls the disk out while a forced close is under way and
+// programs write: the file system may be unable to dismount then, and must let go of the
+// deleted volume all the same (the runner checks that the driver unloads afterwards).
+func testRemovalRacingForcedClose(c *harness.Ctx, v *harness.Volume) {
+	for round := 0; round < 8; round++ {
+		v.Plug()
+		v.Mount()
+		writer := c.Spawn(fmt.Sprintf("%s fsx %s %d 1000000 8388608 %s", c.Tool("fsx.exe"), v.Path("race.bin"),
+			c.Seed+uint64(round), c.Tool("f6_model.bin")), c.Tool("f6_fsx.txt"))
+		time.Sleep(4 * time.Second)
+		c.Expect(c.G.Alive(writer), "fsx stopped before the removal (round %d): %s", round, fsxVerdict(c.Text(c.Tool("f6_fsx.txt"))))
+		closer := c.Spawn(fmt.Sprintf("%s close %s: --force", c.Tool("winluks.exe"), v.Letter), c.Tool("f6_close.txt"))
+		time.Sleep(time.Duration(round) * 120 * time.Millisecond)
+		v.Unplug()
+		open := true
+		for i := 0; i < 20 && open; i++ {
+			time.Sleep(time.Second)
+			open = !strings.Contains(c.Status(), "no containers are open")
+		}
+		c.Expect(!open, "round %d: the volume is still open after a forced close and a removal:\n%s", round, c.Status())
+		c.G.Kill(writer)
+		c.G.Kill(closer)
+	}
 }
 
 func explorerClose(c *harness.Ctx) {

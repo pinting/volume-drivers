@@ -137,6 +137,10 @@ for ($i = 0; $i -lt 15; $i++) {
 	}
 	if !strings.Contains(out, "STOPPED") {
 		problems = append(problems, "idle WinLUKS driver did not unload (leaked device object?): "+strings.TrimSpace(out))
+		// it can't be opened any more: without a restart every later test would fail too
+		if err := g.ColdReboot(15 * time.Minute); err != nil {
+			problems = append(problems, "rebooting to unload WinLUKS: "+err.Error())
+		}
 	} else if img := g.Out(imageLoaded, 3*time.Minute); !strings.Contains(img, "UNLOADED") {
 		// STOPPED, yet the image stays: DriverUnload ran, but a deleted volume device object
 		// is still referenced, and until it goes no new instance can load ("can't open the

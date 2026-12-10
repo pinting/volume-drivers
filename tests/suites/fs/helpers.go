@@ -74,6 +74,11 @@ func fsx(c *harness.Ctx, v *harness.Volume, file string, seed uint64, ops int) s
 	return model
 }
 
+// fsxOnNVMe: whether fsx can be expected to pass on an NVMe disk. Windows' exFAT shows stale
+// data there where a file grew past its valid data (23 of 24 runs on a plain disk, without
+// WinLUKS, in F19; none of 24 on a USB disk).
+func fsxOnNVMe(c *harness.Ctx) bool { return c.FS.Name() != "exfat" }
+
 // fsxVerdict returns the line where fsx says what went wrong, which comes before its
 // operation history (and so is the first thing a tail of the output loses).
 func fsxVerdict(out string) string {
