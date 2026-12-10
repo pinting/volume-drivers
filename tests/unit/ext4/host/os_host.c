@@ -22,6 +22,7 @@
 #include "os_host.h"
 
 int e4h_log_level = 1;
+bool e4h_no_sleep;
 long e4h_corruptions;
 static long reads_left = -1;
 static long writes_left = -1;
@@ -215,6 +216,12 @@ int e4_os_read(void *dev, uint64_t off, void *buf, size_t len) {
     }
     if (reads_left >= 0 && reads_left-- == 0)
         return E4_ERR_IO;
+    if (d->wmem) {
+        if (off > d->mem_len || len > d->mem_len - off)
+            return E4_ERR_IO;
+        memcpy(buf, d->wmem + off, len);
+        return 0;
+    }
     if (d->mem) {
         /* the input, then zeros */
         if (off < d->mem_len) {
@@ -257,6 +264,12 @@ int e4_os_write(void *dev, uint64_t off, const void *buf, size_t len, unsigned f
     if (d->readonly) {
         fprintf(stderr, "write to a read-only device at %llu\n", (unsigned long long)off);
         abort();
+    }
+    if (d->wmem) {
+        if (off > d->mem_len || len > d->mem_len - off)
+            return E4_ERR_IO;
+        memcpy(d->wmem + off, buf, len);
+        return 0;
     }
     if (writes_left == -1) {
         const char *e = getenv("E4_CRASH_AFTER_WRITES");
@@ -325,6 +338,8 @@ int e4_os_discard(void *dev, const uint64_t *r, unsigned n) {
 
 int e4_os_flush(void *dev) {
     struct e4h_dev *d = dev;
+    if (d->wmem)
+        return 0;
     if (cache_n && cache_flush(d->fd))
         return E4_ERR_IO;
     return fdatasync(d->fd) ? E4_ERR_IO : 0;
@@ -349,6 +364,8 @@ uint64_t e4_os_ticks_ms(void) {
 }
 
 void e4_os_sleep_ms(uint32_t ms) {
+    if (e4h_no_sleep)
+        return;
     struct timespec ts = {ms / 1000, (long)(ms % 1000) * 1000000};
     nanosleep(&ts, NULL);
 }

@@ -55,6 +55,7 @@ func Profiles() []Profile {
 		{Name: "noflex", Mkfs: []string{"-O", "^flex_bg"}, SizeMB: 128, O: base},
 		{Name: "meta_bg", Mkfs: []string{"-O", "meta_bg,^resize_inode"}, SizeMB: 128, O: base},
 		{Name: "bigalloc", Mkfs: []string{"-O", "bigalloc", "-C", "16384"}, SizeMB: 256, O: base},
+		{Name: "bigalloc1k", Mkfs: []string{"-O", "bigalloc", "-b", "1024", "-C", "8192"}, SizeMB: 64, O: base},
 		{Name: "inline_data", Mkfs: []string{"-O", "inline_data"}, SizeMB: 128, O: base},
 		{Name: "nojournal", Mkfs: []string{"-O", "^has_journal"}, SizeMB: 128, O: base},
 		{Name: "sparse_super2", Mkfs: []string{"-O", "sparse_super2"}, SizeMB: 128, O: base},
