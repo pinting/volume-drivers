@@ -15,6 +15,9 @@ struct e4h_dev {
     uint64_t reads, writes;
 };
 
+struct e4_fs;
+int e4h_stress(struct e4_fs *fs, unsigned threads, unsigned seconds, unsigned seed, bool shutdown);
+
 extern int e4h_log_level;
 extern long e4h_corruptions;
 

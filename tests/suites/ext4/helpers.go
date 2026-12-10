@@ -41,7 +41,7 @@ func e4walker(c *harness.Ctx) string {
 	return c.Cache("e4walk", func() any {
 		out := filepath.Join(c.Root, "build", "e4walk")
 		c.Must(os.MkdirAll(filepath.Dir(out), 0o755), "creating build dir for e4walk")
-		c.Must(ext4img.BuildWalker(c.Root, out, false), "building e4walk")
+		c.Must(ext4img.BuildWalker(c.Root, out, ""), "building e4walk")
 		return out
 	}).(string)
 }

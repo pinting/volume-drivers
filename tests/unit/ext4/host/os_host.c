@@ -223,7 +223,7 @@ int e4_os_read(void *dev, uint64_t off, void *buf, size_t len) {
             memset((char *)buf + n, 0, len - n);
         } else
             memset(buf, 0, len);
-        d->reads++;
+        __atomic_add_fetch(&d->reads, 1, __ATOMIC_RELAXED);
         return 0;
     }
     void *buf0 = buf;
@@ -243,7 +243,7 @@ int e4_os_read(void *dev, uint64_t off, void *buf, size_t len) {
     }
     if (cache_n)
         cache_overlay(off0, buf0, len0);
-    d->reads++;
+    __atomic_add_fetch(&d->reads, 1, __ATOMIC_RELAXED);
     return 0;
 }
 
@@ -266,8 +266,8 @@ int e4_os_write(void *dev, uint64_t off, const void *buf, size_t len, unsigned f
     }
     if (writes_left >= 0 && writes_left-- == 0)
         power_cut(d->fd); /* this write and everything after it never happen */
-    writes_done++;
-    d->writes++;
+    __atomic_add_fetch(&writes_done, 1, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&d->writes, 1, __ATOMIC_RELAXED);
     if (writes_left < 0)
         return raw_write(d->fd, off, buf, len);
     if (flags & E4_IO_FUA) {

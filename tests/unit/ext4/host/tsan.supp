@@ -1,0 +1,5 @@
+# reads without a lock on purpose: attributes for a listing, single words that are right either
+# way (a time stamp may mix two values at worst)
+race:e4_cached_attr
+# set once, under the locks that keep changes out; checked early without them
+race:write_clean

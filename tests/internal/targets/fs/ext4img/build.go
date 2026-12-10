@@ -97,14 +97,14 @@ func DirtyJournal(img string) error {
 }
 
 // BuildWalker builds e4walk (the core for the host, tests/unit/ext4/host) into out;
-// sanitize adds ASan and UBSan.
-func BuildWalker(repo, out string, sanitize bool) error {
+// sanitize (may be empty) is what -fsanitize= takes.
+func BuildWalker(repo, out, sanitize string) error {
 	core := filepath.Join(repo, "ext4", "src", "core")
 	host := filepath.Join(repo, "tests", "unit", "ext4", "host")
-	args := []string{"-O1", "-g", "-Wall", "-Wextra", "-Wno-unused-parameter", "-Wno-sign-compare", "-Werror",
+	args := []string{"-O1", "-g", "-Wall", "-Wextra", "-Wno-unused-parameter", "-Wno-sign-compare", "-Werror", "-Wno-error=tsan",
 		"-I" + core, "-I" + host, "-o", out}
-	if sanitize {
-		args = append(args, "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-fno-omit-frame-pointer")
+	if sanitize != "" {
+		args = append(args, "-fsanitize="+sanitize, "-fno-sanitize-recover=undefined", "-fno-omit-frame-pointer")
 	}
 	srcs, _ := filepath.Glob(filepath.Join(core, "*.c"))
 	hsrcs, _ := filepath.Glob(filepath.Join(host, "*.c"))

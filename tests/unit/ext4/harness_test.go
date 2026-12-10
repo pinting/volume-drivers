@@ -49,7 +49,7 @@ func e4walk(t *testing.T) string {
 			return
 		}
 		toolPath = filepath.Join(dir, "e4walk-asan")
-		toolErr = ext4img.BuildWalker(repoRoot(), toolPath, true)
+		toolErr = ext4img.BuildWalker(repoRoot(), toolPath, "address,undefined")
 	})
 	if toolErr != nil {
 		t.Fatal(toolErr)

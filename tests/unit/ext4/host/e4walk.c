@@ -9,6 +9,7 @@
 //   e4walk [-s SECTOR] [-v] IMAGE cat PATH     the file's contents
 //   e4walk [-s SECTOR] [-v] IMAGE statfs       volume information
 //   e4walk -w [-s SECTOR] [-v] IMAGE run SCRIPT|-   changes from a script (read-write mount)
+//   e4walk -w [-s SECTOR] [-v] IMAGE stress THREADS SECONDS SEED [shutdown]   stress.c
 //
 // Script lines: mkdir P MODE, create P MODE, write P OFF LEN SEED, trunc P SIZE,
 // falloc P OFF LEN MODE, symlink P TARGET, mknod P c|b|p|s MAJOR MINOR, link OLD NEW,
@@ -900,6 +901,9 @@ int main(int argc, char **argv) {
             rc = 3;
         } else
             rc = run_script(argv[optind + 2]);
+    } else if (!strcmp(cmd, "stress") && argc - optind >= 5) {
+        char **v = argv + optind + 2;
+        rc = e4h_stress(fs, (unsigned)atoi(v[0]), (unsigned)atoi(v[1]), (unsigned)atoi(v[2]), argc - optind >= 6);
     } else if (!strcmp(cmd, "statfs")) {
         struct e4_statfs s;
         e4_statfs(fs, &s);
