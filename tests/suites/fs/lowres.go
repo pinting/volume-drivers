@@ -41,16 +41,21 @@ function Get-Sha($path) {
     $h = [Security.Cryptography.SHA256]::Create()
     [BitConverter]::ToString($h.ComputeHash([IO.File]::ReadAllBytes($path))).Replace('-', '').ToLower()
 }
-try { "X=$(Get-Sha '{{l}}:\x.bin')" } catch { "XFAIL: $($_.Exception.Message)" }
-try { "W=$(Get-Sha '{{l}}:\w.bin')" } catch { "WFAIL: $($_.Exception.Message)" }
+# failures are allowed: each step is tried a few times (the mount takes the most memory)
+function Attempt($name, $step) {
+    for ($k = 1; ; $k++) {
+        try { & $step; return } catch { $m = "$($_.Exception.Message)"; if ($k -eq 8 -or $m -match 'ould not find file') { "${name}: $m"; return } }
+    }
+}
+for ($k = 0; $k -lt 60 -and -not [IO.Directory]::Exists('{{l}}:\'); $k++) { Start-Sleep -Milliseconds 50 }
+Attempt 'XFAIL' { "X=$(Get-Sha '{{l}}:\x.bin')" }
+Attempt 'WFAIL' { "W=$(Get-Sha '{{l}}:\w.bin')" }
 $buf = New-Object byte[] 4194304
 (New-Object Random {{i}}).NextBytes($buf)
-try {
+Attempt 'WRITEFAIL' {
     $fs = New-Object IO.FileStream('{{l}}:\w.bin', 'Create', 'Write', 'None')
     try { $fs.Write($buf, 0, $buf.Length); $fs.Flush($true) } finally { $fs.Dispose() }
     "WRITTEN=$([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($buf)).Replace('-', '').ToLower())"
-} catch {
-    "WRITEFAIL: $($_.Exception.Message)"
 }
 `
 
@@ -114,12 +119,14 @@ func lowres(c *harness.Ctx) {
 
 		holder := -1
 		if round%4 == 3 {
-			var err error
-			holder, err = c.G.HoldOpen(letter+`:\held.txt`, 10*time.Minute)
-			if err != nil {
-				// an open that fails under low resources is allowed, as any other failure
-				reasons["hold: "+head(err.Error(), 120)]++
-				holder = -1
+			for try := 0; try < 3 && holder < 0; try++ {
+				var err error
+				holder, err = c.G.HoldOpen(letter+`:\held.txt`, 10*time.Minute)
+				if err != nil {
+					// an open that fails under low resources is allowed, as any other failure
+					reasons["hold: "+head(err.Error(), 120)]++
+					holder = -1
+				}
 			}
 		}
 		closed, closeOut := closeWithRetry(c, letter, reasons)
@@ -141,6 +148,29 @@ func lowres(c *harness.Ctx) {
 		opened, forced, verified, failedAllocs)
 	c.Expect(failedAllocs > 0, "low-resources simulation failed 0 allocations:\n%s", report.Tail(query, 2500))
 	c.Expect(opened >= 3 && verified >= 1, "too few opens (%d) or verified writes (%d)", opened, verified)
+
+	// at the end: what the failures left is mounted, closed clean and whole (allocations still
+	// fail, so opening and closing may take a few tries)
+	rc, out := 1, ""
+	for try := 0; try < 20 && rc != 0; try++ {
+		rc, out = c.Winluks(fmt.Sprintf("open %s --letter %s", dev, letter),
+			vm.WinluksOpts{Passphrase: harness.Pass(pw), Timeout: 5 * time.Minute})
+	}
+	c.Expect(rc == 0, "opening the container at the end:\n%s", out)
+	out = c.PS(harness.RenderPS(lowresRoundPS, map[string]string{"l": letter, "i": "1000"}), 5*time.Minute).Stdout
+	m := shaRE("X").FindStringSubmatch(out)
+	c.Expect(m != nil && m[1] == hashX && shaRE("WRITTEN").MatchString(out), "at the end:\n%s", out)
+	if expectW != "" {
+		m = shaRE("W").FindStringSubmatch(out)
+		c.Expect(m != nil && m[1] == expectW, "at the end: w.bin isn't what was flushed\n%s", out)
+	}
+	for try, rc2 := 0, 1; try < 20 && rc2 != 0; try++ {
+		rc2, out = c.Winluks("close "+letter+":", vm.WinluksOpts{Timeout: 5 * time.Minute})
+		rc = rc2
+	}
+	c.Expect(rc == 0, "closing the container at the end:\n%s", out)
+	c.Detach("lowres")
+	c.HostCheckFS(c.Decrypt(ct), "the file system after the failures")
 }
 
 func closeWithRetry(c *harness.Ctx, letter string, reasons map[string]int) (bool, string) {
