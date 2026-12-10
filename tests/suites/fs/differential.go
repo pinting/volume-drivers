@@ -45,6 +45,7 @@ func runBaseline(c *harness.Ctx, suite string, size int64, run func(v *harness.V
 		v := c.NewVolume(harness.VolumeSpec{
 			ID:    strings.ToLower(c.Test.ID) + "b",
 			Size:  size,
+			NVMe:  true, // (QEMU 10.2's USB disks lose a status packet now and then: 20 s each)
 			Enc:   enc.None{},
 			Label: "BASE",
 		})
@@ -85,6 +86,7 @@ func differential(c *harness.Ctx, suite string, size int64, minPass int, run fun
 	v := c.NewVolume(harness.VolumeSpec{
 		ID:    strings.ToLower(c.Test.ID) + "e",
 		Size:  size,
+		NVMe:  true,
 		Label: strings.ToUpper(c.Enc.Name()),
 	})
 	actual := run(v)
