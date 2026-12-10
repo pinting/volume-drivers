@@ -205,10 +205,7 @@ func testRemovalRacingForcedClose(c *harness.Ctx, v *harness.Volume) {
 		time.Sleep(4 * time.Second)
 		c.Expect(c.G.Alive(writer), "fsx stopped before the removal (round %d): %s", round, fsxVerdict(c.Text(c.Tool("f6_fsx.txt"))))
 		closer := 0
-		// Every third time the disk goes without a close. Not with NTFS: pulled out while files
-		// are being written, it doesn't always let go of the old mount, and the driver stays
-		// loaded until the next boot (see the WinLUKS README).
-		if round%3 != 0 || c.FS.Name() == "ntfs" {
+		if round%3 != 0 { // every third time the disk goes without a close
 			closer = c.Spawn(fmt.Sprintf("%s close %s: --force", c.Tool("winluks.exe"), v.Letter), c.Tool("f6_close.txt"))
 			time.Sleep(time.Duration(round) * 100 * time.Millisecond)
 		}
