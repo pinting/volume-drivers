@@ -21,6 +21,8 @@ int e4h_stress(struct e4_fs *fs, unsigned threads, unsigned seconds, unsigned se
 
 extern int e4h_log_level;
 extern bool e4h_no_sleep;
+extern unsigned e4h_fail_alloc; /* one in this many allocations fails (0: none) */
+extern uint32_t e4h_fail_seed;
 extern long e4h_corruptions;
 
 #endif

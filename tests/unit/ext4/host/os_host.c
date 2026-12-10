@@ -85,8 +85,18 @@ static void power_cut(int fd) {
     _exit(99);
 }
 
-void *e4_os_alloc(size_t size) { return malloc(size ? size : 1); }
-void *e4_os_zalloc(size_t size) { return calloc(1, size ? size : 1); }
+/* (fuzzing: one thread) */
+unsigned e4h_fail_alloc;
+uint32_t e4h_fail_seed;
+static bool no_memory(void) {
+    if (!e4h_fail_alloc)
+        return false;
+    e4h_fail_seed = e4h_fail_seed * 1664525u + 1013904223u;
+    return (e4h_fail_seed >> 16) % e4h_fail_alloc == 0;
+}
+
+void *e4_os_alloc(size_t size) { return no_memory() ? NULL : malloc(size ? size : 1); }
+void *e4_os_zalloc(size_t size) { return no_memory() ? NULL : calloc(1, size ? size : 1); }
 void e4_os_free(void *p) { free(p); }
 
 /* A reader/writer lock that knows its exclusive owner, so a recursive acquisition (which

@@ -7,7 +7,8 @@
  * the driver would call them. (fuzz_ext4 mutates whole images, which it only reads.)
  *
  * Input: seed, flags, number of patches n, n patches of 7 bytes (where: 2, how: 1, value: 4),
- * operations of 5 bytes (which: 1, arguments: 4). Built with csum.c's checks off, see
+ * operations of 5 bytes (which: 1, arguments: 4). Flags: 1 4 KiB sectors, 2 no discard, 4 a
+ * shutdown at the end, 0x80 allocations fail at random (0x40: the mount's too). Built with csum.c's checks off, see
  * run_fuzz.sh. */
 
 #include <dirent.h>
@@ -425,8 +426,14 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
 
     struct e4h_dev dev = {.fd = -1, .wmem = image, .mem = image, .mem_len = s->size, .sector = flags & 1 ? 4096 : 512};
     struct e4_mount_opts mo = {.cache_mb = 2, .nodiscard = flags & 2};
-    if (e4_mount(&dev, s->size, dev.sector, &mo, &fs, NULL, 0))
+    e4h_fail_seed = flags;
+    e4h_fail_alloc = (flags & 0xC0) == 0xC0 ? 64 : 0;
+    int err = e4_mount(&dev, s->size, dev.sector, &mo, &fs, NULL, 0);
+    e4h_fail_alloc = flags & 0x80 ? (flags & 0x20 ? 16 : 64) : 0;
+    if (err) {
+        e4h_fail_alloc = 0;
         return 0;
+    }
     if (!e4_iget(fs, E4_ROOT_INO, &pool[0]))
         for (n = 0; n < 64 && end - p >= 5; n++, p += 5)
             op(p);
@@ -437,5 +444,6 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         pool[i] = NULL;
     }
     e4_unmount(fs);
+    e4h_fail_alloc = 0;
     return 0;
 }
