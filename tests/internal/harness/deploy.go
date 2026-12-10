@@ -103,6 +103,17 @@ if (Get-ChildItem $dl -Force -ErrorAction SilentlyContinue) {
   Optimize-Volume -DriveLetter C -ReTrim -ErrorAction SilentlyContinue
 }`, 5*time.Minute)
 
+	// Power cuts and bugchecks are what the tests are about: after a few of them Windows
+	// would boot into Automatic Repair, which shuts the VM down in the end.
+	if r, err := g.PS(`bcdedit /set '{default}' recoveryenabled no
+if (!$?) { exit 1 }
+bcdedit /set '{default}' bootstatuspolicy ignoreallfailures
+if (!$?) { exit 1 }`, time.Minute); err != nil {
+		return "", fmt.Errorf("turning Automatic Repair off: %w", err)
+	} else if r.Code != 0 {
+		return "", fmt.Errorf("turning Automatic Repair off: %s%s", r.Stdout, r.Stderr)
+	}
+
 	if err := g.Push(g.ToolDir, files...); err != nil {
 		return "", err
 	}
