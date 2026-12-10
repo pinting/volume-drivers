@@ -43,7 +43,8 @@ func (e *Env) distFiles() ([]string, error) {
 		}
 		for _, ent := range ents {
 			name := ent.Name()
-			if strings.HasSuffix(name, ".exe") || strings.HasSuffix(name, ".sys") || strings.HasSuffix(name, ".inf") {
+			if strings.HasSuffix(name, ".exe") || strings.HasSuffix(name, ".sys") || strings.HasSuffix(name, ".inf") ||
+				strings.HasSuffix(name, ".cat") || strings.HasSuffix(name, ".cer") {
 				files = append(files, filepath.Join(dir, name))
 			}
 		}

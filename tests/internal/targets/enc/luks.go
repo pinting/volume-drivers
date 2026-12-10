@@ -39,32 +39,18 @@ func (LUKS) DistDir(root string) string {
 func (LUKS) Deploy(m *vm.Machine, _ string) (string, error) {
 	g := m.Guest
 	_, _, _ = g.Winluks("close --all --force", vm.WinluksOpts{Timeout: 2 * time.Minute})
-	_, _, _ = g.Winluks("uninstall", vm.WinluksOpts{Timeout: 2 * time.Minute})
-	rc, out, err := g.Winluks("install", vm.WinluksOpts{Timeout: 2 * time.Minute})
+	rc, out, err := g.Winluks("install", vm.WinluksOpts{Timeout: 3 * time.Minute})
 	if err != nil {
 		return "", err
 	}
-	if rc != 0 && strings.Contains(out, "error 32") {
-		// the old driver is still loaded (stop pending: cached pages of a closed volume
-		// hold its device object): its image can be renamed, not replaced. Move it away
-		// and reboot, as WinExt4's deploy does.
-		report.Logf("WinLUKS: the old driver is still loaded, replacing it across a reboot")
-		g.PurgeStandbyList()
-		_, _ = g.PS(fmt.Sprintf(`$d = "$env:SystemRoot\System32\drivers\winluks.sys"
-if (Test-Path $d) { Move-Item -Force $d ('%s\winluks-old-' + [guid]::NewGuid() + '.sys.del') }`, g.ToolDir), time.Minute)
+	if rc == 0 && strings.Contains(out, "restart Windows to load the new one") {
+		report.Logf("WinLUKS: the old PnP driver is still loaded, rebooting to load the new one")
 		if err := m.Reboot(15 * time.Minute); err != nil {
 			return "", fmt.Errorf("rebooting to replace WinLUKS: %w", err)
 		}
-		// right after the boot the first start may still fail (seen: error 2): retry
-		for attempt := 0; attempt < 3; attempt++ {
-			_, _, _ = g.Winluks("uninstall", vm.WinluksOpts{Timeout: 2 * time.Minute})
-			if rc, out, err = g.Winluks("install", vm.WinluksOpts{Timeout: 2 * time.Minute}); err != nil {
-				return "", err
-			}
-			if rc == 0 {
-				break
-			}
-			time.Sleep(5 * time.Second)
+		rc, out, err = g.Winluks("version", vm.WinluksOpts{Timeout: 2 * time.Minute})
+		if err != nil {
+			return "", err
 		}
 	}
 	if rc != 0 || !strings.Contains(out, "self-test passed") {
@@ -117,8 +103,13 @@ func (LUKS) Cleanup(g *vm.Guest) (string, []string) {
 		driverLog = "(couldn't read WinLUKS driver log: " + err.Error() + ")"
 	}
 
-	// Verify the idle WinLUKS driver unloads cleanly (a leaked device object keeps it in STOP_PENDING).
-	const waitStopped = `
+	// Verify the idle PnP bus driver unloads cleanly when its root devnode is disabled
+	// (a leaked child PDO or device reference keeps winluks.sys loaded), then re-enable it.
+	const disableBus = `
+$dev = Get-PnpDevice | Where-Object { $_.InstanceId -like 'ROOT\WINLUKS\*' } | Select-Object -First 1
+if ($dev) {
+    pnputil /disable-device $dev.InstanceId | Out-Null
+}
 for ($i = 0; $i -lt 15; $i++) {
     $state = (sc.exe query winluks | Select-String STATE)
     if ($state -match 'STOPPED') { break }
@@ -126,29 +117,33 @@ for ($i = 0; $i -lt 15; $i++) {
 }
 "DRIVER_STATE: $state"
 `
-	out := g.Out("sc.exe stop winluks | Out-Null\n"+waitStopped, 2*time.Minute)
+	const enableBus = `
+$dev = Get-PnpDevice | Where-Object { $_.InstanceId -like 'ROOT\WINLUKS\*' } | Select-Object -First 1
+if ($dev) {
+    pnputil /enable-device $dev.InstanceId | Out-Null
+}
+`
+	out := g.Out(disableBus, 2*time.Minute)
 	if !strings.Contains(out, "STOPPED") {
-		// Cached standby pages of a closed volume may still hold its device object.
 		g.PurgeStandbyList()
-		out = g.Out(waitStopped, 2*time.Minute)
+		out = g.Out(disableBus, 2*time.Minute)
 		if strings.Contains(out, "STOPPED") {
 			report.Logf("WinLUKS unloaded after purging standby list (cached pages of a closed volume)")
 		}
 	}
 	if !strings.Contains(out, "STOPPED") {
-		problems = append(problems, "idle WinLUKS driver did not unload (leaked device object?): "+strings.TrimSpace(out))
+		problems = append(problems, "idle WinLUKS PnP bus did not unload when disabled (leaked PDO/ref?): "+strings.TrimSpace(out))
+		_ = g.Out(enableBus, time.Minute)
 	} else if img := g.Out(imageLoaded, 3*time.Minute); !strings.Contains(img, "UNLOADED") {
-		// STOPPED, yet the image stays: DriverUnload ran, but a deleted volume device object
-		// is still referenced, and until it goes no new instance can load ("can't open the
-		// driver", error 2). That's a reference leak (WinExt4 once kept the one the I/O
-		// manager takes for each mount): a failure. Restart so that the next test starts
-		// with a driver that loads (cold: many warm resets wear out the emulated TPM).
-		problems = append(problems, "WinLUKS is stopped but its image stayed loaded for 20 s: a closed volume's device object is still referenced")
+		problems = append(problems, "WinLUKS is stopped but its image stayed loaded for 20 s: a closed volume PDO is still referenced")
 		if err := g.ColdReboot(15 * time.Minute); err != nil {
 			problems = append(problems, "rebooting to unload WinLUKS: "+err.Error())
 		}
-	} else if secs := strings.TrimPrefix(strings.TrimSpace(img), "UNLOADED "); secs != "0" {
-		report.Logf("WinLUKS's image unloaded %s s after the driver stopped", secs)
+	} else {
+		if secs := strings.TrimPrefix(strings.TrimSpace(img), "UNLOADED "); secs != "0" {
+			report.Logf("WinLUKS's image unloaded %s s after the PnP bus stopped", secs)
+		}
+		_ = g.Out(enableBus, time.Minute)
 	}
 
 	for _, line := range strings.Split(driverLog, "\n") {
