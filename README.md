@@ -157,6 +157,34 @@ Notes:
   for plain NTFS and 518–660 MiB/s for NTFS + WinLUKS. So that row shows the range over the
   day's runs. The other rows repeat within a few percent.
 
+### Against plain NTFS in the same VM state (`P2`)
+
+P1's columns are measured one after the other, and the buffered rows move with the state of
+the guest's memory between them more than the drivers differ. `P2` alternates `fsbench` between
+the volume under test and plain NTFS on an identical disk, in the same VM, six rounds with the
+order swapped every round, and compares the medians (1.00: as fast as plain NTFS):
+
+| Workload | NTFS + WinLUKS | ext4 (WinExt4) | ext4 + WinLUKS |
+| --- | ---: | ---: | ---: |
+| Sequential write, unbuffered 1 MiB QD8 | 1.24 | 1.20 | 2.77 |
+| Sequential read, unbuffered 1 MiB QD8 | 1.42 | 1.86 | 1.41 |
+| Random read 4 KiB QD1 | 0.98 | 1.01 | 0.99 |
+| Random read 4 KiB QD32 | 3.35 | 3.08 | 3.28 |
+| Random write 4 KiB QD1 | 0.98 | 1.01 | 0.99 |
+| Random write 4 KiB QD32 | 3.51 | 3.12 | 3.29 |
+| Buffered sequential write (+ flush) | 1.04 | 1.47 | 1.92 |
+| Buffered sequential read | 1.00 | 1.01 | 1.00 |
+| Small files: create | 1.04 | 2.03 | 1.89 |
+| Small files: enumerate | 1.00 | 1.07 | 1.15 |
+| Small files: stat | 0.97 | 1.12 | 1.11 |
+| Small files: open + read + close | 1.02 | 1.27 | 1.27 |
+| Small files: rename | 1.18 | 1.24 | 1.32 |
+| Small files: delete | 1.04 | 1.75 | 2.07 |
+
+No row is below 0.97 (`GetFileAttributesEx` on NTFS + WinLUKS: 246k against 255k per second).
+The buffered writes vary from run to run on every volume (460–2,400 MiB/s in one set of six),
+which is why only medians of interleaved runs compare them.
+
 ## Setup
 
 ```bash
