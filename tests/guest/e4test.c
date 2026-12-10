@@ -1100,6 +1100,48 @@ static int cmd_offline(const wchar_t* letter, int disknum) {
     return 0;
 }
 
+/* rawwrite: what a formatter does: locks the volume, overwrites its start, dismounts it (or
+ * just closes it) */
+static int cmd_rawwrite(const wchar_t* letter, bool dismount) {
+    const DWORD sz = 1 << 20;
+    wchar_t dev[16];
+    uint8_t *buf, *got;
+    DWORD ret = 0;
+    bool locked = false;
+
+    swprintf(dev, 16, L"\\\\.\\%lc:", letter[0]);
+    buf = VirtualAlloc(NULL, sz, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    got = VirtualAlloc(NULL, sz, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (!buf || !got)
+        die("VirtualAlloc");
+    memset(buf, 0x5A, sz);
+    HANDLE h = CreateFileW(dev, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                           OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE)
+        die("open volume");
+    for (int i = 0; i < 20 && !locked; i++) {
+        locked = DeviceIoControl(h, FSCTL_LOCK_VOLUME, NULL, 0, NULL, 0, &ret, NULL);
+        if (!locked)
+            Sleep(500);
+    }
+    if (!locked)
+        die("FSCTL_LOCK_VOLUME");
+    Sleep(2000);
+    pwrite_at(h, 0, buf, sz, "write to the volume");
+    Sleep(3000);    /* (a commit's time) */
+    pread_at(h, 0, got, sz, "read from the volume");
+    if (memcmp(buf, got, sz)) {
+        fprintf(stderr, "FAIL the volume changed under the lock\n");
+        return 2;
+    }
+    if (dismount && !DeviceIoControl(h, FSCTL_DISMOUNT_VOLUME, NULL, 0, NULL, 0, &ret, NULL))
+        die("FSCTL_DISMOUNT_VOLUME");
+    CloseHandle(h);
+    Sleep(2000);
+    printf("RAW_OK\n");
+    return 0;
+}
+
 int wmain(int argc, wchar_t** argv) {
     if (argc >= 4 && !wcscmp(argv[1], L"offline"))
         return cmd_offline(argv[2], _wtoi(argv[3]));
@@ -1125,6 +1167,8 @@ int wmain(int argc, wchar_t** argv) {
         return cmd_storm(argv[2], argv[3], _wcstoui64(argv[4], NULL, 10), _wtoi(argv[5]));
     if (argc >= 3 && !wcscmp(argv[1], L"large"))
         return cmd_large(argv[2]);
-    fprintf(stderr, "usage: e4test names|dirs|files|links|xattrs|orphans|holdunlink|times|casefold|storm|large ...\n");
+    if (argc >= 3 && !wcscmp(argv[1], L"rawwrite"))
+        return cmd_rawwrite(argv[2], argc >= 4 && !wcscmp(argv[3], L"dismount"));
+    fprintf(stderr, "usage: e4test names|dirs|files|links|xattrs|orphans|holdunlink|times|casefold|storm|large|rawwrite ...\n");
     return 1;
 }
