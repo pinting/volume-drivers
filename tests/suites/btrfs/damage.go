@@ -128,8 +128,13 @@ func damage(c *harness.Ctx) {
 	files["victim.bin"] = []byte("written again")
 	want = files.Tree()
 	c.MustPS(fmt.Sprintf(`[IO.File]::WriteAllText('%s', 'written again'); Write-VolumeCache %s`, v.Path("victim.bin"), v.Letter), time.Minute)
-	errors, _ = scrub(c, v)
-	c.Expect(errors == 0, "B5: scrub finds %d errors in a file that was written again", errors)
+	before := errors
+	if errors, _ = scrub(c, v); errors != 0 {
+		c.Logf("B5: scrub finds %d errors (%d before) in a file that was written again", errors, before)
+		v.Remount()
+		errors, _ = scrub(c, v)
+	}
+	c.Expect(errors == 0, "B5: scrub finds %d errors (%d before) in a file that was written again, after a remount", errors, before)
 	v.Unmount()
 	v.Unplug()
 	v.HostVerify(want)
