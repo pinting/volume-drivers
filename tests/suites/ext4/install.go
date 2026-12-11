@@ -21,7 +21,7 @@ func init() {
 		Name:    "installers",
 		Run:     testInstallers,
 		Reboots: true,
-		Title:   "install.bat and uninstall.bat of both drivers, as the README says: over a running driver, removal, a fresh install, use of an ext4 volume in a LUKS container, with the container open",
+		Title:   "install.bat and uninstall.bat of both drivers, as the README says: over a running driver, removal, a fresh install without test signing, use of an ext4 volume in a LUKS container, with the container open",
 	})
 }
 
@@ -107,7 +107,14 @@ Remove-Item -Recurse -Force C:\inst -ErrorAction SilentlyContinue`, 2*time.Minut
 		c.Expect(rc == 0, "E19: %s failed with exit code %d:\n%s", path, rc, report.Tail(out, 1500))
 		return out
 	}
-	install := func() { must(`C:\inst\ext4\install.bat`); must(`C:\inst\luks\install.bat`) }
+	install := func() { must(`C:\inst\ext4\install.bat`, "--uid", "1234"); must(`C:\inst\luks\install.bat`) }
+	owner := func(when string, want int) {
+		got := c.MustPS(`$p = Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\winext4\Parameters; '{0} {1} {2}' -f $p.DefaultUid, $p.DefaultGid, $p.DefaultUmask`, time.Minute)
+		c.Expect(strings.TrimSpace(got) == fmt.Sprintf("%d %d %d", want, want, 0o022), "E19 %s: new files' uid, gid and umask are %q", when, got)
+	}
+	testSigning := func() bool {
+		return strings.Contains(c.MustPS(`(Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control).SystemStartOptions`, time.Minute), "TESTSIGNING")
+	}
 	reboot := func() { c.Must(c.VM.Reboot(15*time.Minute), "rebooting") }
 
 	// over the drivers that are installed and running, another winext4.sys first: the one in
@@ -115,23 +122,34 @@ Remove-Item -Recurse -Force C:\inst -ErrorAction SilentlyContinue`, 2*time.Minut
 	c.MustPS(`New-Item -ItemType Directory -Force C:\inst\other | Out-Null
 Copy-Item C:\inst\ext4\* C:\inst\other
 Add-Content C:\inst\other\winext4.sys 'another'`, 2*time.Minute)
-	must(`C:\inst\other\install.bat`)
+	rc, out := batch(c, `C:\inst\other\install.bat`, "--uid", "12x")
+	c.Expect(rc != 0 && strings.Contains(out, "not a Linux user id"), "E19: install.bat --uid 12x: exit code %d\n%s", rc, out)
+	must(`C:\inst\other\install.bat`, "--uid", "1234")
 	same := c.MustPS(`(Get-FileHash C:\inst\other\winext4.sys).Hash -eq (Get-FileHash "$env:SystemRoot\System32\drivers\winext4.sys").Hash`, 2*time.Minute)
 	c.Expect(strings.TrimSpace(same) == "True", "E19: install.bat over a running driver didn't copy winext4.sys")
 	install()
 	expect("after installing over running drivers", true)
+	owner("after install.bat --uid 1234", 1234)
+	must(`C:\inst\ext4\install.bat`, "<nul")
+	owner("after install.bat and Enter, over an installation with 1234", 1234)
 
 	// removal, as the README says: both uninstallers, then a restart
 	must(`C:\opt\bin\uninstall-winluks.bat`)
 	must(`C:\opt\bin\uninstall-winext4.bat`)
+	c.Defer(func() { c.PS(`bcdedit /set testsigning on`, time.Minute) })
+	c.MustPS(`bcdedit /set testsigning off | Out-Null`, time.Minute)
 	reboot()
 	expect("after uninstalling", false)
+	c.Expect(!testSigning(), "E19: test signing is still on")
 
-	// a fresh installation: WinExt4, a restart, WinLUKS
-	must(`C:\inst\ext4\install.bat`)
+	// a fresh installation: both, then a restart
+	must(`C:\inst\ext4\install.bat`, "<nul")
+	out = must(`C:\inst\luks\install.bat`)
+	c.Expect(strings.Contains(out, "Restart Windows"), "E19: install.bat without test signing doesn't ask for a restart:\n%s", out)
 	reboot()
+	c.Expect(testSigning(), "E19: install.bat didn't turn on test signing")
+	owner("after install.bat and Enter", 1000)
 	c.Expect(strings.Contains(c.PS(`C:\winluks\e4diag.exe stats`, time.Minute).Stdout, "self_test_failures=0"), "E19: the freshly installed WinExt4 doesn't run")
-	must(`C:\inst\luks\install.bat`)
 	expect("after a fresh installation", true)
 
 	// an ext4 volume in a LUKS container, by the installed winluks.exe
@@ -149,10 +167,11 @@ Add-Content C:\inst\other\winext4.sys 'another'`, 2*time.Minute)
 	}
 	c.Expect(letter != "", "E19: the container has no drive letter:\n%s\n%s", opened, status)
 	c.MustPS(fmt.Sprintf(`$ErrorActionPreference='Stop'; [IO.File]::WriteAllText('%[1]s:\file.txt', 'written by the installed drivers')
+New-Item -ItemType Directory '%[1]s:\dir' | Out-Null
 if ([IO.DriveInfo]::new('%[1]s').DriveFormat -ne 'ext4') { throw 'not ext4: ' + [IO.DriveInfo]::new('%[1]s').DriveFormat }`, letter), 2*time.Minute)
 
 	// uninstalling is refused while the container is open, and installing again doesn't disturb it
-	rc, out := batch(c, `C:\inst\luks\uninstall.bat`)
+	rc, out = batch(c, `C:\inst\luks\uninstall.bat`)
 	c.Expect(rc != 0 && strings.Contains(out, "still open"), "E19: uninstalling with an open container: exit code %d\n%s", rc, out)
 	install()
 	expect("after installing over an open container", true)
@@ -178,5 +197,10 @@ if ([IO.DriveInfo]::new('%[1]s').DriveFormat -ne 'ext4') { throw 'not ext4: ' + 
 	c.Detach("e19u")
 	dec := c.Decrypt(ct)
 	c.HostCheckFS(dec, "E19: the file system in the container")
+	tree := hostManifest(c, dec, 512)
+	for name, perm := range map[string]uint32{"file.txt": 0o644, "dir": 0o755} {
+		e := tree[name]
+		c.Expect(e != nil && e.UID == 1000 && e.GID == 1000 && e.Perm == perm, "E19: %s is %+v on the host, expected owner 1000:1000 and mode %o", name, e, perm)
+	}
 	c.ExpectNoNewBugchecks(dumps)
 }

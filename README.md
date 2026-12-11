@@ -8,32 +8,29 @@
 > And not merely asking: I put an agent in a sandbox with a VM and run it
 > in an infinite loop so it can write and test drivers on its own.
 >
-> Everything is provided as is, with no warranty!
+> Everything is provided as is, with no warranty of any kind!
 > It may corrupt your file system! Use at your own risk!
+> As far as the law allows, the authors aren't liable for any damage or
+> loss that comes from using it, data loss included.
 > Not affiliated with or endorsed by any company mentioned here.
->
-> **WORK IN PROGRESS!**
 
 ![Opening a LUKS2 disk containing an ext4 file system on Windows with WinLUKS and WinExt4](screenshot.png)
 
 Windows drivers for Linux disks, and the test suite that checks them:
 
-* [WinLUKS](luks/README.md) (`luks/`) opens LUKS1 and LUKS2 containers as Windows volumes.
-* [WinExt4](ext4/README.md) (`ext4/`) reads and writes ext2, ext3 and ext4.
+* [WinLUKS](luks/README.md) (`luks`) opens LUKS1 and LUKS2 containers as Windows volumes.
+* [WinExt4](ext4/README.md) (`ext4`) reads and writes ext2, ext3 and ext4.
+* [WinBtrfs](btrfs/README.md) (`btrfs`) by Mark Harmstone, unmodified, reads and writes Btrfs.
 
 ## Architecture
 
-```
- applications
-      │
- NTFS, exFAT, FAT (Windows) or WinExt4     file system
-      │
- WinLUKS                                   decrypted volume (optional)
-      │
- disk or partition
-```
+None of this would be possible without the work of the people named first in each part.
 
-**WinLUKS**
+### WinLUKS
+
+> **Credits:** Clemens Fruhwirth, who designed LUKS; Milan Broz and the developers of
+> [cryptsetup](https://gitlab.com/cryptsetup/cryptsetup); Jana Saout and the developers of
+> Linux' dm-crypt.
 
 * Creates a volume device for each open container. It is neither a filter driver nor part of
   the boot path, and Windows only loads it when a container is opened.
@@ -44,7 +41,13 @@ Windows drivers for Linux disks, and the test suite that checks them:
 * Its volumes are outside the PnP volume stack, so none of Windows' volume filters (`volsnap`,
   `fvevol`) see their I/O. Flushes and write-through writes do reach the disk.
 
-**WinExt4**
+### WinExt4
+
+> **Credits:** Matt Wu, who created [Ext2Fsd](https://github.com/matt-wu/Ext3Fsd); Bo Branten,
+> who carries it on as [Ext4Fsd](https://github.com/bobranten/Ext4Fsd), which WinExt4 is a
+> rewrite of; KaHo Ng (Ext2Fsd) and Grzegorz Kostka
+> ([lwext4](https://github.com/gkostka/lwext4)). Rémy Card, Stephen Tweedie, Theodore Ts'o,
+> Andreas Dilger and the other developers of ext2, ext3 and ext4 in Linux.
 
 * A file system driver that works with Windows' mount manager, PnP and cache manager directly,
   without a service or helper program. ext4 partitions get a drive letter by themselves.
@@ -55,7 +58,14 @@ Windows drivers for Linux disks, and the test suite that checks them:
 * Metadata is journaled (jbd2) and the journal is replayed at mount. Freed clusters are TRIMmed
   once the journal can't bring them back.
 
-**Tests**
+### WinBtrfs
+
+> **Credits:** Mark Harmstone, who wrote [WinBtrfs](https://github.com/maharmstone/btrfs), and
+> Chris Mason and the developers of Btrfs in Linux.
+
+* Built from its unmodified sources. Only its installer is from here (`install/btrfs`).
+
+### Tests
 
 * `make setup` installs Windows 11 unattended into a KVM virtual machine. A Go suite creates
   disks on the host, hot-plugs them into the VM, lets Windows use them and checks the results
@@ -67,7 +77,7 @@ Windows drivers for Linux disks, and the test suite that checks them:
 
 Both drivers:
 
-* They are test-signed: Secure Boot has to be off and test signing on.
+* They are test-signed: Secure Boot has to be off and test signing on (`install.bat` does that).
 * Hibernation and Fast Startup have to be off (`powercfg /h off`): while hibernation is on,
   WinLUKS opens nothing and WinExt4 mounts read-only. Nothing overrides this.
 
@@ -98,48 +108,31 @@ WinExt4:
 * `compression`, `dirdata` and online resize aren't supported; external journals only when clean.
 * Replacing or uninstalling the driver takes a restart.
 
-## Performance
-
-`fsbench.exe` in a Windows VM on VMware (median of 3 runs):
-
-| Workload | ext4 + WinLUKS | NTFS |
-| --- | ---: | ---: |
-| **512 MiB file, unbuffered (overlapped)** | | |
-| Sequential write, 1 MiB, QD8 | 1,157 MiB/s | 751 MiB/s |
-| Sequential read, 1 MiB, QD8 | 7,867 MiB/s | 11,268 MiB/s |
-| Random read 4 KiB, QD1 / QD32 (IOPS) | 11.7k / 81.9k | 12.1k / 40.1k |
-| Random write 4 KiB, QD1 / QD32 (IOPS) | 10.1k / 68.3k | 11.2k / 38.3k |
-| **512 MiB file, buffered (Cache Manager)** | | |
-| Sequential write, 1 MiB (+ flush) | 804 MiB/s | 700 MiB/s |
-| Sequential read, 1 MiB | 8,231 MiB/s | 7,920 MiB/s |
-| **2,000 files of 4 KiB in one directory** | | |
-| Create + write + close | 21,307/s | 5,807/s |
-| Enumerate (FindFirstFile, entries) | 3.17M/s | 4.44M/s |
-| Stat (GetFileAttributesEx) | 224k/s | 108k/s |
-| Open + unbuffered read + close | 4,782/s | 3,446/s |
-| Rename | 18,771/s | 7,453/s |
-| Delete | 34,045/s | 12,840/s |
-
 ## Installing
 
 Back up your disks first.
 
-1. Build the drivers on Linux (`make -C luks; make -C ext4`) and copy `luks/dist/` and
-   `ext4/dist/` to the Windows machine.
-2. Suspend BitLocker if it protects the system drive (`manage-bde -protectors -disable C:`),
-   and turn off Secure Boot in the firmware settings.
-3. From an elevated prompt, turn on test signing, turn off hibernation and restart:
+1. Build the drivers on Linux (`git clone --recursive`, then `make build`, see
+   [below](#building-and-testing)) and copy `dist` to the Windows machine.
+2. Turn off Secure Boot in the firmware settings, and hibernation and BitLocker (until the next
+   restart) from an elevated prompt:
 
    ```
-   bcdedit /set testsigning on
    powercfg /h off
-   shutdown /r /t 0
+   manage-bde -protectors -disable C:
    ```
 
-4. Run `install.bat` from the WinExt4 folder and restart, then `install.bat` from the WinLUKS
-   folder (with `--allow-removable` for USB disks). If Defender quarantines the files:
-   `Add-MpPreference -ExclusionPath C:\opt\bin,C:\Windows\System32\drivers\winluks.sys,C:\Windows\System32\drivers\winext4.sys`
-5. Open the container from the tray icon or an elevated prompt. Leave out `--readonly` once you
+3. Run `install.bat` and restart. It turns on test signing, installs all three drivers and asks
+   for a Linux user id (1000 by default).
+
+   ```
+   install.bat [luks] [ext4] [btrfs] [--uid N] [--allow-removable]
+   ```
+
+   Each driver's folder has an `install.bat` of its own, too. `--allow-removable` is for
+   containers on USB disks. If Defender quarantines the files, exclude them:
+   `Add-MpPreference -ExclusionPath C:\opt,C:\Windows\System32\drivers`
+4. Open the container from the tray icon or an elevated prompt. Leave out `--readonly` once you
    trust the drivers.
 
    ```
@@ -148,44 +141,36 @@ Back up your disks first.
    winluks close E:
    ```
 
-To uninstall, run `C:\opt\bin\uninstall-winluks.bat` and `C:\opt\bin\uninstall-winext4.bat`
-and restart, then `bcdedit /set testsigning off`.
+New files on ext4 and Btrfs belong to that Linux user and the group with the same number. Files
+get mode 644, directories 755; on Btrfs that is what they inherit from a directory with 755.
 
-## Testing
+To uninstall, run `C:\opt\bin\uninstall-winluks.bat`, `C:\opt\bin\uninstall-winext4.bat` and
+`C:\opt\winbtrfs\uninstall.bat` and restart, then `bcdedit /set testsigning off`.
+
+## Building and testing
 
 ```bash
-git clone --recursive git@github.com:pinting/volume-drivers.git
-cd volume-drivers
-
 sudo apt-get install -y qemu-system-x86 qemu-utils ovmf swtpm swtpm-tools xorriso \
-  gcc-mingw-w64-x86-64 cmake ninja-build osslsigncode openssl cryptsetup ntfs-3g exfatprogs \
-  dosfstools fdisk gdisk 7zip msitools golang-go \
-  clang libclang-rt-dev
+  gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 cmake ninja-build osslsigncode openssl \
+  cryptsetup ntfs-3g exfatprogs dosfstools fdisk gdisk 7zip msitools golang-go \
+  clang lld libclang-rt-dev
 
-make setup                                     # installs the VM (needs windows.iso)
+git clone --recursive git@github.com:pinting/volume-drivers.git
 ```
 
 ```bash
-make build
-make check                                            # host tests and fuzzing
-make test TEST_FLAGS="--enc none,luks --fs none,all"  # everything, in the VM
-make test TEST_FLAGS="--enc luks --fs ext4"           # ext4 on WinLUKS
-make test TEST_FLAGS="--only L3,F2 --verifier"        # some tests, under Driver Verifier
-make start                                            # the VM; also: stop, reset (throws its overlay away)
+make build      # Build the drivers into dist
+make dist       # Zip them and their source code
+make setup      # Install the VM (needs windows.iso)
+make install    # Install the drivers in the VM
+make check      # Run the host tests
+make test       # Run the VM tests, e.g. TEST_FLAGS="--enc luks --fs ext4"
 ```
 
 The VM has 8 GiB of RAM and 6 CPUs (`VM_MEM`, `VM_CPUS`). Its administrator is `admin`, password
 `KvmTest123!`; WinRM, RDP and VNC listen on 127.0.0.1 (ports 5985, 3389, 5900).
 
-## Credits
-
-Huge thanks to Matt Wu and KaHo Ng ([Ext2Fsd](https://github.com/matt-wu/Ext3Fsd)),
-Grzegorz Kostka ([lwext4](https://github.com/gkostka/lwext4)), Bo Branten
-([Ext4Fsd](https://github.com/bobranten/Ext4Fsd)), Mark Harmstone
-([WinBtrfs](https://github.com/maharmstone/btrfs)) and everyone else who worked on the
-Linux kernel, cryptsetup and the Btrfs file system. None of this would be possible
-without their work!
-
 ## Licence
 
-LGPL-2.1-or-later, see [LICENSE](LICENSE).
+LGPL-2.1-or-later, see [LICENSE](LICENSE). The drivers are separate programs with their own
+licences: WinLUKS LGPL-2.1-or-later, WinExt4 GPL-2.0-only, WinBtrfs LGPL-3.0-or-later.

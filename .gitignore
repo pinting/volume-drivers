@@ -5,3 +5,6 @@
 !/vm/unattend_src/
 # build outputs and test work directories
 /build/
+# the drivers with their installers (make build, make dist)
+/dist/
+/*.zip

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Package ext4 contains WinExt4-specific integration tests (E1–E19) that exercise ext4
+// Package ext4 contains WinExt4-specific integration tests (E1–E20) that exercise ext4
 // on-disk features, partition layouts, xattrs, journaling, orphans, corruption resilience,
 // and low-resources stress directly on plain disks.
 package ext4
