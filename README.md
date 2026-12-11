@@ -171,7 +171,7 @@ order swapped every round, and compares the medians (1.00: as fast as plain NTFS
 | Random read 4 KiB QD32 | 3.29 | 3.10 | 3.08 |
 | Random write 4 KiB QD1 | 0.99 | 1.00 | 0.98 |
 | Random write 4 KiB QD32 | 3.27 | 3.11 | 3.18 |
-| Buffered sequential write (+ flush) | 1.90 | 1.20 | 1.04 |
+| Buffered sequential write (+ flush); NTFS + WinLUKS over 26 rounds | 0.26 | 1.20 | 1.04 |
 | Buffered sequential read | 0.99 | 0.99 | 1.00 |
 | Small files: create | 1.04 | 1.74 | 1.78 |
 | Small files: enumerate | 0.97 | 1.02 | 1.03 |
@@ -181,9 +181,10 @@ order swapped every round, and compares the medians (1.00: as fast as plain NTFS
 | Small files: delete | 0.98 | 1.89 | 1.86 |
 
 ext4 is nowhere below 0.98, encrypted or not. NTFS + WinLUKS is within 5% of plain NTFS or
-ahead, except for unbuffered sequential writes (3,274 against 5,126 MiB/s). The buffered write
-row compares poorly: plain NTFS swings between 380 and 3,090 MiB/s from run to run, so its
-ratio has come out anywhere from 0.14 to 1.90 for the same driver.
+ahead, except for sequential writes: unbuffered (3,274 against 5,126 MiB/s) and buffered. The
+buffered ones swing too much from run to run for six rounds to tell (sets of them came out
+anywhere from 0.14 to 1.90), so that number is from 26 rounds: a median of 734 MiB/s
+against 2,781 MiB/s for plain NTFS.
 
 ## Setup
 
