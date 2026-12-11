@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"volume-drivers.test/internal/targets/enc"
-	"volume-drivers.test/internal/targets/fs"
 	"volume-drivers.test/internal/common/image"
 	"volume-drivers.test/internal/common/report"
 	"volume-drivers.test/internal/runtime/vm"
@@ -186,7 +185,7 @@ func (c *Ctx) cleanup() []string {
 		}
 		problems = append(problems, layerProblems...)
 	}
-	for _, drv := range fs.Drivers() {
+	for _, drv := range c.Env.drivers() {
 		logText, drvProblems := drv.Cleanup(c.G, c.ExpectDriverCorruption)
 		if logText != "" {
 			logs.WriteString(logText)

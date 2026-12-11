@@ -83,6 +83,10 @@ func testBtrfsInstaller(c *harness.Ctx) {
 	c.MustPS(`Add-MpPreference -ExclusionPath C:\inst,C:\opt -ErrorAction SilentlyContinue`, 2*time.Minute)
 	c.Must(c.G.Push(`C:\inst\btrfs`, files(dist, "btrfs.inf", "btrfs-vol.inf", "install.bat", "uninstall.bat")...), "pushing WinBtrfs")
 	c.Must(c.G.Push(`C:\inst\btrfs\amd64`, files(filepath.Join(dist, "amd64"), "btrfs.sys", "shellbtrfs.dll", "ubtrfs.dll", "mkbtrfs.exe")...), "pushing WinBtrfs")
+	if strings.Contains(btrfsState(c), "service True") { // (from tests of Btrfs)
+		must(`C:\opt\winbtrfs\uninstall.bat`)
+		reboot()
+	}
 	expect("before installing", false)
 
 	installed = true

@@ -35,6 +35,7 @@ var ifsDriverDevice = map[string]string{
 	"ntfs":  `\Ntfs`,
 	"exfat": `\exfat`,
 	"ext4":  `\Device\WinExt4`,
+	"btrfs": `\Btrfs`,
 }
 
 const ifsRunPS = `

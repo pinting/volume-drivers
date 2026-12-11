@@ -90,7 +90,7 @@ func Tests() []*Test {
 
 func idNum(id string) int {
 	n := 0
-	fmt.Sscanf(strings.TrimLeft(id, "LFEP"), "%d", &n)
+	fmt.Sscanf(strings.TrimLeft(id, "LFEPB"), "%d", &n)
 	return n
 }
 
@@ -123,7 +123,7 @@ func (i Instance) LayerLabel() string {
 // Selection specifies which (Enc x FS) combinations and tests to run.
 type Selection struct {
 	Encs       []enc.Layer     // encryption/block layers (e.g. none, luks)
-	FS         []fs.FileSystem // file systems for FS tests (ntfs, exfat, ext4)
+	FS         []fs.FileSystem // file systems for FS tests (ntfs, exfat, ext4, btrfs)
 	IncludeRaw bool            // include RawBlock (fs = none) tests
 	Only       []string        // filter by ID, Name, or Instance Name (empty = all)
 	Skip       []string        // exclude by ID, Name, or Instance Name

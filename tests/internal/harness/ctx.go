@@ -29,6 +29,8 @@ type Env struct {
 	Work string      // /tmp/volume-drivers (default): scratch images, logs, results
 	VM   *vm.Machine // Windows test VM controller
 	Seed uint64      // base deterministic seed
+	// Tested are the file systems of this run (their drivers are deployed)
+	Tested []fs.FileSystem
 
 	cache map[string]any // per-run cached values (e.g. differential baselines, built tools)
 }

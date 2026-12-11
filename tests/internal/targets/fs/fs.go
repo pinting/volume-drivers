@@ -49,7 +49,7 @@ type Caps struct {
 
 // FileSystem is a file system under test.
 type FileSystem interface {
-	Name() string       // lower-case id: ntfs, exfat, ext4
+	Name() string       // lower-case id: ntfs, exfat, ext4, btrfs
 	Windows() string    // what format /FS:, the CLI and Get-Volume call it: NTFS, exFAT, ext4
 	DriverName() string // kernel driver binary name for Driver Verifier ("" for built-in Windows FSDs)
 	Caps() Caps
@@ -69,7 +69,7 @@ type FileSystem interface {
 }
 
 // Driver is an optional interface implemented by third-party Windows file system drivers
-// (e.g. WinExt4, or a future WinBtrfs) that ship their own .sys/.inf, manage their own
+// (WinExt4, WinBtrfs) that ship their own .sys/.inf, manage their own
 // volume devices, and expose diagnostic logs and leak counters.
 type Driver interface {
 	FileSystem
@@ -84,6 +84,10 @@ type Driver interface {
 	// UnmountOwnVolume cleanly dismounts the volume at letter, offlines disk, and waits for teardown.
 	UnmountOwnVolume(g *vm.Guest, disk int, letter string) error
 }
+
+// OnDemand is an optional interface of a Driver that is deployed (and checked after each test)
+// only in runs that test its file system.
+type OnDemand interface{ OnlyWhenTested() }
 
 // ErrNoHostFiles is returned by Mkfs when the host tools can't add files.
 var ErrNoHostFiles = errors.New("the host tools can't put files into this file system")

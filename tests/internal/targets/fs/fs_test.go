@@ -12,6 +12,7 @@ import (
 	"volume-drivers.test/internal/common/pattern"
 	"volume-drivers.test/internal/targets/fs"
 
+	_ "volume-drivers.test/internal/targets/fs/btrfs"
 	_ "volume-drivers.test/internal/targets/fs/exfat"
 	_ "volume-drivers.test/internal/targets/fs/ext4"
 	_ "volume-drivers.test/internal/targets/fs/ntfs"
@@ -24,7 +25,7 @@ func TestHostRoundTrip(t *testing.T) {
 		f, _ := fs.Lookup(name)
 		for _, sector := range []int{512, 4096} {
 			t.Run(name+"/"+map[int]string{512: "512", 4096: "4096"}[sector], func(t *testing.T) {
-				for _, tool := range []string{"mkntfs", "mkfs.exfat", "ntfsfix", "fsck.exfat", "7z", "mkfs.ext4", "e2fsck", "debugfs"} {
+				for _, tool := range []string{"mkntfs", "mkfs.exfat", "ntfsfix", "fsck.exfat", "7z", "mkfs.ext4", "e2fsck", "debugfs", "mkfs.btrfs", "btrfs"} {
 					if _, err := exec.LookPath(tool); err != nil {
 						t.Skip("missing " + tool)
 					}
@@ -34,7 +35,7 @@ func TestHostRoundTrip(t *testing.T) {
 				var files image.Files
 				if f.Caps().HostFiles {
 					files = image.Files{"a.bin": pattern.Bytes(1, 2, 70000), "empty": nil}
-					if name == "ext4" {
+					if name == "ext4" || name == "btrfs" {
 						files["dir/sub/b.bin"] = pattern.Bytes(3, 4, 5000)
 					}
 				}

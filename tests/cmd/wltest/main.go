@@ -10,7 +10,7 @@
 // Orthogonal selection (any encryption layer x any file system):
 //
 //	--enc none,luks          encryption/block layers to test (alias: --stack; plain = none)
-//	--fs  none,ntfs,exfat,ext4  file systems to test ("none" = raw block / pure encryption tests, "all" = every FS)
+//	--fs  none,ntfs,exfat,ext4,btrfs  file systems to test ("none" = raw block / pure encryption tests, "all" = every FS)
 //	--only L3,F2[ext4@none]  run only matching test IDs, names, or instance names (--skip excludes)
 //
 // Examples:
@@ -35,10 +35,12 @@ import (
 	"volume-drivers.test/internal/targets/enc"
 	"volume-drivers.test/internal/targets/fs"
 
+	_ "volume-drivers.test/internal/targets/fs/btrfs"
 	_ "volume-drivers.test/internal/targets/fs/exfat"
 	_ "volume-drivers.test/internal/targets/fs/ext4"
 	_ "volume-drivers.test/internal/targets/fs/ntfs"
 
+	_ "volume-drivers.test/suites/btrfs"
 	_ "volume-drivers.test/suites/ext4"
 	_ "volume-drivers.test/suites/fs"
 	_ "volume-drivers.test/suites/luks"
@@ -231,6 +233,7 @@ func main() {
 	if err != nil {
 		fatalf("%v", err)
 	}
+	env.Tested = sel.FS
 	report.Logf("test work dir: %s [%s]", env.Work, harness.WorkBacking(env.Work))
 	if err := env.VM.Start(); err != nil {
 		fatalf("starting VM: %v", err)

@@ -19,8 +19,8 @@ func TestBuildSelectionCombinations(t *testing.T) {
 		t.Fatalf("pure encryption selection wrong: %+v", sel)
 	}
 	insts, _ := sel.Expand(false)
-	if len(insts) != 12 {
-		t.Fatalf("expected 12 LUKS raw-block tests, got %d", len(insts))
+	if len(insts) != 13 {
+		t.Fatalf("expected 13 LUKS raw-block tests, got %d", len(insts))
 	}
 	if drv := sel.VerifierDrivers(); !slices.Equal(drv, []string{"winluks.sys"}) {
 		t.Fatalf("expected [winluks.sys], got %v", drv)

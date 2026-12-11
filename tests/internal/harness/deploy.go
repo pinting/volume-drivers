@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -15,6 +16,19 @@ import (
 	"volume-drivers.test/internal/targets/fs"
 	"volume-drivers.test/internal/common/hostexec"
 )
+
+// drivers returns the file system drivers of this run: all but those that are deployed on
+// demand and not tested.
+func (e *Env) drivers() []fs.Driver {
+	var out []fs.Driver
+	for _, d := range fs.Drivers() {
+		if _, ok := d.(fs.OnDemand); ok && !slices.ContainsFunc(e.Tested, func(f fs.FileSystem) bool { return f.Name() == d.Name() }) {
+			continue
+		}
+		out = append(out, d)
+	}
+	return out
+}
 
 // distFiles gathers all built binaries (.exe, .sys, .inf) from every registered
 // encryption layer, file system driver, and the guest test tools directory.
@@ -30,7 +44,7 @@ func (e *Env) distFiles() ([]string, error) {
 	for _, layer := range enc.All() {
 		addDir(layer.DistDir(e.Root))
 	}
-	for _, drv := range fs.Drivers() {
+	for _, drv := range e.drivers() {
 		addDir(drv.DistDir(e.Root))
 	}
 	addDir(filepath.Join(e.Root, "build", "guest"))
@@ -70,7 +84,7 @@ func (e *Env) Deploy() (string, error) {
 			exclPaths = append(exclPaths, fmt.Sprintf(`'C:\Windows\System32\drivers\%s'`, d))
 		}
 	}
-	for _, drv := range fs.Drivers() {
+	for _, drv := range e.drivers() {
 		if d := drv.DriverName(); d != "" {
 			exclPaths = append(exclPaths, fmt.Sprintf(`'C:\Windows\System32\drivers\%s'`, d))
 		}
@@ -126,7 +140,7 @@ if (!$?) { exit 1 }`, time.Minute); err != nil {
 		}
 		out.WriteString(msg)
 	}
-	for _, drv := range fs.Drivers() {
+	for _, drv := range e.drivers() {
 		msg, err := drv.Deploy(e.VM, e.Root)
 		if err != nil {
 			return "", fmt.Errorf("deploying file system driver %s: %w", drv.Name(), err)
