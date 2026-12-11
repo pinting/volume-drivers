@@ -7,6 +7,7 @@
 #   ejector.exe  asks for a disk's safe removal, as the tray icon does
 #   e4diag.exe   WinExt4's counters and debug log (its control device)
 #   fsbench.exe  file system benchmark (test P1)
+#   verifydisk.sys  a filter that answers a disk's requests as after a timeout (test F20)
 # Built by make build into build/guest.
 
 cmake_minimum_required(VERSION 3.16)
@@ -26,3 +27,13 @@ foreach(tool blktest fsx ejector e4diag e4test fsbench)
     target_link_options(${tool} PRIVATE -municode -static -static-libgcc)
     target_link_libraries(${tool} setupapi cfgmgr32)
 endforeach()
+
+add_library(verifydisk SHARED verifydisk.c)
+set_target_properties(verifydisk PROPERTIES PREFIX "" SUFFIX ".sys")
+target_include_directories(verifydisk PRIVATE /usr/x86_64-w64-mingw32/include/ddk)
+target_compile_definitions(verifydisk PRIVATE NTDDI_VERSION=0x0A000000 _WIN32_WINNT=0x0A00)
+target_compile_options(verifydisk PRIVATE -Wall -Wextra -O2 -fno-builtin -ffreestanding -fno-stack-protector -mno-red-zone)
+target_link_libraries(verifydisk ntoskrnl)
+target_link_options(verifydisk PRIVATE -nostdlib -Wl,--subsystem,native -Wl,--entry,DriverEntry
+    -Wl,--file-alignment,0x1000 -Wl,--section-alignment,0x1000 -Wl,--exclude-all-symbols
+    -Wl,--dynamicbase -Wl,--nxcompat -Wl,--image-base,0x140000000)

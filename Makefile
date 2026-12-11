@@ -89,6 +89,10 @@ build:
 	cmake -G Ninja -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc -DCMAKE_BUILD_TYPE=Release \
 		-S tests/guest -B build/guest >/dev/null
 	cmake --build build/guest
+	# the test driver of F20, signed like WinLUKS (the VM has test signing on)
+	osslsigncode sign -certs luks/build/test-signing.crt -key luks/build/test-signing.key -h sha256 \
+		-in build/guest/verifydisk.sys -out build/guest/verifydisk.signed >/dev/null
+	mv build/guest/verifydisk.signed build/guest/verifydisk.sys
 	(cd tests && go vet ./... && go build -o ../build/ ./cmd/wltest ./cmd/wlvm)
 
 check:
