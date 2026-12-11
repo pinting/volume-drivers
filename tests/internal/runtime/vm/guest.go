@@ -297,8 +297,15 @@ func (g *Guest) EnableWriteCache(serial string) error {
 
 // Bugchecks lists crash dumps (minidumps, MEMORY.DMP) in the guest.
 func (g *Guest) Bugchecks() []string {
-	out := g.Out("Get-ChildItem C:\\Windows\\Minidump\\*.dmp, C:\\Windows\\MEMORY.DMP -ErrorAction SilentlyContinue | "+
-		"ForEach-Object { $_.FullName + ' ' + $_.LastWriteTime.ToString('s') }", time.Minute)
+	var out string
+	for i := 0; i < 3; i++ { // (no answer isn't "no dumps")
+		out = g.Out("Get-ChildItem C:\\Windows\\Minidump\\*.dmp, C:\\Windows\\MEMORY.DMP -ErrorAction SilentlyContinue | "+
+			"ForEach-Object { $_.FullName + ' ' + $_.LastWriteTime.ToString('s') }; 'LISTED'", time.Minute)
+		if list, ok := strings.CutSuffix(strings.TrimSpace(out), "LISTED"); ok {
+			out = list
+			break
+		}
+	}
 	var res []string
 	for _, l := range strings.Split(out, "\n") {
 		if l = strings.TrimSpace(l); l != "" {
