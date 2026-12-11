@@ -104,20 +104,20 @@ encrypted, for BitLocker); all volumes use 4 KiB blocks or clusters.
 | Workload | NTFS | NTFS + WinLUKS | ext4 (WinExt4) | ext4 + WinLUKS | NTFS + BitLocker |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | **512 MiB file, unbuffered (overlapped)** | | | | | |
-| Sequential write, 1 MiB, QD8 (file sized first, as CopyFile does) | 2,229 MiB/s | 2,702 MiB/s | 2,532 MiB/s | 3,056 MiB/s | 2,028 MiB/s |
-| Sequential read, 1 MiB, QD8 | 9,151 MiB/s | 11,780 MiB/s | 16,586 MiB/s | 12,018 MiB/s | 5,020 MiB/s |
-| Random read 4 KiB, QD1 / QD32 (IOPS) | 15.4k / 19.7k | 15.1k / 65.6k | 15.5k / 62.7k | 15.3k / 64.2k | 12.9k / 18.2k |
-| Random write 4 KiB, QD1 / QD32 (IOPS) | 15.0k / 19.4k | 14.5k / 64.7k | 14.9k / 61.1k | 14.7k / 62.0k | 12.5k / 62.5k |
+| Sequential write, 1 MiB, QD8 (file sized first, as CopyFile does) | 4,059 MiB/s | 3,333 MiB/s | 7,738 MiB/s | 7,159 MiB/s | 3,557 MiB/s |
+| Sequential read, 1 MiB, QD8 | 10,016 MiB/s | 14,557 MiB/s | 17,753 MiB/s | 13,779 MiB/s | 5,770 MiB/s |
+| Random read 4 KiB, QD1 / QD32 (IOPS) | 16.1k / 23.3k | 15.8k / 73.8k | 16.6k / 65.7k | 16.3k / 67.4k | 13.8k / 19.9k |
+| Random write 4 KiB, QD1 / QD32 (IOPS) | 15.7k / 22.2k | 15.2k / 71.3k | 15.9k / 63.3k | 15.8k / 66.2k | 13.4k / 65.2k |
 | **512 MiB file, buffered (Cache Manager)** | | | | | |
-| Sequential write, 1 MiB (+ flush): range over the day's runs | 488–924 MiB/s | 444–660 MiB/s | 1,290 MiB/s | 1,521 MiB/s | 588–662 MiB/s |
-| Sequential read, 1 MiB | 7,859 MiB/s | 7,873 MiB/s | 7,817 MiB/s | 7,658 MiB/s | 7,907 MiB/s |
+| Sequential write, 1 MiB (+ flush); the NTFS columns vary a lot, see below | 1,694 MiB/s | 1,454 MiB/s | 1,972 MiB/s | 1,777 MiB/s | 1,726 MiB/s |
+| Sequential read, 1 MiB | 9,059 MiB/s | 9,050 MiB/s | 8,752 MiB/s | 8,753 MiB/s | 8,743 MiB/s |
 | **2,000 files of 4 KiB in one directory** | | | | | |
-| Create + write + close | 10,584/s | 10,986/s | 20,941/s | 20,758/s | 10,699/s |
-| Enumerate (FindFirstFile, entries) | 4.30M/s | 4.43M/s | 4.65M/s | 4.55M/s | 4.39M/s |
-| Stat (GetFileAttributesEx) | 255k/s | 247k/s | 283k/s | 289k/s | 253k/s |
-| Open + unbuffered read + close | 4,796/s | 4,743/s | 6,100/s | 6,012/s | 4,354/s |
-| Rename | 11,621/s | 11,478/s | 14,760/s | 14,599/s | 11,790/s |
-| Delete | 19,604/s | 19,888/s | 39,450/s | 40,256/s | 19,568/s |
+| Create + write + close | 12,597/s | 12,711/s | 21,973/s | 22,178/s | 12,213/s |
+| Enumerate (FindFirstFile, entries) | 5.07M/s | 4.98M/s | 5.13M/s | 5.13M/s | 4.85M/s |
+| Stat (GetFileAttributesEx) | 280k/s | 268k/s | 318k/s | 321k/s | 282k/s |
+| Open + unbuffered read + close | 5,083/s | 5,041/s | 6,603/s | 6,484/s | 4,882/s |
+| Rename | 13,451/s | 13,687/s | 16,262/s | 16,534/s | 14,317/s |
+| Delete | 22,779/s | 23,366/s | 41,145/s | 44,902/s | 24,111/s |
 
 Notes:
 * **Queue depth:** on this VM a single thread sending requests to the virtual NVMe disk is
@@ -127,15 +127,16 @@ Notes:
   reach about three times as much. A large write that NTFS sends on its own (it extends a
   file one write at a time) is shared out between the WinLUKS workers in 512 KiB pieces and
   encrypted on several CPUs at once.
-* **WinLUKS on a raw disk (`L12`):** sequential 1 MiB QD8 writes and reads at 104% and 148%
-  of the plain disk (3,224 vs 3,086 MB/s, 13,412 vs 9,054 MB/s), random 4 KiB QD1 at 94–95%
-  and QD32 at 318–329%. The cipher is 8-way pipelined AES-NI XTS and runs at
+* **WinLUKS on a raw disk (`L12`):** sequential 1 MiB QD8 writes and reads at 110% and 143%
+  of the plain disk (2,988 vs 2,697 MB/s, 13,526 vs 9,428 MB/s), random 4 KiB QD1 at 95%
+  and QD32 at 277–313%. The cipher is 8-way pipelined AES-NI XTS and runs at
   `DISPATCH_LEVEL` in short chunks, so that no register holding round keys is saved where it
   can't be wiped (see the WinLUKS README).
-* **WinLUKS vs. BitLocker:** WinLUKS is level with or ahead of BitLocker in every row but
-  the buffered write, which depends on the guest's memory (see below): 2.3 times its
-  sequential read speed, 33% faster sequential writes, 3.6 times its QD32 random reads, QD32
-  random writes level (64.7k vs 62.5k), 16–17% faster QD1 I/O. That NTFS inside WinLUKS is
+* **WinLUKS vs. BitLocker:** ext4 + WinLUKS is ahead of NTFS + BitLocker or level with it in
+  every row. NTFS + WinLUKS reads sequentially at 2.5 times BitLocker's speed, does 3.7 times
+  its QD32 random reads, and is 13–15% faster at QD1; the other rows are within 10%, except
+  the buffered write, whose NTFS numbers vary too much to compare (see below). It is 6% slower
+  at sequential writes, and 18–36% slower there than plain NTFS. That NTFS inside WinLUKS reads
   faster than plain NTFS comes from the points above and from the volume stack, and has a
   price: a plain partition carries Windows' volume filters (`volsnap` for shadow copies,
   `fvevol` for BitLocker, which sees every I/O even on unencrypted volumes), while the
@@ -143,19 +144,17 @@ Notes:
   has no shadow copies (no Previous Versions, no VSS snapshots for backup tools). Crash
   safety doesn't depend on them: flushes and write-through writes reach the disk either way
   (tests `F4`, `L5`, power cuts in `F5`, `L6`).
-* **WinExt4** is ahead of NTFS or level with it everywhere: unbuffered I/O goes straight to
+* **WinExt4** is ahead of NTFS or level with it: unbuffered I/O goes straight to
   the disk asynchronously (writes into blocks still to allocate, as when a file is sized and
   then written by CopyFile, run in worker threads with unwritten extents),
   `GetFileAttributesEx` is answered without opening the file (`FastIoQueryOpen`), listings
   take the attributes from cached inodes under a single lock and keep recently listed
   directory blocks sorted by name hash, and inodes, directory blocks and case-insensitive
   name lookups are cached. Freed clusters are TRIMmed once the journal can't bring them back.
-* **Buffered sequential writes** depend on the state of the guest's memory and of the
-  host's `tmpfs` more than on the drivers: plain NTFS measured 837–924 MiB/s in three runs
-  one day, and 488 MiB/s later the same day, next to 507 MiB/s for NTFS + WinLUKS measured
-  just before it; `fsbench` run three times on each, one after the other, gave 510–651 MiB/s
-  for plain NTFS and 518–660 MiB/s for NTFS + WinLUKS. So that row shows the range over the
-  day's runs. The other rows repeat within a few percent.
+* **Buffered sequential writes** on NTFS depend on the state of the guest's memory and of the
+  host's `tmpfs` more than on the drivers: single runs on one day gave 380–3,090 MiB/s for
+  plain NTFS and 400–2,470 MiB/s for NTFS + WinLUKS. ext4 stays within 1,610–2,040 MiB/s, with
+  or without WinLUKS. The other rows repeat within about 10%.
 
 ### Against plain NTFS in the same VM state (`P2`)
 
@@ -166,24 +165,25 @@ order swapped every round, and compares the medians (1.00: as fast as plain NTFS
 
 | Workload | NTFS + WinLUKS | ext4 (WinExt4) | ext4 + WinLUKS |
 | --- | ---: | ---: | ---: |
-| Sequential write, unbuffered 1 MiB QD8 | 1.24 | 1.20 | 2.77 |
-| Sequential read, unbuffered 1 MiB QD8 | 1.42 | 1.86 | 1.41 |
-| Random read 4 KiB QD1 | 0.98 | 1.01 | 0.99 |
-| Random read 4 KiB QD32 | 3.35 | 3.08 | 3.28 |
-| Random write 4 KiB QD1 | 0.98 | 1.01 | 0.99 |
-| Random write 4 KiB QD32 | 3.51 | 3.12 | 3.29 |
-| Buffered sequential write (+ flush) | 1.04 | 1.47 | 1.92 |
-| Buffered sequential read | 1.00 | 1.01 | 1.00 |
-| Small files: create | 1.04 | 2.03 | 1.89 |
-| Small files: enumerate | 1.00 | 1.07 | 1.15 |
-| Small files: stat | 0.97 | 1.12 | 1.11 |
-| Small files: open + read + close | 1.02 | 1.27 | 1.27 |
-| Small files: rename | 1.18 | 1.24 | 1.32 |
-| Small files: delete | 1.04 | 1.75 | 2.07 |
+| Sequential write, unbuffered 1 MiB QD8 | 0.64 | 1.47 | 1.31 |
+| Sequential read, unbuffered 1 MiB QD8 | 1.48 | 1.66 | 1.52 |
+| Random read 4 KiB QD1 | 1.00 | 1.02 | 1.00 |
+| Random read 4 KiB QD32 | 3.29 | 3.10 | 3.08 |
+| Random write 4 KiB QD1 | 0.99 | 1.00 | 0.98 |
+| Random write 4 KiB QD32 | 3.27 | 3.11 | 3.18 |
+| Buffered sequential write (+ flush) | 1.90 | 1.20 | 1.04 |
+| Buffered sequential read | 0.99 | 0.99 | 1.00 |
+| Small files: create | 1.04 | 1.74 | 1.78 |
+| Small files: enumerate | 0.97 | 1.02 | 1.03 |
+| Small files: stat | 0.95 | 1.12 | 1.15 |
+| Small files: open + read + close | 0.99 | 1.27 | 1.24 |
+| Small files: rename | 0.97 | 1.16 | 1.15 |
+| Small files: delete | 0.98 | 1.89 | 1.86 |
 
-No row is below 0.97 (`GetFileAttributesEx` on NTFS + WinLUKS: 246k against 255k per second).
-The buffered writes vary from run to run on every volume (460–2,400 MiB/s in one set of six),
-which is why only medians of interleaved runs compare them.
+ext4 is nowhere below 0.98, encrypted or not. NTFS + WinLUKS is within 5% of plain NTFS or
+ahead, except for unbuffered sequential writes (3,274 against 5,126 MiB/s). The buffered write
+row compares poorly: plain NTFS swings between 380 and 3,090 MiB/s from run to run, so its
+ratio has come out anywhere from 0.14 to 1.90 for the same driver.
 
 ## Setup
 
