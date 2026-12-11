@@ -20,13 +20,13 @@ Windows drivers for Linux disks, and the test suite that checks them:
 * [WinExt4](https://github.com/pinting/winext4) (`ext4`) reads and writes ext2, ext3 and ext4.
 * [WinBtrfs](https://github.com/pinting/winbtrfs) (`btrfs`) by Mark Harmstone, reads and writes Btrfs (not stable yet).
 
-![Samsung SSD 870 EVO 1TB WinLUKS and WinExt4](screenshot1.png)
-
-Tested with a Samsung SSD 870 EVO 1TB over SATA3.
+**NTFS vs. LUKS + ext4 on Samsung SSD 970 EVO Plus 1TB NVMe**
 
 ![Samsung SSD 970 EVO 1TB WinLUKS and WinExt4](screenshot2.png)
 
-Tested with a Samsung SSD 970 EVO Plus 1TB over NVMe.
+**NTFS vs. LUKS + ext4 Samsung SSD 870 EVO 1TB SATA3**
+
+![Samsung SSD 870 EVO 1TB WinLUKS and WinExt4](screenshot1.png)
 
 ## Architecture
 
