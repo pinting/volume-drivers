@@ -8,3 +8,5 @@
 # the drivers with their installers (make build, make dist)
 /dist/
 /*.zip
+/STATE.txt
+/.STATE.tmp
