@@ -14,15 +14,19 @@
 > loss that comes from using it, data loss included.
 > Not affiliated with or endorsed by any company mentioned here.
 
-![Opening a LUKS2 disk containing an ext4 file system on Windows with WinLUKS and WinExt4](screenshot.png)
-
 Windows drivers for Linux disks, and the test suite that checks them:
 
 * [WinLUKS](https://github.com/pinting/winluks) (`luks`) opens LUKS1 and LUKS2 containers as Windows volumes.
 * [WinExt4](https://github.com/pinting/winext4) (`ext4`) reads and writes ext2, ext3 and ext4.
 * [WinBtrfs](https://github.com/pinting/winbtrfs) (`btrfs`) by Mark Harmstone, reads and writes Btrfs (not stable yet).
 
+![Samsung SSD 870 EVO 1TB WinLUKS and WinExt4](screenshot1.png)
+
 Tested with a Samsung SSD 870 EVO 1TB over SATA3.
+
+![Samsung SSD 970 EVO 1TB WinLUKS and WinExt4](screenshot2.png)
+
+Tested with a Samsung SSD 970 EVO Plus 1TB over NVMe.
 
 ## Architecture
 
