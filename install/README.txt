@@ -34,7 +34,7 @@ These are separate programs, each under its own licence:
   the rest            LGPL-2.1-or-later   LICENSE
 
 WinBtrfs is by Mark Harmstone (https://github.com/maharmstone/btrfs). This is an unofficial
-build of its unmodified source code: please don't report its problems there.
+build of a fork with a few fixes (not stable yet): please don't report its problems upstream.
 
 The complete source code of exactly these drivers is in the ZIP file whose name ends in
 "-source", next to the one you downloaded.

@@ -18,9 +18,9 @@
 
 Windows drivers for Linux disks, and the test suite that checks them:
 
-* [WinLUKS](luks/README.md) (`luks`) opens LUKS1 and LUKS2 containers as Windows volumes.
-* [WinExt4](ext4/README.md) (`ext4`) reads and writes ext2, ext3 and ext4.
-* [WinBtrfs](btrfs/README.md) (`btrfs`) by Mark Harmstone, reads and writes Btrfs.
+* [WinLUKS](https://github.com/pinting/winluks) (`luks`) opens LUKS1 and LUKS2 containers as Windows volumes.
+* [WinExt4](https://github.com/pinting/winext4) (`ext4`) reads and writes ext2, ext3 and ext4.
+* [WinBtrfs](https://github.com/pinting/winbtrfs) (`btrfs`) by Mark Harmstone, reads and writes Btrfs (not stable yet).
 
 Tested with a Samsung SSD 870 EVO 1TB over SATA3.
 
@@ -65,7 +65,7 @@ None of this would be possible without the work of the people named first in eac
 > **Credits:** Mark Harmstone, who wrote [WinBtrfs](https://github.com/maharmstone/btrfs), and
 > Chris Mason and the developers of Btrfs in Linux.
 
-* Built from an unofficial fork with a few fixes.
+* Built from an [unofficial fork](https://github.com/pinting/winbtrfs) with a few fixes. **Not stable yet.**
 
 ### Tests
 
@@ -157,7 +157,7 @@ sudo apt-get install -y qemu-system-x86 qemu-utils ovmf swtpm swtpm-tools xorris
   cryptsetup ntfs-3g exfatprogs dosfstools fdisk gdisk 7zip msitools golang-go \
   clang lld libclang-rt-dev
 
-git clone --recursive git@github.com:pinting/volume-drivers.git
+git clone --recursive https://github.com/pinting/volume-drivers.git
 ```
 
 ```bash
