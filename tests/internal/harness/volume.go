@@ -72,6 +72,7 @@ func (c *Ctx) NewVolume(spec VolumeSpec) *Volume {
 	if c.FS.Caps().HostOnly {
 		spec.HostMade = true // Windows cannot format this file system
 	}
+	spec.Size = max(spec.Size, c.FS.Caps().MinSize)
 	layer := spec.Enc
 	if layer == nil {
 		layer = c.Enc

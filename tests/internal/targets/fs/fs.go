@@ -49,6 +49,8 @@ type Caps struct {
 	// below (WinLUKS) can't unload any more (WinBtrfs 1.10.0: it doesn't release the reference
 	// that the I/O manager takes for a mount)
 	KeepsDevices bool
+	// MinSize: smaller volumes aren't tested; they are made this big instead
+	MinSize int64
 }
 
 // FileSystem is a file system under test.

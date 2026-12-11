@@ -206,6 +206,8 @@ static int cmd_fill(const wchar_t* path) {
             err = GetLastError();
             break;
         }
+        if (total > 8ULL << 30) // (more than any test's volume holds: writes that are lost are reported as done)
+            break;
     }
     CloseHandle(h);
     printf("FILL bytes=%llu error=%lu\n%s\n", total, (unsigned long)err, err == ERROR_DISK_FULL ? "FILL_OK" : "FILL_FAIL");
