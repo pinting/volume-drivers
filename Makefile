@@ -21,9 +21,9 @@ ISO ?= $(CURDIR)/windows.iso
 TEST_FLAGS ?=
 TEST_WORK ?= /tmp/volume-drivers
 FUZZ_SECONDS ?= 20
-# Guest RAM and vCPUs. 4 GiB is enough for every I/O test; the L2 Argon2id slot at the LUKS2
-# maximum (4 GiB) is checked only when the guest has more (VM_MEM=6G).
-VM_MEM ?= 4G
+# Guest RAM and vCPUs. The L2 Argon2id slot at the LUKS2 maximum (4 GiB) is checked only when the
+# guest has more than that. The I/O tests pass with 4 GiB as well.
+VM_MEM ?= 8G
 VM_CPUS ?= 6
 
 VM := $(CURDIR)/vm

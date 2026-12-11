@@ -26,10 +26,10 @@ func init() {
 }
 
 // batch runs a batch file from the pushed dist folders as administrator, as a user would.
-func batch(c *harness.Ctx, path string) (int, string) {
-	r := c.PS(fmt.Sprintf(`$o = cmd /c '"%s" 2>&1' | Out-String
+func batch(c *harness.Ctx, path string, args ...string) (int, string) {
+	r := c.PS(fmt.Sprintf(`$o = cmd /c '"%s" %s 2>&1' | Out-String
 "RC=$LASTEXITCODE"
-$o`, path), 10*time.Minute)
+$o`, path, strings.Join(args, " ")), 10*time.Minute)
 	rc := -1
 	fmt.Sscanf(strings.TrimSpace(r.Stdout), "RC=%d", &rc)
 	c.Logf("E19 %s: exit code %d\n%s", path, rc, report.Tail(strings.TrimSpace(r.Stdout+r.Stderr), 1500))
@@ -102,8 +102,8 @@ Remove-Item -Recurse -Force C:\inst -ErrorAction SilentlyContinue`, 2*time.Minut
 		}
 		c.Fatalf("E19 %s: the machine's state is\n%s\nexpected\n%s", when, got, want)
 	}
-	must := func(path string) string {
-		rc, out := batch(c, path)
+	must := func(path string, args ...string) string {
+		rc, out := batch(c, path, args...)
 		c.Expect(rc == 0, "E19: %s failed with exit code %d:\n%s", path, rc, report.Tail(out, 1500))
 		return out
 	}
@@ -156,12 +156,26 @@ if ([IO.DriveInfo]::new('%[1]s').DriveFormat -ne 'ext4') { throw 'not ext4: ' + 
 	c.Expect(rc != 0 && strings.Contains(out, "still open"), "E19: uninstalling with an open container: exit code %d\n%s", rc, out)
 	install()
 	expect("after installing over an open container", true)
+	// containers on USB disks: as chosen at the (last) install
+	usb := c.ContainerWith("e19u", luks.Default(), 16<<20, "", pw)
+	un := c.Attach("e19u", usb.Path, harness.DiskOpts{})
+	for _, allow := range []bool{false, true} {
+		var args []string
+		want := "RC=5"
+		if allow {
+			args, want = []string{"--allow-removable"}, "RC=0"
+		}
+		must(`C:\inst\luks\install.bat`, args...)
+		out := c.PS(fmt.Sprintf(`$o = '%s' | & C:\opt\bin\winluks.exe open disk%d --no-letter 2>&1 | Out-String; "RC=$LASTEXITCODE"; $o`, pw, un), 5*time.Minute).Stdout
+		c.Expect(strings.Contains(out, want), "E19: a container on a USB disk after install.bat %v:\n%s", args, out)
+	}
 	got := c.MustPS(fmt.Sprintf(`[IO.File]::ReadAllText('%s:\file.txt')`, letter), 2*time.Minute)
 	c.Expect(strings.TrimSpace(got) == "written by the installed drivers", "E19: the file in the open container reads %q", got)
 
 	closed := c.PS(`$o = & C:\opt\bin\winluks.exe close --all 2>&1 | Out-String; "RC=$LASTEXITCODE"; $o`, 5*time.Minute).Stdout
 	c.Expect(strings.Contains(closed, "RC=0"), "E19: closing the container:\n%s", closed)
 	c.Detach("e19")
+	c.Detach("e19u")
 	dec := c.Decrypt(ct)
 	c.HostCheckFS(dec, "E19: the file system in the container")
 	c.ExpectNoNewBugchecks(dumps)

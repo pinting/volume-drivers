@@ -25,7 +25,7 @@ func init() {
 		OnlyEnc:    "luks",
 		OnlyEncWhy: "tests WinLUKS hibernation/fast-startup key-wipe fail-safes",
 		Reboots:    true,
-		Title:      "hibernation fail-safes: refuse opens under fast startup; flush/dismount/wipe keys before S4/hybrid shutdown; resume and reopen intact",
+		Title:      "hibernation fail-safes: refuse opens while hibernation or fast startup is on; flush/dismount/wipe keys before S4/hybrid shutdown; resume and reopen intact",
 	})
 }
 
@@ -37,6 +37,10 @@ func setHiberboot(c *harness.Ctx, on bool) {
 		v = 1
 	}
 	c.MustPS(fmt.Sprintf("Set-ItemProperty -LiteralPath '%s' -Name HiberbootEnabled -Type DWord -Value %d", powerKey, v), 2*time.Minute)
+}
+
+func setHibernation(c *harness.Ctx, on bool) {
+	c.MustPS("powercfg /hibernate "+map[bool]string{true: "on", false: "off"}[on], 5*time.Minute)
 }
 
 var volStateRE = regexp.MustCompile(`volume \d+: (\w+)`)
@@ -105,7 +109,9 @@ func names(m map[string][]luks.KeyFind) []string {
 	return n
 }
 
+// mountAll opens the volumes, which takes hibernation off.
 func (h *hibState) mountAll() {
+	setHibernation(h.c, false)
 	for _, v := range h.vols {
 		v.Mount()
 	}
@@ -174,6 +180,7 @@ func hibernationRun(c *harness.Ctx, s3 bool) {
 	h.expect = image.Tree{}
 	// an internal (NVMe) and a USB disk, both formatted by Windows
 	setHiberboot(c, false)
+	setHibernation(c, false)
 	h.vols = []*harness.Volume{
 		c.NewVolume(harness.VolumeSpec{ID: "f12n", Size: 256 * MiB, NVMe: fsxOnNVMe(c)}),
 		c.NewVolume(harness.VolumeSpec{ID: "f12u", Size: 160 * MiB, Format: luks.LUKS1("aes-xts-plain64", 512, "sha256")}),
@@ -185,25 +192,27 @@ func hibernationRun(c *harness.Ctx, s3 bool) {
 	}
 	h.dumps = c.Bugchecks()
 
-	// 1. fast startup on (Windows' default) with hibernation available: opens are refused, by
-	//    the CLI before it asks for the passphrase, and by the driver itself
+	// 1. hibernation on, with fast startup (Windows' default) and without it: opens are refused,
+	//    by the CLI before it asks for the passphrase, and by the driver itself
 	for _, v := range h.vols {
 		v.Unmount()
 	}
-	setHiberboot(c, true)
+	setHibernation(c, true)
 	v0 := h.vols[0]
-	rc, out := c.Winluks(fmt.Sprintf("open %s --letter %s", v0.Dev(), v0.Letter), vm.WinluksOpts{Passphrase: harness.Pass(pw)})
-	c.Expect(rc == 5 && strings.Contains(out, "fast startup is on") && !strings.Contains(out, "Enter passphrase"),
-		"open with fast startup on: exit code %d, expected 5 and the fast startup message:\n%s", rc, out)
-	rc, out = c.Winluks(fmt.Sprintf("open %s --letter %s", v0.Dev(), v0.Letter),
-		vm.WinluksOpts{Passphrase: harness.Pass(pw), Env: map[string]string{"WINLUKS_TEST_SKIP_POWER_CHECK": "1"}})
-	c.Expect(rc == 5 && strings.Contains(out, "fast startup is on"), "the driver opened a container with fast startup on: exit code %d:\n%s", rc, out)
-	c.ExpectNoneOpen("a volume is open after the refusals")
+	for _, fast := range []bool{true, false} {
+		setHiberboot(c, fast)
+		rc, out := c.Winluks(fmt.Sprintf("open %s --letter %s", v0.Dev(), v0.Letter), vm.WinluksOpts{Passphrase: harness.Pass(pw)})
+		c.Expect(rc == 5 && strings.Contains(out, "hibernation is on") && !strings.Contains(out, "Enter passphrase"),
+			"open with hibernation on (fast startup %v): exit code %d, expected 5 and the reason:\n%s", fast, rc, out)
+		rc, out = c.Winluks(fmt.Sprintf("open %s --letter %s", v0.Dev(), v0.Letter),
+			vm.WinluksOpts{Passphrase: harness.Pass(pw), Env: map[string]string{"WINLUKS_TEST_SKIP_POWER_CHECK": "1"}})
+		c.Expect(rc == 5 && strings.Contains(out, "hibernation is on"), "the driver opened a container with hibernation on (fast startup %v): exit code %d:\n%s", fast, rc, out)
+		c.ExpectNoneOpen("a volume is open after the refusals")
+	}
 	found, ctx := h.keysInMemory()
 	c.Expect(len(found) == 0, "the volume key of the refused open is still in memory: %v\n%s", names(found), strings.Join(ctx, "\n"))
 
-	// 2. fast startup off: opens work; positive control: the search finds the keys of open volumes
-	setHiberboot(c, false)
+	// 2. hibernation off: opens work; positive control: the search finds the keys of open volumes
 	h.mountAll()
 	found, _ = h.keysInMemory()
 	c.Expect(len(found) == len(h.keys), "the memory search doesn't find the keys of the open volumes (%v): it would prove nothing", names(found))
@@ -222,7 +231,8 @@ func hibernationRun(c *harness.Ctx, s3 bool) {
 		c.ExpectNoNewBugchecks(h.dumps)
 	}
 
-	// 3. hibernation (S4) under load
+	// 3. hibernation (S4) under load, switched on while the volumes are open
+	setHibernation(c, true)
 	tBoot := bootTime(c)
 	pids := h.loadAndFiles("s4")
 	_, err := c.VM.Hibernate(vm.Hibernation{AtPowerOff: h.checkOff("hibernation")})
@@ -231,15 +241,16 @@ func hibernationRun(c *harness.Ctx, s3 bool) {
 	h.reopen()
 	c.Logf("S4: volumes closed before the hibernation file was written, data complete, Windows resumed, reopened intact")
 
-	// 4. fast startup switched on while volumes are open: "shut down" is a hybrid shutdown (a
+	// 4. hibernation and fast startup switched on while volumes are open: "shut down" is a hybrid shutdown (a
 	//    hibernation of the kernel) and must close them the same way
+	setHibernation(c, true)
 	setHiberboot(c, true)
 	pids = h.loadAndFiles("hybrid")
 	_, err = c.VM.Hibernate(vm.Hibernation{Command: "shutdown.exe /s /hybrid /t 0", AtPowerOff: h.checkOff("a hybrid shutdown")})
 	c.Expect(err == nil, "%v", err)
 	// Kernel-Boot event 27: boot type 0 cold boot, 1 hybrid boot (fast startup). Windows decides
 	// at boot whether it resumes the kernel; the closing was checked at the power-off above.
-	out = c.PS("$e = Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Microsoft-Windows-Kernel-Boot'; Id=27} "+
+	out := c.PS("$e = Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Microsoft-Windows-Kernel-Boot'; Id=27} "+
 		"-MaxEvents 1; \"BOOTTYPE=$($e.Properties[0].Value)\"", 0).Stdout
 	hybrid := strings.Contains(out, "BOOTTYPE=1")
 	c.Logf("start after the hybrid shutdown: hybrid boot %v (%s)", hybrid, strings.TrimSpace(out))
@@ -263,7 +274,7 @@ func hibernationRun(c *harness.Ctx, s3 bool) {
 	// 4b. negative control: with hibernation off nothing can reach a hibernation file, so the
 	//     driver leaves the volumes open over power transitions, and their keys are in memory at
 	//     the power-off. That the search finds nothing after a hibernation is the closing's doing.
-	c.MustPS("powercfg /hibernate off", 5*time.Minute)
+	setHibernation(c, false)
 	_, err = c.VM.Hibernate(vm.Hibernation{Command: "shutdown.exe /s /t 0", AtPowerOff: func() error {
 		found, _ := h.keysInMemory()
 		if len(found) != len(h.keys) {
@@ -284,10 +295,9 @@ func hibernationRun(c *harness.Ctx, s3 bool) {
 	// 5. sleep (S3), where the machine offers it: with hibernation on the volumes close
 	//    (hybrid sleep writes the hibernation file); with it off they stay open
 	if s3 {
-		c.MustPS("powercfg /hibernate on", 5*time.Minute)
+		setHibernation(c, true)
 		c.Must(c.VM.Suspend(20*time.Second), "sleeping")
 		c.ExpectNoneOpen("volumes stayed open over a sleep with hibernation on")
-		c.PS("powercfg /hibernate off", 5*time.Minute)
 		h.reopen()
 		c.Must(c.VM.Suspend(20*time.Second), "sleeping")
 		st := volumeStates(c.Status())

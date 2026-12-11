@@ -22,7 +22,7 @@ func init() {
 		Name:    "ext4-hibernation",
 		Run:     testHibernation,
 		Reboots: true,
-		Title:   "hibernation and fast startup: volumes are dismounted clean first; what Linux changes on them meanwhile is what Windows sees, and isn't overwritten",
+		Title:   "hibernation and fast startup: volumes are mounted read-only while either is on; ones mounted before are dismounted clean first; what Linux changes on them meanwhile is what Windows sees, and isn't overwritten",
 	})
 }
 
@@ -55,6 +55,7 @@ func recovered(err *error) {
 
 func testHibernation(c *harness.Ctx) {
 	before := strings.TrimSpace(c.PS(fmt.Sprintf("(Get-ItemProperty -LiteralPath '%s').HiberbootEnabled", powerKey), 0).Stdout)
+	hibernation := func(v string) { c.MustPS("powercfg /hibernate "+v, 5*time.Minute) }
 	out := c.PS("powercfg /hibernate on 2>&1 | Out-String; powercfg /a 2>&1 | Out-String -Width 200", 5*time.Minute).Stdout
 	c.Expect(strings.Contains(strings.SplitN(out, "not available", 2)[0], "Hibernate"), "the VM offers no hibernation:\n%s", out)
 	hiberboot := func(v string) {
@@ -67,6 +68,7 @@ func testHibernation(c *harness.Ctx) {
 		}
 	})
 	dumps := c.Bugchecks()
+	hibernation("off")
 
 	// an internal disk and a USB one
 	type volume struct{ id, disk, letter string }
@@ -90,6 +92,7 @@ func testHibernation(c *harness.Ctx) {
 	} {
 		what := "E18 " + kind.tag
 		hiberboot(kind.hiberboot)
+		hibernation("on") // (with the volumes mounted)
 		var pids []int
 		for _, v := range vols {
 			// a directory and files that Windows has cached, some of them not written back yet,
@@ -140,9 +143,21 @@ func testHibernation(c *harness.Ctx) {
 			want := fmt.Sprintf("False %d True just before", len("linux "+kind.tag+"\n")*100000)
 			c.Expect(strings.TrimSpace(got) == want, "%s: %s: Windows doesn't see what is on the disk: got %q, want %q\n%s",
 				what, v.id, report.Head(got, 200), want, report.Tail(ext4fs.ReadLog(c.G), 2000))
+			// hibernation is on still, so it was mounted read-only; off, and mounted again: not any more
+			try := func() string {
+				return strings.TrimSpace(c.PS(fmt.Sprintf(`try { [IO.File]::WriteAllText('%s:\try.txt', 'x'); 'written' } catch { 'refused' }`, v.letter), 2*time.Minute).Stdout)
+			}
+			got = try()
+			c.Expect(got == "refused", "%s: %s: writing with hibernation on: %s", what, v.id, got)
+			hibernation("off")
+			c.PS(fmt.Sprintf("fsutil volume dismount %s:", v.letter), 2*time.Minute)
+			got = try()
+			c.Expect(got == "written", "%s: %s: writing with hibernation off again: %s", what, v.id, got)
+			hibernation("on") // (for the other volume; this one stays mounted)
 			c.MustPS(fmt.Sprintf(`1..200 | %% { [IO.File]::WriteAllText("%[1]s:\after_%[2]s_$_.txt", "x" * 5000) }
 Remove-Item -Recurse '%[1]s:\storm_%[2]s'`, v.letter, kind.tag), 2*time.Minute)
 		}
+		hibernation("off")
 		c.ExpectNoNewBugchecks(dumps)
 	}
 

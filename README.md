@@ -57,9 +57,8 @@ experimental, so back up your disks first.
    shutdown /r /t 0
    ```
 
-5. Turn off Fast Startup (Control Panel > Power Options > Choose what the power buttons do)
-   or hibernation as a whole (`powercfg /h off`); `winluks open` refuses to run while Fast
-   Startup is on.
+5. Turn off hibernation and Fast Startup (`powercfg /h off` turns off both): while
+   hibernation is on, `winluks open` refuses to run and WinExt4 mounts read-only.
 6. Optionally exclude `C:\opt\bin` and the installed drivers from Microsoft Defender so it
    doesn't quarantine the freshly built binaries (PowerShell):
    `Add-MpPreference -ExclusionPath C:\opt\bin,C:\Windows\System32\drivers\winluks.sys,C:\Windows\System32\drivers\winext4.sys`
@@ -74,7 +73,8 @@ experimental, so back up your disks first.
 8. Run `install.bat` from the WinLUKS folder (auto-elevates via UAC; copies `winluks.sys`,
    `winluks.exe`, `winlukstray.exe`, and `uninstall-winluks.bat` to `C:\opt\bin`, installs
    and starts the demand-start driver, adds `C:\opt\bin` to `PATH`, registers the logon
-   auto-start tray task, and starts `winlukstray.exe` — no restart needed).
+   auto-start tray task, and starts `winlukstray.exe` — no restart needed). WinLUKS refuses
+   containers on USB and removable disks unless you run `install.bat --allow-removable`.
 9. Open the container from the WinLUKS tray icon or from an elevated prompt. WinLUKS creates
    the decrypted volume and WinExt4 mounts the ext4 file system on it with a drive letter:
 

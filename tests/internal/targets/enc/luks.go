@@ -36,6 +36,19 @@ func (LUKS) DistDir(root string) string {
 	return filepath.Join(root, "luks", "dist")
 }
 
+// AllowRemovable sets whether WinLUKS opens containers on USB and removable disks, as
+// "winluks install" with or without --allow-removable does.
+func AllowRemovable(g *vm.Guest, allow bool) error {
+	v := 0
+	if allow {
+		v = 1
+	}
+	_, err := g.MustPS(fmt.Sprintf(`$k = 'HKLM:\SYSTEM\CurrentControlSet\Services\winluks\Parameters'
+if (-not (Test-Path $k)) { New-Item $k | Out-Null }
+Set-ItemProperty $k AllowRemovable %d -Type DWord`, v), time.Minute)
+	return err
+}
+
 func (LUKS) Deploy(m *vm.Machine, _ string) (string, error) {
 	g := m.Guest
 	_, _, _ = g.Winluks("close --all --force", vm.WinluksOpts{Timeout: 2 * time.Minute})
@@ -69,6 +82,11 @@ if (Test-Path $d) { Move-Item -Force $d ('%s\winluks-old-' + [guid]::NewGuid() +
 	}
 	if rc != 0 || !strings.Contains(out, "self-test passed") {
 		return "", fmt.Errorf("WinLUKS install failed (rc=%d): %s", rc, out)
+	}
+	// most test disks are USB ones, which WinLUKS refuses by default. Not with the option of
+	// "winluks install": an older build (--root) doesn't know it
+	if err := AllowRemovable(g, true); err != nil {
+		return "", err
 	}
 	return out, nil
 }
