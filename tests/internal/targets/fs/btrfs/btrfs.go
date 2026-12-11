@@ -98,7 +98,7 @@ func (Btrfs) Read(img, work string) (image.Tree, error) {
 		return nil, err
 	}
 	defer os.RemoveAll(out)
-	r, err := hostexec.Run(nil, 0, "btrfs", "restore", "-S", img, out)
+	r, err := hostexec.Run(nil, 0, "btrfs", "restore", "-S", "-s", img, out) // (-s: snapshots too)
 	if err != nil {
 		return nil, err
 	}

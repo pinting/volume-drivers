@@ -1,0 +1,290 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+// Copyright (C) 2026 Dénes Tornyi
+
+package btrfs
+
+import (
+	"bytes"
+	"fmt"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"volume-drivers.test/internal/common/image"
+	"volume-drivers.test/internal/common/pattern"
+	"volume-drivers.test/internal/common/report"
+	"volume-drivers.test/internal/harness"
+	"volume-drivers.test/internal/targets/enc"
+	btrfsfs "volume-drivers.test/internal/targets/fs/btrfs"
+)
+
+func init() {
+	harness.Register(harness.Test{
+		ID:     "B3",
+		Name:   "btrfs-own-tests",
+		OnlyFS: "btrfs",
+		Run:    ownTests,
+		Title:  "WinBtrfs' own test program, all of it; on an encrypted volume, what passes on a plain disk must pass too",
+	})
+	harness.Register(harness.Test{
+		ID:     "B4",
+		Name:   "btrfs-features",
+		OnlyFS: "btrfs",
+		Run:    features,
+		Title:  "what Btrfs is used for: subvolumes, snapshots (writable and read-only), reflinks, compression, balance and scrub from Windows",
+	})
+	harness.Register(harness.Test{
+		ID:     "B6",
+		Name:   "btrfs-full",
+		OnlyFS: "btrfs",
+		Run:    full,
+		Title:  "the volume is filled up and emptied, several times: no wedge at \"disk full\", deleting works, and it stays consistent",
+	})
+	harness.Register(harness.Test{
+		ID:      "B7",
+		Name:    "btrfs-removal",
+		OnlyFS:  "btrfs",
+		OnlyEnc: "none",
+		Run:     removal,
+		Reboots: true,
+		Title:   "an internal disk pulled out with Btrfs in use: it comes back with what was flushed; WinBtrfs can be uninstalled after another such removal",
+	})
+}
+
+// btrtest runs the guest tool, which has to succeed, and returns its output.
+func btrtest(c *harness.Ctx, command, args string) string {
+	out := c.PS(fmt.Sprintf(`cmd /c "%s %s %s 2>&1"`, c.Tool("btrtest.exe"), command, args), 20*time.Minute).Stdout
+	c.Expect(strings.Contains(out, strings.ToUpper(command)+"_OK"), "btrtest %s %s failed:\n%s", command, args, report.Tail(out, 2000))
+	return out
+}
+
+// scrub runs a scrub and returns how many errors it found and repaired.
+func scrub(c *harness.Ctx, v *harness.Volume) (errors, recovered int) {
+	out := btrtest(c, "scrub", v.Letter)
+	m := regexp.MustCompile(`SCRUB errors=(\d+) recovered=(\d+)`).FindStringSubmatch(out)
+	c.Expect(m != nil, "scrub says:\n%s", out)
+	errors, _ = strconv.Atoi(m[1])
+	recovered, _ = strconv.Atoi(m[2])
+	return
+}
+
+// ---- WinBtrfs' own tests ----
+
+var ownResultRE = regexp.MustCompile(`^(.*), (PASS|FAIL)(?: \((.*)\))?$`)
+
+// runOwnTests returns the results by "group: test" (with a number, for tests of the same name).
+func runOwnTests(c *harness.Ctx, v *harness.Volume) map[string]string {
+	out := c.PS(fmt.Sprintf(`cmd /c "%s %s:\ 2>&1"; "OWN_RC=$LASTEXITCODE"`, c.Tool("test.exe"), v.Letter), 40*time.Minute).Stdout
+	c.Expect(strings.Contains(out, "OWN_RC=0"), "WinBtrfs' test program didn't finish on %s:\n%s", v.Enc.Name(), report.Tail(out, 2000))
+	res := map[string]string{}
+	seen := map[string]int{}
+	group := ""
+	for _, l := range strings.Split(strings.ReplaceAll(out, "\r", ""), "\n") {
+		if g, ok := strings.CutPrefix(l, "Running test "); ok {
+			group = g
+		}
+		if m := ownResultRE.FindStringSubmatch(l); m != nil {
+			key := group + ": " + m[1]
+			seen[key]++
+			if n := seen[key]; n > 1 {
+				key += fmt.Sprintf(" #%d", n)
+			}
+			res[key] = ""
+			if m[2] == "FAIL" {
+				res[key] = "FAIL " + m[3]
+			}
+		}
+	}
+	return res
+}
+
+func ownTests(c *harness.Ctx) {
+	run := func(id string, layer enc.Layer) map[string]string {
+		v := c.NewVolume(harness.VolumeSpec{ID: id, Size: 1 << 30, NVMe: true, Enc: layer})
+		res := runOwnTests(c, v)
+		v.Unmount()
+		v.Unplug()
+		v.HostCheck()
+		v.Done()
+		return res
+	}
+	c.Push(filepath.Join(c.Root, "build", "btrfs", "test.exe")) // (run make build)
+
+	plain := c.Cache("btrfs-own-tests", func() any { return run("b3p", enc.None{}) }).(map[string]string)
+	passed := func(r map[string]string) (n int) {
+		for _, v := range r {
+			if v == "" {
+				n++
+			}
+		}
+		return
+	}
+	var keys []string
+	for k := range plain {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	c.Logf("B3: plain disk: %d of %d tests pass", passed(plain), len(plain))
+	if !c.Enc.Encrypted() {
+		for _, k := range keys {
+			if plain[k] != "" {
+				c.Logf("B3 %s fails: %s", k, report.Head(plain[k], 200))
+			}
+		}
+		c.Expect(passed(plain)*100 >= len(plain)*95 && len(plain) > 1000, "only %d of %d of WinBtrfs' tests pass", passed(plain), len(plain))
+		return
+	}
+	got := run("b3e", nil)
+	c.Logf("B3: %s: %d of %d tests pass", c.Enc.Name(), passed(got), len(got))
+	var worse []string
+	for _, k := range keys {
+		if r, ok := got[k]; plain[k] == "" && (!ok || r != "") {
+			worse = append(worse, k+": "+report.Head(r, 200))
+		}
+	}
+	c.Expect(len(plain) > 1000, "WinBtrfs' test program ran %d tests only", len(plain))
+	c.Expect(len(worse) == 0, "WinBtrfs' tests that pass on a plain disk and fail under %s:\n%s", c.Enc.Name(), strings.Join(worse[:min(40, len(worse))], "\n"))
+}
+
+// ---- Btrfs' own features ----
+
+func features(c *harness.Ctx) {
+	text := bytes.Repeat([]byte("the same line again and again, which compresses well\n"), 40000)
+	files := image.Files{"big.bin": pattern.Bytes(c.Seed, 7100, 5*mib+123), "text.txt": text}
+	v := c.NewVolume(harness.VolumeSpec{ID: "b4", Size: 700 * mib, HostFiles: files})
+	l := v.Letter
+	want := files.Tree()
+
+	// a subvolume, and a writable and a read-only snapshot of it: each keeps its own files
+	btrtest(c, "subvol", l+`:\ work`)
+	c.MustPS(fmt.Sprintf(`Copy-Item %[1]s:\big.bin %[1]s:\work\a.bin; Copy-Item %[1]s:\text.txt %[1]s:\work\b.txt`, l), 5*time.Minute)
+	btrtest(c, "snapshot", fmt.Sprintf(`%[1]s:\work %[1]s:\ snap`, l))
+	btrtest(c, "snapshot", fmt.Sprintf(`%[1]s:\work %[1]s:\ frozen ro`, l))
+	out := c.PS(fmt.Sprintf(`
+[IO.File]::WriteAllText('%[1]s:\work\a.bin', 'changed')
+Remove-Item %[1]s:\work\b.txt
+[IO.File]::WriteAllText('%[1]s:\snap\c.txt', 'in the snapshot')
+try { [IO.File]::WriteAllText('%[1]s:\frozen\c.txt', 'x'); 'WROTE' } catch { 'REFUSED' }
+try { [IO.File]::Delete('%[1]s:\frozen\b.txt'); 'DELETED' } catch { 'REFUSED' }
+`, l), 5*time.Minute).Stdout
+	c.Expect(strings.Count(out, "REFUSED") == 2, "B4: the read-only snapshot took changes: %s", out)
+	a, b := want["big.bin"], want["text.txt"]
+	want["work/a.bin"] = image.BytesSHA256([]byte("changed"))
+	want["snap/a.bin"], want["snap/b.txt"] = a, b
+	want["snap/c.txt"] = image.BytesSHA256([]byte("in the snapshot"))
+	want["frozen/a.bin"], want["frozen/b.txt"] = a, b
+
+	// a clone: the file it was made from doesn't change with it
+	btrtest(c, "reflink", fmt.Sprintf(`%[1]s:\big.bin %[1]s:\clone.bin`, l))
+	c.Expect(c.SHA(v.Path("clone.bin")) == a, "B4: the clone differs")
+	c.MustPS(fmt.Sprintf(`$f = [IO.File]::OpenWrite('%s:\clone.bin'); $f.Position = 1000000; $f.Write((New-Object byte[] 500000), 0, 500000); $f.Close()`, l), 5*time.Minute)
+	cl := bytes.Clone(files["big.bin"])
+	copy(cl[1000000:], make([]byte, 500000))
+	want["clone.bin"] = image.BytesSHA256(cl)
+
+	// compression: the file takes less space
+	c.MustPS(fmt.Sprintf(`New-Item -ItemType Directory %s:\packed | Out-Null`, l), time.Minute)
+	btrtest(c, "compress", l+`:\packed`)
+	c.MustPS(fmt.Sprintf(`Copy-Item %[1]s:\text.txt %[1]s:\packed\text.txt; Write-VolumeCache %[1]s`, l), 5*time.Minute)
+	want["packed/text.txt"] = b
+	m := regexp.MustCompile(`size=(\d+)/(\d+)/(\d+)/(\d+)`).FindStringSubmatch(btrtest(c, "info", l+`:\packed\text.txt`))
+	c.Expect(m != nil, "B4: no sizes")
+	sum := 0
+	for _, s := range m[1:] {
+		n, _ := strconv.Atoi(s)
+		sum += n
+	}
+	c.Expect(sum < len(text)/4, "B4: the compressed file takes %d bytes of %d", sum, len(text))
+
+	// one snapshot goes again, everything is moved, and all checksums are right
+	c.MustPS(fmt.Sprintf(`Remove-Item -Recurse -Force %s:\snap`, l), 5*time.Minute)
+	for _, n := range []string{"a.bin", "b.txt", "c.txt"} {
+		delete(want, "snap/"+n)
+	}
+	btrtest(c, "balance", l)
+	if n, _ := scrub(c, v); n != 0 {
+		c.Fatalf("B4: scrub found %d errors", n)
+	}
+	verify(c, v, want, "B4")
+}
+
+// ---- disk full ----
+
+func full(c *harness.Ctx) {
+	tree := c.PushTree()
+	v := c.NewVolume(harness.VolumeSpec{ID: "b6", Size: 500 * mib, HostFiles: image.Files{"kept.bin": pattern.Bytes(c.Seed, 7200, 2*mib)}})
+	kept := c.SHA(v.Path("kept.bin"))
+	fillRE := regexp.MustCompile(`FILL bytes=(\d+)`)
+	first := 0
+	for i := 0; i < 4; i++ {
+		m := fillRE.FindStringSubmatch(btrtest(c, "fill", v.Path("fill.bin")))
+		n, _ := strconv.Atoi(m[1])
+		// and small files, whose data is kept with the metadata
+		out := c.MustPS(fmt.Sprintf(`
+$n = 0
+New-Item -ItemType Directory -Force '%[1]s:\small' | Out-Null
+try { for (; $n -lt 3000; $n++) { [IO.File]::WriteAllText("%[1]s:\small\$n.txt", 'x' * 900) } } catch { }
+"SMALL=$n"
+Remove-Item '%[1]s:\fill.bin' -ErrorAction Stop
+Remove-Item -Recurse -Force '%[1]s:\small' -ErrorAction Stop
+Write-VolumeCache %[1]s
+Start-Sleep 5
+"FREE=" + (Get-PSDrive %[1]s).Free`, v.Letter), 20*time.Minute)
+		c.Logf("B6 round %d: %d MiB written, then %s", i+1, n>>20, strings.Join(strings.Fields(out), " "))
+		if i == 0 {
+			first = n
+			c.Expect(n > 200*mib, "B6: full after %d MiB of 500", n>>20)
+		}
+		c.Expect(n > first*8/10, "B6 round %d: full after %d MiB, %d MiB the first time", i+1, n>>20, first>>20)
+		c.Expect(c.SHA(v.Path("kept.bin")) == kept, "B6: another file changed")
+	}
+	c.CopyTree(v.Letter, "tree")
+	verify(c, v, image.Merge(tree.Prefixed("tree"), image.Tree{"kept.bin": kept}), "B6")
+}
+
+// ---- an internal disk pulled out ----
+
+func removal(c *harness.Ctx) {
+	dumps := c.Bugchecks()
+	files := image.Files{"a.bin": pattern.Bytes(c.Seed, 7300, 3*mib)}
+	v := c.NewVolume(harness.VolumeSpec{ID: "b7", Size: 400 * mib, NVMe: true, HostFiles: files})
+	want := files.Tree()
+	write := func(name string) {
+		c.MustPS(fmt.Sprintf(`$f = [IO.File]::Create('%s'); $b = New-Object byte[] 1000000; $f.Write($b, 0, $b.Length); $f.Flush($true); $f.Close(); Write-VolumeCache %s`, v.Path(name), v.Letter), 2*time.Minute)
+		want[name] = image.BytesSHA256(make([]byte, 1000000))
+	}
+	pull := func(name string) {
+		write(name)
+		pid := c.Spawn(fmt.Sprintf("%s fsx %s 1 100000000 16777216 %s", c.Tool("fsx.exe"), v.Path("busy.bin"), c.Tool("b7_model.bin")), c.Tool("b7_fsx.txt"))
+		time.Sleep(10 * time.Second)
+		v.Unplug()
+		time.Sleep(15 * time.Second)
+		c.G.Kill(pid)
+	}
+
+	pull("flushed1.bin")
+	v.HostCheck()
+	v.Plug()
+	v.Mount()
+	got := c.GuestTree(v.Letter + `:\`)
+	delete(got, "busy.bin")
+	p := image.Compare(want, got, "System Volume Information", "$RECYCLE.BIN")
+	c.Expect(len(p) == 0, "B7: back again, the files differ: %s", report.Head(strings.Join(p, "; "), 1500))
+
+	pull("flushed2.bin")
+	v.HostCheck()
+	defer func() {
+		_, err := btrfsfs.Btrfs{}.Deploy(c.VM, c.Root)
+		c.Must(err, "installing WinBtrfs again")
+	}()
+	r := c.PS(`cmd /c "C:\opt\winbtrfs\uninstall.bat <nul 2>&1"; "RC=$LASTEXITCODE"`, 10*time.Minute)
+	c.Expect(strings.Contains(r.Stdout, "RC=0"), "B7: uninstalling after the removal:\n%s", report.Tail(r.Stdout+r.Stderr, 2000))
+	c.Must(c.VM.Reboot(15*time.Minute), "rebooting")
+	out := c.PS(`'SERVICE=' + [bool](Get-Service btrfs -ErrorAction SilentlyContinue)`, time.Minute).Stdout
+	c.Expect(strings.Contains(out, "SERVICE=False"), "B7: WinBtrfs is still there: %s", out)
+	c.ExpectNoNewBugchecks(dumps)
+	v.Done()
+}

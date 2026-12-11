@@ -101,7 +101,7 @@ build:
 	make -C luks
 	make -C ext4
 	[ -f btrfs/src/zstd/lib/zstd.h ] || { echo "WinBtrfs' sources are missing: git submodule update --init --recursive" >&2; exit 1; }
-	cmake -G Ninja -DCMAKE_TOOLCHAIN_FILE=$(CURDIR)/btrfs/mingw-amd64.cmake -DCMAKE_BUILD_TYPE=Release -DWITH_TEST=OFF \
+	cmake -G Ninja -DCMAKE_TOOLCHAIN_FILE=$(CURDIR)/btrfs/mingw-amd64.cmake -DCMAKE_BUILD_TYPE=Release -DWITH_TEST=ON \
 		-DCMAKE_C_FLAGS="$(BTRFS_FLAGS)" -DCMAKE_CXX_FLAGS="$(BTRFS_FLAGS)" -S btrfs -B build/btrfs >/dev/null
 	cmake --build build/btrfs
 	[ -f $(BTRFS_CERT).key ] || openssl req -x509 -newkey rsa:2048 -nodes -keyout $(BTRFS_CERT).key -out $(BTRFS_CERT).crt \
