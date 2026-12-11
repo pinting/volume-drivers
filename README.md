@@ -186,6 +186,28 @@ buffered ones swing too much from run to run for six rounds to tell (sets of the
 anywhere from 0.14 to 1.90), so that number is from 26 rounds: a median of 734 MiB/s
 against 2,781 MiB/s for plain NTFS.
 
+### On VMware
+
+`fsbench.exe` in a Windows VM on VMware (median of 3 runs):
+
+| Workload | ext4 + WinLUKS | NTFS |
+| --- | ---: | ---: |
+| **512 MiB file, unbuffered (overlapped)** | | |
+| Sequential write, 1 MiB, QD8 | 1,157 MiB/s | 751 MiB/s |
+| Sequential read, 1 MiB, QD8 | 7,867 MiB/s | 11,268 MiB/s |
+| Random read 4 KiB, QD1 / QD32 (IOPS) | 11.7k / 81.9k | 12.1k / 40.1k |
+| Random write 4 KiB, QD1 / QD32 (IOPS) | 10.1k / 68.3k | 11.2k / 38.3k |
+| **512 MiB file, buffered (Cache Manager)** | | |
+| Sequential write, 1 MiB (+ flush) | 804 MiB/s | 700 MiB/s |
+| Sequential read, 1 MiB | 8,231 MiB/s | 7,920 MiB/s |
+| **2,000 files of 4 KiB in one directory** | | |
+| Create + write + close | 21,307/s | 5,807/s |
+| Enumerate (FindFirstFile, entries) | 3.17M/s | 4.44M/s |
+| Stat (GetFileAttributesEx) | 224k/s | 108k/s |
+| Open + unbuffered read + close | 4,782/s | 3,446/s |
+| Rename | 18,771/s | 7,453/s |
+| Delete | 34,045/s | 12,840/s |
+
 ## Setup
 
 ```bash
