@@ -201,10 +201,10 @@ try { [IO.File]::Delete('%[1]s:\frozen\b.txt'); 'DELETED' } catch { 'REFUSED' }
 	copy(cl[1000000:], make([]byte, 500000))
 	want["clone.bin"] = image.BytesSHA256(cl)
 
-	// compression: the file takes less space
+	// compression: the file takes less space (not a copy: Windows 11 shares the original's extents)
 	c.MustPS(fmt.Sprintf(`New-Item -ItemType Directory %s:\packed | Out-Null`, l), time.Minute)
 	btrtest(c, "compress", l+`:\packed`)
-	c.MustPS(fmt.Sprintf(`Copy-Item %[1]s:\text.txt %[1]s:\packed\text.txt; Write-VolumeCache %[1]s`, l), 5*time.Minute)
+	c.MustPS(fmt.Sprintf(`[IO.File]::WriteAllBytes('%[1]s:\packed\text.txt', [IO.File]::ReadAllBytes('%[1]s:\text.txt')); Write-VolumeCache %[1]s`, l), 5*time.Minute)
 	want["packed/text.txt"] = b
 	m := regexp.MustCompile(`size=(\d+)/(\d+)/(\d+)/(\d+)`).FindStringSubmatch(btrtest(c, "info", l+`:\packed\text.txt`))
 	c.Expect(m != nil, "B4: no sizes")

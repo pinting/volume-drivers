@@ -89,8 +89,9 @@ stop_vm() {
 }
 endef
 
-# WinBtrfs is built as it is, out of its tree. The compilers of some distributions lack things it
-# needs, which install/btrfs/compat.h adds.
+# WinBtrfs is built as it is, out of its tree: the driver by Clang (see clang-mingw64.cmake), the
+# rest by GCC. The compilers of some distributions lack things it needs, which
+# install/btrfs/compat.h adds.
 BTRFS_FLAGS := -idirafter /usr/x86_64-w64-mingw32/include/ddk -include $(CURDIR)/install/btrfs/compat.h
 BTRFS_CERT := build/btrfs-signing
 DIST := dist
@@ -103,7 +104,12 @@ build:
 	[ -f btrfs/src/zstd/lib/zstd.h ] || { echo "WinBtrfs' sources are missing: git submodule update --init --recursive" >&2; exit 1; }
 	cmake -G Ninja -DCMAKE_TOOLCHAIN_FILE=$(CURDIR)/btrfs/mingw-amd64.cmake -DCMAKE_BUILD_TYPE=Release -DWITH_TEST=ON \
 		-DCMAKE_C_FLAGS="$(BTRFS_FLAGS)" -DCMAKE_CXX_FLAGS="$(BTRFS_FLAGS)" -S btrfs -B build/btrfs >/dev/null
-	cmake --build build/btrfs
+	cmake --build build/btrfs --target shellbtrfs ubtrfs mkbtrfs test
+	cmake -G Ninja -DCMAKE_TOOLCHAIN_FILE=$(CURDIR)/install/btrfs/clang-mingw64.cmake -DCMAKE_BUILD_TYPE=Release \
+		-DCMAKE_C_FLAGS="$(BTRFS_FLAGS) -fms-extensions -mllvm -trap-unreachable -Xclang -fasync-exceptions" \
+		-DCMAKE_CXX_FLAGS="$(BTRFS_FLAGS)" -S btrfs -B build/btrfs-driver >/dev/null
+	cmake --build build/btrfs-driver --target btrfs
+	cp build/btrfs-driver/btrfs.sys build/btrfs/
 	[ -f $(BTRFS_CERT).key ] || openssl req -x509 -newkey rsa:2048 -nodes -keyout $(BTRFS_CERT).key -out $(BTRFS_CERT).crt \
 		-days 3650 -subj "/CN=WinBtrfs Test Signing" -addext basicConstraints=critical,CA:FALSE \
 		-addext keyUsage=critical,digitalSignature -addext extendedKeyUsage=codeSigning >/dev/null 2>&1

@@ -12,6 +12,16 @@
 #define FILE_DISPOSITION_FORCE_IMAGE_SECTION_CHECK  0x00000004
 #endif
 
+// The driver is compiled by Clang (clang-mingw64.cmake), which has no __cpuidex for MinGW, and
+// doesn't inline the functions of the headers in a __try: each file gets its own, where needed.
+#if defined(__clang__) && !defined(__cplusplus) && !defined(__ASSEMBLER__)
+#define FORCEINLINE static __inline__
+static __inline__ void volume_drivers_cpuidex(int regs[4], int leaf, int subleaf) {
+    __asm__ __volatile__("cpuid" : "=a"(regs[0]), "=b"(regs[1]), "=c"(regs[2]), "=d"(regs[3]) : "0"(leaf), "2"(subleaf));
+}
+#define __cpuidex volume_drivers_cpuidex
+#endif
+
 // C++23's std::out_ptr, which libstdc++ has from GCC 14 on; here only of a std::unique_ptr.
 // (CMake tries the compiler out without -std.)
 #if defined(__cplusplus) && __cplusplus >= 202002L
