@@ -76,7 +76,7 @@ type Layer interface {
 	Deploy(m *vm.Machine, repoRoot string) (string, error)
 	// Cleanup closes any open encrypted volumes, checks that the idle driver unloads,
 	// and scans its diagnostic log for errors.
-	Cleanup(g *vm.Guest) (driverLog string, problems []string)
+	Cleanup(g *vm.Guest, fsys fs.FileSystem) (driverLog string, problems []string)
 
 	// PrepareDisk builds the host-side disk image (plain or encrypted).
 	PrepareDisk(req DiskRequest) (*PreparedDisk, error)

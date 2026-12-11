@@ -45,6 +45,10 @@ type Caps struct {
 	// deleted and the source not renamed yet (NTFS's MoveFileEx(MOVEFILE_REPLACE_EXISTING),
 	// even with MOVEFILE_WRITE_THROUGH: seen on plain disks, experiment X1 of 2026-12-08)
 	SplitReplace bool
+	// KeepsDevices: the driver never lets go of a device it has mounted, so that the driver
+	// below (WinLUKS) can't unload any more (WinBtrfs 1.10.0: it doesn't release the reference
+	// that the I/O manager takes for a mount)
+	KeepsDevices bool
 }
 
 // FileSystem is a file system under test.
@@ -87,7 +91,10 @@ type Driver interface {
 
 // OnDemand is an optional interface of a Driver that is deployed (and checked after each test)
 // only in runs that test its file system.
-type OnDemand interface{ OnlyWhenTested() }
+type OnDemand interface {
+	// Remove uninstalls the driver, if it's there, from a machine that is to test others.
+	Remove(m *vm.Machine) error
+}
 
 // ErrNoHostFiles is returned by Mkfs when the host tools can't add files.
 var ErrNoHostFiles = errors.New("the host tools can't put files into this file system")

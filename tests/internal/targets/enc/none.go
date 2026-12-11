@@ -29,7 +29,7 @@ func (None) Encrypted() bool     { return false }
 func (None) DistDir(string) string { return "" }
 
 func (None) Deploy(*vm.Machine, string) (string, error) { return "", nil }
-func (None) Cleanup(*vm.Guest) (string, []string)       { return "", nil }
+func (None) Cleanup(*vm.Guest, fs.FileSystem) (string, []string) { return "", nil }
 func (None) CheckIntegrity(*PreparedDisk) error         { return nil }
 
 func (None) PrepareDisk(req DiskRequest) (*PreparedDisk, error) {

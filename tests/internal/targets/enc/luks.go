@@ -122,7 +122,7 @@ while (Mapped) {
 "UNLOADED {0:N0}" -f ((Get-Date) - $t0).TotalSeconds
 `
 
-func (LUKS) Cleanup(g *vm.Guest) (string, []string) {
+func (LUKS) Cleanup(g *vm.Guest, fsys fs.FileSystem) (string, []string) {
 	var problems []string
 	if _, _, err := g.Winluks("close --all --force", vm.WinluksOpts{Timeout: 5 * time.Minute}); err != nil {
 		problems = append(problems, "winluks close --all failed: "+err.Error())
@@ -135,6 +135,20 @@ func (LUKS) Cleanup(g *vm.Guest) (string, []string) {
 		driverLog = "(couldn't read WinLUKS driver log: " + err.Error() + ")"
 	}
 
+	if fsys == nil || !fsys.Caps().KeepsDevices {
+		problems = append(problems, unload(g)...)
+	}
+
+	for _, line := range strings.Split(driverLog, "\n") {
+		if luksLogProblems.MatchString(line) {
+			problems = append(problems, "WinLUKS driver log: "+strings.TrimSpace(line))
+		}
+	}
+	return driverLog, problems
+}
+
+// unload verifies that the idle driver unloads, and restarts the guest if it doesn't.
+func unload(g *vm.Guest) (problems []string) {
 	// Verify the idle WinLUKS driver unloads cleanly (a leaked device object keeps it in STOP_PENDING).
 	const waitStopped = `
 for ($i = 0; $i -lt 15; $i++) {
@@ -173,12 +187,7 @@ for ($i = 0; $i -lt 15; $i++) {
 		report.Logf("WinLUKS's image unloaded %s s after the driver stopped", secs)
 	}
 
-	for _, line := range strings.Split(driverLog, "\n") {
-		if luksLogProblems.MatchString(line) {
-			problems = append(problems, "WinLUKS driver log: "+strings.TrimSpace(line))
-		}
-	}
-	return driverLog, problems
+	return problems
 }
 
 func (LUKS) PrepareDisk(req DiskRequest) (*PreparedDisk, error) {

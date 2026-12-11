@@ -140,6 +140,13 @@ if (!$?) { exit 1 }`, time.Minute); err != nil {
 		}
 		out.WriteString(msg)
 	}
+	for _, drv := range fs.Drivers() {
+		if od, ok := drv.(fs.OnDemand); ok && !slices.ContainsFunc(e.drivers(), func(d fs.Driver) bool { return d.Name() == drv.Name() }) {
+			if err := od.Remove(e.VM); err != nil {
+				return "", fmt.Errorf("removing %s: %w", drv.Name(), err)
+			}
+		}
+	}
 	for _, drv := range e.drivers() {
 		msg, err := drv.Deploy(e.VM, e.Root)
 		if err != nil {

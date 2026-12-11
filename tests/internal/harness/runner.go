@@ -178,7 +178,7 @@ func (c *Ctx) cleanup() []string {
 
 	var logs strings.Builder
 	for _, layer := range enc.All() {
-		logText, layerProblems := layer.Cleanup(c.G)
+		logText, layerProblems := layer.Cleanup(c.G, c.FS)
 		if logText != "" {
 			logs.WriteString(logText)
 			logs.WriteString("\n")

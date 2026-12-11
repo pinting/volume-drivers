@@ -24,8 +24,20 @@ var (
 // guestDir is where the installer is put in the guest (it installs to C:\opt\winbtrfs).
 const guestDir = `C:\winbtrfs`
 
-// OnlyWhenTested: WinBtrfs is deployed only for runs that test Btrfs.
-func (Btrfs) OnlyWhenTested() {}
+// Remove uninstalls WinBtrfs: it's deployed only for runs that test Btrfs.
+func (Btrfs) Remove(m *vm.Machine) error {
+	r, err := m.Guest.PS(`if (Get-Service btrfs -ErrorAction SilentlyContinue) { cmd /c "C:\opt\winbtrfs\uninstall.bat <nul 2>&1"; "RC=$LASTEXITCODE" } else { 'NONE' }`, 10*time.Minute)
+	if err != nil {
+		return err
+	}
+	if strings.Contains(r.Stdout, "NONE") {
+		return nil
+	}
+	if !strings.Contains(r.Stdout, "RC=0") {
+		return fmt.Errorf("uninstalling WinBtrfs:\n%s", report.Tail(r.Stdout, 2000))
+	}
+	return m.Reboot(15 * time.Minute)
+}
 
 // DistDir is none: Deploy brings the files, and has its own installer install them.
 func (Btrfs) DistDir(string) string { return "" }

@@ -37,7 +37,7 @@ func (Btrfs) Windows() string    { return "Btrfs" }
 func (Btrfs) DriverName() string { return "btrfs.sys" }
 func (Btrfs) Caps() fs.Caps {
 	return fs.Caps{Journaled: true, ACLs: true, Streams: true, Sparse: true, HostFiles: true, HostOnly: true,
-		PartType: 0x83, OwnVolumes: true, Trim: true}
+		PartType: 0x83, OwnVolumes: true, Trim: true, KeepsDevices: true}
 }
 
 func (Btrfs) ChkdskTolerates(string) (bool, string) { return false, "" }
@@ -49,8 +49,8 @@ func (b Btrfs) Mkfs(img string, size int64, label string, sector int, files imag
 	}
 	// -K: no TRIM, which would punch holes (see ext4.Mkfs)
 	args := []string{"-q", "-K", "-L", label}
-	if size < 256<<20 {
-		args = append(args, "--mixed") // (the default layout takes 109 MiB for itself)
+	if size < 110<<20 {
+		args = append(args, "-m", "single") // (the default, two copies, takes more)
 	}
 	args = append(args, b.opts...)
 	if len(files) > 0 {
