@@ -17,6 +17,7 @@ import (
 	"volume-drivers.test/internal/common/pattern"
 	"volume-drivers.test/internal/common/report"
 	"volume-drivers.test/internal/harness"
+	"volume-drivers.test/internal/runtime/nbdcache"
 	"volume-drivers.test/internal/targets/enc"
 	btrfsfs "volume-drivers.test/internal/targets/fs/btrfs"
 )
@@ -49,6 +50,14 @@ func init() {
 		OnlyFS: "btrfs",
 		Run:    knownBugs,
 		Title:  "bugs of WinBtrfs that other tests step around: logs whether they are still there",
+	})
+	harness.Register(harness.Test{
+		ID:      "B9",
+		Name:    "btrfs-power-cut",
+		OnlyFS:  "btrfs",
+		Run:     powerCut,
+		Reboots: true,
+		Title:   "power cuts with a volatile disk cache under file operations: the file system stays consistent, and what WinBtrfs has committed is there",
 	})
 	harness.Register(harness.Test{
 		ID:      "B7",
@@ -320,5 +329,41 @@ $f.Close()`, v.Path("tail.bin")), time.Minute)
 	v.Unmount()
 	v.Unplug()
 	v.HostCheck()
+	v.Done()
+}
+
+// ---- power cuts ----
+
+// powerCut: unlike the other file systems' F5, what a program has flushed needn't be there
+// (Caps.LazyFlush): only what is older than WinBtrfs' commit interval of 30 s.
+func powerCut(c *harness.Ctx) {
+	tree := c.PushTree()
+	v := c.NewVolume(harness.VolumeSpec{ID: "b9", Size: 4 << 30, Cached: true})
+	c.CopyTree(v.Letter, "tree")
+	ack, out := c.Tool("b9_ack.txt"), c.Tool("b9_out.txt")
+	want := tree.Prefixed("tree")
+	for i := 0; i < 3; i++ {
+		dir := fmt.Sprintf("j%d", i)
+		c.PS(fmt.Sprintf(`Remove-Item %s -ErrorAction SilentlyContinue; New-Item -ItemType Directory %s | Out-Null`, ack, v.Path(dir)), time.Minute)
+		time.Sleep(40 * time.Second)
+		pid := c.Spawn(fmt.Sprintf("%s journal %s %s %d 3600", c.Tool("fsx.exe"), v.Path(dir), ack, c.Seed+uint64(i)), out)
+		time.Sleep(time.Duration(37+i*6) * time.Second)
+		c.Expect(c.G.Alive(pid), "B9: fsx stopped before the power cut:\n%s", report.Tail(c.Text(out), 1500))
+		res, err := c.VM.PowerCut([]*nbdcache.Server{v.Cache}, c.Seed+uint64(i), 0.5, 15*time.Minute)
+		c.Must(err, "power cut")
+		c.Logf("B9 power cut %d: %v", i+1, res)
+		v.Rediscover()
+		v.Mount()
+		got := c.GuestTree(v.Path("tree"))
+		p := image.Compare(tree, got)
+		c.Expect(len(p) == 0, "B9: files older than the commit interval differ after power cut %d: %s", i+1, report.Head(strings.Join(p, "; "), 1500))
+		c.Expect(strings.Contains(c.PS("Test-Path "+v.Path(dir), time.Minute).Stdout, "True"),
+			"B9: a directory older than the commit interval is gone after power cut %d", i+1)
+		c.MustPS("Remove-Item -Recurse -Force "+v.Path(dir), 5*time.Minute)
+	}
+	v.Unmount()
+	v.Unplug()
+	v.Cache.Stop()
+	v.HostVerify(want, "System Volume Information", "$RECYCLE.BIN")
 	v.Done()
 }
