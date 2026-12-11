@@ -22,7 +22,7 @@ Windows drivers for Linux disks, and the test suite that checks them:
 * [WinExt4](ext4/README.md) (`ext4`) reads and writes ext2, ext3 and ext4.
 * [WinBtrfs](btrfs/README.md) (`btrfs`) by Mark Harmstone, unmodified, reads and writes Btrfs.
 
-On the screenshot C: is NTFS, D: is LUKS + ext4 in CrystalDiskMark!
+Tested with a Samsung SSD 870 EVO 1TB over SATA3.
 
 ## Architecture
 
