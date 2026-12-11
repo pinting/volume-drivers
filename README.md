@@ -16,177 +16,89 @@
 
 ![Opening a LUKS2 disk containing an ext4 file system on Windows with WinLUKS and WinExt4](screenshot.png)
 
-This repository is a collection of Windows storage drivers and a test environment.
-`make setup` installs Windows 11 unattended into a KVM virtual machine and an integration
-suite in Go drives it from Linux. The suite creates disks on the host, hot-plugs them into
-the VM, lets Windows use them and checks the results on the host with independent tools.
+Windows drivers for Linux disks, and the test suite that checks them:
 
-It tests [WinLUKS](https://github.com/pinting/winluks) (the `luks/` submodule) and WinExt4
-(the `ext4/` submodule) across combinations of encryption (`--enc none,luks`) and file
-systems (`--fs none,ntfs,exfat,ext4`).
+* [WinLUKS](luks/README.md) (`luks/`) opens LUKS1 and LUKS2 containers as Windows volumes.
+* [WinExt4](ext4/README.md) (`ext4/`) reads and writes ext2, ext3 and ext4.
 
-Huge thanks to Matt Wu and KaHo Ng ([Ext2Fsd](https://github.com/matt-wu/Ext3Fsd)),
-Grzegorz Kostka ([lwext4](https://github.com/gkostka/lwext4)), Bo Branten
-([Ext4Fsd](https://github.com/bobranten/Ext4Fsd)), Mark Harmstone
-([WinBtrfs](https://github.com/maharmstone/btrfs)) and everyone else who worked on the
-Linux kernel, cryptsetup and the Btrfs file system. None of this would be possible
-without their work!
+## Architecture
 
-## Installing the drivers on Windows
+```
+ applications
+      │
+ NTFS, exFAT, FAT (Windows) or WinExt4     file system
+      │
+ WinLUKS                                   decrypted volume (optional)
+      │
+ disk or partition
+```
 
-These steps install WinLUKS and WinExt4 on a real Windows 10/11 (x64) machine, for example
-to open an ext4 file system inside a LUKS container. Both drivers are test-signed and
-experimental, so back up your disks first.
+**WinLUKS**
 
-1. Build the drivers on Linux (see [Setup](#setup) for the packages):
+* Creates a volume device for each open container. It is neither a filter driver nor part of
+  the boot path, and Windows only loads it when a container is opened.
+* The cipher is 8-way pipelined AES-NI XTS. Worker threads encrypt and send queued requests on
+  several CPUs; a large write is shared out between them in 512 KiB pieces.
+* It runs at `DISPATCH_LEVEL` in short chunks, so that no register holding round keys is saved
+  where it can't be wiped. Closing wipes the key and every copy the driver can reach.
+* Its volumes are outside the PnP volume stack, so none of Windows' volume filters (`volsnap`,
+  `fvevol`) see their I/O. Flushes and write-through writes do reach the disk.
 
-   ```bash
-   make -C luks    # luks/dist/{winluks.sys,winluks.exe,winlukstray.exe,install.bat,uninstall.bat}
-   make -C ext4    # ext4/dist/{winext4.sys,winext4.inf,install.bat,uninstall.bat}
-   ```
+**WinExt4**
 
-   Copy `luks/dist/` and `ext4/dist/` onto the Windows machine.
-2. If BitLocker protects the system drive, suspend it (`manage-bde -protectors -disable C:`),
-   otherwise changing the boot configuration can trigger BitLocker recovery.
-3. Turn off Secure Boot in the UEFI firmware settings. Windows doesn't allow test signing
-   while Secure Boot is on.
-4. From an elevated prompt, turn on test signing and restart:
+* A file system driver that works with Windows' mount manager, PnP and cache manager directly,
+  without a service or helper program. ext4 partitions get a drive letter by themselves.
+* Unbuffered I/O goes straight to the disk asynchronously. Writes into blocks still to be
+  allocated run in worker threads, with unwritten extents.
+* Inodes, directory blocks and name lookups are cached; `GetFileAttributesEx` is answered
+  without opening the file.
+* Metadata is journaled (jbd2) and the journal is replayed at mount. Freed clusters are TRIMmed
+  once the journal can't bring them back.
 
-   ```
-   bcdedit /set testsigning on
-   shutdown /r /t 0
-   ```
+**Tests**
 
-5. Turn off hibernation and Fast Startup (`powercfg /h off` turns off both): while
-   hibernation is on, `winluks open` refuses to run and WinExt4 mounts read-only.
-6. Optionally exclude `C:\opt\bin` and the installed drivers from Microsoft Defender so it
-   doesn't quarantine the freshly built binaries (PowerShell):
-   `Add-MpPreference -ExclusionPath C:\opt\bin,C:\Windows\System32\drivers\winluks.sys,C:\Windows\System32\drivers\winext4.sys`
-7. Run `install.bat` from the WinExt4 folder (auto-elevates via UAC; copies files to
-   `C:\opt\bin`, adds it to `PATH`, and installs `winext4.inf`), then restart:
+* `make setup` installs Windows 11 unattended into a KVM virtual machine. A Go suite creates
+  disks on the host, hot-plugs them into the VM, lets Windows use them and checks the results
+  on the host with independent tools.
+* The VM runs on a throw-away overlay of its disk in `/tmp/volume-drivers`, as does everything
+  else the tests write: with a `tmpfs` there (about 24 GiB), nothing wears the host's SSD.
 
-   ```
-   install.bat
-   shutdown /r /t 0
-   ```
+## Limitations
 
-8. Run `install.bat` from the WinLUKS folder (auto-elevates via UAC; copies `winluks.sys`,
-   `winluks.exe`, `winlukstray.exe`, and `uninstall-winluks.bat` to `C:\opt\bin`, installs
-   and starts the demand-start driver, adds `C:\opt\bin` to `PATH`, registers the logon
-   auto-start tray task, and starts `winlukstray.exe` — no restart needed). WinLUKS refuses
-   containers on USB and removable disks unless you run `install.bat --allow-removable`.
-9. Open the container from the WinLUKS tray icon or from an elevated prompt. WinLUKS creates
-   the decrypted volume and WinExt4 mounts the ext4 file system on it with a drive letter:
+Both drivers:
 
-   ```
-   winluks list
-   winluks open disk1p1 --readonly
-   winluks close E:
-   ```
+* They are test-signed: Secure Boot has to be off and test signing on.
+* Hibernation and Fast Startup have to be off (`powercfg /h off`): while hibernation is on,
+  WinLUKS opens nothing and WinExt4 mounts read-only. Nothing overrides this.
 
-   Drop `--readonly` once you trust the drivers.
+WinLUKS:
 
-To uninstall, close every volume (`winluks close --all`) and run
-`C:\opt\bin\uninstall-winluks.bat` and `C:\opt\bin\uninstall-winext4.bat`, then restart.
-Afterwards turn test signing off with `bcdedit /set testsigning off`. The
-[WinLUKS](luks/README.md#installing) and [WinExt4](ext4/README.md#installing) READMEs
-describe each driver on its own.
+* Containers on USB and removable disks are refused, unless it was installed with
+  `install.bat --allow-removable`. Close them before unplugging the disk.
+* No shadow copies (Previous Versions, VSS backups), paging files, hibernation files or crash
+  dumps on its volumes.
+* Only AES (XTS, CBC). It doesn't create containers or change key slots, and refuses
+  dm-integrity and containers being re-encrypted.
+* The key is in kernel memory while a container is open, so a crash dump can contain it.
+* Disk Management shows a whole-disk container as uninitialized; initializing it destroys the
+  LUKS header.
+* If a disk with NTFS or exFAT is pulled out during writes, the driver may not unload before
+  the next restart. Not seen with ext4.
+* If a removable disk reports that its medium may have changed, the container closes unless its
+  LUKS header is still there (and always with a detached header).
+* The driver can't be replaced while containers are open.
+
+WinExt4:
+
+* Linux permissions and ACLs aren't mapped to Windows ones; only the read-only attribute follows
+  the write permission.
+* Encrypted files (fscrypt) can't be read; fs-verity files are read-only.
+* Fast commits aren't replayed: a volume with pending ones mounts read-only until Linux or
+  `e2fsck` has seen it.
+* `compression`, `dirdata` and online resize aren't supported; external journals only when clean.
+* Replacing or uninstalling the driver takes a restart.
 
 ## Performance
-
-Measured with `fsbench.exe` (test `P1`, median of 5 runs) inside the Windows 11 x64 KVM test
-VM (6 vCPUs with host-passthrough AES-NI and SSE4.2, **4 GiB RAM**) on identical 3 GiB virtual
-NVMe disks backed by the host's `tmpfs`, which takes the host SSD out of the measurement and
-leaves the driver and file system overhead. The encrypted columns use **256-bit AES-XTS**
-(`LUKS2 aes-xts-plain64`, 512-bit key, 4096-byte sectors for WinLUKS; `XtsAes256`, fully
-encrypted, for BitLocker); all volumes use 4 KiB blocks or clusters.
-
-| Workload | NTFS | NTFS + WinLUKS | ext4 (WinExt4) | ext4 + WinLUKS | NTFS + BitLocker |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| **512 MiB file, unbuffered (overlapped)** | | | | | |
-| Sequential write, 1 MiB, QD8 (file sized first, as CopyFile does) | 4,059 MiB/s | 3,333 MiB/s | 7,738 MiB/s | 7,159 MiB/s | 3,557 MiB/s |
-| Sequential read, 1 MiB, QD8 | 10,016 MiB/s | 14,557 MiB/s | 17,753 MiB/s | 13,779 MiB/s | 5,770 MiB/s |
-| Random read 4 KiB, QD1 / QD32 (IOPS) | 16.1k / 23.3k | 15.8k / 73.8k | 16.6k / 65.7k | 16.3k / 67.4k | 13.8k / 19.9k |
-| Random write 4 KiB, QD1 / QD32 (IOPS) | 15.7k / 22.2k | 15.2k / 71.3k | 15.9k / 63.3k | 15.8k / 66.2k | 13.4k / 65.2k |
-| **512 MiB file, buffered (Cache Manager)** | | | | | |
-| Sequential write, 1 MiB (+ flush); the NTFS columns vary a lot, see below | 1,694 MiB/s | 1,454 MiB/s | 1,972 MiB/s | 1,777 MiB/s | 1,726 MiB/s |
-| Sequential read, 1 MiB | 9,059 MiB/s | 9,050 MiB/s | 8,752 MiB/s | 8,753 MiB/s | 8,743 MiB/s |
-| **2,000 files of 4 KiB in one directory** | | | | | |
-| Create + write + close | 12,597/s | 12,711/s | 21,973/s | 22,178/s | 12,213/s |
-| Enumerate (FindFirstFile, entries) | 5.07M/s | 4.98M/s | 5.13M/s | 5.13M/s | 4.85M/s |
-| Stat (GetFileAttributesEx) | 280k/s | 268k/s | 318k/s | 321k/s | 282k/s |
-| Open + unbuffered read + close | 5,083/s | 5,041/s | 6,603/s | 6,484/s | 4,882/s |
-| Rename | 13,451/s | 13,687/s | 16,262/s | 16,534/s | 14,317/s |
-| Delete | 22,779/s | 23,366/s | 41,145/s | 44,902/s | 24,111/s |
-
-Notes:
-* **Queue depth:** on this VM a single thread sending requests to the virtual NVMe disk is
-  CPU-bound at about 20k IOPS (every request costs an exit to QEMU and a completion
-  interrupt), which is where plain NTFS stays at QD32. WinLUKS and WinExt4 send queued
-  requests down from worker threads on several CPUs, as BitLocker does for writes, and
-  reach about three times as much. A large write that NTFS sends on its own (it extends a
-  file one write at a time) is shared out between the WinLUKS workers in 512 KiB pieces and
-  encrypted on several CPUs at once.
-* **WinLUKS on a raw disk (`L12`):** sequential 1 MiB QD8 writes and reads at 110% and 143%
-  of the plain disk (2,988 vs 2,697 MB/s, 13,526 vs 9,428 MB/s), random 4 KiB QD1 at 95%
-  and QD32 at 277–313%. The cipher is 8-way pipelined AES-NI XTS and runs at
-  `DISPATCH_LEVEL` in short chunks, so that no register holding round keys is saved where it
-  can't be wiped (see the WinLUKS README).
-* **WinLUKS vs. BitLocker:** ext4 + WinLUKS is ahead of NTFS + BitLocker or level with it in
-  every row. NTFS + WinLUKS reads sequentially at 2.5 times BitLocker's speed, does 3.7 times
-  its QD32 random reads, and is 13–15% faster at QD1; the other rows are within 10%, except
-  the buffered write, whose NTFS numbers vary too much to compare (see below). It is 6% slower
-  at sequential writes, and 18–36% slower there than plain NTFS. That NTFS inside WinLUKS reads
-  faster than plain NTFS comes from the points above and from the volume stack, and has a
-  price: a plain partition carries Windows' volume filters (`volsnap` for shadow copies,
-  `fvevol` for BitLocker, which sees every I/O even on unencrypted volumes), while the
-  WinLUKS volume, a device of its own outside the PnP volume stack, gets none of them, so it
-  has no shadow copies (no Previous Versions, no VSS snapshots for backup tools). Crash
-  safety doesn't depend on them: flushes and write-through writes reach the disk either way
-  (tests `F4`, `L5`, power cuts in `F5`, `L6`).
-* **WinExt4** is ahead of NTFS or level with it: unbuffered I/O goes straight to
-  the disk asynchronously (writes into blocks still to allocate, as when a file is sized and
-  then written by CopyFile, run in worker threads with unwritten extents),
-  `GetFileAttributesEx` is answered without opening the file (`FastIoQueryOpen`), listings
-  take the attributes from cached inodes under a single lock and keep recently listed
-  directory blocks sorted by name hash, and inodes, directory blocks and case-insensitive
-  name lookups are cached. Freed clusters are TRIMmed once the journal can't bring them back.
-* **Buffered sequential writes** on NTFS depend on the state of the guest's memory and of the
-  host's `tmpfs` more than on the drivers: single runs on one day gave 380–3,090 MiB/s for
-  plain NTFS and 400–2,470 MiB/s for NTFS + WinLUKS. ext4 stays within 1,610–2,040 MiB/s, with
-  or without WinLUKS. The other rows repeat within about 10%.
-
-### Against plain NTFS in the same VM state (`P2`)
-
-P1's columns are measured one after the other, and the buffered rows move with the state of
-the guest's memory between them more than the drivers differ. `P2` alternates `fsbench` between
-the volume under test and plain NTFS on an identical disk, in the same VM, six rounds with the
-order swapped every round, and compares the medians (1.00: as fast as plain NTFS):
-
-| Workload | NTFS + WinLUKS | ext4 (WinExt4) | ext4 + WinLUKS |
-| --- | ---: | ---: | ---: |
-| Sequential write, unbuffered 1 MiB QD8 | 0.64 | 1.47 | 1.31 |
-| Sequential read, unbuffered 1 MiB QD8 | 1.48 | 1.66 | 1.52 |
-| Random read 4 KiB QD1 | 1.00 | 1.02 | 1.00 |
-| Random read 4 KiB QD32 | 3.29 | 3.10 | 3.08 |
-| Random write 4 KiB QD1 | 0.99 | 1.00 | 0.98 |
-| Random write 4 KiB QD32 | 3.27 | 3.11 | 3.18 |
-| Buffered sequential write (+ flush); NTFS + WinLUKS over 26 rounds | 0.26 | 1.20 | 1.04 |
-| Buffered sequential read | 0.99 | 0.99 | 1.00 |
-| Small files: create | 1.04 | 1.74 | 1.78 |
-| Small files: enumerate | 0.97 | 1.02 | 1.03 |
-| Small files: stat | 0.95 | 1.12 | 1.15 |
-| Small files: open + read + close | 0.99 | 1.27 | 1.24 |
-| Small files: rename | 0.97 | 1.16 | 1.15 |
-| Small files: delete | 0.98 | 1.89 | 1.86 |
-
-ext4 is nowhere below 0.98, encrypted or not. NTFS + WinLUKS is within 5% of plain NTFS or
-ahead, except for sequential writes: unbuffered (3,274 against 5,126 MiB/s) and buffered. The
-buffered ones swing too much from run to run for six rounds to tell (sets of them came out
-anywhere from 0.14 to 1.90), so that number is from 26 rounds: a median of 734 MiB/s
-against 2,781 MiB/s for plain NTFS.
-
-### On VMware
 
 `fsbench.exe` in a Windows VM on VMware (median of 3 runs):
 
@@ -208,7 +120,38 @@ against 2,781 MiB/s for plain NTFS.
 | Rename | 18,771/s | 7,453/s |
 | Delete | 34,045/s | 12,840/s |
 
-## Setup
+## Installing
+
+Back up your disks first.
+
+1. Build the drivers on Linux (`make -C luks; make -C ext4`) and copy `luks/dist/` and
+   `ext4/dist/` to the Windows machine.
+2. Suspend BitLocker if it protects the system drive (`manage-bde -protectors -disable C:`),
+   and turn off Secure Boot in the firmware settings.
+3. From an elevated prompt, turn on test signing, turn off hibernation and restart:
+
+   ```
+   bcdedit /set testsigning on
+   powercfg /h off
+   shutdown /r /t 0
+   ```
+
+4. Run `install.bat` from the WinExt4 folder and restart, then `install.bat` from the WinLUKS
+   folder (with `--allow-removable` for USB disks). If Defender quarantines the files:
+   `Add-MpPreference -ExclusionPath C:\opt\bin,C:\Windows\System32\drivers\winluks.sys,C:\Windows\System32\drivers\winext4.sys`
+5. Open the container from the tray icon or an elevated prompt. Leave out `--readonly` once you
+   trust the drivers.
+
+   ```
+   winluks list
+   winluks open disk1p1 --readonly
+   winluks close E:
+   ```
+
+To uninstall, run `C:\opt\bin\uninstall-winluks.bat` and `C:\opt\bin\uninstall-winext4.bat`
+and restart, then `bcdedit /set testsigning off`.
+
+## Testing
 
 ```bash
 git clone --recursive git@github.com:pinting/volume-drivers.git
@@ -219,82 +162,29 @@ sudo apt-get install -y qemu-system-x86 qemu-utils ovmf swtpm swtpm-tools xorris
   dosfstools fdisk gdisk 7zip msitools golang-go \
   clang libclang-rt-dev
 
-make setup
+make setup                                     # installs the VM (needs windows.iso)
 ```
-
-## Usage
 
 ```bash
 make build
-make check
-make check FUZZ_SECONDS=1800
-make test
-make test TEST_FLAGS="--enc luks --fs none"          # pure encryption driver tests (no FS)
-make test TEST_FLAGS="--enc none --fs ext4"          # ext4 driver without encryption
-make test TEST_FLAGS="--enc luks --fs ext4"          # ext4 stacked on WinLUKS
-make test TEST_FLAGS="--enc none,luks --fs none,all" # full encryption x FS matrix
-make test TEST_FLAGS="--only L3,F2 --keep-going"
-make test TEST_FLAGS="--enc none --fs ext4 --verifier --keep-going"
-make start
-make stop
-make clean
+make check                                            # host tests and fuzzing
+make test TEST_FLAGS="--enc none,luks --fs none,all"  # everything, in the VM
+make test TEST_FLAGS="--enc luks --fs ext4"           # ext4 on WinLUKS
+make test TEST_FLAGS="--only L3,F2 --verifier"        # some tests, under Driver Verifier
+make start                                            # the VM; also: stop, reset (throws its overlay away)
 ```
 
-### Test storage layout
+The VM has 8 GiB of RAM and 6 CPUs (`VM_MEM`, `VM_CPUS`). Its administrator is `admin`, password
+`KvmTest123!`; WinRM, RDP and VNC listen on 127.0.0.1 (ports 5985, 3389, 5900).
 
-Occasionally changed base VM images (`windows.qcow2`, `OVMF_VARS.fd`, TPM state) live in
-`vm/` and are only written during `make setup`. At runtime, `make start` and `make test` boot
-`vm/windows.qcow2` read-only through a copy-on-write overlay under `/tmp/volume-drivers/vm/`
-so guest `C:\` writes (`pagefile.sys`, `hiberfil.sys`, Defender, reboots) stay in RAM and
-never wear the host SSD. All other frequently changing scratch data — hot-plugged test disk
-images, stress-test artifacts, host unit-test images and fuzzing corpora — also defaults to
-`/tmp/volume-drivers` (backed by `tmpfs` in Docker and most Linux setups; override with
-`TEST_WORK=/path`, `WLTEST_WORK=/path` or `--work /path`). `wltest` prints on startup whether
-the work directory is backed by RAM (`tmpfs`) or disk.
+## Credits
 
-### Resources: disk, tmpfs and RAM
-
-| What | Where | Size |
-| --- | --- | --- |
-| Base image (`windows.qcow2`, read-only at runtime) | `vm/` on the SSD | 29.1 GiB allocated (64 GiB virtual), plus 0.5 MiB OVMF vars and the TPM state |
-| Guest `C:` overlay (copy-on-write) | `/tmp/volume-drivers/vm/` | ~0.4 GiB after boot and deploy; 3.1–3.5 GiB after a full matrix run on a fresh overlay (earlier runs saw 1.4–2.2 GiB) (it grows with what Windows writes to `C:`: paging file, Defender definitions) |
-| Test disk images and scratch, per test | `/tmp/volume-drivers/t/<test>/` | removed when the test passes, kept when it fails (the oldest failures are pruned past 6 GiB); the largest peak is 3.5–8.9 GiB (`F5`, the power-cut test's sparse 4 GiB volume plus its reference copy; TRIM of freed clusters punches holes in the images and keeps it lower), then ~4.6 GiB (`F12`, a RAM dump of the 4 GiB guest besides its volumes); LUKS images stay sparse (only what holds data is encrypted, so the 3 TiB volume of `F13` takes ~150 MiB) |
-| Shared inputs (ext4 source trees) | `/tmp/volume-drivers/shared/` | ~100 MiB, wiped at the start of a run |
-| Host unit-test images and fuzz corpora (`make check`) | `/tmp/volume-drivers/host_tests`, `/tmp/volume-drivers/fuzz` | ~610 MiB and ~230 MiB (the fuzz corpora grow a little with each run) |
-
-Base image apart (it stays on the SSD and is only read), the worst case in `/tmp` is about
-3.5 + 8.9 + 0.1 + 0.8 ≈ 13 GiB, so a full `make test` run stays well inside a 24 GiB `tmpfs`: every test prints its own
-peak and the free space left (`work peak 426 MiB, 22.8 GiB free`), and the summary repeats
-them. The overlay keeps everything the guest writes until it is thrown away: `make reset`
-stops the VM and deletes it (the next start makes a new one from the base image). The harness
-turns Windows Update off in each new overlay (it would download over a gigabyte into RAM
-after every boot) and passes `C:` TRIM through to the overlay, but qcow2 frees space only in
-whole 64 KiB clusters, so the overlay grows slowly over long runs.
-
-The VM gets **4 GiB of RAM** and 6 vCPUs by default (`VM_MEM`, `VM_CPUS`); QEMU's resident
-size is then ~4.1 GiB on the host. 4 GiB covers every test except the Argon2id key slot at
-LUKS2's maximum memory cost (4 GiB): `L2` leaves that slot out unless the guest has more
-memory (`make test VM_MEM=6G TEST_FLAGS="--only L2"`, after `make stop`).
-
-How little the VM can do with, measured on the I/O-heaviest tests (`P1`, `F2`, `F4`, `F5`, `F9`,
-`F12`, `E9`, `L3`, `L4`, `L6`, `L12`; guest memory sampled every 30 s): the idle guest commits
-~1.55 GiB, and under load at most ~1.75 GiB.
-
-| `VM_MEM` | QEMU on the host | Tests | Benchmarks |
-| --- | ---: | --- | --- |
-| 4G (default) | ~4.1 GiB | all pass (full matrix) | the table above |
-| 3G | ~3.1 GiB | all of these pass, and the first 45 of the full matrix | as at 4 GiB |
-| 2G | ~2.1 GiB | all of these pass (free memory falls to ~0.2 GiB) | buffered reads and writes about halve (NTFS 3.8 GB/s read, 246 MiB/s write) and NTFS+LUKS sequential writes lose ~40%: Windows' file cache is squeezed |
-
-So 3 GiB is the least that keeps the benchmarks honest, and 2 GiB is enough for correctness
-testing; `F12`'s RAM dump in `/tmp` shrinks with the guest (~3.6 GiB peak at 3 GiB).
-
-`build/wltest list` prints which tests a given selection will run. `build/wlvm ps "<command>"`
-runs PowerShell in the guest. `build/wlvm` can also check the VM's state, press keys, take
-screenshots and power the VM down (see `build/wlvm --help`).
-
-The VM's administrator account is `admin` (password `KvmTest123!`). WinRM listens on
-127.0.0.1:5985, RDP on 127.0.0.1:3389 and VNC on 127.0.0.1:5900.
+Huge thanks to Matt Wu and KaHo Ng ([Ext2Fsd](https://github.com/matt-wu/Ext3Fsd)),
+Grzegorz Kostka ([lwext4](https://github.com/gkostka/lwext4)), Bo Branten
+([Ext4Fsd](https://github.com/bobranten/Ext4Fsd)), Mark Harmstone
+([WinBtrfs](https://github.com/maharmstone/btrfs)) and everyone else who worked on the
+Linux kernel, cryptsetup and the Btrfs file system. None of this would be possible
+without their work!
 
 ## Licence
 
