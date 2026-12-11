@@ -57,9 +57,9 @@ func (LUKS) Deploy(m *vm.Machine, _ string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if rc != 0 && strings.Contains(out, "error 32") {
-		// the old driver is still loaded (stop pending: cached pages of a closed volume
-		// hold its device object): its image can be renamed, not replaced. Move it away
+	if rc != 0 && (strings.Contains(out, "error 32") || strings.Contains(out, "error 1072")) {
+		// the old driver is still loaded (stop pending: cached pages of a closed volume, or
+		// WinBtrfs, hold its device object), or its service is to be deleted when it goes: its image can be renamed, not replaced. Move it away
 		// and reboot, as WinExt4's deploy does.
 		report.Logf("WinLUKS: the old driver is still loaded, replacing it across a reboot")
 		g.PurgeStandbyList()
