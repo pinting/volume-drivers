@@ -44,6 +44,13 @@ func init() {
 		Title:  "the volume is filled up and emptied, several times: no wedge at \"disk full\", deleting works, and it stays consistent",
 	})
 	harness.Register(harness.Test{
+		ID:     "B8",
+		Name:   "btrfs-known-bugs",
+		OnlyFS: "btrfs",
+		Run:    knownBugs,
+		Title:  "bugs of WinBtrfs that other tests step around: logs whether they are still there",
+	})
+	harness.Register(harness.Test{
 		ID:      "B7",
 		Name:    "btrfs-removal",
 		OnlyFS:  "btrfs",
@@ -286,5 +293,32 @@ func removal(c *harness.Ctx) {
 	out := c.PS(`'SERVICE=' + [bool](Get-Service btrfs -ErrorAction SilentlyContinue)`, time.Minute).Stdout
 	c.Expect(strings.Contains(out, "SERVICE=False"), "B7: WinBtrfs is still there: %s", out)
 	c.ExpectNoNewBugchecks(dumps)
+	v.Done()
+}
+
+// ---- bugs found, and reported to WinBtrfs' author ----
+
+func knownBugs(c *harness.Ctx) {
+	v := c.NewVolume(harness.VolumeSpec{ID: "b8", Size: 200 * mib})
+	// a file that is cut short and grows again must read as zeros where it grew
+	c.MustPS(fmt.Sprintf(`
+$f = [IO.File]::Open('%s', 'Create', 'ReadWrite')
+$b = New-Object byte[] 20480
+for ($i = 0; $i -lt $b.Length; $i++) { $b[$i] = 0xAA }
+$f.Write($b, 0, $b.Length)
+$f.Flush($true)
+$f.SetLength(17000)
+$f.SetLength(20480)
+$f.Close()`, v.Path("tail.bin")), time.Minute)
+	v.Remount()
+	out := strings.TrimSpace(c.MustPS(fmt.Sprintf(`$b = [IO.File]::ReadAllBytes('%s'); ($b[17000..20479] | Where-Object { $_ }).Count`, v.Path("tail.bin")), time.Minute))
+	if out == "0" {
+		c.Logf("B8: stale data in a file cut short and extended: FIXED (fsx.c's on_btrfs can go)")
+	} else {
+		c.Logf("B8: stale data in a file cut short and extended: still there (%s bytes of 3480)", out)
+	}
+	v.Unmount()
+	v.Unplug()
+	v.HostCheck()
 	v.Done()
 }

@@ -240,11 +240,20 @@ static void close_handles(void) {
     CloseHandle(hw);
 }
 
+/* WinBtrfs 1.10.0 doesn't clear the rest of a file's last block when the file is cut short: if it
+ * grows again, its old data is back there (test B8). To find anything else, files on Btrfs are
+ * cut at block boundaries only. */
+static bool on_btrfs(const wchar_t* path) {
+    wchar_t root[MAX_PATH], fs[32];
+    return GetVolumePathNameW(path, root, MAX_PATH) &&
+           GetVolumeInformationW(root, NULL, 0, NULL, NULL, NULL, fs, 32) && !wcscmp(fs, L"Btrfs");
+}
+
 static int do_fsx(const wchar_t* path, uint64_t seed, unsigned long ops, uint64_t maxsize, const wchar_t* model_out) {
     uint8_t* model = calloc(1, (size_t)maxsize + ALIGN);
     uint8_t* buf = VirtualAlloc(NULL, (size_t)maxsize + 2 * ALIGN, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     uint64_t size = 0;
-    bool zero_fsctl = true;
+    bool zero_fsctl = true, shrink_aligned = on_btrfs(path);
     rng_t r;
     unsigned long i;
     HANDLE mo;
@@ -330,6 +339,8 @@ static int do_fsx(const wchar_t* path, uint64_t seed, unsigned long ops, uint64_
 
             case 5: /* truncate or extend */
                 len = rng_next(&r) % maxsize;
+                if (shrink_aligned && len < size)
+                    len = (len + ALIGN - 1) & ~(uint64_t)(ALIGN - 1);
                 off = len;
                 set_eof(hb, len, "truncate");
                 if (len > size)
