@@ -434,23 +434,22 @@ $f.Close()`, v.Path("tail.bin")), time.Minute)
 		report.Head(strings.Join(strings.Fields(out), " "), 200))
 	u.Done()
 
-	// a balance while files are written, in a subvolume with snapshots: the extent tree's references go wrong
-	// (an extent "not found", or "refcount 1, trying to reduce by 2"), and the volume turns read-only
+	// a balance while files are written, in a subvolume with snapshots: the extent tree's references went wrong
+	// ("refcount 1, trying to reduce by 2") and the volume turned read-only (fixed in WinBtrfs: the relocated extent
+	// item counted a shared data ref as 1, and open files were pointed at the new addresses only after the write)
 	w := c.NewVolume(harness.VolumeSpec{ID: "b8b", Size: 1 << 30})
 	btrtest(c, "subvol", w.Letter+`:\ work`)
 	c.MustPS(fmt.Sprintf(`New-Item -ItemType Directory %s:\snaps | Out-Null`, w.Letter), time.Minute)
 	out = c.PS(fmt.Sprintf(`cmd /c "%s stress %[2]s:\work %[2]s:\snaps 60 2>&1"`, c.Tool("btrtest.exe"), w.Letter), 20*time.Minute).Stdout
-	if strings.Contains(out, "STRESS_OK") {
-		c.Logf("B8: balance during writes, with snapshots: no corruption this time (FIXED?)")
-	} else {
-		c.Logf("B8: balance during writes, with snapshots: corrupts, still there: %s", report.Head(strings.Join(strings.Fields(out), " "), 300))
-	}
+	c.Expect(strings.Contains(out, "STRESS_OK"), "B8: balance during writes, with snapshots: corrupts: %s", report.Head(strings.Join(strings.Fields(out), " "), 300))
 	// (seen once: the corrupted volume stays "in use" and can't be closed; then it's unplugged
 	// while mounted, else every later test would find WinLUKS stuck)
 	if err := w.TryUnmount(); err != nil {
 		c.Logf("B8: the volume that balance corrupted can't be dismounted (%s): unplugged while mounted", report.Head(strings.Join(strings.Fields(err.Error()), " "), 200))
 	}
 	w.Unplug()
+	ok, check = w.HostCheckResult()
+	c.Expect(ok, "B8: after a balance during writes, with snapshots: btrfs check: %s", report.Tail(check, 1500))
 	w.Done()
 }
 
