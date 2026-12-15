@@ -277,6 +277,23 @@ func (LUKS) Unmount(g *vm.Guest, target MountTarget) error {
 	if err != nil {
 		return err
 	}
+	// "in use" (4): Defender or the indexer may still hold files they opened when the volume
+	// came (seen: all files of a damaged Btrfs volume); a user would try again a little later
+	if rc == 4 {
+		// who (Sysinternals Handle, when it's there: C:\dbg\h)
+		if r, err := g.PS(fmt.Sprintf(`if (Test-Path C:\dbg\h\handle64.exe) { & C:\dbg\h\handle64.exe -accepteula -nobanner %s:\ 2>&1 | Select-Object -First 12 }`, target.Letter), time.Minute); err == nil && strings.TrimSpace(r.Stdout) != "" {
+			report.Logf("winluks close %s: in use; handles:\n%s", target.Letter, strings.TrimSpace(r.Stdout))
+		}
+	}
+	for t0 := time.Now(); rc == 4 && time.Since(t0) < time.Minute; {
+		time.Sleep(5 * time.Second)
+		if rc, out, err = g.Winluks("close "+target.Letter+":", vm.WinluksOpts{}); err != nil {
+			return err
+		}
+		if rc == 0 {
+			report.Logf("winluks close %s: in use at first, closed %.0f s later", target.Letter, time.Since(t0).Seconds())
+		}
+	}
 	if rc != 0 {
 		// the driver log says why (e.g. what FSCTL_LOCK_VOLUME returned)
 		_, dlog, _ := g.Winluks("log", vm.WinluksOpts{Timeout: time.Minute})
