@@ -306,8 +306,18 @@ func (c *Ctx) Bugchecks() []string { return c.G.Bugchecks() }
 
 // ExpectNoNewBugchecks fails if any crash dump appeared since before.
 func (c *Ctx) ExpectNoNewBugchecks(before []string) {
-	now := c.Bugchecks()
-	c.Expect(strings.Join(now, "|") == strings.Join(before, "|"), "crash dumps appeared: %v", now)
+	// (only new ones: one that went away was deleted, e.g. the full dump of an earlier run)
+	had := map[string]bool{}
+	for _, d := range before {
+		had[d] = true
+	}
+	var appeared []string
+	for _, d := range c.Bugchecks() {
+		if !had[d] {
+			appeared = append(appeared, d)
+		}
+	}
+	c.Expect(len(appeared) == 0, "crash dumps appeared: %v", appeared)
 }
 
 // ---- file system checks ----
