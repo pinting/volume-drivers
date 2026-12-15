@@ -169,6 +169,11 @@ for ($i = 0; $i -lt 15; $i++) {
 	}
 	if !strings.Contains(out, "STOPPED") {
 		problems = append(problems, "idle WinLUKS driver did not unload (leaked device object?): "+strings.TrimSpace(out))
+		// who still has it, before the restart takes the evidence away: open handles to its devices, and the
+		// volumes the filter manager still has (it once kept a reference to the disk device of a dismounted volume)
+		held := g.Out(`if (Test-Path C:\dbg\h\handle64.exe) { & C:\dbg\h\handle64.exe -accepteula -nobanner -a WinLUKS 2>&1 | Select-Object -First 20 }
+'--- fltmc volumes'; fltmc volumes 2>&1 | Select-Object -First 30`, 3*time.Minute)
+		report.Logf("WinLUKS won't unload; what holds it:\n%s", report.Tail(held, 3000))
 		// it can't be opened any more: without a restart every later test would fail too
 		if err := g.ColdReboot(15 * time.Minute); err != nil {
 			problems = append(problems, "rebooting to unload WinLUKS: "+err.Error())
