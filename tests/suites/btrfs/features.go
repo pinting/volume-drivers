@@ -311,13 +311,13 @@ func stress(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "b10", Size: 1 << 30})
 	l := v.Letter
 
-	// writers and snapshots (btrtest checks every file and snapshot against its model). The snapshots are kept:
-	// deleting them while the files are written leaks space (B8). No balance: one during the writes corrupts the
+	// writers and snapshots (btrtest checks every file and snapshot against its model), deleted again while the
+	// files are written (B8 too). No balance: one during the writes corrupts the
 	// extent tree (B8), and afterwards the chunks fill the 1 GiB, so it ends in "disk full" - as on Linux (B4
 	// balances).
 	btrtest(c, "subvol", l+`:\ work`)
 	c.MustPS(fmt.Sprintf(`New-Item -ItemType Directory %s:\snaps | Out-Null`, l), time.Minute)
-	out := btrtest(c, "stress", fmt.Sprintf(`%[1]s:\work %[1]s:\snaps 150 wutrdcvfsk`, l))
+	out := btrtest(c, "stress", fmt.Sprintf(`%[1]s:\work %[1]s:\snaps 150 wutrdcvfs`, l))
 	if m := regexp.MustCompile(`STRESS .*`).FindString(out); m != "" {
 		c.Logf("B10: %s", m)
 	}
@@ -419,19 +419,19 @@ $f.Close()`, v.Path("tail.bin")), time.Minute)
 	v.HostCheck()
 	v.Done()
 
-	// snapshots deleted while the files are written: space leaks - the block groups count more as used than their
-	// extents take, about the data of each snapshot (btrfs check: "block group ... used ... but extent items used")
+	// snapshots deleted while the files are written: space leaked - the block groups counted more as used than their
+	// extents took, about the data of each snapshot (btrfs check: "block group ... used ... but extent items used";
+	// fixed in WinBtrfs: a shared data ref turned normal stayed in the extent's count)
 	u := c.NewVolume(harness.VolumeSpec{ID: "b8s", Size: 1 << 30})
 	btrtest(c, "subvol", u.Letter+`:\ work`)
 	c.MustPS(fmt.Sprintf(`New-Item -ItemType Directory %s:\snaps | Out-Null`, u.Letter), time.Minute)
 	out = c.PS(fmt.Sprintf(`cmd /c "%s stress %[2]s:\work %[2]s:\snaps 60 wvfs 2>&1"`, c.Tool("btrtest.exe"), u.Letter), 20*time.Minute).Stdout
 	u.Unmount()
 	u.Unplug()
-	if ok, check := u.HostCheckResult(); ok {
-		c.Logf("B8: space leaked by snapshots deleted during writes: not this time (FIXED?) %s", report.Head(strings.Join(strings.Fields(out), " "), 200))
-	} else {
-		c.Logf("B8: space leaked by snapshots deleted during writes: still there: %s", regexp.MustCompile(`super bytes used \d+ mismatches actual used \d+`).FindString(check))
-	}
+	ok, check := u.HostCheckResult()
+	c.Expect(ok, "B8: space leaked by snapshots deleted during writes (%s): %s; btrtest: %s",
+		regexp.MustCompile(`super bytes used \d+ mismatches actual used \d+`).FindString(check), report.Tail(check, 1500),
+		report.Head(strings.Join(strings.Fields(out), " "), 200))
 	u.Done()
 
 	// a balance while files are written, in a subvolume with snapshots: the extent tree's references go wrong
