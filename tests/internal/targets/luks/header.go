@@ -10,10 +10,10 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"regexp"
 	"strings"
-	"syscall"
 
 	"volume-drivers.test/internal/common/hostexec"
 	"volume-drivers.test/internal/common/image"
@@ -180,39 +180,58 @@ func FindKeys(dump string, keys map[string][]byte) (map[string][]KeyFind, []stri
 		return nil, nil, err
 	}
 	defer f.Close()
-	st, err := f.Stat()
-	if err != nil {
-		return nil, nil, err
-	}
-	// an 8 GiB guest's memory: map it rather than read it
-	data, err := syscall.Mmap(int(f.Fd()), 0, int(st.Size()), syscall.PROT_READ, syscall.MAP_SHARED)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer syscall.Munmap(data)
+	return FindKeysIn(f, keys)
+}
+
+// FindKeysIn is FindKeys on a stream (a guest's memory straight from QEMU, through a pipe: an
+// 8 GiB guest's memory needn't be in a file). It reads r to the end.
+func FindKeysIn(r io.Reader, keys map[string][]byte) (map[string][]KeyFind, []string, error) {
+	const chunk = 64 << 20
+	const keep = 256 // kept from the chunk before: a piece across the boundary, and context
+	buf := make([]byte, keep+chunk)
+	have := 0       // bytes in buf
+	var base int64  // the stream offset of buf[0]
 	found := map[string][]KeyFind{}
 	var context []string
-	for name, key := range keys {
-		for i := 0; i+16 <= len(key); i += 16 {
-			piece := key[i : i+16]
-			for pos := 0; len(found[name]) < 16; {
-				j := bytes.Index(data[pos:], piece)
-				if j < 0 {
-					break
-				}
-				at := pos + j
-				found[name] = append(found[name], KeyFind{i / 16, int64(at)})
-				if len(context) < 8 {
-					a := max(0, at&^15-96)
-					var rows []string
-					for r := a; r < a+224 && r+16 <= len(data); r += 16 {
-						rows = append(rows, fmt.Sprintf("  %#012x: % x", r, data[r:r+16]))
+	for {
+		n, err := io.ReadFull(r, buf[have:])
+		have += n
+		// pieces that start in buf[from:] are new (the ones before were searched last time)
+		from := 0
+		if base > 0 {
+			from = keep - 15
+		}
+		data := buf[:have]
+		for name, key := range keys {
+			for i := 0; i+16 <= len(key); i += 16 {
+				piece := key[i : i+16]
+				for pos := from; len(found[name]) < 16; {
+					j := bytes.Index(data[pos:], piece)
+					if j < 0 {
+						break
 					}
-					context = append(context, fmt.Sprintf("%s piece %d at %#x:\n%s", name, i/16, at, strings.Join(rows, "\n")))
+					at := pos + j
+					found[name] = append(found[name], KeyFind{i / 16, base + int64(at)})
+					if len(context) < 8 {
+						a := max(0, at&^15-96)
+						var rows []string
+						for r := a; r < a+224 && r+16 <= len(data); r += 16 {
+							rows = append(rows, fmt.Sprintf("  %#012x: % x", base+int64(r), data[r:r+16]))
+						}
+						context = append(context, fmt.Sprintf("%s piece %d at %#x:\n%s", name, i/16, base+int64(at), strings.Join(rows, "\n")))
+					}
+					pos = at + 1
 				}
-				pos = at + 1
 			}
 		}
+		if err == io.EOF || err == io.ErrUnexpectedEOF {
+			return found, context, nil
+		} else if err != nil {
+			return nil, nil, err
+		}
+		// keep the end for the next round
+		copy(buf, buf[have-keep:have])
+		base += int64(have - keep)
+		have = keep
 	}
-	return found, context, nil
 }

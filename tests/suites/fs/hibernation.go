@@ -5,7 +5,7 @@ package fs
 
 import (
 	"fmt"
-	"os"
+	"io"
 	"regexp"
 	"sort"
 	"strings"
@@ -93,10 +93,12 @@ type hibState struct {
 
 func (h *hibState) keysInMemory() (map[string][]luks.KeyFind, []string) {
 	c := h.c
-	c.Must(c.VM.DumpRAM(h.ramDump), "dumping the guest's memory")
-	defer os.Remove(h.ramDump)
-	found, ctx, err := luks.FindKeys(h.ramDump, h.keys)
-	c.Must(err, "searching the memory dump")
+	var found map[string][]luks.KeyFind
+	var ctx []string
+	c.Must(c.VM.ScanRAM(h.ramDump, func(r io.Reader) (err error) {
+		found, ctx, err = luks.FindKeysIn(r, h.keys)
+		return err
+	}), "searching the guest's memory")
 	return found, ctx
 }
 

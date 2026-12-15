@@ -5,8 +5,10 @@ package vm
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"volume-drivers.test/internal/runtime/nbdcache"
@@ -67,11 +69,40 @@ func (m *Machine) Suspend(asleep time.Duration) error {
 	return nil
 }
 
-// DumpRAM writes the guest's physical memory to path (an ELF core; the guest is paused meanwhile).
-func (m *Machine) DumpRAM(path string) error {
+// ScanRAM streams the guest's physical memory (an ELF core; the guest is paused meanwhile)
+// through a FIFO at path to scan, which must read it to the end: an 8 GiB guest's memory
+// needn't be in a file (the work directory is in the host's RAM).
+func (m *Machine) ScanRAM(path string, scan func(io.Reader) error) error {
 	_ = os.Remove(path)
 	abs, _ := filepath.Abs(path)
-	return m.QMP("dump-guest-memory", qmp.Args{"paging": false, "protocol": "file:" + abs}, nil)
+	if err := syscall.Mkfifo(abs, 0o600); err != nil {
+		return err
+	}
+	defer os.Remove(abs)
+	done := make(chan error, 1)
+	go func() {
+		f, err := os.Open(abs) // (waits for QEMU to open it)
+		if err != nil {
+			done <- err
+			return
+		}
+		defer f.Close()
+		err = scan(f)
+		_, _ = io.Copy(io.Discard, f) // (QEMU mustn't block on a full pipe)
+		done <- err
+	}()
+	qerr := m.QMP("dump-guest-memory", qmp.Args{"paging": false, "protocol": "file:" + abs}, nil)
+	if qerr != nil {
+		// QEMU may not have opened it: let the reader go (EOF)
+		if w, err := os.OpenFile(abs, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
+			w.Close()
+		}
+	}
+	serr := <-done
+	if qerr != nil {
+		return qerr
+	}
+	return serr
 }
 
 // Hibernation describes one S4 cycle.
