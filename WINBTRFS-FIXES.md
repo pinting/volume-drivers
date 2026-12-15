@@ -7,6 +7,12 @@ upstream WinBtrfs. All of them are WinBtrfs's own code; no code was taken from L
 The test named after each bug (B2, B5, ...) is in `tests/suites/btrfs/features.go`. Each one fails if its bug comes
 back. "btrfs check" means btrfs-progs' `btrfs check --readonly` on the disk image after the test.
 
+## Security
+
+| Commit | What went wrong | Cause | Found by |
+|---|---|---|---|
+| `2a4f8fd8` | A standard user could read a file in a directory that `icacls /inheritance:r /grant Administrators:... SYSTEM:...` had closed to everyone else. | The root's DACL had no SE_DACL_AUTO_INHERITED, and new files got their SDs without SEF_DACL_AUTO_INHERIT. Windows then can't tell inherited ACEs from explicit ones, and protecting the directory's DACL kept the inherited ones (Users: read) as explicit. | F8 (file security as a standard user) |
+
 ## Data loss and corruption
 
 | Commit | What went wrong | Cause | Found by |
