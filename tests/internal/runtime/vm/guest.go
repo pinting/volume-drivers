@@ -70,6 +70,24 @@ func (g *Guest) Out(script string, timeout time.Duration) string {
 // ColdReboot shuts the guest down and starts it in a fresh QEMU (see Machine.ColdReboot).
 func (g *Guest) ColdReboot(timeout time.Duration) error { return g.m.ColdReboot(timeout) }
 
+// CrashDump bugchecks the guest with an NMI, which has Windows write a kernel dump (where the guest
+// is set up for it) and restart, waits until it is back, and moves the dump to keep. For a hang or a
+// leak that only shows as something that never lets go: the dump holds who holds what.
+func (g *Guest) CrashDump(keep string, timeout time.Duration) error {
+	if err := g.m.QMP("inject-nmi", nil, nil); err != nil {
+		return err
+	}
+	time.Sleep(20 * time.Second)
+	if !g.m.WaitBoot(timeout) {
+		return fmt.Errorf("VM didn't come back after the NMI: %s", g.m.Diagnose("nmi"))
+	}
+	out := g.Out(fmt.Sprintf(`if (Test-Path C:\Windows\MEMORY.DMP) { Move-Item C:\Windows\MEMORY.DMP %s -Force; 'MOVED' }`, Quote(keep)), 5*time.Minute)
+	if !strings.Contains(out, "MOVED") {
+		return fmt.Errorf("Windows wrote no MEMORY.DMP after the NMI")
+	}
+	return nil
+}
+
 // Wait waits until WinRM answers.
 func (g *Guest) Wait(timeout time.Duration) bool {
 	deadline := time.Now().Add(timeout)
