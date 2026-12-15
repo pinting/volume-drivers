@@ -14,7 +14,8 @@
 //                                        against it, a balance on the way (test B10); "STRESS ops=N ..."; ops (to
 //                                        narrow a failure down): letters of what is done, of "wutrdcvfsb" (write,
 //                                        unbuffered, truncate, replace, delete, clone, verify, flush, snapshot, balance); k keeps the snapshots
-//   fullstress <dir>                     writers fill the volume together, twice: what was written stays (B10)
+//   fullstress <dir> [half]              writers fill the volume together, twice: what was written stays (B10);
+//                                        half: every MiB half zeros (for a compressed directory)
 // Each ends with "<COMMAND>_OK" if it worked.
 
 #define WIN32_NO_STATUS
@@ -696,6 +697,7 @@ typedef struct {
 } fwriter;
 
 static const wchar_t* fdir;
+static bool fhalf; // half of every chunk zeros: it compresses, so a compressed file stays compressed
 static fwriter fw[FWRITERS];
 
 static void fpath(wchar_t* out, int w, int f) {
@@ -705,7 +707,11 @@ static void fpath(wchar_t* out, int w, int f) {
 static void fchunk(uint8_t* p, int w, int f, uint32_t c) {
     uint64_t s = 0x9E3779B97F4A7C15ULL ^ ((uint64_t)w << 48) ^ ((uint64_t)f << 32) ^ c;
     rnd(&s);
-    randbytes(&s, p, FCHUNK);
+    if (fhalf) {
+        memset(p, 0, FCHUNK / 2);
+        randbytes(&s, p + FCHUNK / 2, FCHUNK / 2);
+    } else
+        randbytes(&s, p, FCHUNK);
 }
 
 static DWORD WINAPI fwriter_thread(void* p) {
@@ -793,11 +799,12 @@ static bool fverify(fwriter* w, int f) {
     return true;
 }
 
-static int cmd_fullstress(const wchar_t* dir) {
+static int cmd_fullstress(const wchar_t* dir, bool half) {
     HANDLE th[FWRITERS];
     unsigned long long total[2] = { 0, 0 };
 
     fdir = dir;
+    fhalf = half;
     for (int w = 0; w < FWRITERS; w++) {
         fw[w].id = w;
         fw[w].buf = malloc(FCHUNK);
@@ -861,7 +868,7 @@ int wmain(int argc, wchar_t** argv) {
     if (argc >= 5 && !wcscmp(c, L"stress"))
         return cmd_stress(argv[2], argv[3], argv[4], argc >= 6 ? argv[5] : NULL);
     if (!wcscmp(c, L"fullstress"))
-        return cmd_fullstress(argv[2]);
+        return cmd_fullstress(argv[2], argc >= 4 && !wcscmp(argv[3], L"half"));
     fprintf(stderr, "usage: see btrtest.c\n");
     return 1;
 }

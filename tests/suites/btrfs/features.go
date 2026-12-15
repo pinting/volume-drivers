@@ -50,7 +50,7 @@ func init() {
 		Name:   "btrfs-stress",
 		OnlyFS: "btrfs",
 		Run:    stress,
-		Title:  "writers against a model in a subvolume, with clones, and snapshots taken and checked on the way; then several writers at \"disk full\": nothing is lost, it stays consistent",
+		Title:  "writers against a model in a subvolume, with clones, and snapshots taken and checked on the way; then several writers at \"disk full\", plain and compressed: nothing is lost, it stays consistent",
 	})
 	harness.Register(harness.Test{
 		ID:     "B8",
@@ -295,22 +295,37 @@ func stress(c *harness.Ctx) {
 	// extent tree (B8), and afterwards the chunks fill the 1 GiB, so it ends in "disk full" - as on Linux (B4
 	// balances).
 	btrtest(c, "subvol", l+`:\ work`)
-	c.MustPS(fmt.Sprintf(`New-Item -ItemType Directory %[1]s:\snaps, %[1]s:\full | Out-Null`, l), time.Minute)
+	c.MustPS(fmt.Sprintf(`New-Item -ItemType Directory %s:\snaps | Out-Null`, l), time.Minute)
 	out := btrtest(c, "stress", fmt.Sprintf(`%[1]s:\work %[1]s:\snaps 150 wutrdcvfsk`, l))
 	if m := regexp.MustCompile(`STRESS .*`).FindString(out); m != "" {
 		c.Logf("B10: %s", m)
 	}
+	if n, _ := scrub(c, v); n != 0 {
+		c.Fatalf("B10: scrub found %d errors", n)
+	}
+	verify(c, v, c.GuestTree(l+`:\`), "B10")
 
-	// several writers until the volume is full, twice: what each wrote stays
+	// several writers until the volume is full, twice: what each wrote stays. On a volume of its own: the snapshots
+	// kept above can take most of the space.
+	f := c.NewVolume(harness.VolumeSpec{ID: "b10f", Size: 1 << 30})
+	l = f.Letter
+	c.MustPS(fmt.Sprintf(`New-Item -ItemType Directory %[1]s:\full, %[1]s:\fullc | Out-Null`, l), time.Minute)
 	out = btrtest(c, "fullstress", l+`:\full`)
 	for _, m := range regexp.MustCompile(`FULLSTRESS round .*`).FindAllString(out, -1) {
 		c.Logf("B10: %s", strings.TrimSpace(m))
 	}
 
-	if n, _ := scrub(c, v); n != 0 {
+	// again with compression (what's written compresses to about half, so the files stay compressed)
+	c.MustPS(fmt.Sprintf(`Remove-Item -Recurse -Force %s:\full`, l), 10*time.Minute)
+	btrtest(c, "compress", l+`:\fullc`)
+	out = btrtest(c, "fullstress", l+`:\fullc half`)
+	for _, m := range regexp.MustCompile(`FULLSTRESS round .*`).FindAllString(out, -1) {
+		c.Logf("B10: compressed: %s", strings.TrimSpace(m))
+	}
+	if n, _ := scrub(c, f); n != 0 {
 		c.Fatalf("B10: scrub found %d errors", n)
 	}
-	verify(c, v, c.GuestTree(l+`:\`), "B10")
+	verify(c, f, c.GuestTree(l+`:\`), "B10")
 }
 
 // ---- an internal disk pulled out ----
