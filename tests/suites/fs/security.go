@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"volume-drivers.test/internal/common/report"
 	"volume-drivers.test/internal/harness"
 )
 
@@ -31,7 +32,7 @@ func aclTest(c *harness.Ctx) {
 New-Item -ItemType Directory '{{l}}:\shared', '{{l}}:\private' | Out-Null
 icacls '{{l}}:\shared' /grant 'Users:(OI)(CI)M' | Out-Null
 icacls '{{l}}:\private' /inheritance:r /grant 'Administrators:(OI)(CI)F' 'SYSTEM:(OI)(CI)F' | Out-Null
-Set-Content '{{l}}:\private\secret.txt' 'secret'
+Set-Content '{{l}}:\private\secret.txt' 'classified-4711'
 `, map[string]string{"l": letter})
 	c.MustPS(setupACLs, 5*time.Minute)
 
@@ -45,7 +46,8 @@ Set-Content '{{l}}:\private\secret.txt' 'secret'
 	c.Expect(strings.Contains(out, "user file"), "standard user could not write/read allowed directory: %s", out)
 
 	out = runAsUser(fmt.Sprintf(`Get-Content %s:\private\secret.txt -ErrorAction SilentlyContinue; 'DONE'`, letter))
-	c.Expect(!strings.Contains(out, "secret"), "standard user read ACL-denied file")
+	// the content, not "secret": an error message naming the file's path contains that word
+	c.Expect(!strings.Contains(out, "classified-4711"), "standard user read ACL-denied file: %s", report.Tail(out, 1000))
 
 	out = runAsUser(fmt.Sprintf(`Get-ChildItem %s:\ | Select-Object -ExpandProperty Name`, letter))
 	c.Expect(strings.Contains(out, "shared"), "standard user could not list volume root: %s", out)
