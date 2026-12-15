@@ -108,6 +108,14 @@ func (None) Unmount(g *vm.Guest, target MountTarget) error {
 			return drv.UnmountOwnVolume(g, target.DiskNumber, target.Letter)
 		}
 	}
+	if target.FS != nil && target.FS.Name() == "exfat" && target.Letter != "" {
+		// Windows' exFAT driver bugchecks (0xA in nt!KiTimerExpiration: a timer in a freed block) when the disk
+		// of a volume that winfsp-tests has just used is taken offline under it (F15's plain baseline, 2 of 2
+		// times, no driver of ours below it). Dismount it first, as a user's "eject" does.
+		if _, err := g.MustPS(fmt.Sprintf("fsutil volume dismount %s: | Out-Null", target.Letter), 5*time.Minute); err != nil {
+			return err
+		}
+	}
 	_, err := g.MustPS(fmt.Sprintf("Set-Disk -Number %d -IsOffline $true", target.DiskNumber), 5*time.Minute)
 	return err
 }
