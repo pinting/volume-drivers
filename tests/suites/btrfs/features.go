@@ -409,11 +409,7 @@ $f.SetLength(20480)
 $f.Close()`, v.Path("tail.bin")), time.Minute)
 	v.Remount()
 	out := strings.TrimSpace(c.MustPS(fmt.Sprintf(`$b = [IO.File]::ReadAllBytes('%s'); ($b[17000..20479] | Where-Object { $_ }).Count`, v.Path("tail.bin")), time.Minute))
-	if out == "0" {
-		c.Logf("B8: stale data in a file cut short and extended: FIXED (fsx.c's on_btrfs can go)")
-	} else {
-		c.Logf("B8: stale data in a file cut short and extended: still there (%s bytes of 3480)", out)
-	}
+	c.Expect(out == "0", "B8: stale data in a file cut short and extended: %s bytes of 3480 not zero", out)
 	v.Unmount()
 	v.Unplug()
 	v.HostCheck()
