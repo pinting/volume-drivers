@@ -112,10 +112,12 @@ foreach ($s in 'wuauserv','UsoSvc','DoSvc') {
   Set-Service $s -StartupType Disabled -ErrorAction SilentlyContinue
 }
 $dl = 'C:\Windows\SoftwareDistribution\Download'
-if (Get-ChildItem $dl -Force -ErrorAction SilentlyContinue) {
-  Remove-Item "$dl\*" -Recurse -Force -ErrorAction SilentlyContinue
-  Optimize-Volume -DriveLetter C -ReTrim -ErrorAction SilentlyContinue
-}`, 5*time.Minute)
+Remove-Item "$dl\*" -Recurse -Force -ErrorAction SilentlyContinue
+# a full kernel dump of an earlier run is as big as a good part of the guest's memory (the
+# minidumps stay, for kd); and hibernation, page file and logs come and go: what Windows has
+# freed since goes back to the host each run (seen: the overlay at 15 GB, the host out of memory)
+Remove-Item C:\Windows\MEMORY.DMP -Force -ErrorAction SilentlyContinue
+Optimize-Volume -DriveLetter C -ReTrim -ErrorAction SilentlyContinue`, 5*time.Minute)
 
 	// Power cuts and bugchecks are what the tests are about: after a few of them Windows
 	// would boot into Automatic Repair, which shuts the VM down in the end.
