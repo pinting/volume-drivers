@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"volume-drivers.test/internal/runtime/winrm"
@@ -130,16 +131,33 @@ func (g *Guest) Winluks(args string, o WinluksOpts) (int, string, error) {
 // the shell closes); returns its PID.
 func (g *Guest) Spawn(cmdline string) (int, error) {
 	r, err := g.PS(fmt.Sprintf("$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine=%s}\n"+
-		"Write-Output (\"PID=\" + $r.ProcessId + \" RV=\" + $r.ReturnValue)", Quote(cmdline)), time.Minute)
+		"$p = if ($r.ReturnValue -eq 0) { Get-Process -Id $r.ProcessId -ErrorAction SilentlyContinue }\n"+
+		"$t = if ($p) { $p.StartTime.ToFileTimeUtc() } else { 0 }\n"+
+		"Write-Output (\"PID=\" + $r.ProcessId + \" RV=\" + $r.ReturnValue + \" T=\" + $t)", Quote(cmdline)), time.Minute)
 	if err != nil {
 		return 0, err
 	}
-	m := regexp.MustCompile(`PID=(\d+) RV=0`).FindStringSubmatch(r.Stdout)
+	m := regexp.MustCompile(`PID=(\d+) RV=0 T=(\d+)`).FindStringSubmatch(r.Stdout)
 	if m == nil {
 		return 0, fmt.Errorf("spawning %s failed: %s %s", cmdline, r.Stdout, r.Stderr)
 	}
-	return strconv.Atoi(m[1])
+	pid, err := strconv.Atoi(m[1])
+	if err != nil {
+		return 0, err
+	}
+	spawned.Lock()
+	spawned.start[pid] = m[2] // "0": gone already
+	spawned.Unlock()
+	return pid, nil
 }
+
+// spawned keeps the start time of every process Spawn started: Windows soon gives a PID to
+// another process, and F19 once waited out its 30 minutes for fsx runs that had ended long
+// before, because some other process had one of their PIDs.
+var spawned = struct {
+	sync.Mutex
+	start map[int]string
+}{start: map[int]string{}}
 
 // RunInteractive runs a command elevated on the interactive desktop (session 1, the
 // logged-on administrator), as a user would. With wait it returns the exit code.
@@ -177,6 +195,16 @@ func (g *Guest) Kill(pid int) {
 
 // Alive reports whether a process runs.
 func (g *Guest) Alive(pid int) bool {
+	spawned.Lock()
+	start, ours := spawned.start[pid]
+	spawned.Unlock()
+	if ours {
+		if start == "0" {
+			return false
+		}
+		return strings.Contains(g.Out(fmt.Sprintf("$p = Get-Process -Id %d -ErrorAction SilentlyContinue; "+
+			"if ($p -and $p.StartTime.ToFileTimeUtc() -eq %s) { 'ALIVE' }", pid, start), time.Minute), "ALIVE")
+	}
 	return strings.Contains(g.Out(fmt.Sprintf("if (Get-Process -Id %d -ErrorAction SilentlyContinue) { 'ALIVE' }", pid), time.Minute), "ALIVE")
 }
 
