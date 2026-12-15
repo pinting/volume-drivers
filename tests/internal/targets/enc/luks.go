@@ -278,7 +278,9 @@ func (LUKS) Unmount(g *vm.Guest, target MountTarget) error {
 		return err
 	}
 	if rc != 0 {
-		return fmt.Errorf("winluks close %s: failed (rc=%d):\n%s", target.Letter, rc, out)
+		// the driver log says why (e.g. what FSCTL_LOCK_VOLUME returned)
+		_, dlog, _ := g.Winluks("log", vm.WinluksOpts{Timeout: time.Minute})
+		return fmt.Errorf("winluks close %s: failed (rc=%d):\n%s\nWinLUKS driver log, last lines:\n%s", target.Letter, rc, out, report.Tail(dlog, 800))
 	}
 	return nil
 }
