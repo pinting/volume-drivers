@@ -641,6 +641,14 @@ static int cmd_stress(const wchar_t* sub, const wchar_t* snapdir, const wchar_t*
 
     while (!sstop && GetTickCount64() < end && nsnaps < SSNAPS) {
         Sleep(1500 + (DWORD)(GetTickCount64() % 1500));
+        if (sdo('k')) {
+            // snapshots that are kept hold all the old data: past 70 % used the volume would fill
+            // up before the time is up (seen: ERROR_DISK_FULL), and that isn't what's tested here
+            wchar_t root[4] = { sub[0], L':', L'\\', 0 };
+            ULARGE_INTEGER avail, total;
+            if (GetDiskFreeSpaceExW(root, &avail, &total, NULL) && avail.QuadPart < total.QuadPart / 10 * 3)
+                continue;
+        }
         if (!sdo('s')) {
             if (!balanced && sdo('b') && GetTickCount64() >= half) {
                 balanced = true;

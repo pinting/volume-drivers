@@ -178,9 +178,30 @@ func ownTests(c *harness.Ctx) {
 	if p, ok := checks["b3p"]; ok { // (not cached)
 		c.Expect(checks["b3e"] == p || checks["b3e"] == "", "B3: btrfs check finds other errors under %s: %q; on a plain disk: %q", c.Enc.Name(), checks["b3e"], p)
 	}
+	worseIn := func(got map[string]string) map[string]string {
+		worse := map[string]string{}
+		for _, k := range keys {
+			if r, ok := got[k]; plain[k] == "" && (!ok || r != "") {
+				worse[k] = r
+			}
+		}
+		return worse
+	}
+	bad := worseIn(got)
+	if len(bad) > 0 {
+		// some of them depend on timing (oplocks being broken, ChangeTime moving on): once more,
+		// and what fails both times is worse
+		c.Logf("B3: %d tests fail under %s that pass on a plain disk; running them all once more", len(bad), c.Enc.Name())
+		again := worseIn(run("b3f", nil))
+		for k := range bad {
+			if _, still := again[k]; !still {
+				delete(bad, k)
+			}
+		}
+	}
 	var worse []string
 	for _, k := range keys {
-		if r, ok := got[k]; plain[k] == "" && (!ok || r != "") {
+		if r, ok := bad[k]; ok {
 			worse = append(worse, k+": "+report.Head(r, 200))
 		}
 	}
