@@ -10,6 +10,11 @@
 //   scrub <letter>                       scrubs; "SCRUB errors=N recovered=N"
 //   balance <letter> [convert to this metadata/data profile: single|dup]
 //   fill <file>                          writes until the volume is full; "FILL bytes=N error=N"
+//   stress <subvolume> <dir> <seconds> [ops]  writers against a model, snapshots of the subvolume (into dir) checked
+//                                        against it, a balance on the way (test B10); "STRESS ops=N ..."; ops (to
+//                                        narrow a failure down): letters of what is done, of "wutrdcvfsb" (write,
+//                                        unbuffered, truncate, replace, delete, clone, verify, flush, snapshot, balance); k keeps the snapshots
+//   fullstress <dir>                     writers fill the volume together, twice: what was written stays (B10)
 // Each ends with "<COMMAND>_OK" if it worked.
 
 #define WIN32_NO_STATUS
@@ -19,6 +24,8 @@
 #include <winternl.h>
 #include <ntstatus.h>
 #include <stdint.h>
+#include <stdbool.h>
+#include <stdarg.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -169,7 +176,7 @@ static int cmd_scrub(const wchar_t* letter) {
     return 0;
 }
 
-static int cmd_balance(const wchar_t* letter, const wchar_t* profile) {
+static void balance(const wchar_t* letter, const wchar_t* profile) {
     HANDLE h = open_root(letter);
     btrfs_start_balance b = { 0 };
     btrfs_query_balance q;
@@ -188,6 +195,11 @@ static int cmd_balance(const wchar_t* letter, const wchar_t* profile) {
     } while (q.status & (BTRFS_BALANCE_RUNNING | BTRFS_BALANCE_PAUSED));
     if (q.status & BTRFS_BALANCE_ERROR)
         check(q.error, "balance");
+    CloseHandle(h);
+}
+
+static int cmd_balance(const wchar_t* letter, const wchar_t* profile) {
+    balance(letter, profile);
     printf("BALANCE_OK\n");
     return 0;
 }
@@ -214,6 +226,619 @@ static int cmd_fill(const wchar_t* path) {
     return 0;
 }
 
+
+// ---- stress (B10) ----
+//
+// Writers work on files of their own and keep what each should hold in memory: writes (cached, and now and then
+// unbuffered, on the same files), truncation and extension, replacement by a rename, deletion, clones of ranges of
+// another of their files, flushes; and they read files back against the model. Now and then the writers are held
+// back and the subvolume is snapshotted, with the model's hashes; the snapshots are checked later, and half of them
+// deleted while the writers go on. Halfway through, a balance.
+
+#define SWRITERS 4
+#define SFILES 10
+#define SMAX (4u << 20)
+#define SSNAPS 256
+#define SECTOR 4096
+#define RBUF (1u << 20)
+
+typedef struct {
+    uint8_t* data;              // SMAX bytes, zero from len on
+    uint32_t len;
+    bool exists;
+} sfile;
+
+typedef struct {
+    int id;
+    uint64_t rng;
+    sfile f[SFILES];
+    unsigned long ops, reads;
+    uint8_t* buf;               // SMAX bytes, page aligned (for unbuffered writes)
+    uint8_t* rbuf;              // RBUF bytes
+} swriter;
+
+typedef struct {
+    bool exists[SWRITERS][SFILES];
+    uint32_t len[SWRITERS][SFILES];
+    uint64_t hash[SWRITERS][SFILES];
+    int state;                  // 0 none, 1 taken, 2 checked, 3 deleted
+} ssnap;
+
+static SRWLOCK slock = SRWLOCK_INIT;
+static volatile LONG sstop, sfailed;
+static const wchar_t *ssub, *ssnapdir;
+static swriter sw[SWRITERS];
+static ssnap snaps[SSNAPS];
+static int nsnaps;
+static unsigned long schecked, sdeleted;
+static uint8_t* scheckbuf;      // RBUF bytes, for the snapshot checks
+static const wchar_t* sops = L"wutrdcvfsb";
+
+static bool sdo(wchar_t op) {
+    return wcschr(sops, op) != NULL;
+}
+
+static void sfail(const char* fmt, ...) {
+    DWORD err = GetLastError();
+    va_list ap;
+    va_start(ap, fmt);
+    fprintf(stderr, "STRESS FAIL: ");
+    vfprintf(stderr, fmt, ap);
+    fprintf(stderr, " (last error %lu)\n", err);
+    va_end(ap);
+    InterlockedExchange(&sfailed, 1);
+    InterlockedExchange(&sstop, 1);
+}
+
+static uint64_t rnd(uint64_t* s) {
+    *s ^= *s >> 12;
+    *s ^= *s << 25;
+    *s ^= *s >> 27;
+    return *s * 0x2545F4914F6CDD1DULL;
+}
+
+static uint32_t below(uint64_t* s, uint32_t n) {
+    return n ? (uint32_t)(rnd(s) % n) : 0;
+}
+
+static void randbytes(uint64_t* s, uint8_t* p, uint32_t n) {
+    for (uint32_t i = 0; i < n; i += 8) {
+        uint64_t v = rnd(s);
+        memcpy(p + i, &v, n - i < 8 ? n - i : 8);
+    }
+}
+
+#define FNV_START 0xcbf29ce484222325ULL
+
+static uint64_t fnv(uint64_t h, const uint8_t* p, size_t n) {
+    for (size_t i = 0; i < n; i++)
+        h = (h ^ p[i]) * 0x100000001b3ULL;
+    return h;
+}
+
+static void spath(wchar_t* out, const wchar_t* dir, int w, int f, const wchar_t* ext) {
+    swprintf(out, MAX_PATH, L"%ls\\w%d_%d.%ls", dir, w, f, ext);
+}
+
+static HANDLE sopen(const wchar_t* path, DWORD access, DWORD disp, DWORD flags) {
+    return CreateFileW(path, access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, disp, flags, NULL);
+}
+
+static bool swrite_at(HANDLE h, uint64_t off, const uint8_t* p, uint32_t n) {
+    OVERLAPPED o = { 0 };
+    DWORD done;
+    o.Offset = (DWORD)off;
+    o.OffsetHigh = (DWORD)(off >> 32);
+    return WriteFile(h, p, n, &done, &o) && done == n;
+}
+
+static bool sread_at(HANDLE h, uint64_t off, uint8_t* p, uint32_t n, DWORD* got) {
+    OVERLAPPED o = { 0 };
+    o.Offset = (DWORD)off;
+    o.OffsetHigh = (DWORD)(off >> 32);
+    *got = 0;
+    if (!ReadFile(h, p, n, got, &o))
+        return GetLastError() == ERROR_HANDLE_EOF;
+    return true;
+}
+
+static bool sset_size(HANDLE h, uint64_t size) {
+    FILE_END_OF_FILE_INFO eof;
+    eof.EndOfFile.QuadPart = (LONGLONG)size;
+    return SetFileInformationByHandle(h, FileEndOfFileInfo, &eof, sizeof(eof));
+}
+
+static void model_resize(sfile* f, uint32_t len) {
+    if (len < f->len)
+        memset(f->data + len, 0, f->len - len);
+    f->len = len;
+}
+
+// Reads file f of writer w in dir and compares it with data (the model), or with hash (a snapshot's).
+static void sverify(int w, int f, const wchar_t* dir, bool exists, uint32_t len, const uint8_t* data, uint64_t hash, uint8_t* rbuf) {
+    wchar_t path[MAX_PATH];
+    HANDLE h;
+    LARGE_INTEGER size;
+    DWORD got;
+    uint64_t hh = FNV_START;
+
+    spath(path, dir, w, f, L"bin");
+    h = sopen(path, GENERIC_READ, OPEN_EXISTING, 0);
+    if (h == INVALID_HANDLE_VALUE) {
+        if (exists || GetLastError() != ERROR_FILE_NOT_FOUND)
+            sfail("%ls: can't open (it should %s)", path, exists ? "be there" : "not be there");
+        return;
+    }
+    if (!exists) {
+        sfail("%ls: there, but it was deleted", path);
+        CloseHandle(h);
+        return;
+    }
+    if (!GetFileSizeEx(h, &size) || size.QuadPart != len) {
+        sfail("%ls: %lld bytes, not %lu", path, (long long)size.QuadPart, (unsigned long)len);
+        CloseHandle(h);
+        return;
+    }
+    for (uint32_t pos = 0; pos < len; ) {
+        uint32_t n = len - pos < RBUF ? len - pos : RBUF;
+        if (!sread_at(h, pos, rbuf, n, &got) || got != n) {
+            sfail("%ls: read %lu bytes at %lu, got %lu", path, (unsigned long)n, (unsigned long)pos, (unsigned long)got);
+            CloseHandle(h);
+            return;
+        }
+        if (data && memcmp(rbuf, data + pos, n)) {
+            uint32_t k = 0;
+            while (rbuf[k] == data[pos + k])
+                k++;
+            sfail("%ls: differs at byte %lu of %lu", path, (unsigned long)(pos + k), (unsigned long)len);
+            CloseHandle(h);
+            return;
+        }
+        hh = fnv(hh, rbuf, n);
+        pos += n;
+    }
+    CloseHandle(h);
+    if (!data && hh != hash)
+        sfail("%ls: differs from what the file held when the snapshot was taken", path);
+}
+
+static void sop(swriter* w) {
+    uint32_t op = below(&w->rng, 100), i = below(&w->rng, SFILES);
+    sfile* f = &w->f[i];
+    wchar_t path[MAX_PATH], tmp[MAX_PATH];
+    HANDLE h;
+
+    spath(path, ssub, w->id, i, L"bin");
+
+    if ((op < 35 && !sdo('w')) || (op >= 35 && op < 45 && !sdo('t')) || (op >= 45 && op < 55 && !sdo('r')) ||
+        (op >= 55 && op < 60 && !sdo('d')) || (op >= 60 && op < 75 && !sdo('c')) || (op >= 75 && op < 95 && !sdo('v')) ||
+        (op >= 95 && !sdo('f')))
+        return;
+
+    if (op < 35) { // a write; one in five unbuffered (aligned: the file's size ends up at the write's end, if past it)
+        bool direct = sdo('u') && below(&w->rng, 5) == 0;
+        uint32_t lim = (f->len < SMAX - (64 << 10) ? f->len : SMAX - (64 << 10)) + (64 << 10);
+        uint32_t n = 1 + below(&w->rng, 256 << 10), off = below(&w->rng, lim);
+
+        if (direct) {
+            off &= ~(SECTOR - 1);
+            n = (n + SECTOR - 1) & ~(SECTOR - 1);
+        }
+        if (off + n > SMAX)
+            n = SMAX - off;
+        h = sopen(path, GENERIC_READ | GENERIC_WRITE, OPEN_ALWAYS, direct ? FILE_FLAG_NO_BUFFERING : 0);
+        if (h == INVALID_HANDLE_VALUE) {
+            sfail("%ls: open for a write", path);
+            return;
+        }
+        randbytes(&w->rng, w->buf, n);
+        if (!swrite_at(h, off, w->buf, n)) {
+            sfail("%ls: write of %lu at %lu%s", path, (unsigned long)n, (unsigned long)off, direct ? " (unbuffered)" : "");
+        } else {
+            memcpy(f->data + off, w->buf, n);
+            if (off + n > f->len)
+                f->len = off + n;
+            f->exists = true;
+        }
+        CloseHandle(h);
+    } else if (op < 45) { // truncate or extend
+        uint32_t len = below(&w->rng, SMAX + 1);
+        h = sopen(path, GENERIC_WRITE, OPEN_ALWAYS, 0);
+        if (h == INVALID_HANDLE_VALUE || !sset_size(h, len)) {
+            sfail("%ls: set the size to %lu", path, (unsigned long)len);
+        } else {
+            model_resize(f, len);
+            f->exists = true;
+        }
+        if (h != INVALID_HANDLE_VALUE)
+            CloseHandle(h);
+    } else if (op < 55) { // replace: a new file renamed over it
+        uint32_t len = below(&w->rng, 1u << 20);
+        spath(tmp, ssub, w->id, i, L"tmp");
+        h = sopen(tmp, GENERIC_WRITE, CREATE_ALWAYS, 0);
+        randbytes(&w->rng, w->buf, len);
+        if (h == INVALID_HANDLE_VALUE || !swrite_at(h, 0, w->buf, len)) {
+            sfail("%ls: write", tmp);
+            if (h != INVALID_HANDLE_VALUE)
+                CloseHandle(h);
+            return;
+        }
+        CloseHandle(h);
+        if (!MoveFileExW(tmp, path, MOVEFILE_REPLACE_EXISTING)) {
+            sfail("%ls: rename over %ls", tmp, path);
+            return;
+        }
+        model_resize(f, 0);
+        memcpy(f->data, w->buf, len);
+        f->len = len;
+        f->exists = true;
+    } else if (op < 60) { // delete
+        if (!DeleteFileW(path)) {
+            if (f->exists || GetLastError() != ERROR_FILE_NOT_FOUND)
+                sfail("%ls: delete", path);
+            return;
+        }
+        model_resize(f, 0);
+        f->exists = false;
+    } else if (op < 75) { // a range of another of its files, cloned (FSCTL_DUPLICATE_EXTENTS_TO_FILE)
+        struct { HANDLE file; LARGE_INTEGER from, to, count; } d;
+        uint32_t j = below(&w->rng, SFILES), slen, soff, cnt, doff;
+        sfile* g = &w->f[j];
+        wchar_t src[MAX_PATH];
+        DWORD ret;
+
+        slen = g->len & ~(SECTOR - 1);
+        if (j == i || !g->exists || slen == 0)
+            return;
+        soff = below(&w->rng, slen / SECTOR) * SECTOR;
+        cnt = (1 + below(&w->rng, (slen - soff) / SECTOR)) * SECTOR;
+        doff = below(&w->rng, (SMAX - cnt) / SECTOR + 1) * SECTOR;
+        spath(src, ssub, w->id, j, L"bin");
+        h = sopen(path, GENERIC_READ | GENERIC_WRITE, OPEN_ALWAYS, 0);
+        d.file = sopen(src, GENERIC_READ, OPEN_EXISTING, 0);
+        if (h == INVALID_HANDLE_VALUE || d.file == INVALID_HANDLE_VALUE) {
+            sfail("%ls, %ls: open for a clone", path, src);
+        } else if (doff + cnt > f->len && !sset_size(h, doff + cnt)) {
+            sfail("%ls: extend for a clone", path);
+        } else {
+            if (doff + cnt > f->len)
+                f->len = doff + cnt;
+            f->exists = true;
+            d.from.QuadPart = soff;
+            d.to.QuadPart = doff;
+            d.count.QuadPart = cnt;
+            if (!DeviceIoControl(h, CTL_CODE(FILE_DEVICE_FILE_SYSTEM, 209, METHOD_BUFFERED, FILE_WRITE_DATA), &d, sizeof(d), NULL, 0, &ret, NULL))
+                sfail("%ls: clone %lu bytes at %lu of %ls to %lu", path, (unsigned long)cnt, (unsigned long)soff, src, (unsigned long)doff);
+            else
+                memcpy(f->data + doff, g->data + soff, cnt);
+        }
+        if (h != INVALID_HANDLE_VALUE)
+            CloseHandle(h);
+        if (d.file != INVALID_HANDLE_VALUE)
+            CloseHandle(d.file);
+    } else if (op < 95) { // read it back
+        sverify(w->id, i, ssub, f->exists, f->len, f->data, 0, w->rbuf);
+        w->reads++;
+    } else { // flush
+        h = sopen(path, GENERIC_WRITE, OPEN_EXISTING, 0);
+        if (h != INVALID_HANDLE_VALUE) {
+            if (!FlushFileBuffers(h))
+                sfail("%ls: flush", path);
+            CloseHandle(h);
+        } else if (f->exists)
+            sfail("%ls: open for a flush", path);
+    }
+}
+
+static DWORD WINAPI swriter_thread(void* p) {
+    swriter* w = p;
+    while (!sstop) {
+        AcquireSRWLockShared(&slock);
+        sop(w);
+        ReleaseSRWLockShared(&slock);
+        w->ops++;
+    }
+    return 0;
+}
+
+static void snap_name(wchar_t* out, int k) {
+    swprintf(out, MAX_PATH, L"%ls\\s%d", ssnapdir, k);
+}
+
+static void snap_take(void) {
+    ssnap* s = &snaps[nsnaps];
+    wchar_t name[16];
+    size_t len;
+    btrfs_create_snapshot* b;
+    HANDLE dir, sub;
+    NTSTATUS st;
+
+    swprintf(name, 16, L"s%d", nsnaps);
+    len = offsetof(btrfs_create_snapshot, name) + wcslen(name) * sizeof(WCHAR);
+    b = calloc(1, len + sizeof(WCHAR));
+    dir = sopen(ssnapdir, FILE_ADD_SUBDIRECTORY | SYNCHRONIZE, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS);
+    sub = sopen(ssub, FILE_TRAVERSE | SYNCHRONIZE, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS);
+    if (dir == INVALID_HANDLE_VALUE || sub == INVALID_HANDLE_VALUE) {
+        sfail("open for a snapshot");
+        return;
+    }
+    b->subvol = sub;
+    b->namelen = (uint16_t)(wcslen(name) * sizeof(WCHAR));
+    memcpy(b->name, name, b->namelen);
+
+    // no writer is in the middle of something: the snapshot has to hold what the model does
+    AcquireSRWLockExclusive(&slock);
+    for (int w = 0; w < SWRITERS; w++)
+        for (int i = 0; i < SFILES; i++) {
+            s->exists[w][i] = sw[w].f[i].exists;
+            s->len[w][i] = sw[w].f[i].len;
+            s->hash[w][i] = fnv(FNV_START, sw[w].f[i].data, sw[w].f[i].len);
+        }
+    st = ctl(dir, FSCTL_BTRFS_CREATE_SNAPSHOT, b, (ULONG)len, NULL, 0);
+    ReleaseSRWLockExclusive(&slock);
+
+    if (st < 0)
+        sfail("snapshot %d: %08lx", nsnaps, (unsigned long)st);
+    else
+        s->state = 1;
+    nsnaps++;
+    CloseHandle(dir);
+    CloseHandle(sub);
+    free(b);
+}
+
+static void snap_check(int k) {
+    wchar_t dir[MAX_PATH];
+    snap_name(dir, k);
+    for (int w = 0; w < SWRITERS; w++)
+        for (int i = 0; i < SFILES; i++)
+            sverify(w, i, dir, snaps[k].exists[w][i], snaps[k].len[w][i], NULL, snaps[k].hash[w][i], scheckbuf);
+    snaps[k].state = 2;
+    schecked++;
+}
+
+static void snap_delete(int k) {
+    wchar_t dir[MAX_PATH], path[MAX_PATH];
+    snap_name(dir, k);
+    for (int w = 0; w < SWRITERS; w++)
+        for (int i = 0; i < SFILES; i++) {
+            spath(path, dir, w, i, L"bin");
+            if (!DeleteFileW(path) && GetLastError() != ERROR_FILE_NOT_FOUND)
+                sfail("%ls: delete", path);
+        }
+    if (!RemoveDirectoryW(dir))
+        sfail("%ls: delete the snapshot", dir);
+    snaps[k].state = 3;
+    sdeleted++;
+}
+
+static int cmd_stress(const wchar_t* sub, const wchar_t* snapdir, const wchar_t* secs, const wchar_t* which) {
+    HANDLE th[SWRITERS];
+    ULONGLONG start = GetTickCount64(), end = start + (ULONGLONG)_wtoi(secs) * 1000, half = start + (ULONGLONG)_wtoi(secs) * 500;
+    bool balanced = false;
+    unsigned long ops = 0, reads = 0;
+    wchar_t letter[2] = { sub[0], 0 };
+
+    ssub = sub;
+    ssnapdir = snapdir;
+    if (which)
+        sops = which;
+    scheckbuf = malloc(RBUF);
+    for (int w = 0; w < SWRITERS; w++) {
+        sw[w].id = w;
+        sw[w].rng = (0x9E3779B97F4A7C15ULL * (uint64_t)(w + 1)) ^ start;
+        sw[w].buf = VirtualAlloc(NULL, SMAX, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        sw[w].rbuf = malloc(RBUF);
+        if (!sw[w].buf || !sw[w].rbuf || !scheckbuf)
+            die("memory");
+        for (int i = 0; i < SFILES; i++)
+            if (!(sw[w].f[i].data = VirtualAlloc(NULL, SMAX, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE)))
+                die("memory");
+    }
+    for (int w = 0; w < SWRITERS; w++)
+        th[w] = CreateThread(NULL, 0, swriter_thread, &sw[w], 0, NULL);
+
+    while (!sstop && GetTickCount64() < end && nsnaps < SSNAPS) {
+        Sleep(1500 + (DWORD)(GetTickCount64() % 1500));
+        if (!sdo('s')) {
+            if (!balanced && sdo('b') && GetTickCount64() >= half) {
+                balanced = true;
+                balance(letter, NULL);
+            }
+            continue;
+        }
+        snap_take();
+        // the snapshot before the last is checked; every other one that was checked goes
+        if (!sstop && nsnaps >= 2 && snaps[nsnaps - 2].state == 1)
+            snap_check(nsnaps - 2);
+        if (!sstop && !sdo('k') && nsnaps >= 3 && (nsnaps % 2) && snaps[nsnaps - 3].state == 2)
+            snap_delete(nsnaps - 3);
+        if (!sstop && !balanced && sdo('b') && GetTickCount64() >= half) {
+            balanced = true;
+            balance(letter, NULL); // (while the writers go on)
+        }
+    }
+    InterlockedExchange(&sstop, 1);
+    WaitForMultipleObjects(SWRITERS, th, TRUE, INFINITE);
+    if (sfailed)
+        return 2;
+
+    // at the end: every file, and every snapshot not checked yet
+    for (int w = 0; w < SWRITERS; w++) {
+        for (int i = 0; i < SFILES; i++)
+            sverify(w, i, ssub, sw[w].f[i].exists, sw[w].f[i].len, sw[w].f[i].data, 0, sw[w].rbuf);
+        ops += sw[w].ops;
+        reads += sw[w].reads;
+    }
+    for (int k = 0; k < nsnaps; k++)
+        if (snaps[k].state == 1)
+            snap_check(k);
+    if (sfailed)
+        return 2;
+    printf("STRESS ops=%lu reads=%lu snapshots=%d checked=%lu deleted=%lu balanced=%d\nSTRESS_OK\n", ops, reads, nsnaps,
+           schecked, sdeleted, balanced);
+    return 0;
+}
+
+// ---- several writers at "disk full" (B10) ----
+
+#define FWRITERS 4
+#define FCHUNK (1u << 20)
+#define FPERFILE 48
+
+typedef struct {
+    int id, round;
+    int nfiles;
+    uint32_t chunks[512];       // chunks written to each file
+    DWORD err;
+    uint8_t* buf;
+    uint8_t* rbuf;
+} fwriter;
+
+static const wchar_t* fdir;
+static fwriter fw[FWRITERS];
+
+static void fpath(wchar_t* out, int w, int f) {
+    swprintf(out, MAX_PATH, L"%ls\\f%d_%d.bin", fdir, w, f);
+}
+
+static void fchunk(uint8_t* p, int w, int f, uint32_t c) {
+    uint64_t s = 0x9E3779B97F4A7C15ULL ^ ((uint64_t)w << 48) ^ ((uint64_t)f << 32) ^ c;
+    rnd(&s);
+    randbytes(&s, p, FCHUNK);
+}
+
+static DWORD WINAPI fwriter_thread(void* p) {
+    fwriter* w = p;
+    wchar_t path[MAX_PATH];
+
+    for (;;) {
+        int f = w->nfiles;
+        HANDLE h;
+
+        if (f >= 512)
+            return 0;
+        fpath(path, w->id, f);
+        h = sopen(path, GENERIC_WRITE, CREATE_NEW, 0);
+        if (h == INVALID_HANDLE_VALUE) {
+            w->err = GetLastError();
+            return 0;
+        }
+        w->nfiles++;
+        w->chunks[f] = 0;
+        for (uint32_t c = 0; c < FPERFILE; c++) {
+            DWORD done;
+            fchunk(w->buf, w->id, f, c);
+            if (!WriteFile(h, w->buf, FCHUNK, &done, NULL) || done != FCHUNK) {
+                w->err = GetLastError();
+                break;
+            }
+            w->chunks[f]++;
+        }
+        if (w->err) {
+            // what was written must be kept: the flush may not fail now
+            if (!FlushFileBuffers(h)) {
+                DWORD e = GetLastError();
+                LONG (WINAPI *last_nt)(void) = (LONG (WINAPI *)(void))GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetLastNtStatus");
+                fprintf(stderr, "FULLSTRESS FAIL: %ls: flush after the volume was full: error %lu (%08lx)\n", path, e, last_nt ? (unsigned long)last_nt() : 0UL);
+                w->err = 1;
+            }
+            CloseHandle(h);
+            return 0;
+        }
+        CloseHandle(h);
+    }
+}
+
+static bool fverify(fwriter* w, int f) {
+    wchar_t path[MAX_PATH];
+    HANDLE h;
+    LARGE_INTEGER size;
+    DWORD got;
+
+    if (w->chunks[f] == (uint32_t)-1)
+        return true; // deleted
+    fpath(path, w->id, f);
+    h = sopen(path, GENERIC_READ, OPEN_EXISTING, 0);
+    if (h == INVALID_HANDLE_VALUE || !GetFileSizeEx(h, &size)) {
+        fprintf(stderr, "FULLSTRESS FAIL: %ls: can't open: error %lu\n", path, GetLastError());
+        return false;
+    }
+    // a write that failed may have left part of itself
+    if ((uint64_t)size.QuadPart < (uint64_t)w->chunks[f] * FCHUNK || (uint64_t)size.QuadPart > (uint64_t)(w->chunks[f] + 1) * FCHUNK) {
+        fprintf(stderr, "FULLSTRESS FAIL: %ls: %lld bytes, %lu MiB written\n", path, (long long)size.QuadPart, (unsigned long)w->chunks[f]);
+        CloseHandle(h);
+        return false;
+    }
+    for (uint32_t c = 0; c < w->chunks[f]; c++) {
+        fchunk(w->buf, w->id, f, c);
+        if (!sread_at(h, (uint64_t)c * FCHUNK, w->rbuf, FCHUNK, &got) || got != FCHUNK || memcmp(w->buf, w->rbuf, FCHUNK)) {
+            DWORD e = GetLastError();
+            uint32_t first = FCHUNK, last = 0, zeros = 0;
+            for (uint32_t i = 0; i < FCHUNK; i++) {
+                if (w->rbuf[i] != w->buf[i]) {
+                    if (first == FCHUNK)
+                        first = i;
+                    last = i;
+                    zeros += !w->rbuf[i];
+                }
+            }
+            fprintf(stderr, "FULLSTRESS FAIL: %ls: MiB %lu of %lu differs (error %lu, got %lu): bytes %lu-%lu, %lu of them zeros\n", path,
+                    (unsigned long)c, (unsigned long)w->chunks[f], e, (unsigned long)got, (unsigned long)first, (unsigned long)last, (unsigned long)zeros);
+            CloseHandle(h);
+            return false;
+        }
+    }
+    CloseHandle(h);
+    return true;
+}
+
+static int cmd_fullstress(const wchar_t* dir) {
+    HANDLE th[FWRITERS];
+    unsigned long long total[2] = { 0, 0 };
+
+    fdir = dir;
+    for (int w = 0; w < FWRITERS; w++) {
+        fw[w].id = w;
+        fw[w].buf = malloc(FCHUNK);
+        fw[w].rbuf = malloc(FCHUNK);
+    }
+    for (int round = 0; round < 2; round++) {
+        for (int w = 0; w < FWRITERS; w++) {
+            fw[w].err = 0;
+            th[w] = CreateThread(NULL, 0, fwriter_thread, &fw[w], 0, NULL);
+        }
+        WaitForMultipleObjects(FWRITERS, th, TRUE, INFINITE);
+        for (int w = 0; w < FWRITERS; w++) {
+            CloseHandle(th[w]);
+            if (fw[w].err != ERROR_DISK_FULL) {
+                fprintf(stderr, "FULLSTRESS FAIL: round %d, writer %d stopped with error %lu, not \"disk full\"\n", round + 1, w, fw[w].err);
+                return 2;
+            }
+            for (int f = 0; f < fw[w].nfiles; f++) {
+                if (!fverify(&fw[w], f))
+                    return 2;
+                if (fw[w].chunks[f] != (uint32_t)-1)
+                    total[round] += fw[w].chunks[f];
+            }
+        }
+        printf("FULLSTRESS round %d: %llu MiB held\n", round + 1, total[round]);
+        if (round == 0) // every other file goes
+            for (int w = 0; w < FWRITERS; w++)
+                for (int f = 0; f < fw[w].nfiles; f += 2) {
+                    wchar_t path[MAX_PATH];
+                    fpath(path, w, f);
+                    if (!DeleteFileW(path)) {
+                        fprintf(stderr, "FULLSTRESS FAIL: %ls: delete: error %lu\n", path, GetLastError());
+                        return 2;
+                    }
+                    fw[w].chunks[f] = (uint32_t)-1;
+                }
+    }
+    printf("FULLSTRESS_OK\n");
+    return 0;
+}
+
 int wmain(int argc, wchar_t** argv) {
     const wchar_t* c = argc > 2 ? argv[1] : L"";
 
@@ -233,6 +858,10 @@ int wmain(int argc, wchar_t** argv) {
         return cmd_balance(argv[2], argc >= 4 ? argv[3] : NULL);
     if (!wcscmp(c, L"fill"))
         return cmd_fill(argv[2]);
+    if (argc >= 5 && !wcscmp(c, L"stress"))
+        return cmd_stress(argv[2], argv[3], argv[4], argc >= 6 ? argv[5] : NULL);
+    if (!wcscmp(c, L"fullstress"))
+        return cmd_fullstress(argv[2]);
     fprintf(stderr, "usage: see btrtest.c\n");
     return 1;
 }

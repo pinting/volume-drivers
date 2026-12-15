@@ -217,6 +217,15 @@ func (v *Volume) HostCheck() {
 	v.c.HostCheckFS(img, v.Spec.ID)
 }
 
+// HostCheckResult runs the host checker like HostCheck, but only returns what it found, for a known bug.
+func (v *Volume) HostCheckResult() (ok bool, out string) {
+	img := v.PlainImage()
+	defer os.Remove(img)
+	ok, out, err := v.c.FS.Check(img)
+	v.c.Must(err, "checking %s", v.Spec.ID)
+	return ok, out
+}
+
 // HostVerify runs the host checker and compares every file against expected (ignoring prefixes in ignore).
 func (v *Volume) HostVerify(expected image.Tree, ignore ...string) {
 	img := v.PlainImage()
