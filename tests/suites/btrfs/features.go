@@ -424,7 +424,11 @@ $f.Close()`, v.Path("tail.bin")), time.Minute)
 	} else {
 		c.Logf("B8: balance during writes, with snapshots: corrupts, still there: %s", report.Head(strings.Join(strings.Fields(out), " "), 300))
 	}
-	w.Unmount()
+	// (seen once: the corrupted volume stays "in use" and can't be closed; then it's unplugged
+	// while mounted, else every later test would find WinLUKS stuck)
+	if err := w.TryUnmount(); err != nil {
+		c.Logf("B8: the volume that balance corrupted can't be dismounted (%s): unplugged while mounted", report.Head(strings.Join(strings.Fields(err.Error()), " "), 200))
+	}
 	w.Unplug()
 	w.Done()
 }

@@ -181,6 +181,16 @@ func (v *Volume) Unmount() {
 	v.mounted = false
 }
 
+// TryUnmount is Unmount that returns its error instead of failing the test (for a volume
+// that a probe of a known bug has corrupted: the caller unplugs it then).
+func (v *Volume) TryUnmount() error {
+	if err := v.Enc.Unmount(v.c.G, v.mountTarget(false)); err != nil {
+		return err
+	}
+	v.mounted = false
+	return nil
+}
+
 // Remount unmounts and mounts the volume again so cached data is re-read from disk.
 func (v *Volume) Remount() {
 	v.Unmount()
