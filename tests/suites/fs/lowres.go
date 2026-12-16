@@ -44,7 +44,10 @@ function Get-Sha($path) {
 # failures are allowed: each step is tried a few times (the mount takes the most memory)
 function Attempt($name, $step) {
     for ($k = 1; ; $k++) {
-        try { & $step; return } catch { $m = "$($_.Exception.Message)"; if ($k -eq 8 -or $m -match 'ould not find file') { "${name}: $m"; return } }
+        try { & $step; return } catch {
+            $m = "$($_.Exception.Message)"; if ($k -eq 1) { $first = $m }
+            if ($k -eq 8 -or $m -match 'ould not find file') { if ($k -gt 1 -and $first -ne $m) { "${name}: $m (first: $first)" } else { "${name}: $m" }; return }
+        }
     }
 }
 for ($k = 0; $k -lt 60 -and -not [IO.Directory]::Exists('{{l}}:\'); $k++) { Start-Sleep -Milliseconds 50 }
@@ -109,7 +112,7 @@ func lowres(c *harness.Ctx) {
 
 		for _, key := range []string{"XFAIL", "WFAIL", "WRITEFAIL"} {
 			for _, m := range regexp.MustCompile(key+`: (.*)`).FindAllStringSubmatch(out, -1) {
-				reasons[key+": "+head(strings.TrimSpace(m[1]), 120)]++
+				reasons[key+": "+head(strings.TrimSpace(m[1]), 260)]++
 			}
 		}
 		expectW = ""
