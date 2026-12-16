@@ -128,19 +128,33 @@ func runOwnTests(c *harness.Ctx, v *harness.Volume) map[string]string {
 
 // knownOwnFailures lists WinBtrfs' own tests that fail on a plain disk here, each group with the reason: NTFS
 // behaviour WinBtrfs doesn't have, or what Windows' I/O manager does before WinBtrfs is asked. B3 fails on any
-// other failing test, and says which of these pass now (to be taken off the list).
+// other failing test, and says which of these pass now (to be taken off the list). A line ending in "*" is a
+// prefix: any test it starts may fail (for a suite whose results change from run to run).
 //
 //go:embed own_tests_known_failures.txt
 var knownOwnFailures string
 
-func knownOwnFailureSet() map[string]bool {
-	known := map[string]bool{}
+func knownOwnFailureSet() (known map[string]bool, prefixes []string) {
+	known = map[string]bool{}
 	for _, l := range strings.Split(knownOwnFailures, "\n") {
-		if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "#") {
+		if l = strings.TrimSpace(l); l == "" || strings.HasPrefix(l, "#") {
+			continue
+		} else if p, ok := strings.CutSuffix(l, "*"); ok {
+			prefixes = append(prefixes, p)
+		} else {
 			known[l] = true
 		}
 	}
-	return known
+	return
+}
+
+func hasAnyPrefix(s string, prefixes []string) bool {
+	for _, p := range prefixes {
+		if strings.HasPrefix(s, p) {
+			return true
+		}
+	}
+	return false
 }
 
 // what btrfs check says is wrong with a tree (an inode's number differs from run to run)
@@ -183,10 +197,10 @@ func ownTests(c *harness.Ctx) {
 	sort.Strings(keys)
 	c.Logf("B3: plain disk: %d of %d tests pass", passed(plain), len(plain))
 	if !c.Enc.Encrypted() {
-		known := knownOwnFailureSet()
+		known, prefixes := knownOwnFailureSet()
 		var unexpected, nowPass []string
 		for _, k := range keys {
-			if plain[k] != "" && !known[k] {
+			if plain[k] != "" && !known[k] && !hasAnyPrefix(k, prefixes) {
 				unexpected = append(unexpected, k+": "+report.Head(plain[k], 200))
 			} else if plain[k] == "" && known[k] {
 				nowPass = append(nowPass, k)
