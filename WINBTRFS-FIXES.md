@@ -55,6 +55,7 @@ back. "btrfs check" means btrfs-progs' `btrfs check --readonly` on the disk imag
 | `0218bdf0` | A volume whose disk was closed while its dismount open failed stayed mounted until a restart, holding the disk's device and driver (WinLUKS couldn't unload). | A failed IRP_MN_VERIFY_VOLUME only marked the volume as being removed: after that it refused every open, including the dismount's, and nothing let go of it. It is dismounted now. The verify handler also read the volume after verify_volume could have freed it. | F17 under Driver Verifier |
 | `dd84fecb` | Under memory pressure, a removed disk could stay referenced until a restart. | A volume arrival or removal notification that couldn't be queued as a work item was dropped, and PnP sends it only once. | Code review (F17) |
 | `1827b086` | Possible pool corruption after every snapshot. | snapshot_tree_copy left most of its write context uninitialised on the stack, and the cleanup freed whatever MDL and buffer pointers it found there. | Code review |
+| `aebfc3fe` | Under memory pressure, a closed or removed volume could stay mounted until a restart, holding its disk's device and driver. | When the create failed after the file was already opened (loading its checksums, or setting a reparse point from the create's ECP), the open wasn't undone. The I/O manager sends no close for a failed create, so the volume's open count never reached zero. | F17 under Driver Verifier |
 
 ## Wrong results
 
