@@ -248,7 +248,10 @@ func ownTests(c *harness.Ctx) {
 			}
 		}
 		if len(nowPass) > 0 {
-			c.Logf("B3: %d tests on the list of known failures pass now (take them off): %s", len(nowPass), report.Head(strings.Join(nowPass, "; "), 3000))
+			c.Logf("B3: %d tests on the list of known failures pass now (take them off):", len(nowPass))
+			for _, k := range nowPass {
+				c.Logf("B3 passes now: %s", k)
+			}
 		}
 		c.Expect(len(plain) > 1000, "only %d of WinBtrfs' tests ran", len(plain))
 		c.Expect(len(unexpected) == 0, "%d of WinBtrfs' tests fail that aren't known to (%d of %d pass):\n%s", len(unexpected),

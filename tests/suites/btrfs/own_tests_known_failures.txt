@@ -104,66 +104,9 @@ reparse: Try to set as symlink without SeCreateSymbolicLinkPrivilege
 reparse: Try to set with different Microsoft reparse tag
 reparse: Try to set with different reparse tag
 
-# extended attributes: EaSize and packing (fixed in b42: take off what passes)
-ea: Check directory entry (FILE_BOTH_DIR_INFORMATION)
-ea: Check directory entry (FILE_BOTH_DIR_INFORMATION) #2
-ea: Check directory entry (FILE_BOTH_DIR_INFORMATION) #3
-ea: Check directory entry (FILE_BOTH_DIR_INFORMATION) #4
-ea: Check directory entry (FILE_BOTH_DIR_INFORMATION) #6
-ea: Check directory entry (FILE_BOTH_DIR_INFORMATION) #7
-ea: Check directory entry (FILE_BOTH_DIR_INFORMATION) #8
-ea: Check directory entry (FILE_FULL_DIR_INFORMATION)
-ea: Check directory entry (FILE_FULL_DIR_INFORMATION) #2
-ea: Check directory entry (FILE_FULL_DIR_INFORMATION) #3
-ea: Check directory entry (FILE_FULL_DIR_INFORMATION) #4
-ea: Check directory entry (FILE_FULL_DIR_INFORMATION) #6
-ea: Check directory entry (FILE_FULL_DIR_INFORMATION) #7
-ea: Check directory entry (FILE_FULL_DIR_INFORMATION) #8
-ea: Check directory entry (FILE_ID_BOTH_DIR_INFORMATION)
-ea: Check directory entry (FILE_ID_BOTH_DIR_INFORMATION) #2
-ea: Check directory entry (FILE_ID_BOTH_DIR_INFORMATION) #3
-ea: Check directory entry (FILE_ID_BOTH_DIR_INFORMATION) #4
-ea: Check directory entry (FILE_ID_BOTH_DIR_INFORMATION) #6
-ea: Check directory entry (FILE_ID_BOTH_DIR_INFORMATION) #7
-ea: Check directory entry (FILE_ID_BOTH_DIR_INFORMATION) #8
-ea: Check directory entry (FILE_ID_EXTD_BOTH_DIR_INFORMATION)
-ea: Check directory entry (FILE_ID_EXTD_BOTH_DIR_INFORMATION) #2
-ea: Check directory entry (FILE_ID_EXTD_BOTH_DIR_INFORMATION) #3
-ea: Check directory entry (FILE_ID_EXTD_BOTH_DIR_INFORMATION) #4
-ea: Check directory entry (FILE_ID_EXTD_BOTH_DIR_INFORMATION) #6
-ea: Check directory entry (FILE_ID_EXTD_BOTH_DIR_INFORMATION) #7
-ea: Check directory entry (FILE_ID_EXTD_BOTH_DIR_INFORMATION) #8
-ea: Check directory entry (FILE_ID_EXTD_DIR_INFORMATION)
-ea: Check directory entry (FILE_ID_EXTD_DIR_INFORMATION) #2
-ea: Check directory entry (FILE_ID_EXTD_DIR_INFORMATION) #3
-ea: Check directory entry (FILE_ID_EXTD_DIR_INFORMATION) #4
-ea: Check directory entry (FILE_ID_EXTD_DIR_INFORMATION) #6
-ea: Check directory entry (FILE_ID_EXTD_DIR_INFORMATION) #7
-ea: Check directory entry (FILE_ID_EXTD_DIR_INFORMATION) #8
-ea: Check directory entry (FILE_ID_FULL_DIR_INFORMATION)
-ea: Check directory entry (FILE_ID_FULL_DIR_INFORMATION) #2
-ea: Check directory entry (FILE_ID_FULL_DIR_INFORMATION) #3
-ea: Check directory entry (FILE_ID_FULL_DIR_INFORMATION) #4
-ea: Check directory entry (FILE_ID_FULL_DIR_INFORMATION) #6
-ea: Check directory entry (FILE_ID_FULL_DIR_INFORMATION) #7
-ea: Check directory entry (FILE_ID_FULL_DIR_INFORMATION) #8
+# extended attributes: what still differs from NTFS after the EaSize and packing fixes; not investigated
 ea: Open file with FILE_NO_EA_KNOWLEDGE
-ea: Query FileAllInformation
-ea: Query FileAllInformation #2
-ea: Query FileAllInformation #3
-ea: Query FileAllInformation #4
-ea: Query FileAllInformation #6
-ea: Query FileAllInformation #7
-ea: Query FileAllInformation #8
-ea: Query FileEaInformation
-ea: Query FileEaInformation #2
-ea: Query FileEaInformation #3
-ea: Query FileEaInformation #4
-ea: Query FileEaInformation #6
-ea: Query FileEaInformation #7
-ea: Query FileEaInformation #8
 ea: Read EAs #2
-ea: Read EAs #5
 
 # alternate data streams: names, sizes and errors differ from NTFS; not investigated
 streams: Check FILE_STANDARD_INFORMATION_EX #10
