@@ -60,6 +60,8 @@ back. "btrfs check" means btrfs-progs' `btrfs check --readonly` on the disk imag
 | `89c7a382` | Under memory pressure, a failed chunk allocation could corrupt the kernel's resource list (bugcheck C4/0xD2 under Driver Verifier), free memory twice, or leave a device's bytes_used too high for the next commit to write. | alloc_chunk's failure path freed the chunk without deleting its locks, freed only its first free-space entry, and left the devices' bytes_used raised. | F17 under Driver Verifier |
 | `6e6bd57e` | A failed subvolume or snapshot creation under memory pressure could leave a freed root on the volume's list. | create_root freed the new root, when it couldn't allocate its tree, without taking it off the volume's list of roots or deleting its lock. | Code review (F17) |
 | `0a3b6785` | Under memory pressure, Windows could mount RAW on a Btrfs volume (Explorer then offers to format it), and RAW kept the device after the close. | mount_vol reported a mount that failed for want of memory as "not a Btrfs volume". | F17 under Driver Verifier |
+| `a52fa8c0` | Bugcheck 0xA in ExDeleteResourceLite when a USB disk was pulled while Windows invalidated its volumes. | FSCTL_INVALIDATE_VOLUMES uninitted the volume when it saw no open files, while the PnP removal, holding a count of its own, could uninit it too. | F22 |
+| `82457952` | After a device was taken out of a multi-device file system, removing that disk later could run WinBtrfs's removal callback on freed memory. | The device's volume child was freed without unregistering its removal notification. | Code review (F23) |
 
 ## Wrong results
 
@@ -76,6 +78,8 @@ back. "btrfs check" means btrfs-progs' `btrfs check --readonly` on the disk imag
 | `750a42d0` | The btrfs.compression property (`btrfs property set ... compression zstd`, or inherited from the directory) didn't compress anything; and a file whose first 128 KiB didn't compress was never compressed again, even with the property. | write_fcb_compressed looked only at the COMPRESS flag and the mount options; the NOCOMPRESS flag was set for an incompressible start regardless. Now the property asks for compression, a file with it doesn't get NOCOMPRESS, and setting it clears an old NOCOMPRESS. | B11 |
 | `3dbfcab9` | FSCTL_GET_RETRIEVAL_POINTERS gave overlapping runs for partly overwritten extents, an empty run before every extent after the first (more runs than ExtentCount said), holes at LCN 0, and on overflow an ExtentCount larger than the runs returned. | Extents were measured by ram_bytes, not num_bytes; last_off was never updated in the second loop; disk_bytenr 0 wasn't treated as a hole. Rewritten as one pass. | B11 |
 | `3913fe88` | After FSCTL_SET_REPARSE_POINT, a WriteFile without an offset on the same handle wrote after the link target instead of at 0. | Storing the target or reparse buffer moved the file pointer as if it had been a write. | B3 (reparse5) |
+| `22a57d37` | "Safely remove" of a USB disk with a Btrfs volume was always refused. | Upstream answers every IRP_MN_QUERY_REMOVE_DEVICE with STATUS_UNSUCCESSFUL (9e442ecc), and the removal IRPs never reached the device below the volume. | F22 |
+| `119a8f0f` | An internal disk with an idle Btrfs volume couldn't be removed (NVMe hot-unplug, "Safely remove" of a fixed USB disk). | WinBtrfs kept its handle on the partition open through GUID_TARGET_DEVICE_QUERY_REMOVE, which asks it to close it. | F23 |
 
 ## Known, not fixed
 
@@ -86,6 +90,9 @@ back. "btrfs check" means btrfs-progs' `btrfs check --readonly` on the disk imag
 - **int3 in debug builds.** commit_batch_list_root executes int3 under `_DEBUG` after handle_batch_collision fails.
   Without a debugger attached, the exception is caught in drv_write while tree_lock is held exclusively, so every thread
   hangs. Release builds don't have it.
+- **Explorer open on a Btrfs drive refuses its "Safely remove".** On an internal disk's volume, Explorer's handle
+  notifications are on WinBtrfs's volume device, which isn't part of the disk being removed, so Explorer never hears
+  of the removal and keeps its handles: the removal is refused until its window is closed.
 - **Lock refused while files are open.** About one B5 run in 30 inside WinLUKS, locking the volume fails with
   c0000022 because WinBtrfs counts open files. It looked like Windows Defender scanning the volume's files. The harness
   now retries.
