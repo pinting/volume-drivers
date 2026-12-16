@@ -239,7 +239,15 @@ func main() {
 		fatalf("starting VM: %v", err)
 	}
 	if err := env.VM.DetachAll(); err != nil {
-		fatalf("detaching stale disks: %v", err)
+		// a disk left by a run that ended in a crash: Windows still has it, and QEMU's unplug of an NVMe disk
+		// waits for the guest; a reboot lets it go
+		report.Logf("detaching stale disks: %v; rebooting Windows to let them go", err)
+		if err := env.VM.Reboot(15 * time.Minute); err != nil {
+			fatalf("rebooting to detach stale disks: %v", err)
+		}
+		if err := env.VM.DetachAll(); err != nil {
+			fatalf("detaching stale disks: %v", err)
+		}
 	}
 	if cmd == "deploy" || !cfg.noDeploy {
 		out, err := env.Deploy()
