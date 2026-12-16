@@ -150,7 +150,9 @@ func (g *Guest) Winluks(args string, o WinluksOpts) (int, string, error) {
 func (g *Guest) Spawn(cmdline string) (int, error) {
 	r, err := g.PS(fmt.Sprintf("$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine=%s}\n"+
 		"$p = if ($r.ReturnValue -eq 0) { Get-Process -Id $r.ProcessId -ErrorAction SilentlyContinue }\n"+
-		"$t = if (!$p) { 0 } elseif ($p.StartTime) { $p.StartTime.ToFileTimeUtc() } else { 'U' }\n"+
+		// StartTime is read once: a process that exits in between reads it as null the second time
+		"$st = if ($p) { try { $p.StartTime } catch { $null } }\n"+
+		"$t = if (!$p) { 0 } elseif ($st) { $st.ToFileTimeUtc() } else { 'U' }\n"+
 		"Write-Output (\"PID=\" + $r.ProcessId + \" RV=\" + $r.ReturnValue + \" T=\" + $t)", Quote(cmdline)), time.Minute)
 	if err != nil {
 		return 0, err
@@ -221,7 +223,7 @@ func (g *Guest) Alive(pid int) bool {
 			return false
 		}
 		return strings.Contains(g.Out(fmt.Sprintf("$p = Get-Process -Id %d -ErrorAction SilentlyContinue; "+
-			"if ($p -and $p.StartTime -and $p.StartTime.ToFileTimeUtc() -eq %s) { 'ALIVE' }", pid, start), time.Minute), "ALIVE")
+			"$st = if ($p) { try { $p.StartTime } catch { $null } }; if ($st -and $st.ToFileTimeUtc() -eq %s) { 'ALIVE' }", pid, start), time.Minute), "ALIVE")
 	}
 	return strings.Contains(g.Out(fmt.Sprintf("if (Get-Process -Id %d -ErrorAction SilentlyContinue) { 'ALIVE' }", pid), time.Minute), "ALIVE")
 }
