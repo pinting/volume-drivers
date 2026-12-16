@@ -150,12 +150,12 @@ func (g *Guest) Winluks(args string, o WinluksOpts) (int, string, error) {
 func (g *Guest) Spawn(cmdline string) (int, error) {
 	r, err := g.PS(fmt.Sprintf("$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine=%s}\n"+
 		"$p = if ($r.ReturnValue -eq 0) { Get-Process -Id $r.ProcessId -ErrorAction SilentlyContinue }\n"+
-		"$t = if ($p) { $p.StartTime.ToFileTimeUtc() } else { 0 }\n"+
+		"$t = if (!$p) { 0 } elseif ($p.StartTime) { $p.StartTime.ToFileTimeUtc() } else { 'U' }\n"+
 		"Write-Output (\"PID=\" + $r.ProcessId + \" RV=\" + $r.ReturnValue + \" T=\" + $t)", Quote(cmdline)), time.Minute)
 	if err != nil {
 		return 0, err
 	}
-	m := regexp.MustCompile(`PID=(\d+) RV=0 T=(\d+)`).FindStringSubmatch(r.Stdout)
+	m := regexp.MustCompile(`PID=(\d+) RV=0 T=(\d+|U)`).FindStringSubmatch(r.Stdout)
 	if m == nil {
 		return 0, fmt.Errorf("spawning %s failed: %s %s", cmdline, r.Stdout, r.Stderr)
 	}
@@ -164,7 +164,7 @@ func (g *Guest) Spawn(cmdline string) (int, error) {
 		return 0, err
 	}
 	spawned.Lock()
-	spawned.start[pid] = m[2] // "0": gone already
+	spawned.start[pid] = m[2] // "0": gone already; "U": no start time to be had (exiting already, as shutdown.exe does)
 	spawned.Unlock()
 	return pid, nil
 }
@@ -216,12 +216,12 @@ func (g *Guest) Alive(pid int) bool {
 	spawned.Lock()
 	start, ours := spawned.start[pid]
 	spawned.Unlock()
-	if ours {
+	if ours && start != "U" {
 		if start == "0" {
 			return false
 		}
 		return strings.Contains(g.Out(fmt.Sprintf("$p = Get-Process -Id %d -ErrorAction SilentlyContinue; "+
-			"if ($p -and $p.StartTime.ToFileTimeUtc() -eq %s) { 'ALIVE' }", pid, start), time.Minute), "ALIVE")
+			"if ($p -and $p.StartTime -and $p.StartTime.ToFileTimeUtc() -eq %s) { 'ALIVE' }", pid, start), time.Minute), "ALIVE")
 	}
 	return strings.Contains(g.Out(fmt.Sprintf("if (Get-Process -Id %d -ErrorAction SilentlyContinue) { 'ALIVE' }", pid), time.Minute), "ALIVE")
 }
