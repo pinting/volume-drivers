@@ -62,6 +62,7 @@ back. "btrfs check" means btrfs-progs' `btrfs check --readonly` on the disk imag
 | `0a3b6785` | Under memory pressure, Windows could mount RAW on a Btrfs volume (Explorer then offers to format it), and RAW kept the device after the close. | mount_vol reported a mount that failed for want of memory as "not a Btrfs volume". | F17 under Driver Verifier |
 | `a52fa8c0` | Bugcheck 0xA in ExDeleteResourceLite when a USB disk was pulled while Windows invalidated its volumes. | FSCTL_INVALIDATE_VOLUMES uninitted the volume when it saw no open files, while the PnP removal, holding a count of its own, could uninit it too. | F22 |
 | `82457952` | After a device was taken out of a multi-device file system, removing that disk later could run WinBtrfs's removal callback on freed memory. | The device's volume child was freed without unregistering its removal notification. | Code review (F23) |
+| `e4b60ce1` | Bugcheck 0x3B in IofCallDriver when a handle stayed open on a Btrfs volume whose disk had gone. | A volume device deleted while still open passed PnP, power and system control IRPs on to the device it had been detached from, which could be freed. | F15 in WinLUKS |
 
 ## Wrong results
 
@@ -80,6 +81,7 @@ back. "btrfs check" means btrfs-progs' `btrfs check --readonly` on the disk imag
 | `3913fe88` | After FSCTL_SET_REPARSE_POINT, a WriteFile without an offset on the same handle wrote after the link target instead of at 0. | Storing the target or reparse buffer moved the file pointer as if it had been a write. | B3 (reparse5) |
 | `22a57d37` | "Safely remove" of a USB disk with a Btrfs volume was always refused. | Upstream answers every IRP_MN_QUERY_REMOVE_DEVICE with STATUS_UNSUCCESSFUL (9e442ecc), and the removal IRPs never reached the device below the volume. | F22 |
 | `119a8f0f` | An internal disk with an idle Btrfs volume couldn't be removed (NVMe hot-unplug, "Safely remove" of a fixed USB disk). | WinBtrfs kept its handle on the partition open through GUID_TARGET_DEVICE_QUERY_REMOVE, which asks it to close it. | F23 |
+| `693f48c7` | With allow_degraded, a volume that lost a device through "Safely remove" stayed locked: every open failed. | Only a cancelled removal unlocked the volume that the removal query had locked. | Code review |
 
 ## Known, not fixed
 
