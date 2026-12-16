@@ -55,6 +55,13 @@ func init() {
 		Title:  "writers against a model in a subvolume, with clones, and snapshots taken and checked on the way; then several writers at \"disk full\", plain and compressed: nothing is lost, it stays consistent",
 	})
 	harness.Register(harness.Test{
+		ID:     "B11",
+		Name:   "btrfs-compression",
+		OnlyFS: "btrfs",
+		Run:    compression,
+		Title:  "compression when the free space is in small pieces, compression by the property alone, and FSCTL_GET_RETRIEVAL_POINTERS; Linux reads it all",
+	})
+	harness.Register(harness.Test{
 		ID:     "B8",
 		Name:   "btrfs-known-bugs",
 		OnlyFS: "btrfs",
@@ -432,6 +439,27 @@ func stress(c *harness.Ctx) {
 		c.Fatalf("B10: scrub found %d errors", n)
 	}
 	verify(c, f, c.GuestTree(l+`:\`), "B10")
+}
+
+// ---- compression ----
+
+// compression writes into free space that's all in 128 KiB pieces, without a chunk left to allocate: each part
+// needs one piece, not the whole write one run (flag). By the btrfs.compression property alone, the file is
+// compressed, although its first 128 KiB isn't compressible (prop). The retrieval pointers of a compressed file
+// and of a fragmented one hold together.
+func compression(c *harness.Ctx) {
+	dumps := c.Bugchecks()
+	for _, mode := range []string{"flag", "prop"} {
+		v := c.NewVolume(harness.VolumeSpec{ID: "b11" + mode[:1], Size: 512 * mib})
+		out := btrtest(c, "fragcomp", v.Letter+": "+mode)
+		if m := regexp.MustCompile(`FRAGCOMP files=.*`).FindString(out); m != "" {
+			c.Logf("B11 %s: %s", mode, strings.TrimSpace(m))
+		}
+		btrtest(c, "rpointers", v.Path(`packed\big.bin`))
+		btrtest(c, "rpointers", v.Path(`frag\000001`))
+		verify(c, v, c.GuestTree(v.Letter+`:\`), "B11 "+mode)
+	}
+	c.ExpectNoNewBugchecks(dumps)
 }
 
 // ---- an internal disk pulled out ----

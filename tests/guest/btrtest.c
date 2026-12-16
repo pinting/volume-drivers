@@ -16,6 +16,13 @@
 //                                        unbuffered, truncate, replace, delete, clone, verify, flush, snapshot, balance); k keeps the snapshots
 //   fullstress <dir> [half]              writers fill the volume together, twice: what was written stays (B10);
 //                                        half: every MiB half zeros (for a compressed directory)
+//   fragcomp <root> flag|prop            fills the volume with 128 KiB files and deletes every other one, so the
+//                                        free space is in 128 KiB pieces, then writes compressible data in 4 MiB
+//                                        unbuffered writes into <root>\packed, compressed by the COMPRESS flag and
+//                                        the zstd property (flag) or by the property alone, with the file's first
+//                                        128 KiB incompressible (prop); reads it back; "FRAGCOMP written=N ..."
+//   rpointers <file>                     FSCTL_GET_RETRIEVAL_POINTERS at once and two runs at a time: the same runs,
+//                                        in order, up to the end of the file; "RPOINTERS runs=N"
 // Each ends with "<COMMAND>_OK" if it worked.
 
 #define WIN32_NO_STATUS
@@ -32,6 +39,8 @@
 #include <stdlib.h>
 #include <wchar.h>
 #include "../../btrfs/src/btrfsioctl.h"
+
+#define SECTOR_ 4096
 
 NTSTATUS NTAPI NtFsControlFile(HANDLE, HANDLE, PIO_APC_ROUTINE, PVOID, PIO_STATUS_BLOCK, ULONG, PVOID, ULONG, PVOID, ULONG);
 
@@ -224,6 +233,230 @@ static int cmd_fill(const wchar_t* path) {
     }
     CloseHandle(h);
     printf("FILL bytes=%llu error=%lu\n%s\n", total, (unsigned long)err, err == ERROR_DISK_FULL ? "FILL_OK" : "FILL_FAIL");
+    return 0;
+}
+
+
+// ---- compression into fragmented free space ----
+
+// 4 KiB blocks: random ones, and ones of a repeated random byte - about half compressible
+static void fcomp_fill(uint8_t* p, uint32_t n, uint64_t seed, bool random) {
+    for (uint32_t b = 0; b < n; b += SECTOR_) {
+        uint64_t x = (seed * 0x100000001b3ULL + b) | 1;
+
+        if (random || ((b / SECTOR_) + seed) % 2) {
+            for (uint32_t i = 0; i < SECTOR_; i += 8) {
+                x ^= x << 13; x ^= x >> 7; x ^= x << 17;
+                memcpy(p + b + i, &x, 8);
+            }
+        } else
+            memset(p + b, (int)(x & 0xff), SECTOR_);
+    }
+}
+
+static int cmd_fragcomp(const wchar_t* root, bool prop) {
+    const DWORD piece = 128 << 10, wsize = 4 << 20;
+    wchar_t path[MAX_PATH];
+    uint8_t* buf = VirtualAlloc(NULL, wsize, MEM_COMMIT, PAGE_READWRITE);
+    uint8_t* rbuf = VirtualAlloc(NULL, wsize, MEM_COMMIT, PAGE_READWRITE);
+    unsigned long nfiles = 0, deleted = 0, writes = 0, failed = 0, bad = 0;
+    ULARGE_INTEGER freeb;
+    uint64_t target, written = 0;
+    DWORD ret, err = 0;
+    HANDLE h;
+
+    swprintf(path, MAX_PATH, L"%ls\\frag", root);
+    CreateDirectoryW(path, NULL);
+    swprintf(path, MAX_PATH, L"%ls\\packed", root);
+    CreateDirectoryW(path, NULL);
+
+    // 128 KiB files until the volume is full: every chunk is allocated then
+    for (;; nfiles++) {
+        swprintf(path, MAX_PATH, L"%ls\\frag\\%06lu", root, nfiles);
+        h = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_FLAG_NO_BUFFERING | FILE_FLAG_WRITE_THROUGH, NULL);
+        if (h == INVALID_HANDLE_VALUE) {
+            err = GetLastError();
+            break;
+        }
+        fcomp_fill(buf, piece, nfiles, true);
+        if (!WriteFile(h, buf, piece, &ret, NULL) || ret != piece) {
+            err = GetLastError();
+            CloseHandle(h);
+            DeleteFileW(path);
+            break;
+        }
+        CloseHandle(h);
+    }
+
+    // every other one away: the free space is in pieces of 128 KiB
+    for (unsigned long i = 0; i < nfiles; i += 2) {
+        swprintf(path, MAX_PATH, L"%ls\\frag\\%06lu", root, i);
+        if (DeleteFileW(path))
+            deleted++;
+    }
+    swprintf(path, MAX_PATH, L"\\\\.\\%lc:", root[0]);
+    h = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE || !FlushFileBuffers(h)) // (a commit: what was freed can be used)
+        die("flushing the volume");
+    CloseHandle(h);
+
+    swprintf(path, MAX_PATH, L"%ls\\packed", root);
+    {
+        HANDLE d = open_path(path, FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | SYNCHRONIZE, OPEN_EXISTING);
+        btrfs_set_inode_info si = { 0 };
+        btrfs_inode_info ii;
+
+        check(ctl(d, FSCTL_BTRFS_GET_INODE_INFO, NULL, 0, &ii, sizeof(ii)), "FSCTL_BTRFS_GET_INODE_INFO");
+        if (!prop) {
+            si.flags = ii.flags | 0x800; // BTRFS_INODE_COMPRESS
+            si.flags_changed = TRUE;
+        }
+        si.compression_type = BTRFS_COMPRESS_ZSTD;
+        si.compression_type_changed = TRUE;
+        check(ctl(d, FSCTL_BTRFS_SET_INODE_INFO, &si, sizeof(si), NULL, 0), "FSCTL_BTRFS_SET_INODE_INFO");
+        CloseHandle(d);
+    }
+
+    if (!GetDiskFreeSpaceExW(root, &freeb, NULL, NULL))
+        die("GetDiskFreeSpaceEx");
+    target = (freeb.QuadPart / 4) & ~(uint64_t)(wsize - 1); // compressed, it takes an eighth of the free space
+
+    swprintf(path, MAX_PATH, L"%ls\\packed\\big.bin", root);
+    h = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_FLAG_NO_BUFFERING | FILE_FLAG_WRITE_THROUGH, NULL);
+    if (h == INVALID_HANDLE_VALUE)
+        die("creating big.bin");
+    for (uint64_t off = 0; off < target; off += wsize) {
+        LARGE_INTEGER li;
+
+        fcomp_fill(buf, wsize, off / SECTOR_ + 1, false);
+        if (prop && off == 0)
+            fcomp_fill(buf, piece, 7, true); // an incompressible start (a disk image's header, say)
+        li.QuadPart = off;
+        SetFilePointerEx(h, li, NULL, FILE_BEGIN);
+        writes++;
+        if (!WriteFile(h, buf, wsize, &ret, NULL) || ret != wsize) {
+            if (!failed++)
+                printf("FRAGCOMP write at %llu failed: error %lu\n", (unsigned long long)off, GetLastError());
+            continue;
+        }
+        written += wsize;
+    }
+    if (!FlushFileBuffers(h))
+        die("FlushFileBuffers big.bin");
+
+    for (uint64_t off = 0; off < target; off += wsize) {
+        LARGE_INTEGER li;
+
+        fcomp_fill(buf, wsize, off / SECTOR_ + 1, false);
+        if (prop && off == 0)
+            fcomp_fill(buf, piece, 7, true);
+        li.QuadPart = off;
+        SetFilePointerEx(h, li, NULL, FILE_BEGIN);
+        if (!ReadFile(h, rbuf, wsize, &ret, NULL) || ret != wsize || memcmp(buf, rbuf, wsize)) {
+            if (!bad++)
+                printf("FRAGCOMP read at %llu differs\n", (unsigned long long)off);
+        }
+    }
+    CloseHandle(h);
+
+    {
+        HANDLE f = open_path(path, FILE_READ_ATTRIBUTES | SYNCHRONIZE, OPEN_EXISTING);
+        btrfs_inode_info ii;
+
+        check(ctl(f, FSCTL_BTRFS_GET_INODE_INFO, NULL, 0, &ii, sizeof(ii)), "FSCTL_BTRFS_GET_INODE_INFO");
+        CloseHandle(f);
+        printf("FRAGCOMP files=%lu (error %lu) deleted=%lu free=%llu written=%llu writes=%lu failed=%lu bad=%lu "
+               "size=%llu/%llu/%llu/%llu flags=%llx\n", nfiles, (unsigned long)err, deleted,
+               (unsigned long long)freeb.QuadPart, (unsigned long long)written, writes, failed, bad,
+               (unsigned long long)ii.disk_size_uncompressed, (unsigned long long)ii.disk_size_zlib,
+               (unsigned long long)ii.disk_size_lzo, (unsigned long long)ii.disk_size_zstd, (unsigned long long)ii.flags);
+        // compressed: zstd takes most of it (an uncompressed part is a part that didn't compress)
+        if (failed == 0 && bad == 0 && err == ERROR_DISK_FULL && ii.disk_size_zstd > ii.disk_size_uncompressed &&
+            !(ii.flags & 0x8)) // BTRFS_INODE_NOCOMPRESS
+            printf("FRAGCOMP_OK\n");
+    }
+    VirtualFree(buf, 0, MEM_RELEASE);
+    VirtualFree(rbuf, 0, MEM_RELEASE);
+    return 0;
+}
+
+// ---- FSCTL_GET_RETRIEVAL_POINTERS ----
+
+static int cmd_rpointers(const wchar_t* path) {
+    HANDLE h = open_path(path, FILE_READ_ATTRIBUTES | SYNCHRONIZE, OPEN_EXISTING);
+    static uint8_t big[1 << 20];
+    uint8_t small[sizeof(RETRIEVAL_POINTERS_BUFFER) + sizeof(LARGE_INTEGER) * 2];
+    RETRIEVAL_POINTERS_BUFFER *b = (RETRIEVAL_POINTERS_BUFFER*)big, *s = (RETRIEVAL_POINTERS_BUFFER*)small;
+    STARTING_VCN_INPUT_BUFFER in;
+    LARGE_INTEGER size;
+    DWORD ret, cluster, x, y, z;
+    wchar_t root[4] = { path[0], L':', L'\\', 0 };
+    unsigned long i = 0, n, problems = 0;
+    int64_t vcn;
+
+    if (!GetFileSizeEx(h, &size) || !GetDiskFreeSpaceW(root, &x, &cluster, &y, &z))
+        die("sizes");
+    cluster *= x;
+
+    in.StartingVcn.QuadPart = 0;
+    if (!DeviceIoControl(h, FSCTL_GET_RETRIEVAL_POINTERS, &in, sizeof(in), big, sizeof(big), &ret, NULL))
+        die("FSCTL_GET_RETRIEVAL_POINTERS");
+    n = b->ExtentCount;
+    if (ret != offsetof(RETRIEVAL_POINTERS_BUFFER, Extents) + n * sizeof(b->Extents[0])) {
+        printf("RPOINTERS %lu runs in %lu bytes\n", n, (unsigned long)ret);
+        problems++;
+    }
+    vcn = b->StartingVcn.QuadPart;
+    if (vcn != 0) {
+        printf("RPOINTERS starts at VCN %lld\n", (long long)vcn);
+        problems++;
+    }
+    for (unsigned long k = 0; k < n; k++) {
+        if (b->Extents[k].NextVcn.QuadPart <= vcn) {
+            printf("RPOINTERS run %lu goes back: %lld after %lld\n", k, (long long)b->Extents[k].NextVcn.QuadPart, (long long)vcn);
+            problems++;
+        }
+        vcn = b->Extents[k].NextVcn.QuadPart;
+    }
+    if (vcn * cluster < size.QuadPart) {
+        printf("RPOINTERS runs end at VCN %lld, before the end of the file (%lld bytes)\n", (long long)vcn, (long long)size.QuadPart);
+        problems++;
+    }
+
+    // two at a time, from where the last answer ended
+    in.StartingVcn.QuadPart = 0;
+    for (;;) {
+        BOOL ok = DeviceIoControl(h, FSCTL_GET_RETRIEVAL_POINTERS, &in, sizeof(in), small, sizeof(small), &ret, NULL);
+        DWORD e = ok ? 0 : GetLastError();
+
+        if (!ok && e != ERROR_MORE_DATA) {
+            if (e != ERROR_HANDLE_EOF || i != n) {
+                printf("RPOINTERS at VCN %lld: error %lu after %lu runs of %lu\n", (long long)in.StartingVcn.QuadPart, (unsigned long)e, i, n);
+                problems++;
+            }
+            break;
+        }
+        for (DWORD k = 0; k < s->ExtentCount; k++, i++) {
+            if (i >= n || s->Extents[k].NextVcn.QuadPart != b->Extents[i].NextVcn.QuadPart || s->Extents[k].Lcn.QuadPart != b->Extents[i].Lcn.QuadPart) {
+                printf("RPOINTERS run %lu differs two at a time\n", i);
+                problems++;
+                goto done;
+            }
+            in.StartingVcn = s->Extents[k].NextVcn;
+        }
+        if (ok || s->ExtentCount == 0) {
+            if (ok && i != n) {
+                printf("RPOINTERS two at a time: %lu runs of %lu\n", i, n);
+                problems++;
+            }
+            break;
+        }
+    }
+done:
+    CloseHandle(h);
+    printf("RPOINTERS runs=%lu\n", n);
+    if (!problems)
+        printf("RPOINTERS_OK\n");
     return 0;
 }
 
@@ -875,6 +1108,10 @@ int wmain(int argc, wchar_t** argv) {
         return cmd_fill(argv[2]);
     if (argc >= 5 && !wcscmp(c, L"stress"))
         return cmd_stress(argv[2], argv[3], argv[4], argc >= 6 ? argv[5] : NULL);
+    if (argc >= 4 && !wcscmp(c, L"fragcomp"))
+        return cmd_fragcomp(argv[2], !wcscmp(argv[3], L"prop"));
+    if (!wcscmp(c, L"rpointers"))
+        return cmd_rpointers(argv[2]);
     if (!wcscmp(c, L"fullstress"))
         return cmd_fullstress(argv[2], argc >= 4 && !wcscmp(argv[3], L"half"));
     fprintf(stderr, "usage: see btrtest.c\n");
