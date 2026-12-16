@@ -1,0 +1,299 @@
+# WinBtrfs' own tests (btrfs/src/tests) that fail on a plain disk in this VM: "suite: test", as B3 logs them.
+# B3 fails on a failing test that isn't here, and logs the ones here that pass. Each group says how far it
+# has been looked at: "not investigated" is not "not a bug".
+
+# FileStandardLinkInformation: Windows' I/O manager refuses btrtest's buffer (STATUS_DATATYPE_MISALIGNMENT) before WinBtrfs sees the request
+create: Check standard link information
+delete: Check standard link information
+delete: Check standard link information #2
+delete: Check standard link information #3
+delete: Check standard link information #4
+delete: Check standard link information after first handle closed
+delete: Check standard link information again
+delete: Check standard link information again #2
+delete: Check standard link information again #3
+delete: Check standard link information on file
+delete: Check standard link information on file #2
+delete: Check standard link information on file #3
+delete: Check standard link information on second handle
+delete: Check standard link information on stream
+delete: Check standard link information on stream #2
+delete: Check standard link information on stream #3
+delete_ex: Check standard link information
+delete_ex: Check standard link information #2
+delete_ex: Check standard link information #3
+delete_ex: Check standard link information again
+delete_ex: Check standard link information again #2
+delete_ex: Check standard link information again #3
+delete_ex: Check standard link information again #4
+delete_ex: Check standard link information on file
+delete_ex: Check standard link information on file #2
+delete_ex: Check standard link information on file #3
+delete_ex: Check standard link information on second handle
+links: Check standard link information
+links: Check standard link information #2
+links: Check standard link information #3
+links: Check standard link information #4
+links: Check standard link information #5
+links: Check standard link information of first link
+links: Check standard link information of second link
+links_ex: Check standard link information of file 1
+links_ex: Check standard link information of file 2
+rename_ex: Check standard link information of file 1
+rename_ex: Check standard link information of file 2
+
+# oplocks: WinBtrfs grants and breaks them differently from NTFS (filter oplocks, FILE_RESERVE_OPFILTER, FILE_COMPLETE_IF_OPLOCKED); not investigated
+oplock_batch: Try to open second handle (FILE_OPEN, FILE_COMPLETE_IF_OPLOCKED)
+oplock_batch: Try to open second handle with FILE_RESERVE_OPFILTER
+oplock_filter: Check oplock broken #2
+oplock_filter: Check oplock broken #3
+oplock_filter: Check oplock broken #4
+oplock_filter: Get filter oplock #3
+oplock_filter: Get filter oplock #4
+oplock_filter: Get filter oplock #5
+oplock_filter: Try to open second handle (FILE_OPEN, FILE_OPEN_REQUIRING_OPLOCK)
+oplock_filter: Try to open second handle with FILE_RESERVE_OPFILTER
+oplock_i: Try to open second handle (FILE_OPEN, FILE_COMPLETE_IF_OPLOCKED)
+oplock_i: Try to open second handle with FILE_RESERVE_OPFILTER
+oplock_ii: Check oplock broken #6
+oplock_ii: Try to open second handle (FILE_OPEN, FILE_OPEN_REQUIRING_OPLOCK)
+oplock_ii: Try to open second handle with FILE_RESERVE_OPFILTER
+oplock_r: Check oplock broken #10
+oplock_r: Check oplock broken #5
+oplock_r: Try to open second handle with FILE_RESERVE_OPFILTER
+oplock_rh: Check oplock broken #4
+oplock_rh: Try to open second handle with FILE_RESERVE_OPFILTER
+oplock_rw: Try to open second handle (FILE_OPEN, FILE_COMPLETE_IF_OPLOCKED)
+oplock_rw: Try to open second handle with FILE_RESERVE_OPFILTER
+oplock_rwh: Try to open second handle (FILE_OPEN, FILE_COMPLETE_IF_OPLOCKED)
+oplock_rwh: Try to open second handle with FILE_RESERVE_OPFILTER
+
+# open by file ID or object ID: dispositions and errors differ from NTFS; not investigated
+open_id: Check directory entry 1 still there
+open_id: Check directory entry 2 still there
+open_id: Open by ID with FILE_OPEN_IF
+open_id: Open by ID with FILE_OVERWRITE_IF
+open_id: Open by ID with FILE_SUPERSEDE
+open_id: Open by object ID
+open_id: Try deleting
+open_id: Try open by ID with FILE_CREATE
+open_id: Try open by ID with FILE_OVERWRITE
+open_id: Try renaming
+open_id: Try to open invalid ID with FILE_OPEN
+open_id: Try to open orphaned inode by file ID
+open_id: Try to query filename without traverse privilege
+
+# per-directory case sensitivity: inheritance and the checks NTFS makes; not investigated
+cs: Check case-sensitive flag inherited
+cs: Check directory entry with wrong case
+cs: Open stream in case-sensitive directory with wrong case
+cs: Try to clear case-sensitive flag on directory with files differing in case
+cs: Try to set case-sensitive flag
+cs: Try to set case-sensitive flag #2
+cs: Try to set case-sensitive flag #3
+
+# reparse points: tags, attributes and errors differ from NTFS; not investigated
+reparse: Check symlink overwritten
+reparse: Create reparse point on non-empty directory
+reparse: Delete reparse point #5
+reparse: Delete reparse point #6
+reparse: Delete reparse point #7
+reparse: Delete reparse point #8
+reparse: Delete reparse point #9
+reparse: Open file without FILE_OPEN_REPARSE_POINT #3
+reparse: Open stream without FILE_OPEN_REPARSE_POINT
+reparse: Query FileAttributeTagInformation #7
+reparse: Query FileStatInformation #7
+reparse: Query FileStatLxInformation #7
+reparse: Query attributes #22
+reparse: Query reparse point #7
+reparse: Set as symlink #3
+reparse: Set as symlink #7
+reparse: Set with Microsoft reparse tag #3
+reparse: Set with generic reparse tag #3
+reparse: Set with same reparse tag but wrong GUID
+reparse: Try checking FileReparsePointInformation
+reparse: Try deleting reparse point with wrong tag
+reparse: Try to delete reparse point again
+reparse: Try to delete reparse point again #2
+reparse: Try to delete reparse point again #3
+reparse: Try to delete reparse point again #4
+reparse: Try to delete reparse point with wrong GUID
+reparse: Try to delete reparse point without GUID
+reparse: Try to set as mount point #3
+reparse: Try to set as mount point #4
+reparse: Try to set as symlink without SeCreateSymbolicLinkPrivilege
+reparse: Try to set with different Microsoft reparse tag
+reparse: Try to set with different reparse tag
+
+# extended attributes: EaSize and packing (fixed in b42: take off what passes)
+ea: Check directory entry (FILE_BOTH_DIR_INFORMATION)
+ea: Check directory entry (FILE_BOTH_DIR_INFORMATION) #2
+ea: Check directory entry (FILE_BOTH_DIR_INFORMATION) #3
+ea: Check directory entry (FILE_BOTH_DIR_INFORMATION) #4
+ea: Check directory entry (FILE_BOTH_DIR_INFORMATION) #6
+ea: Check directory entry (FILE_BOTH_DIR_INFORMATION) #7
+ea: Check directory entry (FILE_BOTH_DIR_INFORMATION) #8
+ea: Check directory entry (FILE_FULL_DIR_INFORMATION)
+ea: Check directory entry (FILE_FULL_DIR_INFORMATION) #2
+ea: Check directory entry (FILE_FULL_DIR_INFORMATION) #3
+ea: Check directory entry (FILE_FULL_DIR_INFORMATION) #4
+ea: Check directory entry (FILE_FULL_DIR_INFORMATION) #6
+ea: Check directory entry (FILE_FULL_DIR_INFORMATION) #7
+ea: Check directory entry (FILE_FULL_DIR_INFORMATION) #8
+ea: Check directory entry (FILE_ID_BOTH_DIR_INFORMATION)
+ea: Check directory entry (FILE_ID_BOTH_DIR_INFORMATION) #2
+ea: Check directory entry (FILE_ID_BOTH_DIR_INFORMATION) #3
+ea: Check directory entry (FILE_ID_BOTH_DIR_INFORMATION) #4
+ea: Check directory entry (FILE_ID_BOTH_DIR_INFORMATION) #6
+ea: Check directory entry (FILE_ID_BOTH_DIR_INFORMATION) #7
+ea: Check directory entry (FILE_ID_BOTH_DIR_INFORMATION) #8
+ea: Check directory entry (FILE_ID_EXTD_BOTH_DIR_INFORMATION)
+ea: Check directory entry (FILE_ID_EXTD_BOTH_DIR_INFORMATION) #2
+ea: Check directory entry (FILE_ID_EXTD_BOTH_DIR_INFORMATION) #3
+ea: Check directory entry (FILE_ID_EXTD_BOTH_DIR_INFORMATION) #4
+ea: Check directory entry (FILE_ID_EXTD_BOTH_DIR_INFORMATION) #6
+ea: Check directory entry (FILE_ID_EXTD_BOTH_DIR_INFORMATION) #7
+ea: Check directory entry (FILE_ID_EXTD_BOTH_DIR_INFORMATION) #8
+ea: Check directory entry (FILE_ID_EXTD_DIR_INFORMATION)
+ea: Check directory entry (FILE_ID_EXTD_DIR_INFORMATION) #2
+ea: Check directory entry (FILE_ID_EXTD_DIR_INFORMATION) #3
+ea: Check directory entry (FILE_ID_EXTD_DIR_INFORMATION) #4
+ea: Check directory entry (FILE_ID_EXTD_DIR_INFORMATION) #6
+ea: Check directory entry (FILE_ID_EXTD_DIR_INFORMATION) #7
+ea: Check directory entry (FILE_ID_EXTD_DIR_INFORMATION) #8
+ea: Check directory entry (FILE_ID_FULL_DIR_INFORMATION)
+ea: Check directory entry (FILE_ID_FULL_DIR_INFORMATION) #2
+ea: Check directory entry (FILE_ID_FULL_DIR_INFORMATION) #3
+ea: Check directory entry (FILE_ID_FULL_DIR_INFORMATION) #4
+ea: Check directory entry (FILE_ID_FULL_DIR_INFORMATION) #6
+ea: Check directory entry (FILE_ID_FULL_DIR_INFORMATION) #7
+ea: Check directory entry (FILE_ID_FULL_DIR_INFORMATION) #8
+ea: Open file with FILE_NO_EA_KNOWLEDGE
+ea: Query FileAllInformation
+ea: Query FileAllInformation #2
+ea: Query FileAllInformation #3
+ea: Query FileAllInformation #4
+ea: Query FileAllInformation #6
+ea: Query FileAllInformation #7
+ea: Query FileAllInformation #8
+ea: Query FileEaInformation
+ea: Query FileEaInformation #2
+ea: Query FileEaInformation #3
+ea: Query FileEaInformation #4
+ea: Query FileEaInformation #6
+ea: Query FileEaInformation #7
+ea: Query FileEaInformation #8
+ea: Read EAs #2
+ea: Read EAs #5
+
+# alternate data streams: names, sizes and errors differ from NTFS; not investigated
+streams: Check FILE_STANDARD_INFORMATION_EX #10
+streams: Check FILE_STANDARD_INFORMATION_EX #2
+streams: Check FILE_STANDARD_INFORMATION_EX #4
+streams: Check FILE_STANDARD_INFORMATION_EX #5
+streams: Check FILE_STANDARD_INFORMATION_EX #6
+streams: Check FILE_STANDARD_INFORMATION_EX #7
+streams: Open file with ::$data suffix
+streams: Open stream with ::$data suffix
+streams: Query streams #11
+streams: Query streams #3
+streams: Query streams #5
+streams: Query streams #6
+streams: Query streams #7
+streams: Query streams #8
+streams: Query streams #9
+streams: Read from stream #2
+streams: Read from stream #3
+streams: Rename to stream with WTF-16 (1)
+streams: Rename to stream with WTF-16 (2)
+streams: Rename to stream with WTF-16 (3)
+streams: Rename to stream with long name
+streams: Rename to stream with more than 255 UTF-8 characters
+streams: Rename to stream with reserved name (DOSATTRIB)
+streams: Rename to stream with reserved name (EA)
+streams: Rename to stream with reserved name (casesensitive)
+streams: Rename to stream with reserved name (reparse)
+streams: Rename to stream with unusual name (colon)
+streams: Rename to stream with unusual name (slash)
+streams: Set zero data
+streams: Try to create ::$DATA stream on directory
+streams: Try to create stream with FILE_DIRECTORY_FILE
+
+# other differences from NTFS; not investigated one by one
+create: Check FileAllInformation
+create: Check alignment information
+create: Check directory entry (FILE_ID_EXTD_BOTH_DIR_INFORMATION)
+create: Check directory entry (FILE_ID_EXTD_DIR_INFORMATION)
+create: Try to check normalized name
+delete: Check directory entry still there after file handle closed
+delete: Check standard information on stream
+delete: Check standard information on stream #2
+delete: Check standard information on stream #3
+delete_ex: Check directory entry still there after file closed
+delete_ex: Check hardlinks #2
+delete_ex: Check name #2
+delete_ex: Check standard information again #4
+delete_ex: Set deletion flag on readonly file with FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE
+delete_ex: Try deleting mapped image file with 1 link
+delete_ex: Try to set delete on close flag
+fileinfo: Query basic information #13
+fileinfo: Query basic information #14
+fileinfo: Query basic information #19
+fileinfo: Query basic information #2
+fileinfo: Query basic information #20
+fileinfo: Query basic information #3
+fileinfo: Query basic information #5
+fileinfo: Query basic information #6
+fileinfo: Query basic information #7
+fileinfo: Query basic information #8
+io: Check standard information #10
+io: Check standard information #7
+io: Try setting allocation
+io: Try setting end of file
+io: Try setting valid data length without privilege
+links: Check links #2
+links: Check name #4
+links: Check standard information of first link
+links: Check standard information of second link
+links: Create link with same name but different case
+links: Create link with same name with ReplaceIfExists
+links: Try linking into non-existent directory
+links: Try to create link #3
+links_ex: Check file 1 hardlinks
+links_ex: Check file 2 hardlinks
+links_ex: Check name of file 2
+links_ex: Try overwriting mapped image file by POSIX link
+links_ex: Try overwriting mapped image file by link
+links_ex: Try to clear delete bit on file 2
+links_ex: Try to overwrite file 2 using FILE_LINK_POSIX_SEMANTICS
+mmap: Try overwriting mapped image file
+mmap: Try overwriting mapped image file by linking
+mmap: Try overwriting mapped image file by rename
+mmap: Try setting file to original size
+overwrite: Overwrite file adding hidden flag
+overwrite: Overwrite file adding system flag
+overwrite: Try overwriting directory, changing to file
+rename: Try renaming to invalid name (slash)
+rename: Try to overwrite file 2 with file 1
+rename_ex: Check file 2 hardlinks
+rename_ex: Check name of file 2
+rename_ex: Overwrite directory 2 using FILE_RENAME_POSIX_SEMANTICS
+rename_ex: Try overwriting mapped image file by POSIX rename
+rename_ex: Try overwriting mapped image file by rename
+rename_ex: Try overwriting non-empty directory using FILE_RENAME_POSIX_SEMANTICS
+rename_ex: Try to clear delete bit on file 2
+rename_ex: Try to overwrite file 2 using FILE_RENAME_POSIX_SEMANTICS
+security: Check SACL still there
+security: Create file within directory
+security: Query DACL #2
+security: Query DACL #3
+security: Query DACL #4
+security: Query DACL #5
+security: Query DACL #6
+security: Query FileAccessInformation #4
+security: Query SACL
+security: Try to create file within directory
+supersede: Supersede adding hidden flag
+supersede: Supersede adding system flag
+supersede: Try superseding while clearing hidden flag

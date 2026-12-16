@@ -5,6 +5,7 @@ package btrfs
 
 import (
 	"bytes"
+	_ "embed"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -125,6 +126,23 @@ func runOwnTests(c *harness.Ctx, v *harness.Volume) map[string]string {
 	return res
 }
 
+// knownOwnFailures lists WinBtrfs' own tests that fail on a plain disk here, each group with the reason: NTFS
+// behaviour WinBtrfs doesn't have, or what Windows' I/O manager does before WinBtrfs is asked. B3 fails on any
+// other failing test, and says which of these pass now (to be taken off the list).
+//
+//go:embed own_tests_known_failures.txt
+var knownOwnFailures string
+
+func knownOwnFailureSet() map[string]bool {
+	known := map[string]bool{}
+	for _, l := range strings.Split(knownOwnFailures, "\n") {
+		if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "#") {
+			known[l] = true
+		}
+	}
+	return known
+}
+
 // what btrfs check says is wrong with a tree (an inode's number differs from run to run)
 var checkErrorRE = regexp.MustCompile(`errors? [0-9a-f]+, .*`)
 
@@ -165,12 +183,26 @@ func ownTests(c *harness.Ctx) {
 	sort.Strings(keys)
 	c.Logf("B3: plain disk: %d of %d tests pass", passed(plain), len(plain))
 	if !c.Enc.Encrypted() {
+		known := knownOwnFailureSet()
+		var unexpected, nowPass []string
 		for _, k := range keys {
-			if plain[k] != "" {
-				c.Logf("B3 %s fails: %s", k, report.Head(plain[k], 200))
+			if plain[k] != "" && !known[k] {
+				unexpected = append(unexpected, k+": "+report.Head(plain[k], 200))
+			} else if plain[k] == "" && known[k] {
+				nowPass = append(nowPass, k)
 			}
 		}
-		c.Expect(passed(plain)*100 >= len(plain)*95 && len(plain) > 1000, "only %d of %d of WinBtrfs' tests pass", passed(plain), len(plain))
+		for k := range known {
+			if _, ran := plain[k]; !ran {
+				c.Logf("B3: %q is on the list of known failures but didn't run", k)
+			}
+		}
+		if len(nowPass) > 0 {
+			c.Logf("B3: %d tests on the list of known failures pass now (take them off): %s", len(nowPass), report.Head(strings.Join(nowPass, "; "), 3000))
+		}
+		c.Expect(len(plain) > 1000, "only %d of WinBtrfs' tests ran", len(plain))
+		c.Expect(len(unexpected) == 0, "%d of WinBtrfs' tests fail that aren't known to (%d of %d pass):\n%s", len(unexpected),
+			passed(plain), len(plain), report.Head(strings.Join(unexpected, "\n"), 6000))
 		return
 	}
 	got := run("b3e", nil)
