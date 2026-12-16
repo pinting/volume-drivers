@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"volume-drivers.test/internal/common/hostexec"
 	"volume-drivers.test/internal/common/image"
 	"volume-drivers.test/internal/common/pattern"
 	"volume-drivers.test/internal/common/report"
@@ -160,6 +161,38 @@ func hasAnyPrefix(s string, prefixes []string) bool {
 // what btrfs check says is wrong with a tree (an inode's number differs from run to run)
 var checkErrorRE = regexp.MustCompile(`errors? [0-9a-f]+, .*`)
 
+// checkInodeRE: an inode btrfs check finds wrong, as "root 5 inode 260 errors 8000, ..."
+var checkInodeRE = regexp.MustCompile(`root (\d+) inode (\d+) errors`)
+
+// checkedInodeNames gives the names of (up to 8 of) the inodes btrfs check complains about, from their
+// INODE_REF items, to say which of WinBtrfs' tests left them behind.
+func checkedInodeNames(img, out string) []string {
+	var names []string
+	dumps := map[string]string{}
+	for _, m := range checkInodeRE.FindAllStringSubmatch(out, 8) {
+		root, ino := m[1], m[2]
+		if _, ok := dumps[root]; !ok {
+			r, err := hostexec.Run(nil, 0, "btrfs", "inspect-internal", "dump-tree", "-t", root, img)
+			if err != nil {
+				return append(names, err.Error())
+			}
+			dumps[root] = string(r.Stdout)
+		}
+		name := "?"
+		lines := strings.Split(dumps[root], "\n")
+		for i, l := range lines {
+			if strings.Contains(l, "key ("+ino+" INODE_REF ") && i+1 < len(lines) {
+				if _, n, ok := strings.Cut(lines[i+1], "name: "); ok {
+					name = n
+				}
+				break
+			}
+		}
+		names = append(names, fmt.Sprintf("root %s inode %s %q", root, ino, name))
+	}
+	return names
+}
+
 func ownTests(c *harness.Ctx) {
 	checks := map[string]string{}
 	run := func(id string, layer enc.Layer) map[string]string {
@@ -176,6 +209,9 @@ func ownTests(c *harness.Ctx) {
 		checks[id] = strings.Join(checkErrorRE.FindAllString(out, -1), "; ")
 		c.Expect(ok || checks[id] != "", "%s: btrfs check:\n%s", id, report.Tail(out, 2000))
 		c.Logf("B3: %s: btrfs check: %s", id, checks[id])
+		if checks[id] != "" {
+			c.Logf("B3: %s: the inodes btrfs check finds wrong: %s", id, strings.Join(checkedInodeNames(img, out), "; "))
+		}
 		v.Done()
 		return res
 	}
