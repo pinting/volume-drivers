@@ -57,6 +57,7 @@ back. "btrfs check" means btrfs-progs' `btrfs check --readonly` on the disk imag
 | `dd84fecb` | Under memory pressure, a removed disk could stay referenced until a restart. | A volume arrival or removal notification that couldn't be queued as a work item was dropped, and PnP sends it only once. | Code review (F17) |
 | `1827b086` | Possible pool corruption after every snapshot. | snapshot_tree_copy left most of its write context uninitialised on the stack, and the cleanup freed whatever MDL and buffer pointers it found there. | Code review |
 | `aebfc3fe` | Under memory pressure, a closed or removed volume could stay mounted until a restart, holding its disk's device and driver. | When the create failed after the file was already opened (loading its checksums, or setting a reparse point from the create's ECP), the open wasn't undone. The I/O manager sends no close for a failed create, so the volume's open count never reached zero. | F17 under Driver Verifier |
+| `89c7a382` | Under memory pressure, a failed chunk allocation could corrupt the kernel's resource list (bugcheck C4/0xD2 under Driver Verifier), free memory twice, or leave a device's bytes_used too high for the next commit to write. | alloc_chunk's failure path freed the chunk without deleting its locks, freed only its first free-space entry, and left the devices' bytes_used raised. | F17 under Driver Verifier |
 
 ## Wrong results
 
