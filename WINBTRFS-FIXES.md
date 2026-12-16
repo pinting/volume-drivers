@@ -26,6 +26,7 @@ back. "btrfs check" means btrfs-progs' `btrfs check --readonly` on the disk imag
 | `08fb2033` | A balance while files were written, in a subvolume with snapshots, turned the volume read-only: "extent has refcount 1, trying to reduce by 2". | add_data_reloc_extent_item added 1 to the relocated extent item's refs for each SHARED_DATA_REF, not its count. A snapshot leaf holding two pieces of one extent has count 2. | B8 (debug build, log on the serial port) |
 | `fe51014c` | Same scenario as above: a file could end up pointing at space the balance had freed. | balance_data_chunk pointed open files' extents at the new addresses only after its do_write. A dirty file is flushed in that do_write from its extent list, which rewrites all of its EXTENT_DATA items with the old addresses. | Code reading while fixing the bug above |
 | `032c87fa` | Deleting a file that had space preallocated beyond its end (FileAllocationInformation, or an allocation size at create) leaked that space for good. btrfs check: "owner ref check failed". | Deletion, orphan cleanup and the rename of a file to a stream excised extents only up to the file's size, none at all at size 0. | F14 (HLK IfsTest), F15 (WinFsp suites) |
+| `278aada8` | Creating a stream that existed, or a directory as a stream, corrupted the volume: directory entries with no or a garbage name and an index of 0 or a kernel address (btrfs check: "dir isize wrong", "name too long"). | create_stream handed the stream's file to the caller before its checks; each failure freed it and the caller freed it again. | F15 (winfstest), reproduced by hand |
 
 ## Crashes and hangs
 
@@ -40,6 +41,8 @@ back. "btrfs check" means btrfs-progs' `btrfs check --readonly` on the disk imag
 | `c53867d6` | Windows crashed at shutdown after a disk had been removed or a volume dismounted: 0x35, and with that fixed, 0xA in ExDeleteResourceLite. | remove_volume_child left the mounted volume's device entry pointing at the removed disk's freed device, and the shutdown flush sent it a read. Dismount and PnP removal kept Vcb->vde after the vde could be freed, and do_shutdown freed it again. | F14 and F2 (the shutdown after the run) |
 | `f6f0512c` | After a dismount, a safe removal or a pulled disk, the disk's driver (WinLUKS) couldn't unload until a restart. | Mm keeps a closed file's data section, and the file object with it, so open_files never reached 0. Dismount and removal now purge every file's cache and close its sections. A close and a dismount could also both uninit the volume. | F18, F20, F6 |
 | `207a498c` | When the disk under a WinLUKS volume was pulled out, the Btrfs volume stayed mounted on the deleted device, and WinLUKS couldn't unload until a restart. | verify_vcb failed the dismounting open with STATUS_NO_SUCH_DEVICE (not "user-induced") and did nothing else. Such a volume gets no PnP removal either. | F6 (USB pull), PnP trace and WinLUKS's log |
+| `5104e66b` | Renaming or hard-linking to "file\\name" bugchecked (0x3B in insert_dir_child_into_hash_lists). | The file was taken as the new parent directory. | B3 (WinBtrfs' own tests) |
+| `1b2b1668` | Renaming an empty file to a stream of another bugchecked at the next flush (0x3B in set_xattr). | The stream's length was left uninitialized. | B3 |
 
 ## Wrong results
 
@@ -50,6 +53,7 @@ back. "btrfs check" means btrfs-progs' `btrfs check --readonly` on the disk imag
 | `c716cf91` | A Btrfs partition made on Linux, on a USB disk, was never mounted and got no drive letter. | volume_arrival left every volume of a hot-plug disk to Windows' own mount. But a partition of a type Windows doesn't know (MBR 0x83, GPT Linux) is a hidden volume that nothing else mounts. Now only volumes that aren't hidden are left to Windows. | All tests on plain Btrfs over USB |
 | `e4a584bf` | After "fsutil volume dismount", files looked missing for as long as anyone had a file open. | The device's VPB still pointed at the dismounted volume, which refuses every open. The device now gets a new VPB, and the next open mounts the volume again. | F18 (25 dismounts with automatic remount) |
 | `657bb886` | fsx failed now and then with "error 554" (STATUS_CANT_WAIT) on a plain WriteFile. | Cc and Mm can raise STATUS_CANT_WAIT out of a copy that was allowed to wait, and drv_write passed it on. Such writes are tried again. | F2, F19 (fsx) |
+| `2d524b2e` | A file created with MAXIMUM_ALLOWED got a handle with no access: everything on it failed with STATUS_ACCESS_DENIED. | The desired access was granted as it came. | B3 (about 100 of its tests) |
 
 ## Known, not fixed
 
