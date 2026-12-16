@@ -17,8 +17,8 @@
 Windows drivers for Linux disks, and the test suite that checks them:
 
 * [WinLUKS](https://github.com/pinting/winluks) (`luks`) opens LUKS1 and LUKS2 containers as Windows volumes.
-* [WinExt4](https://github.com/pinting/winext4) (`ext4`) reads and writes ext2, ext3 and ext4.
-* [WinBtrfs](https://github.com/pinting/winbtrfs) (`btrfs`) by Mark Harmstone, reads and writes Btrfs (not stable yet).
+* [WinExt4](https://github.com/pinting/winext4) (`ext4`) reads and writes ext2, ext3 and ext4. A complete rewrite, based on Ext4Fsd.
+* [WinBtrfs](https://github.com/pinting/winbtrfs) (`btrfs`) reads and writes Btrfs. A fork of Mark Harmstone's WinBtrfs.
 
 **NTFS vs. LUKS + ext4 on Samsung SSD 970 EVO Plus 1TB NVMe**
 
@@ -69,7 +69,7 @@ None of this would be possible without the work of the people named first in eac
 > **Credits:** Mark Harmstone, who wrote [WinBtrfs](https://github.com/maharmstone/btrfs), and
 > Chris Mason and the developers of Btrfs in Linux.
 
-* Built from an [unofficial fork](https://github.com/pinting/winbtrfs) with a few fixes. **Not stable yet.**
+* Built from an [unofficial fork](https://github.com/pinting/winbtrfs) with downstream fixes.
 
 ### Tests
 
