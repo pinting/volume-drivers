@@ -21,6 +21,8 @@
 //                                        unbuffered writes into <root>\packed, compressed by the COMPRESS flag and
 //                                        the zstd property (flag) or by the property alone, with the file's first
 //                                        128 KiB incompressible (prop); reads it back; "FRAGCOMP written=N ..."
+//   symwrite <file>                      makes <file> a relative symlink to "reparse1", then writes 4096 bytes through
+//                                        the same handle (WinBtrfs' test reparse5); "SYMWRITE ..."
 //   rpointers <file>                     FSCTL_GET_RETRIEVAL_POINTERS at once and two runs at a time: the same runs,
 //                                        in order, up to the end of the file; "RPOINTERS runs=N"
 // Each ends with "<COMMAND>_OK" if it worked.
@@ -377,6 +379,46 @@ static int cmd_fragcomp(const wchar_t* root, bool prop) {
     }
     VirtualFree(buf, 0, MEM_RELEASE);
     VirtualFree(rbuf, 0, MEM_RELEASE);
+    return 0;
+}
+
+// ---- a symlink written to (reparse5) ----
+
+static int cmd_symwrite(const wchar_t* path) {
+    static const wchar_t target[] = L"reparse1";
+    const USHORT tlen = (USHORT)(wcslen(target) * sizeof(wchar_t));
+    uint8_t rbuf[512] = { 0 }, data[4096];
+    struct {
+        ULONG tag;
+        USHORT datalen, reserved;
+        USHORT subst_off, subst_len, print_off, print_len;
+        ULONG flags;
+        wchar_t names[1];
+    }* r = (void*)rbuf;
+    HANDLE h = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL);
+    DWORD ret;
+    LARGE_INTEGER size;
+
+    if (h == INVALID_HANDLE_VALUE)
+        die("creating the file");
+    r->tag = IO_REPARSE_TAG_SYMLINK;
+    r->subst_off = 0;
+    r->subst_len = tlen;
+    r->print_off = tlen;
+    r->print_len = tlen;
+    r->flags = 1; // SYMLINK_FLAG_RELATIVE
+    memcpy(r->names, target, tlen);
+    memcpy((uint8_t*)r->names + tlen, target, tlen);
+    r->datalen = (USHORT)(offsetof(__typeof__(*r), names) - 8 + 2 * tlen);
+    if (!DeviceIoControl(h, FSCTL_SET_REPARSE_POINT, r, r->datalen + 8, NULL, 0, &ret, NULL))
+        die("FSCTL_SET_REPARSE_POINT");
+    for (int i = 0; i < 4096; i++)
+        data[i] = (uint8_t)(rand() >> 3);
+    if (!WriteFile(h, data, sizeof(data), &ret, NULL) || ret != sizeof(data))
+        die("WriteFile");
+    GetFileSizeEx(h, &size);
+    CloseHandle(h);
+    printf("SYMWRITE size=%lld\nSYMWRITE_OK\n", (long long)size.QuadPart);
     return 0;
 }
 
@@ -1110,6 +1152,8 @@ int wmain(int argc, wchar_t** argv) {
         return cmd_stress(argv[2], argv[3], argv[4], argc >= 6 ? argv[5] : NULL);
     if (argc >= 4 && !wcscmp(c, L"fragcomp"))
         return cmd_fragcomp(argv[2], !wcscmp(argv[3], L"prop"));
+    if (!wcscmp(c, L"symwrite"))
+        return cmd_symwrite(argv[2]);
     if (!wcscmp(c, L"rpointers"))
         return cmd_rpointers(argv[2]);
     if (!wcscmp(c, L"fullstress"))

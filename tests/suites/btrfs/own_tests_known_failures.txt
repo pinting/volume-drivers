@@ -71,7 +71,6 @@ cs: Try to set case-sensitive flag #2
 cs: Try to set case-sensitive flag #3
 
 # reparse points: tags, attributes and errors differ from NTFS; not investigated
-reparse: Check symlink overwritten
 reparse: Create reparse point on non-empty directory
 reparse: Delete reparse point #5
 reparse: Delete reparse point #6

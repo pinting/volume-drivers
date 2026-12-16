@@ -522,6 +522,9 @@ $f.Flush($true)
 $f.SetLength(17000)
 $f.SetLength(20480)
 $f.Close()`, v.Path("tail.bin")), time.Minute)
+	// data written to a symlink went into the symlink: btrfs check "inline file extent too large" (WinBtrfs'
+	// test reparse5; fixed in WinBtrfs: it becomes a regular file first); the host check below finds it
+	btrtest(c, "symwrite", v.Path("sym5"))
 	v.Remount()
 	out := strings.TrimSpace(c.MustPS(fmt.Sprintf(`$b = [IO.File]::ReadAllBytes('%s'); ($b[17000..20479] | Where-Object { $_ }).Count`, v.Path("tail.bin")), time.Minute))
 	c.Expect(out == "0", "B8: stale data in a file cut short and extended: %s bytes of 3480 not zero", out)
