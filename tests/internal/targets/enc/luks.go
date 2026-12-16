@@ -197,6 +197,16 @@ for ($i = 0; $i -lt 15; $i++) {
 		// manager takes for each mount): a failure. Restart so that the next test starts
 		// with a driver that loads (cold: many warm resets wear out the emulated TPM).
 		problems = append(problems, "WinLUKS is stopped but its image stayed loaded for 20 s: a closed volume's device object is still referenced")
+		// a kernel dump shows who holds the device object (!object, !devobj), as for a driver that won't stop
+		if strings.Contains(g.Out(`Test-Path C:\dbg\keep`, time.Minute), "True") {
+			const keep = `C:\dbg\keep\stuck.dmp`
+			if err := g.CrashDump(keep, 15*time.Minute); err == nil {
+				report.Logf("WinLUKS's image stays loaded: kernel dump in %s (the guest restarted; kd -z)", keep)
+				return problems
+			} else {
+				report.Logf("WinLUKS's image stays loaded: no kernel dump (%v); restarting", err)
+			}
+		}
 		if err := g.ColdReboot(15 * time.Minute); err != nil {
 			problems = append(problems, "rebooting to unload WinLUKS: "+err.Error())
 		}
