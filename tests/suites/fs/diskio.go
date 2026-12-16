@@ -78,6 +78,13 @@ New-SmbShare -Name wldiskio -Path '{{dir}}' -FullAccess Everyone | Out-Null
 
 func runDiskIOPass(c *harness.Ctx, v *harness.Volume, idx int, args string) string {
 	outFile := fmt.Sprintf(`%s\diskio_%d.txt`, hlkGuest, idx)
+	if v.FS.Name() == "btrfs" {
+		// DiskIO's file takes nearly all the free space by default. Btrfs writes a rewritten block somewhere
+		// new (copy-on-write) and frees the old extent only once nothing of it is used, so rewriting such a
+		// file runs out of space - "not enough space on the disk", then "data corruption" where those writes
+		// failed - as it would under Linux too. A third of the volume leaves room for the copies.
+		args += fmt.Sprintf(" /s %dMB", v.Spec.Size/MiB/3)
+	}
 	cmd := fmt.Sprintf(`cd /d %s && DiskIO.exe /d \\localhost\wldiskio\ %s /t %d /c %s > %s 2>&1`,
 		hlkGuest, args, diskioSeconds, diskioScenarios, outFile)
 	_, err := c.G.RunInteractive(cmd, false, time.Minute)
@@ -92,6 +99,9 @@ func runDiskIOPass(c *harness.Ctx, v *harness.Volume, idx int, args string) stri
 		}
 	}
 	c.PS("Stop-Process -Name DiskIO -Force -ErrorAction SilentlyContinue", time.Minute)
+	// the test file of a DiskIO stopped at butterfly seeks stays: the next pass gets the space back
+	c.PS(fmt.Sprintf(`for ($i = 0; $i -lt 30; $i++) { Get-ChildItem '%s' -Filter 'testfile_*' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue; if (!(Get-ChildItem '%[1]s' -Filter 'testfile_*' -ErrorAction SilentlyContinue)) { break }; Start-Sleep 1 }`,
+		v.Path("dio")), 2*time.Minute)
 
 	how := "ended"
 	if strings.Contains(out, "Start Test: Butterfly") {

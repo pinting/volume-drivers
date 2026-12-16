@@ -74,7 +74,7 @@ func init() {
 		OnlyEnc: "none",
 		Run:     removal,
 		Reboots: true,
-		Title:   "an internal disk pulled out with Btrfs in use: it comes back with what was flushed; WinBtrfs can be uninstalled after another such removal",
+		Title:   "a fixed disk pulled out with Btrfs in use: it comes back with what was flushed; WinBtrfs can be uninstalled after another such removal",
 	})
 }
 
@@ -354,7 +354,9 @@ func stress(c *harness.Ctx) {
 func removal(c *harness.Ctx) {
 	dumps := c.Bugchecks()
 	files := image.Files{"a.bin": pattern.Bytes(c.Seed, 7300, 3*mib)}
-	v := c.NewVolume(harness.VolumeSpec{ID: "b7", Size: 400 * mib, NVMe: true, HostFiles: files})
+	// a USB disk that isn't removable media: Windows takes it for a fixed disk, and QEMU pulls it out at once (an
+	// NVMe disk's unplug only asks the guest, which refuses while fsx has its file open)
+	v := c.NewVolume(harness.VolumeSpec{ID: "b7", Size: 400 * mib, HostFiles: files})
 	want := files.Tree()
 	write := func(name string) {
 		c.MustPS(fmt.Sprintf(`$f = [IO.File]::Create('%s'); $b = New-Object byte[] 1000000; $f.Write($b, 0, $b.Length); $f.Flush($true); $f.Close(); Write-VolumeCache %s`, v.Path(name), v.Letter), 2*time.Minute)
