@@ -87,6 +87,7 @@ back. "btrfs check" means btrfs-progs' `btrfs check --readonly` on the disk imag
 | `22a57d37` | "Safely remove" of a USB disk with a Btrfs volume was always refused. | Upstream answers every IRP_MN_QUERY_REMOVE_DEVICE with STATUS_UNSUCCESSFUL (9e442ecc), and the removal IRPs never reached the device below the volume. | F22 |
 | `119a8f0f` | An internal disk with an idle Btrfs volume couldn't be removed (NVMe hot-unplug, "Safely remove" of a fixed USB disk). | WinBtrfs kept its handle on the partition open through GUID_TARGET_DEVICE_QUERY_REMOVE, which asks it to close it. | F23 |
 | `693f48c7` | With allow_degraded, a volume that lost a device through "Safely remove" stayed locked: every open failed. | Only a cancelled removal unlocked the volume that the removal query had locked. | Code review |
+| `4e10b699` | A Btrfs volume whose superblock couldn't be read for want of memory when it arrived was never taken: Windows mounted RAW on it and Explorer offered to format it. | test_vol took a failed read for "not Btrfs", without retrying or logging. | Code review (F21 investigation) |
 
 ## Known, not fixed
 
