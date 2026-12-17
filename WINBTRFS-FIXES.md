@@ -106,6 +106,12 @@ back. "btrfs check" means btrfs-progs' `btrfs check --readonly` on the disk imag
 - **int3 in debug builds.** commit_batch_list_root executes int3 under `_DEBUG` after handle_batch_collision fails.
   Without a debugger attached, the exception is caught in drv_write while tree_lock is held exclusively, so every thread
   hangs. Release builds don't have it.
+- **"Data error (cyclic redundancy check)" after a failed commit.** When a commit fails (for want of memory, say), the
+  volume turns read-only, and its in-memory trees are dropped while their roots already point at the new blocks the
+  commit never wrote. Reading those blocks fails the checksum or generation check, so listings and reads report a CRC
+  error until the volume is mounted again. The disk is fine: the superblock wasn't written, and btrfs check (data
+  checksums included) finds nothing. Seen in F24 under Driver Verifier's low-resources simulation. A fix would roll the
+  in-memory state back to the last commit, a design change.
 - **Explorer open on a Btrfs drive refuses its "Safely remove".** On an internal disk's volume, Explorer's handle
   notifications are on WinBtrfs's volume device, which isn't part of the disk being removed, so Explorer never hears
   of the removal and keeps its handles: the removal is refused until its window is closed.
