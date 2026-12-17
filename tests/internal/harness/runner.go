@@ -183,7 +183,14 @@ func (c *Ctx) cleanup() []string {
 			logs.WriteString(logText)
 			logs.WriteString("\n")
 		}
-		problems = append(problems, layerProblems...)
+		for _, p := range layerProblems {
+			// Windows' own RAW mounts after mounts that failed for want of memory (see enc.RawOnlyLinger)
+			if c.Test.LowResources && strings.HasPrefix(p, enc.RawOnlyLinger) {
+				report.Logf("known, Windows' doing under the low-resources simulation: %s", p)
+				continue
+			}
+			problems = append(problems, p)
+		}
 	}
 	for _, drv := range c.Env.drivers() {
 		logText, drvProblems := drv.Cleanup(c.G, c.ExpectDriverCorruption)

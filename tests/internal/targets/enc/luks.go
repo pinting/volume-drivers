@@ -196,6 +196,17 @@ for ($i = 0; $i -lt 15; $i++) {
 		// driver", error 2). That's a reference leak (WinExt4 once kept the one the I/O
 		// manager takes for each mount): a failure. Restart so that the next test starts
 		// with a driver that loads (cold: many warm resets wear out the emulated TPM).
+		// Held by nothing but RAW volumes? Windows mounts RAW on a volume whose file system failed
+		// its mount (for want of memory, under the low-resources simulation), and RAW's teardown
+		// can leave a filter manager volume holding the device: Windows' own doing (see
+		// RawOnlyLinger). Not worth a 15-minute dump either.
+		if raw := rawWinluksVolumes(g); raw != "" {
+			problems = append(problems, RawOnlyLinger+": "+raw)
+			if err := g.ColdReboot(15 * time.Minute); err != nil {
+				problems = append(problems, "rebooting to unload WinLUKS: "+err.Error())
+			}
+			return problems
+		}
 		problems = append(problems, "WinLUKS is stopped but its image stayed loaded for 20 s: a closed volume's device object is still referenced")
 		// a kernel dump shows who holds the device object (!object, !devobj), as for a driver that won't stop
 		if strings.Contains(g.Out(`Test-Path C:\dbg\keep`, time.Minute), "True") {
@@ -215,6 +226,34 @@ for ($i = 0; $i -lt 15; $i++) {
 	}
 
 	return problems
+}
+
+// RawOnlyLinger starts the problem reported when WinLUKS's image stays loaded and the filter
+// manager volumes left on WinLUKS's devices are all RAW ones. Under Driver Verifier's
+// low-resources simulation that is Windows' doing: a file system's mount that fails for want
+// of memory makes Windows mount RAW, and RAW's teardown can leave the filter manager's volume,
+// which holds the device (seen in kernel dumps: FLT_FSTYPE_RAW, a stream left, RAW's own
+// device gone). The runner lets it pass in low-resources tests only.
+const RawOnlyLinger = "WinLUKS's image stays loaded, held only by RAW volumes Windows mounted on its devices"
+
+// rawWinluksVolumes lists the filter manager's volumes on WinLUKS devices if there are some and
+// all of them are RAW; else "".
+func rawWinluksVolumes(g *vm.Guest) string {
+	out := g.Out(`fltmc volumes 2>&1`, time.Minute)
+	var raw []string
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Fields(line)
+		for i, w := range f {
+			if !strings.HasPrefix(w, `\Device\WinLuksVolume`) {
+				continue
+			}
+			if i+1 >= len(f) || f[i+1] != "RAW" {
+				return ""
+			}
+			raw = append(raw, w)
+		}
+	}
+	return strings.Join(raw, " ")
 }
 
 func (LUKS) PrepareDisk(req DiskRequest) (*PreparedDisk, error) {
