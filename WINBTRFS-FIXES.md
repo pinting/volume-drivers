@@ -64,6 +64,7 @@ back. "btrfs check" means btrfs-progs' `btrfs check --readonly` on the disk imag
 | `a52fa8c0` | Bugcheck 0xA in ExDeleteResourceLite when a USB disk was pulled while Windows invalidated its volumes. | FSCTL_INVALIDATE_VOLUMES uninitted the volume when it saw no open files, while the PnP removal, holding a count of its own, could uninit it too. | F22 |
 | `82457952` | After a device was taken out of a multi-device file system, removing that disk later could run WinBtrfs's removal callback on freed memory. | The device's volume child was freed without unregistering its removal notification. | Code review (F23) |
 | `e4b60ce1` | Bugcheck 0x3B in IofCallDriver when a handle stayed open on a Btrfs volume whose disk had gone. | A volume device deleted while still open passed PnP, power and system control IRPs on to the device it had been detached from, which could be freed. | F15 in WinLUKS |
+| `43e0cf83` | Bugcheck 0xA in vol_close when the last handle on a Btrfs volume whose disk had gone was closed. A volume device closed for the last time could also stay for good. | The root stream file object's close reaches the volume device and was counted as a close, but its creation was never counted as an open: each mount took one off the count, so the device could be freed while that close was still to come. | B3 under Driver Verifier |
 
 ## Wrong results
 
