@@ -68,6 +68,7 @@ back. "btrfs check" means btrfs-progs' `btrfs check --readonly` on the disk imag
 | `43e0cf83` | Bugcheck 0xA in vol_close when the last handle on a Btrfs volume whose disk had gone was closed. A volume device closed for the last time could also stay for good. | The root stream file object's close reaches the volume device and was counted as a close, but its creation was never counted as an open: each mount took one off the count, so the device could be freed while that close was still to come. | B3 under Driver Verifier |
 | `4e14373e` | A file creation that failed for want of memory could crash Windows later (use of freed memory in reap_fileref). | Since upstream 6c32c49a the rollback frees the new directory entry, but the new file's fileref still pointed to it until it was reaped. | F21 under Driver Verifier (code review) |
 | `d58a01ef` | A hard link creation that failed for want of memory could crash Windows later (bugcheck 0x50 in reap_fileref). | The new link's fileref stayed in the tree, pointing to the directory entry the rollback freed, and released its parent a second time. | F21 under Driver Verifier |
+| `9bd129d3` | A dismount (a forced close, Explorer's Eject) and a SetEndOfFile on the same file could hang each other for good; the volume and its disk's driver stayed until a restart. | The dismount's cache purge (f6f0512c) took the file's resource between a size change's release of it and its CcSetFileSizes, then waited for the view whose page read needed that resource. | F6 under Driver Verifier (kernel dump) |
 
 ## Wrong results
 
