@@ -32,6 +32,7 @@ back. "btrfs check" means btrfs-progs' `btrfs check --readonly` on the disk imag
 | `4ada254b` | Data written to a symlink went into the symlink itself: btrfs check reported "inline file extent too large" and Linux read a 4 KiB target (WinBtrfs' own test reparse5); overwriting or superseding one left an empty symlink. | A Btrfs symlink's data is its target, but writes, size changes and overwrites treated it as a regular file. Now it becomes the regular file that deleting its reparse point leaves, first; block cloning into a symlink is refused. | B3 |
 | `3b661bcb` | After a write failed under memory pressure, an inode's nbytes could be wrong (btrfs check: "nbytes wrong"), or the file could get an old extent back next to its pieces. | The rollback of a failed write assumes nbytes changed with each extent it records. insert_extent_chunk counted a new extent only after a step that can fail. excise_extents changed nbytes before steps that can fail, and inserted the pieces of a split extent without recording them. | F17 under Driver Verifier |
 | `b9154201` | A file or directory creation that failed late (the name taken by a racing create, or out of memory) left an inode on disk with no directory entry. btrfs check: "link count wrong". | file_create2 cleared the new inode's deleted flag before the last checks; their failure paths dropped the directory entry, but the inode stayed queued for writing. | F21 under Driver Verifier |
+| `c7819518` | A commit could write trees built on a walk cut short: when a tree block couldn't be read (for want of memory, or damaged), the walk ended there as if at the tree's end, and the free space tree, for one, kept stale entries under a wrong count. | find_next_item and find_prev_item answer false both at a tree's end and on a failed read. | Code review (F17 investigation) |
 
 ## Crashes and hangs
 
@@ -109,6 +110,6 @@ back. "btrfs check" means btrfs-progs' `btrfs check --readonly` on the disk imag
   Driver Verifier left an empty data block group whose FREE_SPACE_INFO counts one extent while no FREE_SPACE_EXTENT
   follows it; btrfs check reports "free space info recorded 1 extents, counted 0". Four more F17 runs, three of them
   with a build that checks every commit's free space tree before writing it, didn't show it again, and the code paths
-  read (update_chunk_cache_tree, update_free_space_info, drop_chunk) pass their errors on. Related weakness, not yet
-  seen to matter: find_next_item returns false when a tree block fails to load, and the free space tree's loader and
-  updater take that for the end of the tree.
+  read (update_chunk_cache_tree, update_free_space_info, drop_chunk) pass their errors on. A related weakness, a walk
+  that takes a failed tree read for the tree's end, can no longer reach the disk through a commit (c7819518); whether
+  it caused this case is unknown.
