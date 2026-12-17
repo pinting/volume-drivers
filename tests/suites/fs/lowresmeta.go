@@ -348,15 +348,35 @@ func lowresMetaPlain(c *harness.Ctx) {
 
 	r := newLRMRounds(c, v.Letter)
 	mounted, opened, rounds := true, 0, 0
+	// what Windows shows of the volume (after a failed mount or dismount)
+	view := func() string {
+		return c.PS(fmt.Sprintf(`
+Add-Type -Namespace LRM -Name Dev -MemberDefinition '[DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern uint QueryDosDevice(string name, System.Text.StringBuilder target, int max);'
+$sb = New-Object System.Text.StringBuilder 1024
+"--- %[1]s: -> " + $(if ([LRM.Dev]::QueryDosDevice('%[1]s:', $sb, 1024)) { $sb.ToString() } else { "(none)" })
+"--- Win32_Volume"; Get-CimInstance Win32_Volume | Format-Table -AutoSize DriveLetter,FileSystem,Label,DeviceID | Out-String -Width 200
+"--- disk %[2]d"; Get-Disk -Number %[2]d | Format-List Number,OperationalStatus,IsOffline | Out-String
+"--- partitions"; Get-Partition -DiskNumber %[2]d -ErrorAction SilentlyContinue | Format-Table -AutoSize PartitionNumber,DriveLetter,Size,AccessPaths | Out-String -Width 300
+"--- fltmc"; fltmc volumes`, v.Letter, v.Disk), 2*time.Minute).Stdout
+	}
+	// a mount that failed leaves the disk online, maybe without a drive letter: the disk goes offline
+	// by its number (a user's eject), so the next mount is the disk's arrival again
+	offline := func() {
+		c.PS(fmt.Sprintf("Set-Disk -Number %d -IsOffline $true", v.Disk), 5*time.Minute)
+	}
 	unmount := func(round int) bool {
 		var err error
 		for try := 0; try < 30; try++ {
 			if err = v.TryUnmount(); err == nil {
 				return true
 			}
+			if try == 0 {
+				c.Logf("round %d: dismount failed (%v); the guest shows:\n%s", round, err, view())
+			}
 			r.reasons["unmount: "+head(lastLine(err.Error()), 160)]++
 			time.Sleep(2 * time.Second)
 		}
+		logFailureHistogram(c, r.reasons)
 		c.Expect(false, "round %d: the volume could not be dismounted in 30 attempts: %v", round, err)
 		return false
 	}
@@ -365,13 +385,14 @@ func lowresMetaPlain(c *harness.Ctx) {
 		if !mounted {
 			if err := v.TryMount(); err != nil {
 				r.reasons["mount: "+head(lastLine(err.Error()), 160)]++
-				// a mount that failed may leave the disk online (with RAW on it): offline again
-				v.TryUnmount()
+				c.Logf("round %d: mount failed (%s); the guest shows:\n%s", round, head(lastLine(err.Error()), 300), view())
+				offline()
 				continue
 			}
 			mounted = true
 		}
 		opened++
+		c.Logf("round %d: mounted", round)
 		out := r.ps(round)
 		if strings.Contains(out, "CHECKED (changed)") {
 			rounds++
@@ -393,7 +414,7 @@ func lowresMetaPlain(c *harness.Ctx) {
 		if err = v.TryMount(); err == nil {
 			break
 		}
-		v.TryUnmount()
+		offline()
 	}
 	c.Expect(err == nil, "mounting the volume at the end: %v", err)
 	if err == nil {
