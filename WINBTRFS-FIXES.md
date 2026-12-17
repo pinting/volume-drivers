@@ -105,3 +105,10 @@ back. "btrfs check" means btrfs-progs' `btrfs check --readonly` on the disk imag
 - **Lock refused while files are open.** About one B5 run in 30 inside WinLUKS, locking the volume fails with
   c0000022 because WinBtrfs counts open files. It looked like Windows Defender scanning the volume's files. The harness
   now retries.
+- **Free space tree count off after the low-resources simulation (seen once).** One F17 run on Btrfs inside LUKS under
+  Driver Verifier left an empty data block group whose FREE_SPACE_INFO counts one extent while no FREE_SPACE_EXTENT
+  follows it; btrfs check reports "free space info recorded 1 extents, counted 0". Four more F17 runs, three of them
+  with a build that checks every commit's free space tree before writing it, didn't show it again, and the code paths
+  read (update_chunk_cache_tree, update_free_space_info, drop_chunk) pass their errors on. Related weakness, not yet
+  seen to matter: find_next_item returns false when a tree block fails to load, and the free space tree's loader and
+  updater take that for the end of the tree.
