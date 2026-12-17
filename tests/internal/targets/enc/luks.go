@@ -247,7 +247,7 @@ func rawWinluksVolumes(g *vm.Guest) string {
 			if !strings.HasPrefix(w, `\Device\WinLuksVolume`) {
 				continue
 			}
-			if i+1 >= len(f) || f[i+1] != "RAW" {
+			if i+1 >= len(f) || !strings.EqualFold(f[i+1], "RAW") { // fltmc says "Raw"
 				return ""
 			}
 			raw = append(raw, w)
