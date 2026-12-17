@@ -45,6 +45,9 @@ type Test struct {
 	Reboots bool
 	// LowResources marks tests that run only in Driver Verifier's fault-injection pass.
 	LowResources bool
+	// OwnDriver restricts the test to file systems whose driver is ours (ext4, Btrfs): Driver
+	// Verifier's low-resources simulation fails only our drivers' allocations.
+	OwnDriver bool
 	// Bench marks benchmarks: they run only when --only names them.
 	Bench bool
 }
@@ -219,10 +222,18 @@ func (s Selection) Expand(lowResources bool) ([]Instance, []Skipped) {
 				skipped = append(skipped, Skipped{inst, why})
 			case inst.FS != nil && t.Needs != nil && !t.Needs(inst.FS.Caps()):
 				skipped = append(skipped, Skipped{inst, inst.FS.Windows() + " has no " + t.NeedsWhat})
+			case t.OwnDriver && !isOwnDriver(inst.FS):
+				skipped = append(skipped, Skipped{inst, "Windows' own driver: the simulation fails only ours"})
 			default:
 				run = append(run, inst)
 			}
 		}
 	}
 	return run, skipped
+}
+
+// isOwnDriver reports whether a file system's driver is one of ours (one the harness deploys).
+func isOwnDriver(f fs.FileSystem) bool {
+	_, ok := f.(fs.Driver)
+	return ok
 }

@@ -175,6 +175,19 @@ func (v *Volume) Dev() string { return fmt.Sprintf("disk%d", v.Disk) }
 // Mount makes the file system available at v.Letter.
 func (v *Volume) Mount() { v.mountWithInit(false) }
 
+// TryMount is Mount that returns its error instead of failing the test (for mounts that may
+// fail by design: the low-resources simulation).
+func (v *Volume) TryMount() error {
+	res, err := v.Enc.Mount(v.c.G, v.mountTarget(false))
+	if err != nil {
+		return err
+	}
+	v.Number = res.VolumeNumber
+	v.Output = res.Output
+	v.mounted = true
+	return nil
+}
+
 // Unmount cleanly flushes and dismounts the file system from the guest.
 func (v *Volume) Unmount() {
 	v.c.Must(v.Enc.Unmount(v.c.G, v.mountTarget(false)), "unmounting %s (%s@%s)", v.Spec.ID, v.FS.Name(), v.Enc.Name())
