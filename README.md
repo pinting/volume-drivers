@@ -10,13 +10,8 @@
 >
 > Everything is provided as is, with no warranty of any kind!
 > It may corrupt your file system! Use at your own risk!
-> As far as the law allows, the authors aren't liable for any damage or
-> loss that comes from using it, data loss included.
-> Not affiliated with or endorsed by any company mentioned here.
 
-So far the drivers have been tested for over 95 hours (time inside the tests, counted from the logs).
-
-Windows drivers for Linux disks, and the test suite that checks them:
+So far the drivers have been tested for **over 95 hours**.
 
 * [WinLUKS](https://github.com/pinting/winluks) (`luks`) opens LUKS1 and LUKS2 containers as Windows volumes.
 * [WinExt4](https://github.com/pinting/winext4) (`ext4`) reads and writes ext2, ext3 and ext4. A complete rewrite, based on Ext4Fsd.
@@ -128,6 +123,19 @@ WinExt4:
   `e2fsck` has seen it.
 * `compression`, `dirdata` and online resize aren't supported; external journals only when clean.
 * Replacing or uninstalling the driver takes a restart.
+
+WinBtrfs (see [FIXES.md](https://github.com/pinting/winbtrfs/blob/master/FIXES.md) for the
+details):
+
+* Data written into a symlink replaces its target (WinBtrfs keeps a POSIX symlink's target in
+  the file's data); `btrfs check` then reports an inline extent that is too large.
+* If a commit fails (for want of memory, say), the volume turns read-only and reads of what it
+  changed report CRC errors until it is mounted again. The disk itself is fine.
+* An Explorer window open on a Btrfs drive of an internal disk stops "Safely remove" until it is
+  closed.
+* Locking or dismounting the volume can fail while files are open, for example while an
+  antivirus scans them.
+* Installing the driver takes a restart.
 
 ## Installing
 
