@@ -50,8 +50,21 @@ func Preallocate(path string) error {
 	if err != nil {
 		return err
 	}
+	// The VM's copy-on-write overlay usually lives on the same tmpfs: filled up, QEMU stops
+	// the guest ("io-error") in the middle of whatever it was doing
+	var fs syscall.Statfs_t
+	if sys, ok := st.Sys().(*syscall.Stat_t); ok && syscall.Fstatfs(int(f.Fd()), &fs) == nil {
+		need := st.Size() - sys.Blocks*512
+		if free := int64(fs.Bavail) * int64(fs.Bsize); free-need < PreallocReserve {
+			return fmt.Errorf("%d MiB more for %s would leave %d MiB free, less than the %d MiB kept for the VM's overlay",
+				need/MiB, path, (free-need)/MiB, PreallocReserve/MiB)
+		}
+	}
 	return syscall.Fallocate(int(f.Fd()), 0, 0, st.Size())
 }
+
+// PreallocReserve is what Preallocate leaves free on the image's file system.
+var PreallocReserve = 2 * GiB
 
 // CopyRegion copies length bytes from src at srcOff to dst at dstOff; create makes dst a
 // new sparse file of dstOff+length bytes first.
