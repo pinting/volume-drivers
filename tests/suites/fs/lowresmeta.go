@@ -314,13 +314,17 @@ func newLRMRounds(c *harness.Ctx, letter string) *lrmRounds {
 	return &lrmRounds{c: c, letter: letter, sparse: caps.Sparse, streams: caps.Streams, reasons: map[string]int{}}
 }
 
-func (r *lrmRounds) ps(seed int) string {
-	return r.c.PS(harness.RenderPS(lowresMetaPS, map[string]string{
+func (r *lrmRounds) script(seed int) string {
+	return harness.RenderPS(lowresMetaPS, map[string]string{
 		"l":       r.letter,
 		"seed":    fmt.Sprint(seed),
 		"sparse":  map[bool]string{true: "$true", false: "$false"}[r.sparse],
 		"streams": map[bool]string{true: "$true", false: "$false"}[r.streams],
-	}), 10*time.Minute).Stdout
+	})
+}
+
+func (r *lrmRounds) ps(seed int) string {
+	return r.c.PS(r.script(seed), 10*time.Minute).Stdout
 }
 
 func (r *lrmRounds) judge(round int, out string) {
