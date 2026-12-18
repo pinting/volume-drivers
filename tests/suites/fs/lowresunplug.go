@@ -45,7 +45,7 @@ func lowresUnplug(c *harness.Ctx) {
 		if !mounted {
 			if err := v.TryMount(); err != nil {
 				r.reasons["mount: "+head(lastLine(err.Error()), 160)]++
-				c.Logf("round %d: mount failed (%s)", round, head(lastLine(err.Error()), 200))
+				c.Logf("round %d: mount failed (%s)", round, head(err.Error(), 1500))
 				v.Unplug()
 				plugged = false
 				continue

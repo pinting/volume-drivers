@@ -389,7 +389,7 @@ $sb = New-Object System.Text.StringBuilder 1024
 		if !mounted {
 			if err := v.TryMount(); err != nil {
 				r.reasons["mount: "+head(lastLine(err.Error()), 160)]++
-				c.Logf("round %d: mount failed (%s); the guest shows:\n%s", round, head(lastLine(err.Error()), 300), view())
+				c.Logf("round %d: mount failed (%s); the guest shows:\n%s", round, head(err.Error(), 1500), view())
 				offline()
 				continue
 			}
