@@ -68,10 +68,23 @@ None of this would be possible without the work of the people named first in eac
 
 ### WinBtrfs
 
-> **Credits:** Mark Harmstone, who wrote [WinBtrfs](https://github.com/maharmstone/btrfs), and
+> **Credits:** Mark Harmstone, who wrote [WinBtrfs](https://github.com/maharmstone/btrfs);
 > Chris Mason and the developers of Btrfs in Linux.
 
-* Built from an [unofficial fork](https://github.com/pinting/winbtrfs) with downstream fixes.
+* Built from a [fork](https://github.com/pinting/winbtrfs) of WinBtrfs 1.10 with
+  downstream fixes, one commit each, listed with their causes in
+  [FIXES.md](https://github.com/pinting/winbtrfs/blob/master/FIXES.md): 70 so far, 1 security
+  bug, 16 that lost or corrupted data, 38 crashes and hangs, 15 wrong results. Many showed up
+  when a disk went away, memory ran short or the power was cut. FIXES.md also lists what is
+  known and not fixed.
+* The fixes are WinBtrfs' own code, written fresh: nothing comes from Linux or other GPL
+  sources, so the fork stays under the LGPL v3.
+* Tested like the other drivers, on plain disks and inside WinLUKS volumes, under Driver
+  Verifier, plus Btrfs' own tests (`B1`–`B11`). After each test `btrfs check` reads the disk on
+  the host, and the test named in FIXES.md for each bug fails if the bug comes back.
+* `install.bat` asks for a Linux user id and maps your Windows account and Administrators to it
+  (WinBtrfs' `Mappings` and `GroupMappings`), so the files you create belong to that user, with
+  permissions 644 (directories 755).
 
 ### Tests
 
