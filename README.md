@@ -14,6 +14,8 @@
 > loss that comes from using it, data loss included.
 > Not affiliated with or endorsed by any company mentioned here.
 
+So far the drivers have been tested for over 95 hours (time inside the tests, counted from the logs).
+
 Windows drivers for Linux disks, and the test suite that checks them:
 
 * [WinLUKS](https://github.com/pinting/winluks) (`luks`) opens LUKS1 and LUKS2 containers as Windows volumes.
