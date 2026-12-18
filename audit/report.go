@@ -49,13 +49,21 @@ func PrintHeader(opt Options, targets, refs []*Project, exceptions []ExceptionRu
 	}
 }
 
+func shortHash(h string) string {
+	if len(h) > 12 {
+		return h[:12]
+	}
+	return h
+}
+
 func printProjectLine(p *Project) {
 	if len(p.Excluded) > 0 {
-		fmt.Printf("  - %-10s [%-17s] %3d files (%d excluded)  (%s)\n",
-			p.Name, p.LicStr, len(p.Files), len(p.Excluded), p.Root)
+		fmt.Printf("  - %-10s [%-17s] %5d files (%d excluded)  @%-12s (%s)\n",
+			p.Name, p.LicStr, len(p.Files), len(p.Excluded), shortHash(p.CommitHash), p.Root)
 		return
 	}
-	fmt.Printf("  - %-10s [%-17s] %3d files  (%s)\n", p.Name, p.LicStr, len(p.Files), p.Root)
+	fmt.Printf("  - %-10s [%-17s] %5d files  @%-12s (%s)\n",
+		p.Name, p.LicStr, len(p.Files), shortHash(p.CommitHash), p.Root)
 }
 
 // PrintPercentSummaries outputs optional sim_c -p summaries when --percent is enabled.
@@ -156,6 +164,10 @@ func printMatchDetail(opt Options, tgt, ref *Project, m Match) {
 	}
 
 	fmt.Printf("  * %-15s | %s\n", m.Stats.Verdict, m.Compat)
+	if m.SimilarityHash != "" {
+		fmt.Printf("    Key:         sim=%s  target=%s  ref=%s\n",
+			shortHash(m.SimilarityHash), shortHash(tgt.CommitHash), shortHash(ref.CommitHash))
+	}
 	fmt.Printf("    Target:      %s:%s:%d-%d  [Eff: %s, Header: %s]\n",
 		tgt.Name, tRel, m.T1, m.T2, m.EffTargetLic, tSPDX)
 	fmt.Printf("    Copied from: %s:%s:%d-%d  [Eff: %s, Header: %s]\n",
@@ -190,6 +202,34 @@ func PrintFooter(reports []PairReport, skipped []SkippedPair, totalConflicts int
 	}
 	fmt.Printf("\nSummary: %d verified findings across %d audited project pairs (%d skipped, %d license conflicts).\n",
 		totalMatches, len(reports), len(skipped), totalConflicts)
+}
+
+// PrintCSVSummary prints the database synchronization summary for similarities.csv.
+func PrintCSVSummary(res CSVSyncResult) {
+	fmt.Println("\n==================== CSV Database ====================")
+	fmt.Printf("  Database:    %s\n", res.Path)
+	fmt.Printf("  This run:    %d findings (%d already recorded & preserved, %d newly added)\n",
+		res.TotalInRun, res.ExistingPreserved, res.Added)
+	fmt.Printf("  Totals:      %d rows (%d reviewed [%d okay=true, %d okay=false], %d unreviewed)\n",
+		res.TotalRows, res.ReviewedTotal, res.OkayTrueTotal, res.OkayFalseTotal, res.UnreviewedTotal)
+}
+
+// PrintUnreviewedRecords prints all rows with an empty review column.
+func PrintUnreviewedRecords(csvPath string, unreviewed []CSVRecord, total int) {
+	fmt.Printf("CSV Database: %s (%d total rows, %d reviewed, %d unreviewed)\n",
+		csvPath, total, total-len(unreviewed), len(unreviewed))
+	if len(unreviewed) == 0 {
+		fmt.Println("All recorded similarities have been reviewed.")
+		return
+	}
+	for i, r := range unreviewed {
+		fmt.Printf("  [%d] %s | %s | sim=%s tgt=%s ref=%s\n",
+			i+1, r.Verdict, r.Compat,
+			shortHash(r.Key.SimilarityHash), shortHash(r.Key.TargetCommit), shortHash(r.Key.RefCommit))
+		fmt.Printf("      Target: %s:%s:%s (%s)\n", r.TargetProject, r.TargetFile, r.TargetLines, r.TargetEffLic)
+		fmt.Printf("      Source: %s:%s:%s (%s)  [tokens=%s exact=%s%%]\n",
+			r.RefProject, r.RefFile, r.RefLines, r.RefEffLic, r.SimTokens, r.ExactPct)
+	}
 }
 
 func printCodeExcerpt(label, path string, l1, l2, maxLines int) {

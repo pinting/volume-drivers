@@ -11,30 +11,36 @@ import (
 	"sync"
 )
 
-// Options controls sim_c execution, filtering, and report verbosity.
+// Options controls sim_c execution, filtering, CSV output, and report verbosity.
 type Options struct {
-	SimCPath     string
-	MinTokens    int
-	Exhaustive   bool
-	IncludeData  bool
-	ShowRaw      bool
-	ShowCode     bool
-	ShowPercent  bool
-	RequireCalls bool
-	NoExceptions bool
+	SimCPath         string
+	MinTokens        int
+	Exhaustive       bool
+	IncludeData      bool
+	ShowRaw          bool
+	ShowCode         bool
+	ShowPercent      bool
+	RequireCalls     bool
+	NoExceptions     bool
+	CSVPath          string
+	NoCSV            bool
+	ListUnreviewed   bool
+	FailOnUnreviewed bool
+	Jobs             int
 }
 
 // Match represents one verified code similarity between a target file and a reference file.
 type Match struct {
-	TPath        string
-	RPath        string
-	T1, T2       int
-	R1, R2       int
-	SimTokens    int
-	Stats        VerifyStats
-	EffTargetLic LicenseKind
-	EffRefLic    LicenseKind
-	Compat       CompatKind
+	SimilarityHash string
+	TPath          string
+	RPath          string
+	T1, T2         int
+	R1, R2         int
+	SimTokens      int
+	Stats          VerifyStats
+	EffTargetLic   LicenseKind
+	EffRefLic      LicenseKind
+	Compat         CompatKind
 }
 
 // AuditPair represents a directed (Target <- Ref) project comparison to execute.
@@ -154,17 +160,24 @@ func filterConflictingFiles(tgt, ref *Project) (tgtFiles, refFiles []SourceFile)
 	return tgtFiles, refFiles
 }
 
-// RunAudit executes all audit pairs concurrently and returns their reports in input order.
+// RunAudit executes all audit pairs concurrently (bounded by opt.Jobs) and returns
+// their reports in input order.
 func RunAudit(opt Options, pairs []AuditPair) ([]PairReport, error) {
 	reports := make([]PairReport, len(pairs))
 	errs := make([]error, len(pairs))
+
+	jobs := opt.Jobs
+	if jobs < 1 {
+		jobs = DefaultMaxJobs
+	}
+	sem := make(chan struct{}, jobs)
 
 	var wg sync.WaitGroup
 	for i, pair := range pairs {
 		wg.Add(1)
 		go func(idx int, p AuditPair) {
 			defer wg.Done()
-			rep, err := scanPair(opt, p)
+			rep, err := scanPair(opt, p, sem)
 			reports[idx] = rep
 			errs[idx] = err
 		}(i, pair)
@@ -179,7 +192,7 @@ func RunAudit(opt Options, pairs []AuditPair) ([]PairReport, error) {
 	return reports, nil
 }
 
-func scanPair(opt Options, pair AuditPair) (PairReport, error) {
+func scanPair(opt Options, pair AuditPair, sem chan struct{}) (PairReport, error) {
 	tgt, ref := pair.Target, pair.Ref
 	tgtFiles, refFiles := tgt.Files, ref.Files
 	if pair.FileLevelOnly && !opt.ShowRaw {
@@ -187,7 +200,28 @@ func scanPair(opt Options, pair AuditPair) (PairReport, error) {
 	}
 	var combined []Match
 
-	if opt.Exhaustive {
+	if len(refFiles) > ExhaustiveMaxRefFiles {
+		batches := batchSourceFiles(refFiles, MaxRefBatchFiles, MaxRefBatchBytes)
+		batchResults := make([][]Match, len(batches))
+		batchErrs := make([]error, len(batches))
+		var wg sync.WaitGroup
+		for i, batch := range batches {
+			wg.Add(1)
+			go func(idx int, rf []SourceFile) {
+				defer wg.Done()
+				m, err := runSimCPass(opt, tgt, ref, tgtFiles, rf, false, sem)
+				batchResults[idx] = m
+				batchErrs[idx] = err
+			}(i, batch)
+		}
+		wg.Wait()
+		for i, err := range batchErrs {
+			if err != nil {
+				return PairReport{}, err
+			}
+			combined = append(combined, batchResults[i]...)
+		}
+	} else if opt.Exhaustive {
 		smallTgt, largeTgt := splitBySize(tgtFiles, LargeFileBytes)
 		smallRef, largeRef := splitBySize(refFiles, LargeFileBytes)
 
@@ -201,14 +235,14 @@ func scanPair(opt Options, pair AuditPair) (PairReport, error) {
 			{largeTgt, refFiles, false},
 		}
 		for _, p := range passes {
-			m, err := runSimCPass(opt, tgt, ref, p.tgtFiles, p.refFiles, p.useE)
+			m, err := runSimCPass(opt, tgt, ref, p.tgtFiles, p.refFiles, p.useE, sem)
 			if err != nil {
 				return PairReport{}, err
 			}
 			combined = append(combined, m...)
 		}
 	} else {
-		m, err := runSimCPass(opt, tgt, ref, tgtFiles, refFiles, false)
+		m, err := runSimCPass(opt, tgt, ref, tgtFiles, refFiles, false, sem)
 		if err != nil {
 			return PairReport{}, err
 		}
@@ -228,6 +262,28 @@ func scanPair(opt Options, pair AuditPair) (PairReport, error) {
 	return rep, nil
 }
 
+func batchSourceFiles(files []SourceFile, maxFiles int, maxBytes int64) [][]SourceFile {
+	if len(files) == 0 {
+		return nil
+	}
+	var batches [][]SourceFile
+	var cur []SourceFile
+	var curBytes int64
+	for _, f := range files {
+		if len(cur) > 0 && (len(cur) >= maxFiles || curBytes+f.Size > maxBytes) {
+			batches = append(batches, cur)
+			cur = nil
+			curBytes = 0
+		}
+		cur = append(cur, f)
+		curBytes += f.Size
+	}
+	if len(cur) > 0 {
+		batches = append(batches, cur)
+	}
+	return batches
+}
+
 func splitBySize(files []SourceFile, threshold int64) (small, large []SourceFile) {
 	for _, f := range files {
 		if f.Size >= threshold {
@@ -239,9 +295,14 @@ func splitBySize(files []SourceFile, threshold int64) (small, large []SourceFile
 	return small, large
 }
 
-func runSimCPass(opt Options, tgt, ref *Project, tgtFiles, refFiles []SourceFile, useE bool) ([]Match, error) {
+func runSimCPass(opt Options, tgt, ref *Project, tgtFiles, refFiles []SourceFile, useE bool, sem chan struct{}) ([]Match, error) {
 	if len(tgtFiles) == 0 || len(refFiles) == 0 {
 		return nil, nil
+	}
+
+	if sem != nil {
+		sem <- struct{}{}
+		defer func() { <-sem }()
 	}
 
 	stdinBuf := buildFileListInput(tgtFiles, refFiles)
@@ -443,7 +504,7 @@ func sortMatches(matches []Match) {
 func RunSimCPercent(opt Options, tgt, ref *Project) string {
 	smallTgt, _ := splitBySize(tgt.Files, LargeFileBytes)
 	smallRef, _ := splitBySize(ref.Files, LargeFileBytes)
-	if len(smallTgt) == 0 || len(smallRef) == 0 {
+	if len(smallTgt) == 0 || len(smallRef) == 0 || len(smallRef) > ExhaustiveMaxRefFiles {
 		return ""
 	}
 

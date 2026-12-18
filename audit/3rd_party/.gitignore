@@ -1,0 +1,3 @@
+# Ignore all cloned third-party repositories inside 3rd_party/, while keeping this directory tracked.
+*
+!.gitignore

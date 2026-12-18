@@ -96,8 +96,12 @@ func ParseLicense(s string) LicenseKind {
 	if s == "" {
 		return LicUnknown
 	}
+	hasCopyleft := containsAnyFold(s, "AGPL", "LGPL", "GPL")
+	hasAND := containsFold(s, " AND ")
 	if containsAnyFold(s, "Unlicense", "CC0", "0BSD", "MIT", "BSD-", "Dual BSD/GPL", "Apache-2.0", "Public domain") {
-		return LicPermissive
+		if !hasCopyleft || !hasAND {
+			return LicPermissive
+		}
 	}
 	if containsAnyFold(s, "AGPL-3", "AGPL3", "AGPLv3") {
 		return LicAGPL3

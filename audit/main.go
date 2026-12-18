@@ -56,6 +56,8 @@ func parseCLI(argv0 string, args []string) (cliConfig, error) {
 			MinTokens:   DefaultMinTokens,
 			Exhaustive:  true,
 			IncludeData: true,
+			CSVPath:     DefaultCSVPath,
+			Jobs:        DefaultMaxJobs,
 		},
 	}
 
@@ -79,6 +81,22 @@ func parseCLI(argv0 string, args []string) (cliConfig, error) {
 			cfg.opt.ShowPercent = true
 		case a == "--no-exceptions":
 			cfg.opt.NoExceptions = true
+		case a == "--no-csv":
+			cfg.opt.NoCSV = true
+		case a == "--list-unreviewed":
+			cfg.opt.ListUnreviewed = true
+		case a == "--fail-on-unreviewed":
+			cfg.opt.FailOnUnreviewed = true
+		case a == "--csv" && i+1 < len(args):
+			i++
+			cfg.opt.CSVPath = args[i]
+		case a == "--jobs" && i+1 < len(args):
+			i++
+			v, err := strconv.Atoi(args[i])
+			if err != nil || v < 1 {
+				v = 1
+			}
+			cfg.opt.Jobs = v
 		case a == "--min-tokens" && i+1 < len(args):
 			i++
 			v, err := strconv.Atoi(args[i])
@@ -160,12 +178,19 @@ license flows (at both project level and per-file SPDX header level).
 
 Defaults (configured in config.go, with no --target / --ref flags):
   Targets:         WinLUKS (LGPL-2.1-or-later), WinExt4 (GPL-2.0-only)
-  References:      WinLUKS, WinExt4, WinBtrfs (LGPL-3.0-or-later)
+  References:      WinLUKS, WinExt4, WinBtrfs (LGPL-3.0-or-later),
+                   Linux (GPL-2.0-only, incl. dm-crypt), cryptsetup (GPL-2.0-or-later)
   Exceptions:      argon2, sha256; provenance pair WinLUKS <- WinExt4
+  CSV database:    %s
 
 Options:
   --target NAME:LIC:PATH   Add a target project to audit
   --ref NAME:LIC:PATH      Add a reference project to check against
+  --csv PATH               CSV database path (default: %s)
+  --no-csv                 Do not read or write the CSV database
+  --list-unreviewed        List unreviewed rows in --csv and exit
+  --fail-on-unreviewed     Exit with status 1 if unreviewed rows remain in --csv
+  --jobs N                 Max concurrent sim_c workers (default: %d)
   --min-tokens N           sim_c minimum run length -r (default: %d)
   --no-data                Hide constant/data-table matches
   --no-exceptions          Disable default path & provenance pair exclusions
@@ -176,7 +201,7 @@ Options:
   --percent                Also print sim_c -p file percentage summary
   --sim PATH               Path to sim_c binary
   -h, --help               Show this help
-`, prog, DefaultMinTokens)
+`, prog, DefaultCSVPath, DefaultCSVPath, DefaultMaxJobs, DefaultMinTokens)
 }
 
 func main() {
@@ -188,6 +213,19 @@ func main() {
 	}
 	if cli.showHelp {
 		usage(os.Args[0])
+		return
+	}
+
+	if cli.opt.ListUnreviewed {
+		unreviewed, total, err := ReadUnreviewedCSV(cli.opt.CSVPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error reading CSV: %v\n", err)
+			os.Exit(1)
+		}
+		PrintUnreviewedRecords(cli.opt.CSVPath, unreviewed, total)
+		if cli.opt.FailOnUnreviewed && len(unreviewed) > 0 {
+			os.Exit(1)
+		}
 		return
 	}
 
@@ -213,8 +251,29 @@ func main() {
 		os.Exit(1)
 	}
 
+	var csvRes *CSVSyncResult
+	if !cli.opt.NoCSV && cli.opt.CSVPath != "" {
+		res, err := MergeSimilaritiesCSV(cli.opt.CSVPath, reports)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error updating CSV database: %v\n", err)
+			os.Exit(1)
+		}
+		csvRes = &res
+	} else {
+		if err := PopulateSimilarityHashes(reports); err != nil {
+			fmt.Fprintf(os.Stderr, "Error computing similarity hashes: %v\n", err)
+			os.Exit(1)
+		}
+	}
+
 	PrintPercentSummaries(reports)
 	totalConflicts := PrintPairwiseSummary(reports, skipped)
 	PrintDetailedFindings(cli.opt, reports)
 	PrintFooter(reports, skipped, totalConflicts)
+	if csvRes != nil {
+		PrintCSVSummary(*csvRes)
+		if cli.opt.FailOnUnreviewed && csvRes.UnreviewedTotal > 0 {
+			os.Exit(1)
+		}
+	}
 }

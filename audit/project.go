@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 )
 
 // SourceFile represents a single C/C++ source or header file discovered in a project.
@@ -26,14 +27,15 @@ type ExcludedFile struct {
 
 // Project holds metadata, active source files, and exception records for one codebase.
 type Project struct {
-	Name     string
-	Root     string
-	LicStr   string
-	Lic      LicenseKind
-	IsTarget bool
-	Files    []SourceFile
-	Excluded []ExcludedFile
-	ByPath   map[string]*SourceFile
+	Name       string
+	Root       string
+	CommitHash string
+	LicStr     string
+	Lic        LicenseKind
+	IsTarget   bool
+	Files      []SourceFile
+	Excluded   []ExcludedFile
+	ByPath     map[string]*SourceFile
 }
 
 func isCSourceExt(name string) bool {
@@ -58,12 +60,13 @@ func LoadProject(cfg ProjectConfig, exceptions []ExceptionRule) (*Project, error
 	}
 
 	p := &Project{
-		Name:     cfg.Name,
-		Root:     root,
-		LicStr:   cfg.License,
-		Lic:      ParseLicense(cfg.License),
-		IsTarget: cfg.IsTarget,
-		ByPath:   make(map[string]*SourceFile),
+		Name:       cfg.Name,
+		Root:       root,
+		CommitHash: ResolveGitCommit(root),
+		LicStr:     cfg.License,
+		Lic:        ParseLicense(cfg.License),
+		IsTarget:   cfg.IsTarget,
+		ByPath:     make(map[string]*SourceFile),
 	}
 
 	err = filepath.WalkDir(root, func(fpath string, d fs.DirEntry, walkErr error) error {
@@ -98,19 +101,18 @@ func LoadProject(cfg ProjectConfig, exceptions []ExceptionRule) (*Project, error
 			return nil
 		}
 
-		lic, raw := ScanFileLicense(fpath)
 		p.Files = append(p.Files, SourceFile{
 			Path:    fpath,
 			RelPath: relSlash,
 			Size:    fileInfo.Size(),
-			SPDXLic: lic,
-			SPDXRaw: raw,
 		})
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
+
+	scanProjectLicenses(p.Files)
 
 	sort.Slice(p.Files, func(i, j int) bool {
 		return p.Files[i].Path < p.Files[j].Path
@@ -122,4 +124,32 @@ func LoadProject(cfg ProjectConfig, exceptions []ExceptionRule) (*Project, error
 		p.ByPath[p.Files[i].Path] = &p.Files[i]
 	}
 	return p, nil
+}
+
+func scanProjectLicenses(files []SourceFile) {
+	if len(files) == 0 {
+		return
+	}
+	workers := 8
+	if len(files) < workers {
+		workers = len(files)
+	}
+	jobs := make(chan int, workers*4)
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for idx := range jobs {
+				lic, raw := ScanFileLicense(files[idx].Path)
+				files[idx].SPDXLic = lic
+				files[idx].SPDXRaw = raw
+			}
+		}()
+	}
+	for i := range files {
+		jobs <- i
+	}
+	close(jobs)
+	wg.Wait()
 }

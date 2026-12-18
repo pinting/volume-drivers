@@ -6,13 +6,17 @@ import (
 )
 
 const (
-	DefaultMinTokens   = 28
-	MinAllowedTokens   = 8
-	LargeFileBytes     = 150 * 1024
-	MaxVerifyTokens    = 4096
-	MaxMappingTokens   = 800
-	MaxExcerptLines    = 12
-	ScannerMaxLineSize = 4 * 1024 * 1024
+	DefaultMinTokens      = 28
+	MinAllowedTokens      = 8
+	LargeFileBytes        = 150 * 1024
+	ExhaustiveMaxRefFiles = 600
+	MaxRefBatchFiles      = 500
+	MaxRefBatchBytes      = 12 * 1024 * 1024
+	DefaultMaxJobs        = 4
+	MaxVerifyTokens       = 4096
+	MaxMappingTokens      = 800
+	MaxExcerptLines       = 12
+	ScannerMaxLineSize    = 4 * 1024 * 1024
 )
 
 // ProjectConfig defines a project directory and its project-level SPDX license.
@@ -80,6 +84,18 @@ var DefaultProjects = []ProjectConfig{
 		Name:     "WinBtrfs",
 		License:  "LGPL-3.0-or-later",
 		Path:     "../btrfs/src",
+		IsTarget: false,
+	},
+	{
+		Name:     "Linux",
+		License:  "GPL-2.0-only",
+		Path:     "3rd_party/linux",
+		IsTarget: false,
+	},
+	{
+		Name:     "cryptsetup",
+		License:  "GPL-2.0-or-later",
+		Path:     "3rd_party/cryptsetup",
 		IsTarget: false,
 	},
 }
