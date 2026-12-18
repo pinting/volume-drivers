@@ -74,6 +74,7 @@ call :test_signing || exit /b 1
 
 echo Installing WinBtrfs files to %INSTALL_DIR%...
 if not exist "%INSTALL_DIR%\amd64" mkdir "%INSTALL_DIR%\amd64"
+call :lock_dir "%INSTALL_DIR%" || exit /b 1
 if /I not "%SRC_DIR%"=="%INSTALL_DIR%\" (
     for %%F in (btrfs.inf btrfs-vol.inf uninstall.bat) do copy /Y "%SRC_DIR%%%F" "%INSTALL_DIR%\%%F" >nul || exit /b 1
     for %%F in (btrfs.sys shellbtrfs.dll ubtrfs.dll mkbtrfs.exe) do copy /Y "%SRC_DIR%amd64\%%F" "%INSTALL_DIR%\amd64\%%F" >nul || exit /b 1
@@ -145,6 +146,29 @@ if errorlevel 1 (
     echo Error: not a Linux user id.
     exit /b 1
 )
+exit /b 0
+
+rem Only administrators may change what is in %1, which elevated programs use (the driver
+rem package it signs and installs, the uninstaller): a folder made in C:\ lets every user write
+rem in it, and rename it with its parent. Its parent keeps what it gives its other folders, but
+rem not the right to rename them.
+:lock_dir
+for %%P in ("%~1\..") do set "LOCK_PARENT=%%~fP"
+set "LOCK_DIR=%~1"
+powershell -NoProfile -Command ^
+    "$d = $env:LOCK_DIR; $p = $env:LOCK_PARENT; $sid = [Security.Principal.SecurityIdentifier];" ^
+    "$ok = @('S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464');" ^
+    "try { $ok += @(Get-LocalGroupMember -SID S-1-5-32-544 -ErrorAction Stop | ForEach-Object { $_.SID.Value }) } catch { };" ^
+    "foreach ($f in $p, $d) { if ((Get-Item -LiteralPath $f -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { Write-Host ('Error: ' + $f + ' is a link, not a folder.'); exit 1 } };" ^
+    "$bad = @(Get-ChildItem -LiteralPath $d -Recurse -Force | Where-Object { $o = $null; try { $o = (Get-Acl -LiteralPath $_.FullName).GetOwner($sid).Value } catch { }; ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $ok -notcontains $o } | ForEach-Object FullName);" ^
+    "if ($bad) { Write-Host 'Error: an administrator did not put these here; programs that run as administrator could load them:'; $bad | ForEach-Object { Write-Host ('  ' + $_) }; Write-Host 'Check and remove them, then run install.bat again.'; exit 1 }"
+if errorlevel 1 exit /b 1
+icacls "%LOCK_PARENT%" /setowner *S-1-5-32-544 /Q >nul || exit /b 1
+icacls "%LOCK_PARENT%" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F *S-1-5-32-545:(OI)(CI)RX *S-1-5-11:(OI)(CI)(IO)M *S-1-3-0:(OI)(CI)(IO)F /Q >nul || exit /b 1
+icacls "%LOCK_DIR%" /setowner *S-1-5-32-544 /T /C /Q >nul || exit /b 1
+icacls "%LOCK_DIR%" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F *S-1-5-32-545:(OI)(CI)RX /Q >nul || exit /b 1
+rem what is in it takes the folder's rights only (an empty folder: nothing to do)
+icacls "%LOCK_DIR%\*" /reset /T /C /Q >nul 2>&1
 exit /b 0
 
 rem Sets RESTART if Windows isn't running with test signing yet.

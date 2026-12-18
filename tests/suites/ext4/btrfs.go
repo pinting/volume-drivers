@@ -94,6 +94,7 @@ func testBtrfsInstaller(c *harness.Ctx) {
 	expect("after installing", true)
 	must(`C:\inst\btrfs\install.bat`, "--uid", "1234")
 	expect("after installing again", true)
+	expectLocked(c, "E20 after installing", makeLockUser(c), `C:\opt\winbtrfs`, `amd64\btrfs.sys`)
 	reboot()
 	c.Expect(strings.TrimSpace(c.MustPS(`(Get-Service btrfs).Status`, time.Minute)) == "Running", "E20: WinBtrfs doesn't run")
 

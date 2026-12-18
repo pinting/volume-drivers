@@ -6,6 +6,7 @@ package ext4
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -34,6 +35,68 @@ $o`, path, strings.Join(args, " ")), 10*time.Minute)
 	fmt.Sscanf(strings.TrimSpace(r.Stdout), "RC=%d", &rc)
 	c.Logf("E19 %s: exit code %d\n%s", path, rc, report.Tail(strings.TrimSpace(r.Stdout+r.Stderr), 1500))
 	return rc, r.Stdout + r.Stderr
+}
+
+// lockUser is the standard user E19 and E20 try the installed folders as.
+const lockUser = "e19user"
+
+// makeLockUser creates lockUser (again) and returns its password; it is removed at the end.
+func makeLockUser(c *harness.Ctx) string {
+	pw := fmt.Sprintf("E19-%d-x!", time.Now().UnixNano()%1e9)
+	c.MustPS(fmt.Sprintf(`Remove-LocalUser %[1]s -ErrorAction SilentlyContinue
+New-LocalUser %[1]s -Password (ConvertTo-SecureString '%[2]s' -AsPlainText -Force) -AccountNeverExpires -PasswordNeverExpires | Out-Null`, lockUser, pw), time.Minute)
+	c.Defer(func() { c.PS(`Remove-LocalUser `+lockUser+` -ErrorAction SilentlyContinue`, time.Minute) })
+	return pw
+}
+
+// lockProbe tries, as lockUser (a standard user), to add, change, delete and rename what is in
+// dir, and to rename dir's parent, then to read exe; it returns one line for each of these that
+// went otherwise than for an administrators' folder (nothing: dir is as it should be).
+func lockProbe(c *harness.Ctx, pw, dir, exe string) string {
+	return strings.TrimSpace(c.MustPS(fmt.Sprintf(`$ErrorActionPreference = 'Stop'
+Add-Type -Namespace E19 -Name Logon -MemberDefinition @'
+[DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] public static extern bool LogonUser(string user, string domain, string password, int type, int provider, out IntPtr token);
+[DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string name, uint access, int share, IntPtr sa, int disposition, int flags, IntPtr template);
+// what renaming a folder needs: DELETE on it, or delete-child on its parent; open files in it don't matter here
+public static void OpenToRename(string name) {
+	using (var h = CreateFileW(name, 0x10000, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
+		int e = Marshal.GetLastWin32Error();
+		if (h.IsInvalid) { if (e == 5) throw new UnauthorizedAccessException(name); throw new System.ComponentModel.Win32Exception(e); }
+	}
+}
+'@
+# (a running program's file can't be written by anyone: that says nothing about its rights)
+cmd /c 'taskkill /F /IM winlukstray.exe >nul 2>&1'
+for ($i = 0; $i -lt 20 -and (Get-Process winlukstray -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 500 }
+$t = [IntPtr]::Zero
+if (-not [E19.Logon]::LogonUser('%[1]s', '.', '%[2]s', 3, 0, [ref]$t)) { throw ('LogonUser: ' + [ComponentModel.Win32Exception]::new().Message) }
+$id = [Security.Principal.WindowsIdentity]::new($t)
+$d = '%[3]s'; $p = Split-Path $d; $exe = Join-Path $d '%[4]s'
+$tries = @(
+	@(('create a file in ' + $d), { [IO.File]::Create((Join-Path $d 'planted.dll')).Close() }),
+	@(('write ' + $exe), { [IO.File]::Open($exe, 'Open', 'Write', 'ReadWrite, Delete').Close() }),
+	@(('delete ' + $exe), { [IO.File]::Delete($exe) }),
+	@(('rename ' + $d), { [E19.Logon]::OpenToRename($d) }),
+	@(('rename ' + $p), { [E19.Logon]::OpenToRename($p) })
+)
+$out = [Collections.Generic.List[string]]::new()
+[Security.Principal.WindowsIdentity]::RunImpersonated($id.AccessToken, [Action]{
+	foreach ($x in $tries) {
+		try { & $x[1]; $out.Add('ALLOWED: ' + $x[0]) } catch {
+			$e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }
+			if ($e -isnot [UnauthorizedAccessException]) { $out.Add('NOT DENIED BUT FAILED: ' + $x[0] + ': ' + $e.Message) }
+		}
+	}
+	try { [IO.File]::ReadAllBytes($exe) | Out-Null } catch { $out.Add('DENIED: reading ' + $exe + ': ' + $_.Exception.Message) }
+})
+Remove-Item (Join-Path $d 'planted.dll') -Force -ErrorAction SilentlyContinue
+$out`, lockUser, pw, dir, exe), 2*time.Minute))
+}
+
+// expectLocked checks that a standard user can't change what elevated programs run from dir.
+func expectLocked(c *harness.Ctx, when, pw, dir, exe string) {
+	out := lockProbe(c, pw, dir, exe)
+	c.Expect(out == "", "%s: a standard user can change what elevated programs run from %s:\n%s", when, dir, out)
 }
 
 // installState is what the installers leave on the machine, one line per item.
@@ -129,6 +192,15 @@ Add-Content C:\inst\other\winext4.sys 'another'`, 2*time.Minute)
 	c.Expect(strings.TrimSpace(same) == "True", "E19: install.bat over a running driver didn't copy winext4.sys")
 	install()
 	expect("after installing over running drivers", true)
+	upw := makeLockUser(c)
+	expectLocked(c, "E19 after installing over running drivers", upw, `C:\opt\bin`, "winlukstray.exe")
+	// a file somebody else put there (a DLL the tray would load first): refused
+	c.MustPS(`New-Item -ItemType File -Force C:\opt\bin\version.dll | Out-Null
+icacls C:\opt\bin\version.dll /setowner `+lockUser+` /Q | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'icacls /setowner failed' }`, time.Minute)
+	rc, out = batch(c, `C:\inst\luks\install.bat`)
+	c.Expect(rc != 0 && strings.Contains(out, `C:\opt\bin\version.dll`), "E19: install.bat with a file of a standard user in C:\\opt\\bin: exit code %d\n%s", rc, out)
+	c.MustPS(`Remove-Item -Force C:\opt\bin\version.dll`, time.Minute)
 	owner("after install.bat --uid 1234", 1234)
 	must(`C:\inst\ext4\install.bat`, "<nul")
 	owner("after install.bat and Enter, over an installation with 1234", 1234)
@@ -141,6 +213,14 @@ Add-Content C:\inst\other\winext4.sys 'another'`, 2*time.Minute)
 	reboot()
 	expect("after uninstalling", false)
 	c.Expect(!testSigning(), "E19: test signing is still on")
+	// the folders' rights as earlier installers left them: inherited from C:\, which lets every user write
+	c.MustPS(`icacls C:\opt /reset /Q | Out-Null; icacls C:\opt\bin /reset /T /Q | Out-Null`, 2*time.Minute)
+	c.MustPS(`New-Item -ItemType File -Force C:\opt\bin\probe.txt | Out-Null`, time.Minute)
+	out = lockProbe(c, upw, `C:\opt\bin`, "probe.txt")
+	lines := strings.Split(strings.ReplaceAll(out, "\r", ""), "\n")
+	c.Expect(slices.Contains(lines, `ALLOWED: create a file in C:\opt\bin`) && slices.Contains(lines, `ALLOWED: rename C:\opt`),
+		"E19: with the old rights, the probe should have managed to plant a file and rename C:\\opt:\n%s", out)
+	c.MustPS(`Remove-Item -Force C:\opt\bin\probe.txt`, time.Minute)
 
 	// a fresh installation: both, then a restart
 	must(`C:\inst\ext4\install.bat`, "<nul")
@@ -151,6 +231,7 @@ Add-Content C:\inst\other\winext4.sys 'another'`, 2*time.Minute)
 	owner("after install.bat and Enter", 1000)
 	c.Expect(strings.Contains(c.PS(`C:\winluks\e4diag.exe stats`, time.Minute).Stdout, "self_test_failures=0"), "E19: the freshly installed WinExt4 doesn't run")
 	expect("after a fresh installation", true)
+	expectLocked(c, "E19 after a fresh installation", upw, `C:\opt\bin`, "winext4.sys")
 
 	// an ext4 volume in a LUKS container, by the installed winluks.exe
 	plain := mkfsExt4(c, "e19", "", 128)

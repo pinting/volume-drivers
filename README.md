@@ -161,6 +161,10 @@ Back up your disks first.
    Each driver's folder has an `install.bat` of its own, too. `--allow-removable` is for
    containers on USB disks. If Defender quarantines the files, exclude them:
    `Add-MpPreference -ExclusionPath C:\opt,C:\Windows\System32\drivers`
+
+   Only administrators may change `C:\opt\bin` and `C:\opt\winbtrfs` (programs that run as
+   administrator start from them), nor rename `C:\opt`. The installers set that, and stop if they
+   find a file there that an administrator didn't put there.
 4. Open the container from the tray icon or an elevated prompt. Leave out `--readonly` once you
    trust the drivers.
 
