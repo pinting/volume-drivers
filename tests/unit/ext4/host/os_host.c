@@ -86,13 +86,24 @@ static void power_cut(int fd) {
 }
 
 /* (fuzzing: one thread) */
+#if defined(__SANITIZE_ADDRESS__)
+void __sanitizer_print_stack_trace(void);
+#endif
 unsigned e4h_fail_alloc;
 uint32_t e4h_fail_seed;
 static bool no_memory(void) {
     if (!e4h_fail_alloc)
         return false;
     e4h_fail_seed = e4h_fail_seed * 1664525u + 1013904223u;
-    return (e4h_fail_seed >> 16) % e4h_fail_alloc == 0;
+    if ((e4h_fail_seed >> 16) % e4h_fail_alloc)
+        return false;
+#if defined(__SANITIZE_ADDRESS__)
+    if (getenv("E4_NOMEM_TRACE")) { /* where each injected failure hits (the ASan build's stacks) */
+        fprintf(stderr, "NOMEM\n");
+        __sanitizer_print_stack_trace();
+    }
+#endif
+    return true;
 }
 
 void *e4_os_alloc(size_t size) { return no_memory() ? NULL : malloc(size ? size : 1); }

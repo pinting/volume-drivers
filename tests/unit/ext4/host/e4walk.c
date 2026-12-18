@@ -14,7 +14,8 @@
 // Script lines: mkdir P MODE, create P MODE, write P OFF LEN SEED, trunc P SIZE,
 // falloc P OFF LEN MODE, symlink P TARGET, mknod P c|b|p|s MAJOR MINOR, link OLD NEW,
 // unlink P, rename OLD NEW [noreplace], setxattr P NAME LEN SEED, rmxattr P NAME,
-// chmod P MODE, chown P UID GID, utime P SEC NSEC, hold P, release P, commit, crash,
+// chmod P MODE, chown P UID GID, utime P SEC NSEC, hold P, release P, commit, crash, nomem N SEED
+// (from there on one in N allocations fails at random, 0: none),
 // chproj P ID; mksym P TARGET (an empty file becomes a symlink); label TEXT; "expect ERR" before a line makes it pass only if it fails with ERR (E4_ERR_*
 // without the prefix); "try " in front of a line prints "try LINE RESULT" and goes on. Written data at file offset o is byte (o & 3) of
 // ((o >> 2) * 2654435761 ^ SEED * 40503) (little-endian).
@@ -728,6 +729,11 @@ static int run_line(char *line) {
             }
     } else if (!strcmp(op, "commit")) {
         err = e4_commit(fs);
+    } else if (!strcmp(op, "nomem")) {
+        /* from here on one in N allocations fails (0: none), at random from SEED */
+        NEED(2);
+        e4h_fail_alloc = (unsigned)strtoul(v[1], NULL, 0);
+        e4h_fail_seed = (uint32_t)strtoul(v[2], NULL, 0);
     } else if (!strcmp(op, "crash")) {
         _exit(0); /* power cut: nothing more reaches the disk */
     } else if (!strcmp(op, "label")) {
