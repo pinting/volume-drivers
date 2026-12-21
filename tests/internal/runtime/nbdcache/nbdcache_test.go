@@ -122,3 +122,28 @@ func TestCacheSemantics(t *testing.T) {
 		t.Fatal("an applied write isn't in the image")
 	}
 }
+
+// A write the host can't store is an I/O error for the guest, and Err tells.
+func TestImageFailure(t *testing.T) {
+	img, s := setup(t)
+	if err := s.Err(); err != nil {
+		t.Fatal(err)
+	}
+	ro, err := os.Open(img) // writes to it fail
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	s.f.Close()
+	s.f = ro
+	s.mu.Unlock()
+	sock := filepath.Join(filepath.Dir(img), "nbd.sock")
+	out, err := exec.Command("qemu-io", "-f", "raw", "-t", "writethrough", "-c", "write -P 0xaa 0 4k",
+		"nbd+unix:///?socket="+sock).CombinedOutput()
+	if err == nil && !bytes.Contains(out, []byte("failed")) {
+		t.Fatalf("a write that can't be stored succeeded:\n%s", out)
+	}
+	if s.Err() == nil {
+		t.Fatal("the failure isn't reported")
+	}
+}

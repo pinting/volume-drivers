@@ -3,58 +3,94 @@
 
 package nbdcache
 
-func (s *Server) durable(off, n int64) []byte {
-	b := make([]byte, n)
-	_, _ = s.f.ReadAt(b, off) // past EOF stays zero
-	return b
+import (
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"slices"
+)
+
+// The disk's two layers: the image file is what the medium holds, pending what only its cache does.
+
+// failed keeps the first error of the image file (the host's: its work directory is full, say),
+// for Err. The guest gets it as an I/O error; without that, a write that never reached the image
+// would look like one that the drivers under test lost.
+func (s *Server) failed(err error) error {
+	if err != nil && s.err == nil && s.f != nil { // (nil: stopped)
+		s.err = fmt.Errorf("the host can't store %s: %w", s.path, err)
+	}
+	return err
 }
 
-func (s *Server) read(off, n int64) []byte {
-	out := s.durable(off, n)
-	if len(s.pending) == 0 {
-		return out
+// durable reads what the medium holds (zeros past the image's end).
+func (s *Server) durable(off, n int64) ([]byte, error) {
+	b := make([]byte, n)
+	if _, err := s.f.ReadAt(b, off); err != nil && !errors.Is(err, io.EOF) {
+		return nil, s.failed(err)
+	}
+	return b, nil
+}
+
+func (s *Server) store(atom int64, b []byte) error {
+	_, err := s.f.WriteAt(b, atom*s.atom)
+	return s.failed(err)
+}
+
+func newest(versions [][]byte) []byte { return versions[len(versions)-1] }
+
+func (s *Server) read(off, n int64) ([]byte, error) {
+	out, err := s.durable(off, n)
+	if err != nil || len(s.pending) == 0 {
+		return out, err
 	}
 	for a := off / s.atom; a <= (off+n-1)/s.atom; a++ {
 		if v := s.pending[a]; len(v) > 0 {
 			st := a * s.atom
 			lo, hi := max(st, off), min(st+s.atom, off+n)
-			copy(out[lo-off:hi-off], v[len(v)-1][lo-st:hi-st])
+			copy(out[lo-off:hi-off], newest(v)[lo-st:hi-st])
 		}
 	}
-	return out
+	return out, nil
 }
 
-func (s *Server) write(off int64, data []byte, fua bool) {
+func (s *Server) write(off int64, data []byte, fua bool) error {
 	n := int64(len(data))
 	for a := off / s.atom; a <= (off+n-1)/s.atom; a++ {
 		st := a * s.atom
 		lo, hi := max(st, off), min(st+s.atom, off+n)
-		var nv []byte
-		if lo == st && hi == st+s.atom {
-			nv = append([]byte(nil), data[lo-off:hi-off]...)
-		} else {
+		nv := make([]byte, s.atom)
+		if hi-lo < s.atom { // part of an atom: the rest stays as it is
 			if v := s.pending[a]; len(v) > 0 {
-				nv = append([]byte(nil), v[len(v)-1]...)
+				copy(nv, newest(v))
+			} else if old, err := s.durable(st, s.atom); err != nil {
+				return err
 			} else {
-				nv = s.durable(st, s.atom)
+				copy(nv, old)
 			}
-			copy(nv[lo-st:hi-st], data[lo-off:hi-off])
 		}
+		copy(nv[lo-st:hi-st], data[lo-off:hi-off])
 		if fua {
-			_, _ = s.f.WriteAt(nv, st)
+			if err := s.store(a, nv); err != nil {
+				return err
+			}
 			delete(s.pending, a)
 		} else {
 			s.pending[a] = append(s.pending[a], nv)
 		}
 	}
+	return nil
 }
 
 // flush makes everything pending durable. No fsync: the image file's content *is* the
 // durable state of the simulated disk (host crashes aren't simulated), and an fsync on a busy
 // host can block every guest request for many seconds.
-func (s *Server) flush() {
-	for a, v := range s.pending {
-		_, _ = s.f.WriteAt(v[len(v)-1], a*s.atom)
+func (s *Server) flush() error {
+	for _, a := range slices.Sorted(maps.Keys(s.pending)) {
+		if err := s.store(a, newest(s.pending[a])); err != nil {
+			return err
+		}
+		delete(s.pending, a)
 	}
-	s.pending = map[int64][][]byte{}
+	return nil
 }

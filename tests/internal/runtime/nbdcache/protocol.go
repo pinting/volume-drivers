@@ -8,14 +8,15 @@ import (
 	"errors"
 	"io"
 	"net"
+	"syscall"
 )
 
 const (
-	nbdMagic        = 0x4e42444d41474943 // "NBDMAGIC"
-	ihaveopt        = 0x49484156454F5054
-	optReplyMagic   = 0x3e889045565a9
-	reqMagic        = 0x25609513
-	simpleReplyMagc = 0x67446698
+	nbdMagic         = 0x4e42444d41474943 // "NBDMAGIC"
+	ihaveopt         = 0x49484156454F5054
+	optReplyMagic    = 0x3e889045565a9
+	reqMagic         = 0x25609513
+	simpleReplyMagic = 0x67446698
 
 	optExportName, optAbort, optList, optInfo, optGo = 1, 2, 3, 6, 7
 	repAck, repServer, repInfo                       = 1, 2, 3
@@ -188,24 +189,24 @@ func (s *Server) serve(c net.Conn) {
 				errno = eNoSpc
 			}
 		case typ == cmdRead:
-			data = s.read(off, ln)
+			data, err = s.read(off, ln)
 			s.stats.Reads++
 		case typ == cmdWrite:
-			s.write(off, payload, fua)
+			err = s.write(off, payload, fua)
 			s.stats.Writes++
 			s.stats.BytesWritten += ln
 			if fua {
 				s.stats.FUAWrites++
 			}
 		case typ == cmdWriteZeroes:
-			s.write(off, make([]byte, ln), fua)
+			err = s.write(off, make([]byte, ln), fua)
 			s.stats.WriteZeroes++
 		case typ == cmdTrim:
 			// a trimmed range may read back as anything: model it as zeroes, volatile
-			s.write(off, make([]byte, ln), false)
+			err = s.write(off, make([]byte, ln), false)
 			s.stats.Trims++
 		case typ == cmdFlush:
-			s.flush()
+			err = s.flush()
 			s.stats.Flushes++
 		case typ == cmdDisc:
 			s.mu.Unlock()
@@ -214,8 +215,14 @@ func (s *Server) serve(c net.Conn) {
 			errno = eInval
 		}
 		s.mu.Unlock()
+		if err != nil {
+			errno, data = eIO, nil
+			if errors.Is(err, syscall.ENOSPC) {
+				errno = eNoSpc
+			}
+		}
 		r := make([]byte, 16, 16+len(data))
-		be.PutUint32(r, simpleReplyMagc)
+		be.PutUint32(r, simpleReplyMagic)
 		be.PutUint32(r[4:], errno)
 		be.PutUint64(r[8:], handle)
 		if _, err := c.Write(append(r, data...)); err != nil {

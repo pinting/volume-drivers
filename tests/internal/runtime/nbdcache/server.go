@@ -16,10 +16,11 @@ package nbdcache
 
 import (
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"net"
 	"os"
-	"sort"
+	"slices"
 	"sync"
 	"time"
 )
@@ -62,6 +63,7 @@ type Server struct {
 	off     bool               // powered off by a crash
 	armed   *armedCrash
 	stats   Stats
+	err     error // the first failure of the image file
 	clients int
 	ln      net.Listener
 	Socket  string
@@ -120,6 +122,14 @@ func (s *Server) Stats() Stats {
 	return st
 }
 
+// Err returns the first error the image file gave: from then on the guest saw a broken disk,
+// which says nothing about the drivers under test.
+func (s *Server) Err() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.err
+}
+
 // PowerOn makes the disk work again after a crash.
 func (s *Server) PowerOn() {
 	s.mu.Lock()
@@ -163,19 +173,14 @@ func (s *Server) Crash(seed uint64, p float64) CrashResult {
 func (s *Server) crashLocked(seed uint64, p float64) CrashResult {
 	r := rand.New(rand.NewPCG(seed, 1))
 	var res CrashResult
-	idx := make([]int64, 0, len(s.pending))
-	for a := range s.pending {
-		idx = append(idx, a)
-	}
-	sort.Slice(idx, func(i, j int) bool { return idx[i] < idx[j] })
-	for _, a := range idx {
+	for _, a := range slices.Sorted(maps.Keys(s.pending)) {
 		v := s.pending[a]
 		if r.Float64() < p {
 			k := r.IntN(len(v))
 			if k != len(v)-1 {
 				res.OlderVersion++
 			}
-			_, _ = s.f.WriteAt(v[k], a*s.atom)
+			_ = s.store(a, v[k]) // (Err tells)
 			res.Applied++
 		} else {
 			res.Dropped++
