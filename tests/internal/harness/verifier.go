@@ -39,6 +39,16 @@ func (e *Env) Verifier(on bool, flags, faults string, drivers ...string) error {
 	return nil
 }
 
+// ResetVerifier turns Driver Verifier off if an earlier run was stopped before it did.
+func (e *Env) ResetVerifier() error {
+	const key = `HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management`
+	if strings.TrimSpace(e.VM.Guest.Out("(Get-ItemProperty '"+key+"').VerifyDrivers", time.Minute)) == "" {
+		return nil
+	}
+	report.Logf("Driver Verifier is still on, from an earlier run: turning it off")
+	return e.Verifier(false, "", "")
+}
+
 var failedAllocsRE = regexp.MustCompile(`(?i)allocations failed deliberately\s*:\s*(\d+)`)
 
 // WaitFaults waits until Driver Verifier's low-resources simulation fails allocations: it

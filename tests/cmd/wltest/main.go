@@ -201,6 +201,9 @@ func main() {
 			fatalf("detaching stale disks: %v", err)
 		}
 	}
+	if err := env.ResetVerifier(); err != nil {
+		fatalf("%v", err)
+	}
 	if cmd == "deploy" || !cfg.noDeploy {
 		out, err := env.Deploy()
 		if err != nil {

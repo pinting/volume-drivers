@@ -185,7 +185,7 @@ To uninstall, run `C:\opt\bin\uninstall-winluks.bat`, `C:\opt\bin\uninstall-wine
 ```bash
 sudo apt-get install -y qemu-system-x86 qemu-utils ovmf swtpm swtpm-tools xorriso \
   gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 cmake ninja-build osslsigncode openssl \
-  cryptsetup ntfs-3g exfatprogs dosfstools fdisk gdisk 7zip msitools golang-go \
+  cryptsetup btrfs-progs ntfs-3g exfatprogs dosfstools fdisk gdisk 7zip msitools golang-go \
   clang lld libclang-rt-dev
 
 git clone --recursive https://github.com/pinting/volume-drivers.git
@@ -198,6 +198,7 @@ make setup      # Install the VM (needs windows.iso)
 make install    # Install the drivers in the VM
 make check      # Run the host tests
 make test       # Run the VM tests, e.g. TEST_FLAGS="--enc luks --fs ext4"
+make test-loop  # Run all of them in the background, round after round; see STATE.txt
 ```
 
 The VM has 8 GiB of RAM and 6 CPUs (`VM_MEM`, `VM_CPUS`). Its administrator is `admin`, password

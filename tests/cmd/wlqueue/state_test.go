@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+// Copyright (C) 2026 Dénes Tornyi
+
+package main
+
+import (
+	"os"
+	"slices"
+	"testing"
+)
+
+const sampleLog = `22:33:08 ===== F4[btrfs@luks]: Flush really flushes: (31 s) no result line
+22:33:29 ===== F4[btrfs@luks]: PASS (21 s, work peak 21 MiB, 22.3 GiB free)
+22:33:29 ===== B2[btrfs@luks]: Windows formats Btrfs
+22:34:29 ===== B2[btrfs@luks]: FAIL (60 s, work peak 1 MiB, kept in /tmp/x, 22.3 GiB free)
+22:40:00 ===== E1[ext4@none]+verifier: PASS (5 s, work peak 1 MiB, 22.3 GiB free)
+22:50:00 ===== B2[btrfs@luks]: PASS (61 s, work peak 1 MiB, 22.3 GiB free)
+F4[btrfs@luks]           PASS     21 s     21 MiB  flush
+`
+
+func TestResults(t *testing.T) {
+	r := parseResults(sampleLog)
+	want := []result{{"F4[btrfs@luks]", "PASS", "22:33:29", 21}, {"B2[btrfs@luks]", "PASS", "22:50:00", 61}, {"E1[ext4@none]", "PASS", "22:40:00", 5}}
+	if !slices.Equal(r, want) {
+		t.Fatalf("got %v", r)
+	}
+	if s := testSeconds(sampleLog); s != 21+60+61+5 {
+		t.Fatalf("%d seconds", s)
+	}
+}
+
+func TestPart(t *testing.T) {
+	parts, err := parsePlan("# c\n\na | 5 | x | --enc luks --fs none,ext4 --skip F1\nb | 6 | y | --enc none --fs all\n")
+	if err != nil || len(parts) != 2 {
+		t.Fatal(parts, err)
+	}
+	if d := parts[0].drivers(); !slices.Equal(d, []string{"ext4", "luks"}) {
+		t.Errorf("a tests %v", d)
+	}
+	if d := parts[1].drivers(); !slices.Equal(d, []string{"btrfs", "ext4"}) {
+		t.Errorf("b tests %v", d)
+	}
+	if a := parts[0].withSkip([]string{"F2[ext4@luks]"}); a[len(a)-1] != "F1,F2[ext4@luks]" || parts[0].args[5] != "F1" {
+		t.Errorf("skip: %v, the part's own: %v", a, parts[0].args)
+	}
+	if a := parts[1].withSkip([]string{"F2", "F3"}); a[len(a)-2] != "--skip" || a[len(a)-1] != "F2,F3" {
+		t.Errorf("skip: %v", a)
+	}
+	if _, err := parsePlan("a | 5 | x | y\na | 5 | x | y\n"); err == nil {
+		t.Error("two parts of the same name")
+	}
+}
+
+func TestQueueFile(t *testing.T) {
+	b, err := os.ReadFile("../../queue.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parts, err := parsePlan(string(b)); err != nil || len(parts) == 0 {
+		t.Fatal(parts, err)
+	}
+}

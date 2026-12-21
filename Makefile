@@ -13,6 +13,7 @@
 #
 #   make check      Run the host tests (FUZZ_SECONDS per fuzz target)
 #   make test       Run the integration tests in the VM (TEST_FLAGS, TEST_WORK)
+#   make test-loop  Run all of them in the background, round after round (tests/queue.txt, STATE.txt)
 #
 #   make clean      Remove build outputs and scratch test data
 
@@ -96,7 +97,7 @@ BTRFS_FLAGS := -idirafter /usr/x86_64-w64-mingw32/include/ddk -include $(CURDIR)
 BTRFS_CERT := build/btrfs-signing
 DIST := dist
 
-.PHONY: build dist install check test setup start stop reset clean
+.PHONY: build dist install check test test-loop setup start stop reset clean
 
 build:
 	make -C luks
@@ -136,7 +137,7 @@ build:
 	osslsigncode sign -certs luks/build/test-signing.crt -key luks/build/test-signing.key -h sha256 \
 		-in build/guest/verifydisk.sys -out build/guest/verifydisk.signed >/dev/null
 	mv build/guest/verifydisk.signed build/guest/verifydisk.sys
-	(cd tests && go vet ./... && go build -o ../build/ ./cmd/wltest ./cmd/wlvm)
+	(cd tests && go vet ./... && go build -o ../build/ ./cmd/wltest ./cmd/wlvm ./cmd/wlqueue)
 
 dist: build
 	id=$$(git rev-parse --short HEAD)
@@ -173,6 +174,11 @@ test: build
 	[ -f $(VM)/.setup_done ] || make setup
 	mkdir -p $(TEST_WORK)
 	build/wltest run --work $(TEST_WORK) $(TEST_FLAGS)
+
+test-loop: build
+	make start
+	WLTEST_WORK=$(TEST_WORK) build/wlqueue start
+	echo "Progress: STATE.txt. To stop: build/wlqueue stop"
 
 setup:
 	[ -f $(VM)/.setup_done ] && [ -z "$(FORCE)" ] && { echo "VM already set up (use FORCE=1 to reinstall)."; exit 0; }
