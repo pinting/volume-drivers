@@ -9,7 +9,7 @@
 //
 // Orthogonal selection (any encryption layer x any file system):
 //
-//	--enc none,luks          encryption/block layers to test (alias: --stack; plain = none)
+//	--enc none,luks          encryption/block layers to test
 //	--fs  none,ntfs,exfat,ext4,btrfs  file systems to test ("none" = raw block / pure encryption tests, "all" = every FS)
 //	--only L3,F2[ext4@none]  run only matching test IDs, names, or instance names (--skip excludes)
 //
@@ -27,6 +27,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -78,32 +79,25 @@ func repoRoot() (string, error) {
 	}
 }
 
-type cliFlags struct {
-	encFlag   string
-	stackFlag string
-	fsFlag    string
-	layerFlag string
-	onlyFlag  string
-	skipFlag  string
-	keepGoing bool
-	verifier  bool
-	noDeploy  bool
-	seed      uint64
-	root      string
-	work      string
+type config struct {
+	enc, fs, only, skip string
+	keepGoing           bool
+	verifier            bool
+	noDeploy            bool
+	seed                uint64
+	root                string
+	work                string
 }
 
-func parseFlags(cmd string, args []string) (cliFlags, map[string]bool) {
+func parseFlags(cmd string, args []string) config {
 	fl := flag.NewFlagSet(cmd, flag.ExitOnError)
 	fl.Usage = usage
 
-	var cfg cliFlags
-	fl.StringVar(&cfg.encFlag, "enc", "luks", "encryption/block layers ("+strings.Join(enc.Names(), ", ")+", or all; alias: plain=none)")
-	fl.StringVar(&cfg.stackFlag, "stack", "", "legacy alias for --enc (luks, plain)")
-	fl.StringVar(&cfg.fsFlag, "fs", "none,ntfs", "file systems (none = raw block/encryption only, "+strings.Join(fs.Names(), ", ")+", or all)")
-	fl.StringVar(&cfg.layerFlag, "layer", "", "legacy filter: luks (raw block only), fs (file systems only), or luks,fs")
-	fl.StringVar(&cfg.onlyFlag, "only", "", "run only these tests (IDs, names, or instance names, comma-separated)")
-	fl.StringVar(&cfg.skipFlag, "skip", "", "exclude these tests")
+	var cfg config
+	fl.StringVar(&cfg.enc, "enc", "luks", "encryption/block layers ("+strings.Join(enc.Names(), ", ")+", or all)")
+	fl.StringVar(&cfg.fs, "fs", "none,ntfs", "file systems (none = raw block/encryption only, "+strings.Join(fs.Names(), ", ")+", or all)")
+	fl.StringVar(&cfg.only, "only", "", "run only these tests (IDs, names, or instance names, comma-separated)")
+	fl.StringVar(&cfg.skip, "skip", "", "exclude these tests")
 	fl.BoolVar(&cfg.keepGoing, "keep-going", false, "continue after a test failure")
 	fl.BoolVar(&cfg.verifier, "verifier", false, "run under Driver Verifier (non-reboot tests), then low-resources fault-injection pass")
 	fl.BoolVar(&cfg.noDeploy, "no-deploy", false, "skip deploying builds into the VM")
@@ -113,90 +107,48 @@ func parseFlags(cmd string, args []string) (cliFlags, map[string]bool) {
 
 	flag.CommandLine = fl
 	_ = fl.Parse(args)
-
-	set := map[string]bool{}
-	fl.Visit(func(f *flag.Flag) { set[f.Name] = true })
-	return cfg, set
+	return cfg
 }
 
-// buildSelection resolves CLI flags (including legacy --stack and --layer aliases)
-// into an orthogonal harness.Selection of (Enc layers x FS layers).
-func buildSelection(cfg cliFlags, set map[string]bool) (harness.Selection, error) {
-	sel := harness.Selection{
-		Only: splitList(cfg.onlyFlag),
-		Skip: splitList(cfg.skipFlag),
-	}
+// selection resolves the flags into the (encryption layers x file systems) to test.
+func (cfg config) selection() (harness.Selection, error) {
+	sel := harness.Selection{Only: splitList(cfg.only), Skip: splitList(cfg.skip)}
 
-	// 1. Encryption / block layers (--enc, or legacy --stack).
-	encSpec := cfg.encFlag
-	if set["stack"] && !set["enc"] {
-		encSpec = cfg.stackFlag
-	}
-	encNames := splitList(encSpec)
-	if len(encNames) == 1 && strings.EqualFold(encNames[0], "all") {
-		encNames = enc.Names()
-	}
-	seenEnc := map[string]bool{}
-	for _, name := range encNames {
-		layer, err := enc.Lookup(name)
-		if err != nil {
-			return sel, err
-		}
-		if !seenEnc[layer.Name()] {
-			seenEnc[layer.Name()] = true
-			sel.Encs = append(sel.Encs, layer)
-		}
-	}
-
-	// 2. File systems (--fs: "none" enables raw block tests, "all" enables all registered FSs).
-	fsNames := splitList(cfg.fsFlag)
-	seenFS := map[string]bool{}
-	for _, name := range fsNames {
-		switch strings.ToLower(name) {
-		case "none":
-			sel.IncludeRaw = true
-		case "all":
-			for _, f := range fs.All() {
-				if !seenFS[f.Name()] {
-					seenFS[f.Name()] = true
-					sel.FS = append(sel.FS, f)
-				}
+	for _, name := range splitList(cfg.enc) {
+		layers := enc.All()
+		if name != "all" {
+			l, err := enc.Lookup(name)
+			if err != nil {
+				return sel, err
 			}
-		default:
+			layers = []enc.Layer{l}
+		}
+		for _, l := range layers {
+			if !slices.Contains(sel.Encs, l) {
+				sel.Encs = append(sel.Encs, l)
+			}
+		}
+	}
+
+	for _, name := range splitList(cfg.fs) {
+		if name == "none" {
+			sel.IncludeRaw = true
+			continue
+		}
+		systems := fs.All()
+		if name != "all" {
 			f, err := fs.Lookup(name)
 			if err != nil {
 				return sel, err
 			}
-			if !seenFS[f.Name()] {
-				seenFS[f.Name()] = true
+			systems = []fs.FileSystem{f}
+		}
+		for _, f := range systems {
+			if !slices.ContainsFunc(sel.FS, func(have fs.FileSystem) bool { return have.Name() == f.Name() }) {
 				sel.FS = append(sel.FS, f)
 			}
 		}
 	}
-
-	// 3. Legacy --layer filter (optional): narrows raw block vs FS tests.
-	if set["layer"] {
-		wantRaw, wantFS := false, false
-		for _, l := range splitList(cfg.layerFlag) {
-			switch strings.ToLower(l) {
-			case "luks", "block":
-				wantRaw = true
-			case "fs":
-				wantFS = true
-			default:
-				return sel, fmt.Errorf("unknown --layer %q (expected luks, block, or fs)", l)
-			}
-		}
-		sel.IncludeRaw = wantRaw
-		if !wantFS {
-			sel.FS = nil
-		}
-		if wantRaw && !set["enc"] && !set["stack"] && len(sel.Encs) == 0 {
-			luksLayer, _ := enc.Lookup("luks")
-			sel.Encs = []enc.Layer{luksLayer}
-		}
-	}
-
 	return sel, nil
 }
 
@@ -206,8 +158,8 @@ func main() {
 		os.Exit(2)
 	}
 	cmd := os.Args[1]
-	cfg, set := parseFlags(cmd, os.Args[2:])
-	sel, err := buildSelection(cfg, set)
+	cfg := parseFlags(cmd, os.Args[2:])
+	sel, err := cfg.selection()
 	if err != nil {
 		fatalf("%v", err)
 	}
@@ -261,7 +213,7 @@ func main() {
 	}
 
 	started := time.Now()
-	opts := harness.Options{Selection: sel, KeepGoing: cfg.keepGoing}
+	opts := harness.Options{KeepGoing: cfg.keepGoing}
 	var results []harness.Result
 	if cfg.verifier {
 		results = runUnderVerifier(env, sel, opts)

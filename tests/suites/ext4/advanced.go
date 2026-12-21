@@ -12,10 +12,10 @@ import (
 	"strings"
 	"time"
 
-	"volume-drivers.test/internal/targets/fs/ext4img"
-	"volume-drivers.test/internal/harness"
 	"volume-drivers.test/internal/common/image"
 	"volume-drivers.test/internal/common/report"
+	"volume-drivers.test/internal/harness"
+	"volume-drivers.test/internal/targets/fs/ext4img"
 )
 
 func init() {

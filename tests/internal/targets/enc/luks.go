@@ -12,11 +12,11 @@ import (
 	"strings"
 	"time"
 
-	"volume-drivers.test/internal/targets/fs"
 	"volume-drivers.test/internal/common/image"
-	"volume-drivers.test/internal/targets/luks"
 	"volume-drivers.test/internal/common/report"
 	"volume-drivers.test/internal/runtime/vm"
+	"volume-drivers.test/internal/targets/fs"
+	"volume-drivers.test/internal/targets/luks"
 )
 
 // LUKS is the WinLUKS encryption layer.
@@ -29,9 +29,9 @@ var (
 	luksLogProblems = regexp.MustCompile(`self-test FAILED|differs from software|leak`)
 )
 
-func (LUKS) Name() string        { return "luks" }
-func (LUKS) DriverName() string  { return "winluks.sys" }
-func (LUKS) Encrypted() bool     { return true }
+func (LUKS) Name() string       { return "luks" }
+func (LUKS) DriverName() string { return "winluks.sys" }
+func (LUKS) Encrypted() bool    { return true }
 func (LUKS) DistDir(root string) string {
 	return filepath.Join(root, "luks", "dist")
 }

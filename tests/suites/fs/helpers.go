@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Dénes Tornyi
 
 // Package fs holds the tests of the file system layer: a file system (the one selected
-// with --fs) on a volume of the stack under test (--stack: on WinLUKS, or on a plain disk
+// with --fs) on a volume of the stack under test (--enc: on WinLUKS, or on a plain disk
 // as the baseline). They use harness.Volume only, so the same test runs on either stack
 // and on any file system; tests of WinLUKS' own behaviour with a mounted file system
 // (close, removal, sleep) are marked as having no plain variant.
@@ -14,13 +14,13 @@ import (
 	"strings"
 	"time"
 
-	"volume-drivers.test/internal/targets/fs"
-	"volume-drivers.test/internal/runtime/guesttools"
-	"volume-drivers.test/internal/harness"
 	"volume-drivers.test/internal/common/image"
 	"volume-drivers.test/internal/common/pattern"
 	"volume-drivers.test/internal/common/report"
+	"volume-drivers.test/internal/harness"
+	"volume-drivers.test/internal/runtime/guesttools"
 	"volume-drivers.test/internal/runtime/vm"
+	"volume-drivers.test/internal/targets/fs"
 )
 
 const (

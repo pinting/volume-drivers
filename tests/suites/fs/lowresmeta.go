@@ -43,6 +43,7 @@ func init() {
 //   - t<k>.bin and the .ok files' stream "s": written, truncated, extended and zeroed at random;
 //     byte i is either the pattern's byte for i, never 0, or 0 (a hole, an extension, a zeroed
 //     range). Anything else is stale data or another file's.
+//
 // Each round checks every file once the volume is mounted (what the last mount left), changes
 // them, and checks them again.
 const lowresMetaPS = `

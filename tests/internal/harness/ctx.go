@@ -12,12 +12,12 @@ import (
 	"strings"
 	"time"
 
+	"volume-drivers.test/internal/common/image"
+	"volume-drivers.test/internal/common/report"
+	"volume-drivers.test/internal/runtime/nbdcache"
+	"volume-drivers.test/internal/runtime/vm"
 	"volume-drivers.test/internal/targets/enc"
 	"volume-drivers.test/internal/targets/fs"
-	"volume-drivers.test/internal/common/image"
-	"volume-drivers.test/internal/runtime/nbdcache"
-	"volume-drivers.test/internal/common/report"
-	"volume-drivers.test/internal/runtime/vm"
 )
 
 // Passphrase is the default passphrase for test containers.

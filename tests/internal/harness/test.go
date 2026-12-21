@@ -2,8 +2,8 @@
 // Copyright (C) 2026 Dénes Tornyi
 
 // Package harness runs the integration tests over an orthogonal matrix of
-// encryption/block layers (internal/enc: "none", "luks", ...) and file systems
-// (internal/fs: "none" for raw block tests, "ntfs", "exfat", "ext4", ...).
+// encryption/block layers (internal/targets/enc: "none", "luks", ...) and file systems
+// (internal/targets/fs: "none" for raw block tests, "ntfs", "exfat", "ext4", ...).
 //
 // Each registered test declares whether it tests a raw block/encryption layer
 // (RawBlock: true, no file system) or a file system on top of a block layer
@@ -13,6 +13,7 @@ package harness
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"volume-drivers.test/internal/targets/enc"
@@ -21,7 +22,7 @@ import (
 
 // Test is a registered integration test.
 type Test struct {
-	ID    string // short stable ID: L1..L13, F1..F17, E1..E16
+	ID    string // short stable ID: L1, F12, E3, B9, P1, S1
 	Name  string // short slug: raw-oracle, interop, ext4-automount
 	Title string
 	Run   func(c *Ctx)
@@ -91,9 +92,9 @@ func Tests() []*Test {
 	return out
 }
 
+// idNum is the number in a test ID ("F12": 12).
 func idNum(id string) int {
-	n := 0
-	fmt.Sscanf(strings.TrimLeft(id, "LFEPB"), "%d", &n)
+	n, _ := strconv.Atoi(strings.TrimLeft(id, "ABCDEFGHIJKLMNOPQRSTUVWXYZ"))
 	return n
 }
 
@@ -160,13 +161,10 @@ type Skipped struct {
 
 func matchesPattern(inst Instance, patterns []string) bool {
 	name := inst.Name()
-	// Accept legacy "@plain]" spelling as an alias for "@none]".
-	alias := strings.ReplaceAll(name, "@none]", "@plain]")
 	for _, p := range patterns {
 		if strings.EqualFold(p, inst.Test.ID) ||
 			strings.EqualFold(p, inst.Test.Name) ||
-			strings.EqualFold(p, name) ||
-			strings.EqualFold(p, alias) {
+			strings.EqualFold(p, name) {
 			return true
 		}
 	}
@@ -188,7 +186,7 @@ func (s Selection) Expand(lowResources bool) ([]Instance, []Skipped) {
 				continue
 			}
 			for _, e := range s.Encs {
-				if t.OnlyEnc != "" && enc.Normalize(t.OnlyEnc) != e.Name() {
+				if t.OnlyEnc != "" && t.OnlyEnc != e.Name() {
 					continue
 				}
 				cands = append(cands, Instance{Test: t, Enc: e})
@@ -210,11 +208,11 @@ func (s Selection) Expand(lowResources bool) ([]Instance, []Skipped) {
 			}
 			// FS-specific tests pinned to a single encryption layer (e.g. raw ext4 disk layouts)
 			// are silently omitted for other layers unless explicitly requested.
-			if t.OnlyFS != "" && t.OnlyEnc != "" && enc.Normalize(t.OnlyEnc) != inst.Enc.Name() {
+			if t.OnlyFS != "" && t.OnlyEnc != "" && t.OnlyEnc != inst.Enc.Name() {
 				continue
 			}
 			switch {
-			case t.OnlyEnc != "" && enc.Normalize(t.OnlyEnc) != inst.Enc.Name():
+			case t.OnlyEnc != "" && t.OnlyEnc != inst.Enc.Name():
 				why := t.OnlyEncWhy
 				if why == "" {
 					why = "requires encryption layer " + t.OnlyEnc

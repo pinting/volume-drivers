@@ -14,10 +14,10 @@ import (
 	"syscall"
 	"time"
 
-	"volume-drivers.test/internal/targets/enc"
 	"volume-drivers.test/internal/common/image"
 	"volume-drivers.test/internal/common/report"
 	"volume-drivers.test/internal/runtime/vm"
+	"volume-drivers.test/internal/targets/enc"
 )
 
 // Result records the outcome of one test instance.
@@ -35,10 +35,7 @@ type Result struct {
 
 // Options control how a test run executes.
 type Options struct {
-	Selection
-	KeepGoing bool
-	Verifier  bool
-	NoDeploy  bool
+	KeepGoing bool   // go on after a test failed
 	Label     string // suffix appended to instance names (e.g. "+verifier")
 }
 

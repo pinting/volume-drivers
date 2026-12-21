@@ -16,10 +16,10 @@ import (
 	"sort"
 	"strings"
 
-	"volume-drivers.test/internal/targets/fs"
 	"volume-drivers.test/internal/common/image"
-	"volume-drivers.test/internal/targets/luks"
 	"volume-drivers.test/internal/runtime/vm"
+	"volume-drivers.test/internal/targets/fs"
+	"volume-drivers.test/internal/targets/luks"
 )
 
 // DefaultPassphrase is the standard passphrase used by integration test containers.
@@ -95,28 +95,13 @@ type Layer interface {
 	CheckIntegrity(disk *PreparedDisk) error
 }
 
-var (
-	registry = map[string]Layer{}
-	aliases  = map[string]string{
-		"plain": "none",
-	}
-)
+var registry = map[string]Layer{}
 
 func register(l Layer) { registry[l.Name()] = l }
 
-// Normalize resolves aliases (e.g. "plain" -> "none") and lower-cases name.
-func Normalize(name string) string {
-	n := strings.ToLower(strings.TrimSpace(name))
-	if canon, ok := aliases[n]; ok {
-		return canon
-	}
-	return n
-}
-
-// Lookup finds a registered encryption layer by name or alias.
+// Lookup finds a registered encryption layer by name (case-insensitive).
 func Lookup(name string) (Layer, error) {
-	canon := Normalize(name)
-	l, ok := registry[canon]
+	l, ok := registry[strings.ToLower(name)]
 	if !ok {
 		return nil, fmt.Errorf("unknown encryption layer %q (known: %s)", name, strings.Join(Names(), ", "))
 	}

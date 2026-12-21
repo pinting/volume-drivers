@@ -8,11 +8,11 @@ import (
 	"os"
 	"time"
 
-	"volume-drivers.test/internal/targets/fs/ext4img"
-	"volume-drivers.test/internal/harness"
 	"volume-drivers.test/internal/common/image"
 	"volume-drivers.test/internal/common/pattern"
+	"volume-drivers.test/internal/harness"
 	"volume-drivers.test/internal/runtime/vm"
+	"volume-drivers.test/internal/targets/fs/ext4img"
 )
 
 func init() {
@@ -25,11 +25,11 @@ func init() {
 }
 
 type diskLayout struct {
-	name          string
-	build         func(diskPath string) error
-	opts          harness.DiskOpts
-	expected      map[int]ext4img.Tree // partition number -> expected manifest
-	verifyReplug  bool
+	name         string
+	build        func(diskPath string) error
+	opts         harness.DiskOpts
+	expected     map[int]ext4img.Tree // partition number -> expected manifest
+	verifyReplug bool
 }
 
 func testAutomount(c *harness.Ctx) {

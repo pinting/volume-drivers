@@ -9,8 +9,8 @@ import (
 	"sort"
 	"strings"
 
-	"volume-drivers.test/internal/targets/enc"
 	"volume-drivers.test/internal/harness"
+	"volume-drivers.test/internal/targets/enc"
 )
 
 // Differential tests run a third-party file system suite on an unencrypted baseline volume

@@ -10,11 +10,11 @@ import (
 	"strings"
 	"time"
 
-	"volume-drivers.test/internal/targets/fs"
 	"volume-drivers.test/internal/common/image"
-	"volume-drivers.test/internal/targets/luks"
 	"volume-drivers.test/internal/common/pattern"
 	"volume-drivers.test/internal/runtime/vm"
+	"volume-drivers.test/internal/targets/fs"
+	"volume-drivers.test/internal/targets/luks"
 )
 
 // LUKS-specific convenience helpers on Ctx, used by pure LUKS tests and LUKS-specific

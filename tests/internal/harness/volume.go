@@ -8,12 +8,12 @@ import (
 	"os"
 	"strings"
 
+	"volume-drivers.test/internal/common/image"
+	"volume-drivers.test/internal/common/report"
+	"volume-drivers.test/internal/runtime/nbdcache"
 	"volume-drivers.test/internal/targets/enc"
 	"volume-drivers.test/internal/targets/fs"
-	"volume-drivers.test/internal/common/image"
 	"volume-drivers.test/internal/targets/luks"
-	"volume-drivers.test/internal/runtime/nbdcache"
-	"volume-drivers.test/internal/common/report"
 )
 
 // VolumeSpec describes a file system volume to create on the active encryption layer.

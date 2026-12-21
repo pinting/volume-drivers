@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
+	"volume-drivers.test/internal/common/hostexec"
 	"volume-drivers.test/internal/targets/enc"
 	"volume-drivers.test/internal/targets/fs"
-	"volume-drivers.test/internal/common/hostexec"
 )
 
 // drivers returns the file system drivers of this run: all but those that are deployed on

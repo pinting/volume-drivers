@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"volume-drivers.test/internal/targets/fs"
 	"volume-drivers.test/internal/common/image"
 	"volume-drivers.test/internal/common/report"
 	"volume-drivers.test/internal/runtime/vm"
+	"volume-drivers.test/internal/targets/fs"
 )
 
 // None is the pass-through block layer with no encryption: a plain MBR-partitioned disk.
@@ -23,14 +23,14 @@ func init() { register(None{}) }
 
 const plainPartitionStart = image.MiB
 
-func (None) Name() string        { return "none" }
-func (None) DriverName() string  { return "" }
-func (None) Encrypted() bool     { return false }
+func (None) Name() string          { return "none" }
+func (None) DriverName() string    { return "" }
+func (None) Encrypted() bool       { return false }
 func (None) DistDir(string) string { return "" }
 
-func (None) Deploy(*vm.Machine, string) (string, error) { return "", nil }
+func (None) Deploy(*vm.Machine, string) (string, error)          { return "", nil }
 func (None) Cleanup(*vm.Guest, fs.FileSystem) (string, []string) { return "", nil }
-func (None) CheckIntegrity(*PreparedDisk) error         { return nil }
+func (None) CheckIntegrity(*PreparedDisk) error                  { return nil }
 
 func (None) PrepareDisk(req DiskRequest) (*PreparedDisk, error) {
 	sector := req.DiskSector

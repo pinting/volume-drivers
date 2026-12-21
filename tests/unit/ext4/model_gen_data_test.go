@@ -90,7 +90,7 @@ func (m *model) genFallocate(add func(string)) {
 	}
 	_, f, _ := m.lookup(p)
 	size := int64(len(f.data))
-	off := int64(m.r.Intn(int(size)+4*m.bs+1))
+	off := int64(m.r.Intn(int(size) + 4*m.bs + 1))
 	n := int64(1 + m.r.Intn(64*m.bs))
 	modes := []int{0, 1, 2, 4, 5}
 	mode := modes[m.r.Intn(len(modes))]

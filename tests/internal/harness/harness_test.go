@@ -91,11 +91,4 @@ func TestSelectionOrthogonalMatrix(t *testing.T) {
 	if d := sel.VerifierDrivers(); !slices.Equal(d, []string{"winluks.sys", "winext4.sys"}) {
 		t.Fatalf("stacked verifier drivers: got %v", d)
 	}
-
-	// 4. Legacy @plain alias matches @none instances
-	sel = harness.Selection{Encs: []enc.Layer{noneEnc}, FS: []fs.FileSystem{ext4FS}, Only: []string{"T_FS_ANY[ext4@plain]"}}
-	run, _ = sel.Expand(false)
-	if len(run) != 1 || run[0].Name() != "T_FS_ANY[ext4@none]" {
-		t.Fatalf("@plain alias match failed: got %v", run)
-	}
 }

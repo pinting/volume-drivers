@@ -11,9 +11,9 @@ import (
 	"syscall"
 	"time"
 
+	"volume-drivers.test/internal/common/report"
 	"volume-drivers.test/internal/runtime/nbdcache"
 	"volume-drivers.test/internal/runtime/qmp"
-	"volume-drivers.test/internal/common/report"
 )
 
 // PowerCut cuts the power of the whole machine: the volatile-cache disks lose (some of)

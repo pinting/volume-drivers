@@ -189,8 +189,8 @@ func FindKeysIn(r io.Reader, keys map[string][]byte) (map[string][]KeyFind, []st
 	const chunk = 64 << 20
 	const keep = 256 // kept from the chunk before: a piece across the boundary, and context
 	buf := make([]byte, keep+chunk)
-	have := 0       // bytes in buf
-	var base int64  // the stream offset of buf[0]
+	have := 0      // bytes in buf
+	var base int64 // the stream offset of buf[0]
 	found := map[string][]KeyFind{}
 	var context []string
 	for {

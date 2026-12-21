@@ -16,8 +16,8 @@ import (
 	"syscall"
 	"time"
 
-	"volume-drivers.test/internal/runtime/qmp"
 	"volume-drivers.test/internal/common/report"
+	"volume-drivers.test/internal/runtime/qmp"
 )
 
 // Machine is the VM: QEMU, its test disks and the guest.

@@ -7,10 +7,10 @@ import (
 	"fmt"
 	"strings"
 
-	"volume-drivers.test/internal/runtime/guesttools"
 	"volume-drivers.test/internal/harness"
-	"volume-drivers.test/internal/targets/luks"
+	"volume-drivers.test/internal/runtime/guesttools"
 	"volume-drivers.test/internal/runtime/vm"
+	"volume-drivers.test/internal/targets/luks"
 )
 
 func init() {
