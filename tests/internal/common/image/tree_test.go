@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -34,5 +35,18 @@ func TestMakeTree(t *testing.T) {
 	back, err := HashTree(filepath.Join(filepath.Dir(filepath.Join(t.TempDir(), "x")), "tree"))
 	if err == nil && len(back) != 0 {
 		t.Errorf("HashTree of a missing directory: %v", back)
+	}
+}
+
+func TestCompare(t *testing.T) {
+	want := Tree{"a": "1", "b": "2", "dir/c": "3"}
+	got := Tree{"a": "1", "b": "x", "new": "4", "tmp/d": "5", "$RECYCLE.BIN/desktop.ini": "6",
+		"System Volume Information/tracking.log": "7"}
+	diffs := []string{"content differs: b", "missing: dir/c", "unexpected: new"}
+	if p := Compare(want, got, "tmp/"); !slices.Equal(p, diffs) {
+		t.Errorf("Compare: %q, want %q", p, diffs)
+	}
+	if p := Compare(want, want); len(p) != 0 {
+		t.Errorf("Compare of equal trees: %q", p)
 	}
 }

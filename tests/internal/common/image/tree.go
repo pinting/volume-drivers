@@ -158,9 +158,10 @@ func HashTree(root string) (Tree, error) {
 }
 
 // Compare lists how got differs from expected; paths in got starting with one of ignore
-// are allowed extras.
+// are allowed extras, as are those in WindowsDirs.
 func Compare(expected, got Tree, ignore ...string) []string {
 	var problems []string
+	ignore = append(slices.Clone(ignore), WindowsDirs...)
 	for k, h := range expected {
 		g, ok := got[k]
 		switch {
