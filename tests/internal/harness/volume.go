@@ -48,7 +48,6 @@ type Volume struct {
 	Letter    string           // assigned drive letter (e.g. "P")
 	Number    int              // encryption-driver volume number (if applicable)
 	Output    string           // last mount/open command output
-	mounted   bool
 }
 
 // Encrypted reports whether the volume sits on an encrypted block layer.
@@ -88,7 +87,6 @@ func (c *Ctx) NewVolume(spec VolumeSpec) *Volume {
 		HostFiles:  spec.HostFiles,
 		FS:         c.FS,
 		LUKSFormat: spec.Format,
-		Passphrase: Passphrase,
 	}
 	prepared, err := layer.PrepareDisk(req)
 	c.Must(err, "preparing %s volume %s", layer.Name(), spec.ID)
@@ -118,7 +116,7 @@ func (c *Ctx) NewVolume(spec VolumeSpec) *Volume {
 	}
 
 	v.Plug()
-	v.mountWithInit(true)
+	v.must(v.mount(true), "mounting")
 	return v
 }
 
@@ -140,16 +138,20 @@ func (v *Volume) mountTarget(initialize bool) enc.MountTarget {
 		HostMade:   v.Spec.HostMade,
 		Initialize: initialize,
 		FS:         v.FS,
-		Passphrase: Passphrase,
 	}
 }
 
-func (v *Volume) mountWithInit(initialize bool) {
+func (v *Volume) mount(initialize bool) error {
 	res, err := v.Enc.Mount(v.c.G, v.mountTarget(initialize))
-	v.c.Must(err, "mounting %s (%s@%s)", v.Spec.ID, v.FS.Name(), v.Enc.Name())
-	v.Number = res.VolumeNumber
-	v.Output = res.Output
-	v.mounted = true
+	if err != nil {
+		return err
+	}
+	v.Number, v.Output = res.VolumeNumber, res.Output
+	return nil
+}
+
+func (v *Volume) must(err error, doing string) {
+	v.c.Must(err, "%s %s (%s@%s)", doing, v.Spec.ID, v.FS.Name(), v.Enc.Name())
 }
 
 // Plug attaches the volume's disk to the guest VM.
@@ -158,51 +160,27 @@ func (v *Volume) Plug() {
 }
 
 // Unplug detaches the volume's disk from the guest VM (surprise removal if mounted).
-func (v *Volume) Unplug() {
-	v.c.Detach(v.Spec.ID)
-	v.mounted = false
-}
+func (v *Volume) Unplug() { v.c.Detach(v.Spec.ID) }
 
 // Rediscover locates the volume's disk number again after a VM reboot or power cut.
-func (v *Volume) Rediscover() {
-	v.Disk = v.c.DiskNumber(v.Spec.ID)
-	v.mounted = !v.Encrypted()
-}
+func (v *Volume) Rediscover() { v.Disk = v.c.DiskNumber(v.Spec.ID) }
 
 // Dev returns the guest disk device identifier in winluks.exe syntax (e.g. "disk2").
 func (v *Volume) Dev() string { return fmt.Sprintf("disk%d", v.Disk) }
 
 // Mount makes the file system available at v.Letter.
-func (v *Volume) Mount() { v.mountWithInit(false) }
+func (v *Volume) Mount() { v.must(v.TryMount(), "mounting") }
 
 // TryMount is Mount that returns its error instead of failing the test (for mounts that may
 // fail by design: the low-resources simulation).
-func (v *Volume) TryMount() error {
-	res, err := v.Enc.Mount(v.c.G, v.mountTarget(false))
-	if err != nil {
-		return err
-	}
-	v.Number = res.VolumeNumber
-	v.Output = res.Output
-	v.mounted = true
-	return nil
-}
+func (v *Volume) TryMount() error { return v.mount(false) }
 
 // Unmount cleanly flushes and dismounts the file system from the guest.
-func (v *Volume) Unmount() {
-	v.c.Must(v.Enc.Unmount(v.c.G, v.mountTarget(false)), "unmounting %s (%s@%s)", v.Spec.ID, v.FS.Name(), v.Enc.Name())
-	v.mounted = false
-}
+func (v *Volume) Unmount() { v.must(v.TryUnmount(), "unmounting") }
 
 // TryUnmount is Unmount that returns its error instead of failing the test (for a volume
 // that a probe of a known bug has corrupted: the caller unplugs it then).
-func (v *Volume) TryUnmount() error {
-	if err := v.Enc.Unmount(v.c.G, v.mountTarget(false)); err != nil {
-		return err
-	}
-	v.mounted = false
-	return nil
-}
+func (v *Volume) TryUnmount() error { return v.Enc.Unmount(v.c.G, v.mountTarget(false)) }
 
 // Remount unmounts and mounts the volume again so cached data is re-read from disk.
 func (v *Volume) Remount() {
@@ -262,6 +240,7 @@ func (v *Volume) HostVerify(expected image.Tree, ignore ...string) {
 
 // Done verifies encryption-layer metadata integrity and deletes the disk image.
 func (v *Volume) Done() {
-	v.c.Expect(v.Enc.CheckIntegrity(v.Prepared) == nil, "%s: encryption layer integrity check failed", v.Spec.ID)
+	err := v.Enc.CheckIntegrity(v.Prepared)
+	v.c.Expect(err == nil, "%s: encryption layer integrity check failed: %v", v.Spec.ID, err)
 	v.c.DoneWith(v.Image)
 }

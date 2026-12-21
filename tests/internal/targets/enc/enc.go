@@ -30,13 +30,12 @@ type DiskRequest struct {
 	WorkDir    string
 	Name       string        // base filename prefix (e.g. "F1_f1a")
 	Size       int64         // file system / payload size in bytes
-	DiskSector int           // disk logical sector size (default 512)
+	DiskSector int           // disk logical sector size
 	Label      string        // volume label
 	HostMade   bool          // create the file system on the host via FS.Mkfs
 	HostFiles  image.Files   // files to populate during host-side Mkfs
 	FS         fs.FileSystem // nil for raw block disks
 	LUKSFormat luks.Format   // encryption format options (used by LUKS layer)
-	Passphrase string        // container passphrase (defaults to DefaultPassphrase)
 }
 
 // PreparedDisk holds the host-side disk image created by Layer.PrepareDisk.
@@ -55,7 +54,6 @@ type MountTarget struct {
 	HostMade   bool
 	Initialize bool // first-time partition/format for Windows-formatted disks
 	FS         fs.FileSystem
-	Passphrase string
 }
 
 // MountResult reports details from mounting a volume in the guest.
@@ -76,7 +74,7 @@ type Layer interface {
 	Deploy(m *vm.Machine, repoRoot string) (string, error)
 	// Cleanup closes any open encrypted volumes, checks that the idle driver unloads,
 	// and scans its diagnostic log for errors.
-	Cleanup(g *vm.Guest, fsys fs.FileSystem) (driverLog string, problems []string)
+	Cleanup(g *vm.Guest) (driverLog string, problems []string)
 
 	// PrepareDisk builds the host-side disk image (plain or encrypted).
 	PrepareDisk(req DiskRequest) (*PreparedDisk, error)

@@ -28,15 +28,12 @@ func (None) DriverName() string    { return "" }
 func (None) Encrypted() bool       { return false }
 func (None) DistDir(string) string { return "" }
 
-func (None) Deploy(*vm.Machine, string) (string, error)          { return "", nil }
-func (None) Cleanup(*vm.Guest, fs.FileSystem) (string, []string) { return "", nil }
-func (None) CheckIntegrity(*PreparedDisk) error                  { return nil }
+func (None) Deploy(*vm.Machine, string) (string, error) { return "", nil }
+func (None) Cleanup(*vm.Guest) (string, []string)       { return "", nil }
+func (None) CheckIntegrity(*PreparedDisk) error         { return nil }
 
 func (None) PrepareDisk(req DiskRequest) (*PreparedDisk, error) {
 	sector := req.DiskSector
-	if sector == 0 {
-		sector = 512
-	}
 	imgPath := filepath.Join(req.WorkDir, req.Name+"_plain.img")
 	totalSize := req.Size + 2*plainPartitionStart
 
@@ -93,10 +90,12 @@ $part = Get-Partition -DiskNumber %[1]d -PartitionNumber 1
 if ($part.DriveLetter -ne '%[2]s') {
     $part | Set-Partition -NewDriveLetter %[2]s
 }
-for ($i = 0; $i -lt 30 -and -not (Test-Path %[2]s:\); $i++) { Start-Sleep 1 }
-if (-not (Test-Path %[2]s:\)) { throw 'no file system mounted at %[2]s:' }
 `, target.DiskNumber, target.Letter)
-	if _, err := g.MustPS(script, 5*time.Minute); err != nil {
+	_, err := g.MustPS(script, 5*time.Minute)
+	if err == nil {
+		err = g.WaitDrive(target.Letter, 30*time.Second)
+	}
+	if err != nil {
 		return nil, fmt.Errorf("mounting plain disk %d at %s:: %w", target.DiskNumber, target.Letter, err)
 	}
 	return &MountResult{}, nil

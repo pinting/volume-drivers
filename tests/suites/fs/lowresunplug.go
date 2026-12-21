@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"volume-drivers.test/internal/common/report"
+	"volume-drivers.test/internal/common/wait"
 	"volume-drivers.test/internal/harness"
 )
 
@@ -30,7 +32,7 @@ func init() {
 // at the end.
 func lowresUnplug(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "lowresunplug", Size: 160 * MiB})
-	time.Sleep(90 * time.Second) // Verifier's 1-minute post-boot fault delay
+	c.WaitFaults()
 
 	r := newLRMRounds(c, v.Letter)
 	rng := rand.New(rand.NewSource(time.Now().UnixNano()))
@@ -44,8 +46,8 @@ func lowresUnplug(c *harness.Ctx) {
 		}
 		if !mounted {
 			if err := v.TryMount(); err != nil {
-				r.reasons["mount: "+head(lastLine(err.Error()), 160)]++
-				c.Logf("round %d: mount failed (%s)", round, head(err.Error(), 1500))
+				r.failures.add("mount", err.Error())
+				c.Logf("round %d: mount failed (%s)", round, report.Head(err.Error(), 1500))
 				v.Unplug()
 				plugged = false
 				continue
@@ -90,12 +92,12 @@ func lowresUnplug(c *harness.Ctx) {
 		c.Logf("round %d: the disk was pulled after %v, %d script run(s)", round, delay, strings.Count(out, "CHECKED (mounted)"))
 		plugged, mounted = false, false
 		if i := strings.Index(out, "SCRIPT ERROR: "); i >= 0 {
-			c.Logf("round %d: %s", round, head(out[i:], 300))
+			c.Logf("round %d: %s", round, report.Head(out[i:], 300))
 		}
 		r.judge(round, out)
 	}
 
-	logFailureHistogram(c, r.reasons)
+	r.failures.log(c)
 	c.Logf("low resources, surprise removal: %d/30 mounts, %d pulls, %d file checks", mounts, pulled, r.checked)
 	c.Expect(mounts >= 5 && r.checked > 0, "too few mounts (%d) or file checks (%d)", mounts, r.checked)
 
@@ -103,27 +105,20 @@ func lowresUnplug(c *harness.Ctx) {
 	if !plugged {
 		v.Plug()
 	}
-	var err error
-	for try := 0; try < 20; try++ {
-		if err = v.TryMount(); err == nil {
-			break
+	err := wait.Tries(20, 0, func() error {
+		err := v.TryMount()
+		if err != nil {
+			v.Unplug()
+			v.Plug()
 		}
-		v.Unplug()
-		v.Plug()
-	}
+		return err
+	})
 	c.Expect(err == nil, "mounting the volume at the end: %v", err)
-	if err == nil {
-		r.judge(1000, r.ps(1000))
-		// a clean dismount: the host's checker doesn't replay a journal (ext4's, which the mount
-		// replayed and the pulls left again), so the file system it checks must be clean
-		for try := 0; try < 30; try++ {
-			if err = v.TryUnmount(); err == nil {
-				break
-			}
-			time.Sleep(2 * time.Second)
-		}
-		c.Expect(err == nil, "the volume could not be dismounted at the end in 30 attempts: %v", err)
-	}
+	r.run(1000)
+	// a clean dismount: the host's checker doesn't replay a journal (ext4's, which the mount
+	// replayed and the pulls left again), so the file system it checks must be clean
+	err = wait.Tries(30, 2*time.Second, v.TryUnmount)
+	c.Expect(err == nil, "the volume could not be dismounted at the end in 30 attempts: %v", err)
 	v.Unplug()
 	v.HostCheck()
 	v.Done()

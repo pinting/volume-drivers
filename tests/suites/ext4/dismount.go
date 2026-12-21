@@ -71,8 +71,7 @@ func testRawWriteToLockedVolume(c *harness.Ctx, how string) {
 
 	// changes for the file system to write back
 	c.PS(fmt.Sprintf(`1..200 | %% { [IO.File]::WriteAllText("%s:\f$_.txt", "x" * 5000) }`, letter), time.Minute)
-	out := runE4Test(c, fmt.Sprintf(`rawwrite %s: %s`, letter, how), 2*time.Minute)
-	c.Expect(strings.Contains(out, "RAW_OK"), "%s: %s", what, out)
+	e4test(c, "RAW_OK", fmt.Sprintf(`rawwrite %s: %s`, letter, how), 2*time.Minute)
 	c.Detach("e17raw")
 	c.G.WaitDiskGone(vm.SerialOf("e17raw"), time.Minute)
 	time.Sleep(2 * time.Second)

@@ -8,12 +8,14 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"volume-drivers.test/internal/common/image"
 	"volume-drivers.test/internal/common/report"
+	"volume-drivers.test/internal/common/wait"
 	"volume-drivers.test/internal/runtime/nbdcache"
 	"volume-drivers.test/internal/runtime/vm"
 	"volume-drivers.test/internal/targets/enc"
@@ -33,6 +35,7 @@ type Env struct {
 	Tested []fs.FileSystem
 
 	cache map[string]any // per-run cached values (e.g. differential baselines, built tools)
+	lost  bool           // the VM is down for good
 }
 
 // Ctx is a single test instance's execution context. Helpers fail fast (like testing.T.Fatal)
@@ -53,7 +56,6 @@ type Ctx struct {
 	protected  []protectedRegion
 	caches     []*nbdcache.Server
 	letters    []string
-	driverLog  string
 	cleanupFns []func()
 }
 
@@ -61,11 +63,6 @@ type protectedRegion struct {
 	desc, image string
 	off, length int64
 	hash        string
-}
-
-type failure struct {
-	msg   string
-	isErr bool
 }
 
 // ---- assertions & logging ----
@@ -91,6 +88,14 @@ func (c *Ctx) Must(err error, what string, args ...any) {
 
 // Logf writes a timestamped message to the run log.
 func (c *Ctx) Logf(format string, args ...any) { report.Logf(format, args...) }
+
+// EnvInt returns an environment variable's number, or def (for the length of long tests).
+func EnvInt(name string, def int) int {
+	if n, err := strconv.Atoi(os.Getenv(name)); err == nil {
+		return n
+	}
+	return def
+}
 
 // ---- paths, caching, cleanup ----
 
@@ -251,19 +256,8 @@ func (c *Ctx) Spawn(cmd, outFile string) int {
 
 // WaitPIDs blocks until all given guest PIDs have exited.
 func (c *Ctx) WaitPIDs(pids []int, timeout time.Duration) {
-	for deadline := time.Now().Add(timeout); time.Now().Before(deadline); time.Sleep(5 * time.Second) {
-		alive := false
-		for _, p := range pids {
-			if c.G.Alive(p) {
-				alive = true
-				break
-			}
-		}
-		if !alive {
-			return
-		}
-	}
-	c.Fatalf("processes %v still running after %s", pids, timeout)
+	ended := wait.Until(timeout, 5*time.Second, func() bool { return !slices.ContainsFunc(pids, c.G.Alive) })
+	c.Expect(ended, "processes %v still running after %s", pids, timeout)
 }
 
 // Push copies host files into the guest's tool directory.
@@ -306,18 +300,28 @@ func (c *Ctx) Bugchecks() []string { return c.G.Bugchecks() }
 
 // ExpectNoNewBugchecks fails if any crash dump appeared since before.
 func (c *Ctx) ExpectNoNewBugchecks(before []string) {
-	// (only new ones: one that went away was deleted, e.g. the full dump of an earlier run)
-	had := map[string]bool{}
-	for _, d := range before {
-		had[d] = true
-	}
-	var appeared []string
-	for _, d := range c.Bugchecks() {
-		if !had[d] {
-			appeared = append(appeared, d)
-		}
-	}
+	appeared := c.newDumps(before)
 	c.Expect(len(appeared) == 0, "crash dumps appeared: %v", appeared)
+}
+
+// Eject asks for the safe removal of a test disk, as the tray icon does; returns ejector.exe's
+// output: EJECT_OK, or EJECT_VETOED and by whom.
+func (c *Ctx) Eject(id string) string {
+	return c.PS(c.Tool("ejector.exe")+" "+vm.SerialOf(id), 0).Stdout
+}
+
+// EjectIdle safely removes a disk that nothing uses. Explorer, Defender or the indexer may look at
+// a new volume just then and veto it: a user tries again, as this does.
+func (c *Ctx) EjectIdle(id string) {
+	var out string
+	ok := wait.Until(20*time.Second, 3*time.Second, func() bool {
+		if out = c.Eject(id); !strings.Contains(out, "EJECT_OK") {
+			c.Logf("safe removal of %s refused when idle:\n%s", id, out)
+			return false
+		}
+		return true
+	})
+	c.Expect(ok, "safe removal of the idle disk %s failed:\n%s", id, out)
 }
 
 // ---- file system checks ----

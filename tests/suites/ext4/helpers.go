@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	"volume-drivers.test/internal/common/hostexec"
 	"volume-drivers.test/internal/common/image"
 	"volume-drivers.test/internal/common/report"
 	"volume-drivers.test/internal/harness"
@@ -89,6 +90,21 @@ func runDebugfs(c *harness.Ctx, img string, cmds ...string) {
 		out, err := exec.Command("debugfs", "-w", "-R", cmd, img).CombinedOutput()
 		c.Must(err, "debugfs %q on %s: %s", cmd, img, out)
 	}
+}
+
+// expectClean checks a file system on the host: e2fsck -fn, which changes nothing.
+func expectClean(c *harness.Ctx, img, what string) {
+	ok, out, err := (ext4fs.Ext4{}).Check(img)
+	c.Must(err, "%s: e2fsck", what)
+	c.Expect(ok, "%s: e2fsck found problems:\n%s", what, report.Tail(out, 3000))
+}
+
+// e2fsck runs e2fsck so that it changes the file system: -fy after debugfs took shortcuts, -p to
+// replay the journal.
+func e2fsck(c *harness.Ctx, img, options string) {
+	r, err := hostexec.Run(nil, 0, "e2fsck", options, img)
+	c.Must(err, "e2fsck %s", options)
+	c.Expect(r.Code&^3 == 0, "e2fsck %s %s: exit code %d:\n%s", options, img, r.Code, report.Tail(r.Output(), 3000)) // 1, 2: corrected
 }
 
 func diskSizeFor(parts []ext4Part) int64 {

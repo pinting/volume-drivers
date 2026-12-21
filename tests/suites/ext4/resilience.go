@@ -7,14 +7,12 @@ import (
 	"fmt"
 	"math/rand"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
-	"volume-drivers.test/internal/common/report"
 	"volume-drivers.test/internal/harness"
 	"volume-drivers.test/internal/runtime/vm"
 	ext4fs "volume-drivers.test/internal/targets/fs/ext4"
@@ -68,10 +66,7 @@ func testCorruptImages(c *harness.Ctx) {
 
 	rng := rand.New(rand.NewSource(int64(c.Seed)))
 	const perDisk = 8
-	rounds := 3
-	if env := os.Getenv("E4_GUEST_FUZZ_ROUNDS"); env != "" {
-		rounds, _ = strconv.Atoi(env)
-	}
+	rounds := harness.EnvInt("E4_GUEST_FUZZ_ROUNDS", 3)
 
 	for round := 0; round < rounds; round++ {
 		var damaged []ext4Part
@@ -180,13 +175,13 @@ func testRemoval(c *harness.Ctx) {
 
 	// 1. Safe removal vetoed while a file is open, then succeeds once closed.
 	holder := holdFileRead(c, letter+`:\big5m`)
-	out := ejectDisk(c, "e15")
+	out := c.Eject("e15")
 	c.Expect(strings.Contains(out, "EJECT_VETOED"), "E15: safe removal not vetoed with open file:\n%s", out)
 	c.Expect(strings.Contains(c.PS(fmt.Sprintf("Test-Path %s:\\a.txt", letter), time.Minute).Stdout, "True"),
 		"E15: volume disappeared after vetoed removal")
 	c.G.Kill(holder)
 	time.Sleep(2 * time.Second)
-	ejectClean(c, "e15")
+	ejectAndDetach(c, "e15")
 	verifyAllClean(c, disk, "E15 after safe removal", true)
 
 	// 2. Surprise removal with open file, memory-mapped view, and FileSystemWatcher.
@@ -250,7 +245,7 @@ try {
 `
 
 func testLowResources(c *harness.Ctx) {
-	time.Sleep(90 * time.Second) // wait for Verifier's 1-minute post-boot fault delay
+	c.WaitFaults()
 	src := e4source(c, ext4img.Opts{SmallFiles: 10, NoXattr: true}, "lowres-src")
 	part := mkfsExt4(c, "e16_lr", src, 128)
 	disk := wrapMBR(c, "e16", part, 512)
@@ -260,13 +255,12 @@ func testLowResources(c *harness.Ctx) {
 	wHashRE := regexp.MustCompile(`W=([0-9a-f]{64})`)
 	writtenRE := regexp.MustCompile(`WRITTEN=([0-9a-f]{64})`)
 	goneRE := regexp.MustCompile(`WFAIL: .*(Could not find|cannot find)`)
-	failedAllocRE := regexp.MustCompile(`(?i)allocations failed deliberately\s*:\s*(\d+)`)
 
 	expectW := ""
 	mounted, verified := 0, 0
 	for round := 0; round < 20; round++ {
 		diskNum := c.Attach("e16", disk, harness.DiskOpts{NVMe: true})
-		letter := waitForOptionalMount(c, diskNum, 30*time.Second)
+		letter := ext4fs.WaitLetter(c.G, diskNum, 30*time.Second)
 		if letter == "" {
 			c.Detach("e16")
 			continue
@@ -294,33 +288,13 @@ func testLowResources(c *harness.Ctx) {
 		time.Sleep(2 * time.Second)
 	}
 
-	query := c.PS("verifier /query | Out-String -Width 200", 2*time.Minute).Stdout
-	failedAllocs := 0
-	if m := failedAllocRE.FindStringSubmatch(query); m != nil {
-		fmt.Sscanf(m[1], "%d", &failedAllocs)
-	}
-	c.Logf("E16 low resources: mounted %d/20, verified %d, deliberate allocation failures: %d", mounted, verified, failedAllocs)
-	c.Expect(failedAllocs > 0, "E16: Verifier failed 0 allocations:\n%s", report.Tail(query, 2500))
+	c.Logf("E16 low resources: mounted %d/20, verified %d, deliberate allocation failures: %d", mounted, verified, c.ExpectFaults())
 	c.Expect(mounted >= 3 && verified >= 1, "E16: insufficient mounts (%d) or verified writes (%d)", mounted, verified)
 
-	imgs := extractExt4Partitions(c, disk)
-	if len(imgs) == 1 {
-		defer os.Remove(imgs[0])
-		_ = exec.Command("e2fsck", "-fy", imgs[0]).Run()
-		out, err := exec.Command("e2fsck", "-fn", imgs[0]).CombinedOutput()
-		c.Expect(err == nil, "E16 e2fsck failed after low-resources stress: %v\n%s", err, report.Tail(string(out), 2000))
-	}
-}
-
-func waitForOptionalMount(c *harness.Ctx, diskNum int, timeout time.Duration) string {
-	for deadline := time.Now().Add(timeout); time.Now().Before(deadline); time.Sleep(2 * time.Second) {
-		if vols, err := ext4fs.ListVolumes(c.G); err == nil {
-			for _, v := range vols {
-				if v.Disk == diskNum && v.Letter() != "" {
-					return v.Letter()
-				}
-			}
-		}
-	}
-	return ""
+	// the last detach may have been one of a volume that couldn't be dismounted: its journal is
+	// replayed here (no more than that: a repair would hide what the test is after)
+	img := singlePartition(c, disk, "E16")
+	defer os.Remove(img)
+	e2fsck(c, img, "-p")
+	expectClean(c, img, "E16 after low-resources stress")
 }

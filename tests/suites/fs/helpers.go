@@ -19,7 +19,6 @@ import (
 	"volume-drivers.test/internal/common/report"
 	"volume-drivers.test/internal/harness"
 	"volume-drivers.test/internal/runtime/guesttools"
-	"volume-drivers.test/internal/runtime/vm"
 	"volume-drivers.test/internal/targets/fs"
 )
 
@@ -112,11 +111,6 @@ func explorerOn(c *harness.Ctx, letter, folder string) int {
 
 func explorerHandles(c *harness.Ctx, letter string) int {
 	return guesttools.Handles(c.PS(fmt.Sprintf("& %s handles explorer.exe %s:", c.Tool("fsx.exe"), letter), 2*time.Minute).Stdout)
-}
-
-// ejector asks for the safe removal of a test disk (as the tray icon does).
-func ejector(c *harness.Ctx, id string) string {
-	return c.PS(c.Tool("ejector.exe")+" "+vm.SerialOf(id), 0).Stdout
 }
 
 // putFiles copies files (plain ASCII names) onto a mounted volume through the guest.

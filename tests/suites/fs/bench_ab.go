@@ -34,10 +34,7 @@ func benchAB(c *harness.Ctx) {
 		c.Logf("plain NTFS is the reference itself")
 		return
 	}
-	rounds := 6
-	if s := os.Getenv("AB_ROUNDS"); s != "" {
-		rounds, _ = strconv.Atoi(s)
-	}
+	rounds := harness.EnvInt("AB_ROUNDS", 6)
 	v := c.NewVolume(harness.VolumeSpec{ID: "p2v", Size: 3 * GiB, NVMe: true, Label: "BENCH", Preallocate: true})
 	img := c.Path("p2p.img")
 	c.Must(image.Sparse(img, 3*GiB), "plain image")

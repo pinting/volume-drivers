@@ -6,7 +6,6 @@ package ext4
 import (
 	"encoding/binary"
 	"fmt"
-	iofs "io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -61,14 +60,8 @@ func (e Ext4) Mkfs(img string, size int64, label string, sector int, files image
 			return err
 		}
 		defer os.RemoveAll(src)
-		for name, data := range files {
-			p := filepath.Join(src, filepath.FromSlash(name))
-			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-				return err
-			}
-			if err := os.WriteFile(p, data, 0o644); err != nil {
-				return err
-			}
+		if err := files.Write(src); err != nil {
+			return err
 		}
 		args = append(args, "-d", src)
 	}
@@ -114,33 +107,7 @@ func (Ext4) Read(img, work string) (image.Tree, error) {
 	if r.Code != 0 || len(problems) > 0 {
 		return nil, fmt.Errorf("debugfs rdump of %s: %s", img, report.Tail(strings.Join(problems, "\n"), 1500))
 	}
-	t := image.Tree{}
-	err = filepath.WalkDir(out, func(p string, d iofs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, _ := filepath.Rel(out, p)
-		rel = filepath.ToSlash(rel)
-		if rel == "lost+found" && d.IsDir() {
-			return filepath.SkipDir
-		}
-		switch {
-		case d.Type()&iofs.ModeSymlink != 0:
-			target, err := os.Readlink(p)
-			if err != nil {
-				return err
-			}
-			t[rel] = "symlink:" + target
-		case d.Type().IsRegular():
-			h, err := image.FileSHA256(p)
-			if err != nil {
-				return err
-			}
-			t[rel] = h
-		}
-		return nil
-	})
-	return t, err
+	return image.ReadTree(out, "lost+found")
 }
 
 // VerifyLayout checks the primary superblock (it must describe the whole volume) and the

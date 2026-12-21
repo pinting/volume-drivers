@@ -5,12 +5,12 @@ package ext4
 
 import (
 	"fmt"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"volume-drivers.test/internal/common/image"
 	"volume-drivers.test/internal/harness"
+	btrfsfs "volume-drivers.test/internal/targets/fs/btrfs"
 )
 
 func init() {
@@ -39,25 +39,13 @@ foreach ($s in 'Root','TrustedPublisher') { "$s " + [bool](Get-ChildItem "Cert:\
 func testBtrfsInstaller(c *harness.Ctx) {
 	dumps := c.Bugchecks()
 	expect := func(when string, installed bool) {
-		yes := "False"
-		if installed {
-			yes = "True"
-		}
+		yes := map[bool]string{true: " True", false: " False"}[installed]
 		var want []string
-		for _, l := range []string{"service", `file drivers\btrfs.sys`, "file shellbtrfs.dll", "file ubtrfs.dll", "file mkbtrfs.exe", "folder", "package", "Root", "TrustedPublisher", "shell"} {
-			want = append(want, l+" "+yes)
-			if l == "TrustedPublisher" {
-				want = append(want, "key False")
-			}
+		for _, l := range []string{"service", `file drivers\btrfs.sys`, "file shellbtrfs.dll", "file ubtrfs.dll", "file mkbtrfs.exe", "folder", "package", "Root", "TrustedPublisher"} {
+			want = append(want, l+yes)
 		}
-		got := ""
-		for i := 0; i < 10; i++ {
-			if got = btrfsState(c); got == strings.Join(want, "\n") {
-				return
-			}
-			time.Sleep(time.Second)
-		}
-		c.Fatalf("E20 %s: the machine's state is\n%s\nexpected\n%s", when, got, strings.Join(want, "\n"))
+		want = append(want, "key False", "shell"+yes)
+		expectState(c, "E20 "+when, btrfsState, strings.Join(want, "\n"))
 	}
 	must := func(path string, args ...string) {
 		rc, out := batch(c, path, args...)
@@ -73,16 +61,8 @@ func testBtrfsInstaller(c *harness.Ctx) {
 		c.PS(`Remove-Item -Recurse -Force C:\inst -ErrorAction SilentlyContinue`, time.Minute)
 	})
 
-	dist := filepath.Join(c.Root, "dist", "btrfs")
-	files := func(dir string, names ...string) (paths []string) {
-		for _, n := range names {
-			paths = append(paths, filepath.Join(dir, n))
-		}
-		return
-	}
 	c.MustPS(`Add-MpPreference -ExclusionPath C:\inst,C:\opt -ErrorAction SilentlyContinue`, 2*time.Minute)
-	c.Must(c.G.Push(`C:\inst\btrfs`, files(dist, "btrfs.inf", "btrfs-vol.inf", "install.bat", "uninstall.bat")...), "pushing WinBtrfs")
-	c.Must(c.G.Push(`C:\inst\btrfs\amd64`, files(filepath.Join(dist, "amd64"), "btrfs.sys", "shellbtrfs.dll", "ubtrfs.dll", "mkbtrfs.exe")...), "pushing WinBtrfs")
+	c.Must(btrfsfs.PushInstaller(c.G, c.Root, `C:\inst\btrfs`), "pushing WinBtrfs")
 	if strings.Contains(btrfsState(c), "service True") { // (from tests of Btrfs)
 		must(`C:\opt\winbtrfs\uninstall.bat`)
 		reboot()

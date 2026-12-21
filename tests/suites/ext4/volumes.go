@@ -15,6 +15,7 @@ import (
 
 	"volume-drivers.test/internal/common/image"
 	"volume-drivers.test/internal/common/report"
+	"volume-drivers.test/internal/common/wait"
 	"volume-drivers.test/internal/harness"
 	"volume-drivers.test/internal/runtime/vm"
 	ext4fs "volume-drivers.test/internal/targets/fs/ext4"
@@ -23,7 +24,7 @@ import (
 
 func waitExt4Volumes(c *harness.Ctx, diskNum, wantCount int, what string) map[int]ext4fs.Volume {
 	var found map[int]ext4fs.Volume
-	for deadline := time.Now().Add(2 * time.Minute); ; time.Sleep(2 * time.Second) {
+	wait.Until(2*time.Minute, 2*time.Second, func() bool {
 		vols, err := ext4fs.ListVolumes(c.G)
 		c.Must(err, "listing WinExt4 volumes")
 		found = map[int]ext4fs.Volume{}
@@ -36,10 +37,8 @@ func waitExt4Volumes(c *harness.Ctx, diskNum, wantCount int, what string) map[in
 		for _, v := range found {
 			ready = ready && v.Letter() != ""
 		}
-		if ready || time.Now().After(deadline) {
-			break
-		}
-	}
+		return ready
+	})
 	c.Expect(len(found) == wantCount, "%s: WinExt4 mounted %d volume(s) on disk %d, want %d: %v\n%s",
 		what, len(found), diskNum, wantCount, found, report.Tail(ext4fs.ReadLog(c.G), 3000))
 	for part, v := range found {
@@ -48,29 +47,16 @@ func waitExt4Volumes(c *harness.Ctx, diskNum, wantCount int, what string) map[in
 	return found
 }
 
-func runE4Test(c *harness.Ctx, args string, timeout time.Duration) string {
-	cmd := fmt.Sprintf(`cmd /c "%s %s 2>&1"; "RC=$LASTEXITCODE"`, c.Tool("e4test.exe"), args)
-	r := c.PS(cmd, timeout)
-	c.Expect(strings.Contains(r.Stdout, "RC=0"), "e4test %s failed:\n%s", args, report.Tail(r.Stdout, 3000))
-	return r.Stdout
+// e4test runs a command of e4test.exe, which has to exit with 0 and print ok.
+func e4test(c *harness.Ctx, ok, args string, timeout time.Duration) string {
+	out := c.PS(fmt.Sprintf(`cmd /c "%s %s 2>&1"; "RC=$LASTEXITCODE"`, c.Tool("e4test.exe"), args), timeout).Stdout
+	c.Expect(strings.Contains(out, "RC=0") && strings.Contains(out, ok), "e4test %s failed (no %s, or not RC=0):\n%s", args, ok, report.Tail(out, 3000))
+	return out
 }
 
-func ejectDisk(c *harness.Ctx, id string) string {
-	return c.PS(c.Tool("ejector.exe")+" "+vm.SerialOf(id), 0).Stdout
-}
-
-// ejectClean safely removes a USB disk (retrying briefly for transient Explorer/Defender handles)
-// and detaches it from QEMU.
-func ejectClean(c *harness.Ctx, id string) {
-	var out string
-	for attempt := 0; attempt < 5; attempt++ {
-		out = ejectDisk(c, id)
-		if strings.Contains(out, "EJECT_OK") {
-			break
-		}
-		time.Sleep(2 * time.Second)
-	}
-	c.Expect(strings.Contains(out, "EJECT_OK"), "safe removal of %s failed:\n%s", id, out)
+// ejectAndDetach safely removes a USB disk that nothing uses, and unplugs it.
+func ejectAndDetach(c *harness.Ctx, id string) {
+	c.EjectIdle(id)
 	c.Detach(id)
 	c.G.WaitDiskGone(vm.SerialOf(id), time.Minute)
 }
@@ -124,8 +110,7 @@ func verifyAllClean(c *harness.Ctx, disk, what string, requireClean bool) {
 	c.Expect(len(imgs) > 0, "%s: no ext4 partitions found on %s", what, disk)
 	cleanRE := regexp.MustCompile(`Filesystem state:\s+clean`)
 	for i, img := range imgs {
-		out, err := exec.Command("e2fsck", "-fn", img).CombinedOutput()
-		c.Expect(err == nil, "%s (fs %d): e2fsck failed: %v\n%s", what, i, err, report.Tail(string(out), 3000))
+		expectClean(c, img, fmt.Sprintf("%s (fs %d)", what, i))
 		if requireClean {
 			dump, _ := exec.Command("dumpe2fs", "-h", img).CombinedOutput()
 			c.Expect(cleanRE.Match(dump) && !strings.Contains(string(dump), "needs_recovery"),
@@ -135,17 +120,21 @@ func verifyAllClean(c *harness.Ctx, disk, what string, requireClean bool) {
 	}
 }
 
+// singlePartition extracts the only ext4 partition of a disk.
+func singlePartition(c *harness.Ctx, disk, what string) (img string) {
+	imgs := extractExt4Partitions(c, disk)
+	c.Expect(len(imgs) == 1, "%s: expected 1 ext4 partition, found %d", what, len(imgs))
+	return imgs[0]
+}
+
 // dismountAndVerify cleanly dismounts a single-partition ext4 disk, runs e2fsck -fn,
 // and optionally compares the host core's walk against the guest's last walk.
 func dismountAndVerify(c *harness.Ctx, id string, diskNum int, letter, disk, what string, guestTree ext4img.Tree, sector int) {
 	dismountAndDetach(c, id, diskNum, letter)
-	imgs := extractExt4Partitions(c, disk)
-	c.Expect(len(imgs) == 1, "%s: expected 1 ext4 partition, found %d", what, len(imgs))
-	img := imgs[0]
+	img := singlePartition(c, disk, what)
 	defer os.Remove(img)
 
-	out, err := exec.Command("e2fsck", "-fn", img).CombinedOutput()
-	c.Expect(err == nil, "%s: e2fsck failed: %v\n%s", what, err, report.Tail(string(out), 3000))
+	expectClean(c, img, what)
 	if guestTree != nil {
 		hostTree := hostManifest(c, img, max(sector, 512))
 		expectManifest(c, what+" (host vs Windows)", hostTree, guestTree)

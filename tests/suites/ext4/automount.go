@@ -155,6 +155,6 @@ func verifyAutomountLayout(c *harness.Ctx, id string, layout diskLayout) {
 	for part, want := range layout.expected {
 		expectManifest(c, fmt.Sprintf("%s part %d final", layout.name, part), want, guestWalk(c, letters[part]+`:\`))
 	}
-	ejectClean(c, id)
+	ejectAndDetach(c, id)
 	verifyAllClean(c, disk, layout.name, true)
 }

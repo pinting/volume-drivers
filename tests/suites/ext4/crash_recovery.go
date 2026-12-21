@@ -96,7 +96,7 @@ func testPowerCutDuringMetadataStorm(c *harness.Ctx) {
 		}
 	}
 	c.Expect(missing == 0, "E8 lost %d of %d acknowledged storm operations", missing, len(wantFiles))
-	ejectClean(c, "e8b")
+	ejectAndDetach(c, "e8b")
 	cache.Stop()
 	verifyAllClean(c, disk, "E8 after power cut", true)
 }
@@ -137,9 +137,8 @@ func testLinuxAndWindowsOrphans(c *harness.Ctx, variant string, mkfsOpts []strin
 	disk, _, letter := attachSingleExt4(c, id, part, harness.DiskOpts{}, "E9 "+variant)
 	defer os.Remove(disk)
 
-	out := runE4Test(c, fmt.Sprintf(`orphans %s:\`, letter), 5*time.Minute)
-	c.Expect(strings.Contains(out, "ORPHANS_OK"), "E9 %s: %s", variant, out)
-	ejectClean(c, id)
+	e4test(c, "ORPHANS_OK", fmt.Sprintf(`orphans %s:\`, letter), 5*time.Minute)
+	ejectAndDetach(c, id)
 	verifyAllClean(c, disk, "E9 "+variant, true)
 }
 
@@ -178,7 +177,7 @@ func testPowerCutWithOpenUnlinkedFile(c *harness.Ctx) {
 	exists := c.PS(fmt.Sprintf(`Test-Path %s:\unlinked.bin`, letter), time.Minute).Stdout
 	c.Expect(!strings.Contains(exists, "True"), "E9 unlinked file reappeared after power cut")
 
-	ejectClean(c, "e9cut")
+	ejectAndDetach(c, "e9cut")
 	cache.Stop()
 	verifyAllClean(c, disk, "E9 after power cut", true)
 }

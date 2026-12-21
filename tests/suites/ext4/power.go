@@ -26,8 +26,6 @@ func init() {
 	})
 }
 
-const powerKey = `HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power`
-
 // linuxOn changes the file system on an unplugged disk the way another system would: with
 // blocks, inodes and directory entries freed and taken that Windows knew otherwise.
 func linuxOn(c *harness.Ctx, disk, tag string) {
@@ -42,8 +40,7 @@ func linuxOn(c *harness.Ctx, disk, tag string) {
 	dbg, err := exec.Command("debugfs", "-w", "-f", script, part).CombinedOutput()
 	c.Must(err, "debugfs on %s: %s", part, dbg)
 	c.Logf("E18 changed on the host:\n%s", report.Tail(string(dbg), 1000))
-	out, err := exec.Command("e2fsck", "-fn", part).CombinedOutput()
-	c.Must(err, "e2fsck after the changes made on the host: %s", out)
+	expectClean(c, part, "after the changes made on the host")
 }
 
 // recovered turns a failed check into an error: the machine has to be started again first.
@@ -54,21 +51,8 @@ func recovered(err *error) {
 }
 
 func testHibernation(c *harness.Ctx) {
-	before := strings.TrimSpace(c.PS(fmt.Sprintf("(Get-ItemProperty -LiteralPath '%s').HiberbootEnabled", powerKey), 0).Stdout)
-	hibernation := func(v string) { c.MustPS("powercfg /hibernate "+v, 5*time.Minute) }
-	out := c.PS("powercfg /hibernate on 2>&1 | Out-String; powercfg /a 2>&1 | Out-String -Width 200", 5*time.Minute).Stdout
-	c.Expect(strings.Contains(strings.SplitN(out, "not available", 2)[0], "Hibernate"), "the VM offers no hibernation:\n%s", out)
-	hiberboot := func(v string) {
-		c.MustPS(fmt.Sprintf("Set-ItemProperty -LiteralPath '%s' -Name HiberbootEnabled -Type DWord -Value %s", powerKey, v), 2*time.Minute)
-	}
-	c.Defer(func() {
-		c.PS("powercfg /hibernate off", 5*time.Minute)
-		if before != "" {
-			hiberboot(before)
-		}
-	})
+	c.NeedHibernation()
 	dumps := c.Bugchecks()
-	hibernation("off")
 
 	// an internal disk and a USB one
 	type volume struct{ id, disk, letter string }
@@ -82,17 +66,17 @@ func testHibernation(c *harness.Ctx) {
 			v.letter = waitExt4Volumes(c, c.DiskNumber(v.id), 1, when)[1].Letter()
 		}
 	}
-	bootTime := func() string {
-		return strings.TrimSpace(c.PS("(Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToString('o')", 0).Stdout)
-	}
 
-	for _, kind := range []struct{ tag, command, hiberboot string }{
-		{"s4", "shutdown.exe /h", "0"},
-		{"hybrid", "shutdown.exe /s /hybrid /t 0", "1"},
+	for _, kind := range []struct {
+		tag, command string
+		fastStartup  bool
+	}{
+		{"s4", "shutdown.exe /h", false},
+		{"hybrid", "shutdown.exe /s /hybrid /t 0", true},
 	} {
 		what := "E18 " + kind.tag
-		hiberboot(kind.hiberboot)
-		hibernation("on") // (with the volumes mounted)
+		c.SetFastStartup(kind.fastStartup)
+		c.SetHibernation(true) // (with the volumes mounted)
 		var pids []int
 		for _, v := range vols {
 			// a directory and files that Windows has cached, some of them not written back yet,
@@ -107,7 +91,7 @@ func testHibernation(c *harness.Ctx) {
 			}
 		}
 		time.Sleep(10 * time.Second)
-		tBoot := bootTime()
+		tBoot := c.BootTime()
 
 		var offErr error
 		_, err := c.VM.Hibernate(vm.Hibernation{Command: kind.command,
@@ -126,7 +110,7 @@ func testHibernation(c *harness.Ctx) {
 			}})
 		c.Expect(err == nil, "%v", err)
 		c.Expect(offErr == nil, "%v", offErr)
-		resumed := bootTime() == tBoot
+		resumed := c.BootTime() == tBoot
 		c.Logf("%s: Windows resumed: %v", what, resumed)
 		c.Expect(resumed || kind.tag == "hybrid", "%s: Windows booted afresh instead of resuming", what)
 		if resumed && kind.tag == "s4" { // (a hybrid shutdown ended them)
@@ -149,15 +133,15 @@ func testHibernation(c *harness.Ctx) {
 			}
 			got = try()
 			c.Expect(got == "refused", "%s: %s: writing with hibernation on: %s", what, v.id, got)
-			hibernation("off")
+			c.SetHibernation(false)
 			c.PS(fmt.Sprintf("fsutil volume dismount %s:", v.letter), 2*time.Minute)
 			got = try()
 			c.Expect(got == "written", "%s: %s: writing with hibernation off again: %s", what, v.id, got)
-			hibernation("on") // (for the other volume; this one stays mounted)
+			c.SetHibernation(true) // (for the other volume; this one stays mounted)
 			c.MustPS(fmt.Sprintf(`1..200 | %% { [IO.File]::WriteAllText("%[1]s:\after_%[2]s_$_.txt", "x" * 5000) }
 Remove-Item -Recurse '%[1]s:\storm_%[2]s'`, v.letter, kind.tag), 2*time.Minute)
 		}
-		hibernation("off")
+		c.SetHibernation(false)
 		c.ExpectNoNewBugchecks(dumps)
 	}
 

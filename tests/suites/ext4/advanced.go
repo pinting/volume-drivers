@@ -61,7 +61,7 @@ try {
 
 func testQuotaHardLimits(c *harness.Ctx) {
 	part := mkfsExt4(c, "e12_quota", "", 128, "-O", "quota,project")
-	_ = exec.Command("e2fsck", "-fy", part.img).Run()
+	e2fsck(c, part.img, "-fy")
 	runHostWalkScript(c, part.img, "e12_q", "create limited.bin 644\nchown limited.bin 1000 1000\ncommit\n")
 	setQuotaLimitsOnHost(c, part.img, 1000, 1024, 100) // 1 MiB block hard limit for uid 1000
 
@@ -125,7 +125,7 @@ func testMMPCleanUnmount(c *harness.Ctx) {
 	defer os.Remove(disk)
 
 	c.MustPS(fmt.Sprintf(`[IO.File]::WriteAllText('%s:\mmp.txt', 'alive')`, letter), time.Minute)
-	ejectClean(c, "e12m")
+	ejectAndDetach(c, "e12m")
 	verifyAllClean(c, disk, "E12 MMP", true)
 }
 
@@ -134,10 +134,8 @@ func testBigallocFiles(c *harness.Ctx) {
 	disk, diskNum, letter := attachSingleExt4(c, "e12b", part, harness.DiskOpts{NVMe: true}, "E12 bigalloc")
 	defer os.Remove(disk)
 
-	out := runE4Test(c, fmt.Sprintf(`files %s:\ holes`, letter), 5*time.Minute)
-	c.Expect(strings.Contains(out, "FILES_HOLES_OK"), "E12 bigalloc holes: %s", out)
-	out = runE4Test(c, fmt.Sprintf(`files %s:\ truncate`, letter), 5*time.Minute)
-	c.Expect(strings.Contains(out, "FILES_TRUNC_OK"), "E12 bigalloc trunc: %s", out)
+	e4test(c, "FILES_HOLES_OK", fmt.Sprintf(`files %s:\ holes`, letter), 5*time.Minute)
+	e4test(c, "FILES_TRUNC_OK", fmt.Sprintf(`files %s:\ truncate`, letter), 5*time.Minute)
 
 	dismountAndDetach(c, "e12b", diskNum, letter)
 	verifyAllClean(c, disk, "E12 bigalloc", true)
@@ -147,17 +145,15 @@ func testCasefoldDirs(c *harness.Ctx) {
 	src := e4source(c, ext4img.Opts{SmallFiles: 20, Casefold: true}, "cf-small")
 	part := mkfsExt4(c, "e12_cf", src, 128, "-O", "casefold")
 	runDebugfs(c, part.img, "set_inode_field /cf flags 0x40000000")
-	_ = exec.Command("e2fsck", "-fyD", part.img).Run()
+	e2fsck(c, part.img, "-fyD")
 
 	disk, diskNum, letter := attachSingleExt4(c, "e12c", part, harness.DiskOpts{NVMe: true}, "E12 casefold")
 	defer os.Remove(disk)
 
-	out := runE4Test(c, fmt.Sprintf(`casefold %s:`, letter), 5*time.Minute)
-	c.Expect(strings.Contains(out, "CASEFOLD_OK"), "E12 casefold: %s", out)
+	e4test(c, "CASEFOLD_OK", fmt.Sprintf(`casefold %s:`, letter), 5*time.Minute)
 
 	// Churn 300 files in a child dir of win_cf (inherits +F) so e2fsck verifies casefold htree hashes.
-	out = runE4Test(c, fmt.Sprintf(`dirs %s:\win_cf\sub 300`, letter), 5*time.Minute)
-	c.Expect(strings.Contains(out, "DIRS_OK"), "E12 casefold dirs: %s", out)
+	e4test(c, "DIRS_OK", fmt.Sprintf(`dirs %s:\win_cf\sub 300`, letter), 5*time.Minute)
 
 	dismountAndDetach(c, "e12c", diskNum, letter)
 	verifyAllClean(c, disk, "E12 casefold", true)
@@ -197,13 +193,12 @@ func testEncryptAndVerityInodes(c *harness.Ctx) {
 	} {
 		c.Expect(strings.Contains(out, token), "E12 encrypt+verity missing %q:\n%s", token, out)
 	}
-	ejectClean(c, "e12e")
+	ejectAndDetach(c, "e12e")
 
 	// e2fsck rejects synthetic encrypted inodes without an fscrypt xattr context, so verify plain.txt via host core.
-	imgs := extractExt4Partitions(c, disk)
-	c.Expect(len(imgs) == 1, "E12 encrypt+verity: expected 1 partition")
-	defer os.Remove(imgs[0])
-	host := hostManifest(c, imgs[0], 512)
+	img := singlePartition(c, disk, "E12 encrypt+verity")
+	defer os.Remove(img)
+	host := hostManifest(c, img, 512)
 	c.Expect(host["plain.txt"] != nil && host["plain.txt"].Content == ext4img.CrcOf([]byte("hello")),
 		"E12 plain.txt content mismatch")
 }
@@ -227,8 +222,7 @@ func testLargeVolume(c *harness.Ctx) {
 
 	diskNum := c.Attach("e13", disk, harness.DiskOpts{NVMe: true})
 	letter := waitExt4Volumes(c, diskNum, 1, "E13 18 TiB")[1].Letter()
-	out := runE4Test(c, fmt.Sprintf(`large %s:`, letter), 10*time.Minute)
-	c.Expect(strings.Contains(out, "LARGE_OK"), "E13 large volume: %s", out)
+	out := e4test(c, "LARGE_OK", fmt.Sprintf(`large %s:`, letter), 10*time.Minute)
 	c.Logf("E13: %s", strings.TrimSpace(out))
 	dismountAndDetach(c, "e13", diskNum, letter)
 

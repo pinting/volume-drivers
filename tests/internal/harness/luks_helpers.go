@@ -6,7 +6,6 @@ package harness
 import (
 	"os"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
@@ -81,10 +80,7 @@ type Opened struct {
 	Output string
 }
 
-var (
-	volNumRE = regexp.MustCompile(`\(volume (\d+)`)
-	letterRE = regexp.MustCompile(` as ([A-Z]):`)
-)
+var letterRE = regexp.MustCompile(` as ([A-Z]):`)
 
 // Winluks runs winluks.exe in the guest and returns its exit code and combined output.
 func (c *Ctx) Winluks(args string, o vm.WinluksOpts) (int, string) {
@@ -97,9 +93,8 @@ func (c *Ctx) Winluks(args string, o vm.WinluksOpts) (int, string) {
 func (c *Ctx) Open(dev, pass, args string) Opened {
 	rc, out := c.Winluks("open "+dev+" "+args, vm.WinluksOpts{Passphrase: &pass})
 	c.Expect(rc == 0, "open %s %s: exit code %d, expected 0:\n%s", dev, args, rc, out)
-	m := volNumRE.FindStringSubmatch(out)
-	c.Expect(m != nil, "open %s: no volume number in:\n%s", dev, out)
-	vol, _ := strconv.Atoi(m[1])
+	vol, ok := luks.VolumeNumber(out)
+	c.Expect(ok, "open %s: no volume number in:\n%s", dev, out)
 	o := Opened{Volume: vol, Output: out}
 	if l := letterRE.FindStringSubmatch(out); l != nil {
 		o.Letter = l[1]

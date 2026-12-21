@@ -33,10 +33,7 @@ var benchKV = regexp.MustCompile(`(\w+)=([0-9.]+)`)
 
 // benchRun runs fsbench.exe on dir and returns its metrics.
 func benchRun(c *harness.Ctx, dir string) map[string]float64 {
-	runs := 3
-	if s := os.Getenv("BENCH_RUNS"); s != "" {
-		runs, _ = strconv.Atoi(s)
-	}
+	runs := harness.EnvInt("BENCH_RUNS", 3)
 	r := c.PS(fmt.Sprintf(`& '%s' '%s' %d 2>&1`, c.Tool("fsbench.exe"), dir, runs), 2*time.Hour)
 	out := r.Stdout
 	var line string

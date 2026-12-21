@@ -91,7 +91,7 @@ func CopyRegion(src string, srcOff int64, dst string, dstOff, length int64, crea
 		if int64(k) < n {
 			return fmt.Errorf("%s is shorter than expected (at %d): %v", src, srcOff+int64(k), err)
 		}
-		if allZero(buf[:n]) {
+		if AllZero(buf[:n]) {
 			// keep holes: a zero chunk is written only where the target holds data
 			if !create && !isHole(out, dstOff, n) {
 				if _, err := out.WriteAt(buf[:n], dstOff); err != nil {
@@ -152,9 +152,7 @@ func DataRanges(path string, off, length int64, fn func(off, n int64) error) err
 }
 
 // AllZero reports whether b holds only zero bytes.
-func AllZero(b []byte) bool { return allZero(b) }
-
-func allZero(b []byte) bool {
+func AllZero(b []byte) bool {
 	for _, c := range b {
 		if c != 0 {
 			return false
@@ -230,7 +228,7 @@ func ZeroBlocks(path string, off int64) (int, error) {
 	for {
 		n, err := f.ReadAt(buf, off)
 		for i := 0; i+4096 <= n; i += 4096 {
-			if allZero(buf[i : i+4096]) {
+			if AllZero(buf[i : i+4096]) {
 				z++
 			}
 		}

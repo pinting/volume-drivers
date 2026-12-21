@@ -490,7 +490,7 @@ func removal(c *harness.Ctx) {
 	v.Mount()
 	got := c.GuestTree(v.Letter + `:\`)
 	delete(got, "busy.bin")
-	p := image.Compare(want, got, "System Volume Information", "$RECYCLE.BIN")
+	p := image.Compare(want, got)
 	c.Expect(len(p) == 0, "B7: back again, the files differ: %s", report.Head(strings.Join(p, "; "), 1500))
 
 	pull("flushed2.bin")
@@ -599,6 +599,6 @@ func powerCut(c *harness.Ctx) {
 	v.Unmount()
 	v.Unplug()
 	v.Cache.Stop()
-	v.HostVerify(want, "System Volume Information", "$RECYCLE.BIN")
+	v.HostVerify(want)
 	v.Done()
 }

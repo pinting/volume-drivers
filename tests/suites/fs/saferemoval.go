@@ -46,29 +46,18 @@ func safeRemoval(c *harness.Ctx) {
 	// vetoed while a file is open; the volume stays as it was
 	holder, err := c.G.HoldOpen(v.Path("held.txt"), 10*time.Minute)
 	c.Must(err, "holding a file open")
-	out := ejector(c, "f22")
+	out := c.Eject("f22")
 	c.Expect(strings.Contains(out, "EJECT_VETOED"), "safe removal not vetoed with a file open:\n%s", out)
 	c.Expect(c.SHA(v.Path("a.bin")) == files.Tree()["a.bin"], "a.bin unreadable or wrong after the vetoed removal")
 	c.G.Kill(holder)
 	time.Sleep(3 * time.Second)
 
 	// idle: allowed, and a file written just before (not flushed) is on the disk
-	late := []byte(strings.Repeat("written just before the safe removal. ", 300))
-	c.MustPS(fmt.Sprintf("[IO.File]::WriteAllText('%s', '%s')", v.Path("late.txt"), late), time.Minute)
-	out = ejector(c, "f22")
-	for try := 0; try < 2 && strings.Contains(out, "EJECT_VETOED"); try++ {
-		// Explorer or the indexer may look at a new volume just then: a user tries again
-		c.Logf("F22: safe removal vetoed when idle (try %d):\n%s", try+1, out)
-		time.Sleep(5 * time.Second)
-		out = ejector(c, "f22")
-	}
-	c.Expect(strings.Contains(out, "EJECT_OK"), "safe removal of the idle volume failed:\n%s", out)
+	want := writeLate(c, v, files)
+	c.EjectIdle("f22")
 	time.Sleep(3 * time.Second)
 	v.Unplug()
-
-	want := files.Tree()
-	want["late.txt"] = image.Files{"late.txt": late}.Tree()["late.txt"]
-	v.HostVerify(want, "held.txt", "System Volume Information", "$RECYCLE.BIN")
+	v.HostVerify(want, "held.txt")
 
 	// replugged, it mounts and reads back
 	v.Plug()
@@ -77,8 +66,7 @@ func safeRemoval(c *harness.Ctx) {
 
 	// and is safely removed again (removable media can't be taken offline, the harness's unmount)
 	time.Sleep(3 * time.Second)
-	out = ejector(c, "f22")
-	c.Expect(strings.Contains(out, "EJECT_OK"), "the second safe removal failed:\n%s", out)
+	c.EjectIdle("f22")
 	time.Sleep(3 * time.Second)
 	v.Unplug()
 	v.HostCheck()
@@ -91,8 +79,7 @@ func politeUnplug(c *harness.Ctx) {
 	files := image.Files{"a.bin": pattern.Bytes(c.Seed, 23, 555555)}
 	v := c.NewVolume(harness.VolumeSpec{ID: "f23", Size: 256 * MiB, NVMe: true})
 	putFiles(c, v, files)
-	late := []byte(strings.Repeat("written just before the unplug. ", 300))
-	c.MustPS(fmt.Sprintf("[IO.File]::WriteAllText('%s', '%s')", v.Path("late.txt"), late), time.Minute)
+	want := writeLate(c, v, files)
 	time.Sleep(3 * time.Second)
 
 	err := c.VM.Detach("f23")
@@ -100,17 +87,22 @@ func politeUnplug(c *harness.Ctx) {
 	if err != nil {
 		return
 	}
-	gone := c.PS(fmt.Sprintf(`for ($i = 0; $i -lt 30 -and (Test-Path %s:\); $i++) { Start-Sleep 1 }; "GONE=$(-not (Test-Path %s:\))"`, v.Letter, v.Letter), 2*time.Minute).Stdout
-	c.Expect(strings.Contains(gone, "GONE=True"), "%s: still there after its disk went:\n%s", v.Letter, gone)
+	c.Must(c.G.WaitDriveGone(v.Letter, 30*time.Second), "after the unplug")
 
-	want := files.Tree()
-	want["late.txt"] = image.Files{"late.txt": late}.Tree()["late.txt"]
-	v.HostVerify(want, "System Volume Information", "$RECYCLE.BIN")
+	v.HostVerify(want)
 
 	v.Plug()
 	v.Mount()
 	expectReadBack(c, v, want, "after the replug")
 	v.Unmount()
+}
+
+// writeLate writes late.txt just before the disk goes (nobody flushes it); returns what the volume
+// has to hold then: it and files.
+func writeLate(c *harness.Ctx, v *harness.Volume, files image.Files) image.Tree {
+	late := strings.Repeat("written just before the disk goes. ", 300)
+	c.MustPS(fmt.Sprintf("[IO.File]::WriteAllText('%s', '%s')", v.Path("late.txt"), late), time.Minute)
+	return image.Merge(files.Tree(), image.Files{"late.txt": []byte(late)}.Tree())
 }
 
 // expectReadBack hashes the files on the volume; on a mismatch it says what was read, and reads again.

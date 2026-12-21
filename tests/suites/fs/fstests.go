@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"volume-drivers.test/internal/common/report"
 	"volume-drivers.test/internal/harness"
 )
 
@@ -92,7 +93,7 @@ func runSuiteScript(c *harness.Ctx, tmpl, letter string) string {
 	r := c.PS(script, 2*time.Hour)
 	out := strings.ReplaceAll(r.Stdout, "\r", "")
 	c.Expect(strings.Contains(out, "DONE"), "suite did not finish on %s::\n%s\n%s",
-		letter, head(out, 2000), head(r.Stderr, 1000))
+		letter, report.Head(out, 2000), report.Head(r.Stderr, 1000))
 	return out
 }
 
@@ -131,7 +132,7 @@ func runWinfspFsx(c *harness.Ctx, v *harness.Volume) Outcomes {
 	rr := c.PS(b.String(), 2*time.Hour)
 	out := strings.ReplaceAll(rr.Stdout, "\r", "")
 	c.Expect(strings.Contains(out, "DONE"), "fsx did not finish on %s::\n%s\n%s",
-		v.Letter, head(out, 2000), head(rr.Stderr, 1000))
+		v.Letter, report.Head(out, 2000), report.Head(rr.Stderr, 1000))
 
 	res := Outcomes{}
 	for _, m := range fsxResRE.FindAllStringSubmatch(out, -1) {

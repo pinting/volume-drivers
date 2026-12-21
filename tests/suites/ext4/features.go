@@ -6,7 +6,6 @@ package ext4
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"strings"
 	"time"
 
@@ -165,13 +164,12 @@ func verifyProfileDisk(c *harness.Ctx, id, disk string, baseOpts harness.DiskOpt
 		}
 		guestTrees[i] = guestWalk(c, letter+`:\`)
 	}
-	ejectClean(c, id)
+	ejectAndDetach(c, id)
 
 	imgs := extractExt4Partitions(c, disk)
 	c.Expect(len(imgs) == len(names), "%s: extracted %d filesystems, want %d", id, len(imgs), len(names))
 	for i, img := range imgs {
-		out, err := exec.Command("e2fsck", "-fn", img).CombinedOutput()
-		c.Expect(err == nil, "%s after Windows writes: e2fsck failed: %v\n%s", names[i], err, report.Tail(string(out), 3000))
+		expectClean(c, img, names[i]+" after Windows writes")
 		hostTree := hostManifest(c, img, max(baseOpts.Sector, 512))
 		expectManifest(c, names[i]+" (after Windows writes)", hostTree, guestTrees[i])
 		os.Remove(img)

@@ -8,15 +8,18 @@ package vm
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"volume-drivers.test/internal/common/report"
+	"volume-drivers.test/internal/common/wait"
 	"volume-drivers.test/internal/runtime/qmp"
 )
 
@@ -102,17 +105,11 @@ func (m *Machine) Status() string {
 
 // WaitStatus waits for one of QEMU's run states; returns the last state seen.
 func (m *Machine) WaitStatus(timeout time.Duration, want ...string) string {
-	deadline := time.Now().Add(timeout)
 	st := "?"
-	for time.Now().Before(deadline) {
+	wait.Until(timeout, time.Second, func() bool {
 		st = m.Status()
-		for _, w := range want {
-			if st == w {
-				return st
-			}
-		}
-		time.Sleep(time.Second)
-	}
+		return slices.Contains(want, st)
+	})
 	return st
 }
 
@@ -130,6 +127,11 @@ func (m *Machine) Diagnose(tag string) string {
 	return fmt.Sprintf("QEMU status %s, screenshot %s", string(st), shot)
 }
 
+// waitExit waits for a process of the host to end.
+func waitExit(pid int, timeout time.Duration) {
+	wait.Until(timeout, 500*time.Millisecond, func() bool { return syscall.Kill(pid, 0) != nil })
+}
+
 // Hung reports whether QEMU runs but doesn't answer on QMP (its main loop is blocked: the
 // guest is unreachable too).
 func (m *Machine) Hung() bool {
@@ -145,11 +147,7 @@ func (m *Machine) Recover(timeout time.Duration) error {
 	}
 	if pid := m.pid(); pid > 0 {
 		_ = syscall.Kill(pid, syscall.SIGKILL) // a blocked main loop ignores SIGTERM
-		for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(500 * time.Millisecond) {
-			if syscall.Kill(pid, 0) != nil {
-				break
-			}
-		}
+		waitExit(pid, 30*time.Second)
 	}
 	_ = m.make("stop") // swtpm and pid files
 	m.disks = map[string]*Disk{}
@@ -171,10 +169,8 @@ func (m *Machine) quitQEMU() {
 		_, _ = q.Cmd("quit", nil) // QEMU may close the socket before replying
 		q.Close()
 	}
-	for deadline := time.Now().Add(time.Minute); pid > 0 && time.Now().Before(deadline); time.Sleep(500 * time.Millisecond) {
-		if syscall.Kill(pid, 0) != nil {
-			break
-		}
+	if pid > 0 {
+		waitExit(pid, time.Minute)
 	}
 	_ = m.make("stop") // swtpm and pid files
 }
@@ -198,7 +194,7 @@ func (m *Machine) restart(paused bool, whileOff func()) (map[string]*Disk, error
 // replug attaches disks again (those keep accepts; nil: all) and returns the ones left out.
 func (m *Machine) replug(disks map[string]*Disk, keep func(id string) bool) (map[string]*Disk, error) {
 	left := map[string]*Disk{}
-	for _, id := range sortedKeys(disks) {
+	for _, id := range slices.Sorted(maps.Keys(disks)) {
 		d := disks[id]
 		if keep != nil && !keep(id) {
 			left[id] = d
@@ -295,19 +291,6 @@ func (m *Machine) HardReset(timeout time.Duration) error {
 		return fmt.Errorf("VM didn't come back after a reset: %s", m.Diagnose("reset"))
 	}
 	return nil
-}
-
-func sortedKeys[V any](m map[string]V) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	for i := 1; i < len(keys); i++ {
-		for j := i; j > 0 && keys[j] < keys[j-1]; j-- {
-			keys[j], keys[j-1] = keys[j-1], keys[j]
-		}
-	}
-	return keys
 }
 
 // hangReport writes what can be seen of a hung QEMU without ptrace (Yama forbids attaching

@@ -10,7 +10,6 @@ import (
 	"os/exec"
 	"regexp"
 	"strconv"
-	"strings"
 	"time"
 
 	"volume-drivers.test/internal/harness"
@@ -44,8 +43,7 @@ func testXattrs(c *harness.Ctx) {
 	disk, diskNum, letter := attachSingleExt4(c, "e7", part, harness.DiskOpts{NVMe: true}, "E7 xattrs")
 	defer os.Remove(disk)
 
-	out := runE4Test(c, fmt.Sprintf(`xattrs %s:\ big`, letter), 5*time.Minute)
-	c.Expect(strings.Contains(out, "XATTRS_OK"), "E7 xattrs: %s", out)
+	e4test(c, "XATTRS_OK", fmt.Sprintf(`xattrs %s:\ big`, letter), 5*time.Minute)
 	dismountAndVerify(c, "e7", diskNum, letter, disk, "E7 xattrs", guestWalk(c, letter+`:\`), 512)
 }
 
@@ -75,7 +73,7 @@ func linkSharedXattrBlock(c *harness.Ctx, img string) {
 	f.Close()
 
 	runDebugfs(c, img, fmt.Sprintf("set_inode_field /shared2 file_acl %d", b1))
-	_ = exec.Command("e2fsck", "-fy", img).Run()
+	e2fsck(c, img, "-fy")
 }
 
 // ---- E10: Timestamps ----
@@ -87,8 +85,7 @@ func testTimestamps(c *harness.Ctx) {
 		disk, diskNum, letter := attachSingleExt4(c, id, part, harness.DiskOpts{}, "E10 "+id)
 
 		if inodeSize == 256 {
-			out := runE4Test(c, fmt.Sprintf(`times %s:\`, letter), 5*time.Minute)
-			c.Expect(strings.Contains(out, "TIMES_OK"), "E10 %s: %s", id, out)
+			e4test(c, "TIMES_OK", fmt.Sprintf(`times %s:\`, letter), 5*time.Minute)
 		} else {
 			// 128-byte inodes have 32-bit signed seconds (1901..2038) and no crtime/nsec.
 			script := fmt.Sprintf(`

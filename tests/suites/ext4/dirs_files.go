@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"strings"
 	"time"
 
 	"volume-drivers.test/internal/common/report"
@@ -42,8 +41,7 @@ func testWideHtreeDir(c *harness.Ctx) {
 	disk, diskNum, letter := attachSingleExt4(c, "e4a", part, harness.DiskOpts{NVMe: true}, "E4 4k wide")
 	defer os.Remove(disk)
 
-	out := runE4Test(c, fmt.Sprintf(`dirs %s:\wide 25000`, letter), 20*time.Minute)
-	c.Expect(strings.Contains(out, "DIRS_OK"), "E4 wide: %s", out)
+	e4test(c, "DIRS_OK", fmt.Sprintf(`dirs %s:\wide 25000`, letter), 20*time.Minute)
 	dismountAndVerify(c, "e4a", diskNum, letter, disk, "E4 25k htree", nil, 512)
 }
 
@@ -52,18 +50,15 @@ func testDeepLongNameDir(c *harness.Ctx) {
 	disk, diskNum, letter := attachSingleExt4(c, "e4b", part, harness.DiskOpts{NVMe: true}, "E4 3-level")
 	defer os.Remove(disk)
 
-	out := runE4Test(c, fmt.Sprintf(`dirs %s:\deep 4000 long`, letter), 20*time.Minute)
-	c.Expect(strings.Contains(out, "DIRS_OK"), "E4 3-level: %s", out)
+	e4test(c, "DIRS_OK", fmt.Sprintf(`dirs %s:\deep 4000 long`, letter), 20*time.Minute)
 	dismountAndDetach(c, "e4b", diskNum, letter)
 
-	imgs := extractExt4Partitions(c, disk)
-	c.Expect(len(imgs) == 1, "E4 3-level: expected 1 ext4 partition")
-	defer os.Remove(imgs[0])
+	img := singlePartition(c, disk, "E4 3-level")
+	defer os.Remove(img)
 
-	dump, _ := exec.Command("debugfs", "-R", "htree_dump /deep", imgs[0]).CombinedOutput()
+	dump, _ := exec.Command("debugfs", "-R", "htree_dump /deep", img).CombinedOutput()
 	c.Logf("E4 3-level htree header: %s", report.Head(string(dump), 300))
-	e2out, err := exec.Command("e2fsck", "-fn", imgs[0]).CombinedOutput()
-	c.Expect(err == nil, "E4 3-level e2fsck: %v\n%s", err, report.Tail(string(e2out), 3000))
+	expectClean(c, img, "E4 3-level")
 }
 
 func testInlineDirGrowth(c *harness.Ctx) {
@@ -71,8 +66,7 @@ func testInlineDirGrowth(c *harness.Ctx) {
 	disk, diskNum, letter := attachSingleExt4(c, "e4c", part, harness.DiskOpts{NVMe: true}, "E4 inline")
 	defer os.Remove(disk)
 
-	out := runE4Test(c, fmt.Sprintf(`dirs %s:\inl 300`, letter), 10*time.Minute)
-	c.Expect(strings.Contains(out, "DIRS_OK"), "E4 inline: %s", out)
+	e4test(c, "DIRS_OK", fmt.Sprintf(`dirs %s:\inl 300`, letter), 10*time.Minute)
 	dismountAndVerify(c, "e4c", diskNum, letter, disk, "E4 inline dir", guestWalk(c, letter+`:\`), 512)
 }
 
@@ -104,8 +98,7 @@ func testExtentFiles(c *harness.Ctx) {
 
 	c.MustPS(harness.RenderPS(verifyUnwrittenPS, map[string]string{"l": letter}), 2*time.Minute)
 	for _, mode := range []string{"holes", "truncate", "frag", "16t"} {
-		out := runE4Test(c, fmt.Sprintf(`files %s:\ %s`, letter, mode), 10*time.Minute)
-		c.Expect(strings.Contains(out, "_OK"), "E5 %s: %s", mode, out)
+		e4test(c, "_OK", fmt.Sprintf(`files %s:\ %s`, letter, mode), 10*time.Minute)
 	}
 	dismountAndVerify(c, "e5a", diskNum, letter, disk, "E5 4k extents", nil, 512)
 }
@@ -115,9 +108,7 @@ func testIndirectBlockFiles(c *harness.Ctx) {
 	disk, diskNum, letter := attachSingleExt4(c, "e5b", part, harness.DiskOpts{NVMe: true}, "E5 1k indirect")
 	defer os.Remove(disk)
 
-	out := runE4Test(c, fmt.Sprintf(`files %s:\ big1k`, letter), 10*time.Minute)
-	c.Expect(strings.Contains(out, "FILES_BIG1K_OK"), "E5 big1k: %s", out)
-	out = runE4Test(c, fmt.Sprintf(`files %s:\ truncate`, letter), 10*time.Minute)
-	c.Expect(strings.Contains(out, "FILES_TRUNC_OK"), "E5 1k truncate: %s", out)
+	e4test(c, "FILES_BIG1K_OK", fmt.Sprintf(`files %s:\ big1k`, letter), 10*time.Minute)
+	e4test(c, "FILES_TRUNC_OK", fmt.Sprintf(`files %s:\ truncate`, letter), 10*time.Minute)
 	dismountAndVerify(c, "e5b", diskNum, letter, disk, "E5 1k indirect", nil, 512)
 }

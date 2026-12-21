@@ -6,10 +6,12 @@ package ext4
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"volume-drivers.test/internal/common/wait"
 	"volume-drivers.test/internal/runtime/vm"
 	"volume-drivers.test/internal/targets/fs/ext4img"
 )
@@ -63,19 +65,28 @@ func ListVolumes(g *vm.Guest) ([]Volume, error) {
 
 // WaitVolume polls until WinExt4 mounts a volume on (disk, part).
 func WaitVolume(g *vm.Guest, disk, part int, timeout time.Duration) (Volume, bool) {
-	for deadline := time.Now().Add(timeout); ; time.Sleep(time.Second) {
+	return waitFor(g, timeout, func(v Volume) bool { return v.Disk == disk && v.Part == part })
+}
+
+// WaitLetter polls until a volume that WinExt4 mounted on disk has a drive letter; returns it, or "".
+func WaitLetter(g *vm.Guest, disk int, timeout time.Duration) string {
+	v, _ := waitFor(g, timeout, func(v Volume) bool { return v.Disk == disk && v.Letter() != "" })
+	return v.Letter()
+}
+
+func waitFor(g *vm.Guest, timeout time.Duration, wanted func(Volume) bool) (found Volume, ok bool) {
+	ok = wait.Until(timeout, time.Second, func() bool {
 		vols, err := ListVolumes(g)
-		if err == nil {
-			for _, v := range vols {
-				if v.Disk == disk && v.Part == part {
-					return v, true
-				}
-			}
+		if err != nil {
+			return false
 		}
-		if time.Now().After(deadline) {
-			return Volume{}, false
+		i := slices.IndexFunc(vols, wanted)
+		if i >= 0 {
+			found = vols[i]
 		}
-	}
+		return i >= 0
+	})
+	return found, ok
 }
 
 // ReadLog reads and drains WinExt4's in-kernel diagnostic log buffer.

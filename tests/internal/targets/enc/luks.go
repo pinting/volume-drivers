@@ -8,12 +8,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
 	"volume-drivers.test/internal/common/image"
 	"volume-drivers.test/internal/common/report"
+	"volume-drivers.test/internal/common/wait"
 	"volume-drivers.test/internal/runtime/vm"
 	"volume-drivers.test/internal/targets/fs"
 	"volume-drivers.test/internal/targets/luks"
@@ -25,7 +25,6 @@ type LUKS struct{}
 func init() { register(LUKS{}) }
 
 var (
-	luksVolRE       = regexp.MustCompile(`\(volume (\d+)`)
 	luksLogProblems = regexp.MustCompile(`self-test FAILED|differs from software|leak`)
 )
 
@@ -58,9 +57,9 @@ func (LUKS) Deploy(m *vm.Machine, _ string) (string, error) {
 		return "", err
 	}
 	if rc != 0 && (strings.Contains(out, "error 32") || strings.Contains(out, "error 1072")) {
-		// the old driver is still loaded (stop pending: cached pages of a closed volume, or
-		// WinBtrfs, hold its device object), or its service is to be deleted when it goes: its image can be renamed, not replaced. Move it away
-		// and reboot, as WinExt4's deploy does.
+		// the old driver is still loaded (stop pending: cached pages of a closed volume hold its
+		// device object), or its service is to be deleted when it goes: its image can be renamed,
+		// not replaced. Move it away and reboot, as WinExt4's deploy does.
 		report.Logf("WinLUKS: the old driver is still loaded, replacing it across a reboot")
 		g.PurgeStandbyList()
 		_, _ = g.PS(fmt.Sprintf(`$d = "$env:SystemRoot\System32\drivers\winluks.sys"
@@ -69,15 +68,14 @@ if (Test-Path $d) { Move-Item -Force $d ('%s\winluks-old-' + [guid]::NewGuid() +
 			return "", fmt.Errorf("rebooting to replace WinLUKS: %w", err)
 		}
 		// right after the boot the first start may still fail (seen: error 2): retry
-		for attempt := 0; attempt < 3; attempt++ {
+		if err := wait.Tries(3, 5*time.Second, func() error {
 			_, _, _ = g.Winluks("uninstall", vm.WinluksOpts{Timeout: 2 * time.Minute})
-			if rc, out, err = g.Winluks("install", vm.WinluksOpts{Timeout: 2 * time.Minute}); err != nil {
-				return "", err
+			if rc, out, err = g.Winluks("install", vm.WinluksOpts{Timeout: 2 * time.Minute}); err == nil && rc != 0 {
+				err = fmt.Errorf("WinLUKS install failed (rc=%d): %s", rc, out)
 			}
-			if rc == 0 {
-				break
-			}
-			time.Sleep(5 * time.Second)
+			return err
+		}); err != nil {
+			return "", err
 		}
 	}
 	if rc != 0 || !strings.Contains(out, "self-test passed") {
@@ -122,7 +120,7 @@ while (Mapped) {
 "UNLOADED {0:N0}" -f ((Get-Date) - $t0).TotalSeconds
 `
 
-func (LUKS) Cleanup(g *vm.Guest, fsys fs.FileSystem) (string, []string) {
+func (LUKS) Cleanup(g *vm.Guest) (string, []string) {
 	var problems []string
 	if _, _, err := g.Winluks("close --all --force", vm.WinluksOpts{Timeout: 5 * time.Minute}); err != nil {
 		problems = append(problems, "winluks close --all failed: "+err.Error())
@@ -135,9 +133,7 @@ func (LUKS) Cleanup(g *vm.Guest, fsys fs.FileSystem) (string, []string) {
 		driverLog = "(couldn't read WinLUKS driver log: " + err.Error() + ")"
 	}
 
-	if fsys == nil || !fsys.Caps().KeepsDevices {
-		problems = append(problems, unload(g)...)
-	}
+	problems = append(problems, unload(g)...)
 
 	for _, line := range strings.Split(driverLog, "\n") {
 		if luksLogProblems.MatchString(line) {
@@ -147,9 +143,9 @@ func (LUKS) Cleanup(g *vm.Guest, fsys fs.FileSystem) (string, []string) {
 	return driverLog, problems
 }
 
-// unload verifies that the idle driver unloads, and restarts the guest if it doesn't.
-func unload(g *vm.Guest) (problems []string) {
-	// Verify the idle WinLUKS driver unloads cleanly (a leaked device object keeps it in STOP_PENDING).
+// unload verifies that the idle driver stops and its image goes, and restarts the guest if not:
+// it can't be opened any more then, and every later test would fail too.
+func unload(g *vm.Guest) []string {
 	const waitStopped = `
 for ($i = 0; $i -lt 15; $i++) {
     $state = (sc.exe query winluks | Select-String STATE)
@@ -168,63 +164,51 @@ for ($i = 0; $i -lt 15; $i++) {
 		}
 	}
 	if !strings.Contains(out, "STOPPED") {
-		problems = append(problems, "idle WinLUKS driver did not unload (leaked device object?): "+strings.TrimSpace(out))
 		// who still has it, before the restart takes the evidence away: open handles to its devices, and the
 		// volumes the filter manager still has (it once kept a reference to the disk device of a dismounted volume)
 		held := g.Out(`if (Test-Path C:\dbg\h\handle64.exe) { & C:\dbg\h\handle64.exe -accepteula -nobanner -a WinLUKS 2>&1 | Select-Object -First 20 }
 '--- fltmc volumes'; fltmc volumes 2>&1 | Select-Object -First 30`, 3*time.Minute)
 		report.Logf("WinLUKS won't unload; what holds it:\n%s", report.Tail(held, 3000))
-		// Where the guest is set up for kernel debugging (C:\dbg\keep), a kernel dump shows the rest: the
-		// stuck threads and the references. A rare hang is gone after the restart, and so is the evidence.
-		// One dump at a time: a full dump is as big as a good part of the guest's memory.
-		if strings.Contains(g.Out(`Test-Path C:\dbg\keep`, time.Minute), "True") {
-			const keep = `C:\dbg\keep\stuck.dmp`
-			if err := g.CrashDump(keep, 15*time.Minute); err == nil {
-				report.Logf("WinLUKS won't unload: kernel dump in %s (the guest restarted; kd -z)", keep)
-				return problems
-			} else {
-				report.Logf("WinLUKS won't unload: no kernel dump (%v); restarting", err)
-			}
-		}
-		// it can't be opened any more: without a restart every later test would fail too
-		if err := g.ColdReboot(15 * time.Minute); err != nil {
-			problems = append(problems, "rebooting to unload WinLUKS: "+err.Error())
-		}
-	} else if img := g.Out(imageLoaded, 3*time.Minute); !strings.Contains(img, "UNLOADED") {
-		// STOPPED, yet the image stays: DriverUnload ran, but a deleted volume device object
-		// is still referenced, and until it goes no new instance can load ("can't open the
-		// driver", error 2). That's a reference leak (WinExt4 once kept the one the I/O
-		// manager takes for each mount): a failure. Restart so that the next test starts
-		// with a driver that loads (cold: many warm resets wear out the emulated TPM).
-		// Held by nothing but RAW volumes? Windows mounts RAW on a volume whose file system failed
-		// its mount (for want of memory, under the low-resources simulation), and RAW's teardown
-		// can leave a filter manager volume holding the device: Windows' own doing (see
-		// RawOnlyLinger). Not worth a 15-minute dump either.
-		if raw := rawWinluksVolumes(g); raw != "" {
-			problems = append(problems, RawOnlyLinger+": "+raw)
-			if err := g.ColdReboot(15 * time.Minute); err != nil {
-				problems = append(problems, "rebooting to unload WinLUKS: "+err.Error())
-			}
-			return problems
-		}
-		problems = append(problems, "WinLUKS is stopped but its image stayed loaded for 20 s: a closed volume's device object is still referenced")
-		// a kernel dump shows who holds the device object (!object, !devobj), as for a driver that won't stop
-		if strings.Contains(g.Out(`Test-Path C:\dbg\keep`, time.Minute), "True") {
-			const keep = `C:\dbg\keep\stuck.dmp`
-			if err := g.CrashDump(keep, 15*time.Minute); err == nil {
-				report.Logf("WinLUKS's image stays loaded: kernel dump in %s (the guest restarted; kd -z)", keep)
-				return problems
-			} else {
-				report.Logf("WinLUKS's image stays loaded: no kernel dump (%v); restarting", err)
-			}
-		}
-		if err := g.ColdReboot(15 * time.Minute); err != nil {
-			problems = append(problems, "rebooting to unload WinLUKS: "+err.Error())
-		}
-	} else if secs := strings.TrimPrefix(strings.TrimSpace(img), "UNLOADED "); secs != "0" {
-		report.Logf("WinLUKS's image unloaded %s s after the driver stopped", secs)
+		return append([]string{"idle WinLUKS driver did not unload (leaked device object?): " + strings.TrimSpace(out)},
+			restartStuck(g, true)...)
 	}
 
+	img := strings.TrimSpace(g.Out(imageLoaded, 3*time.Minute))
+	if secs, gone := strings.CutPrefix(img, "UNLOADED "); gone {
+		if secs != "0" {
+			report.Logf("WinLUKS's image unloaded %s s after the driver stopped", secs)
+		}
+		return nil
+	}
+	// STOPPED, yet the image stays: DriverUnload ran, but a deleted volume device object is still
+	// referenced, and until it goes no new instance can load ("can't open the driver", error 2).
+	// That's a reference leak (WinExt4 once kept the one the I/O manager takes for each mount),
+	// unless only RAW volumes hold it (see RawOnlyLinger), which isn't worth a dump either.
+	if raw := rawWinluksVolumes(g); raw != "" {
+		return append([]string{RawOnlyLinger + ": " + raw}, restartStuck(g, false)...)
+	}
+	return append([]string{"WinLUKS is stopped but its image stayed loaded for 20 s: a closed volume's device object is still referenced"},
+		restartStuck(g, true)...)
+}
+
+// restartStuck restarts a guest whose WinLUKS doesn't unload. With dump, and where the guest is set
+// up for kernel debugging (C:\dbg\keep), it crashes it instead: the kernel dump shows the stuck
+// threads and who holds the device object (!object, !devobj), which a restart would take away. One
+// dump at a time: a full one is as big as a good part of the guest's memory.
+func restartStuck(g *vm.Guest, dump bool) (problems []string) {
+	if dump && strings.Contains(g.Out(`Test-Path C:\dbg\keep`, time.Minute), "True") {
+		const keep = `C:\dbg\keep\stuck.dmp`
+		err := g.CrashDump(keep, 15*time.Minute)
+		if err == nil {
+			report.Logf("WinLUKS won't unload: kernel dump in %s (the guest restarted; kd -z)", keep)
+			return nil
+		}
+		report.Logf("WinLUKS won't unload: no kernel dump (%v); restarting", err)
+	}
+	// (cold: many warm resets wear out the emulated TPM)
+	if err := g.ColdReboot(15 * time.Minute); err != nil {
+		problems = append(problems, "rebooting to unload WinLUKS: "+err.Error())
+	}
 	return problems
 }
 
@@ -261,14 +245,6 @@ func (LUKS) PrepareDisk(req DiskRequest) (*PreparedDisk, error) {
 	if format.Version == 0 {
 		format = luks.Default()
 	}
-	pass := req.Passphrase
-	if pass == "" {
-		pass = DefaultPassphrase
-	}
-	sector := req.DiskSector
-	if sector == 0 {
-		sector = 512
-	}
 
 	var plainPath string
 	if req.HostMade && req.FS != nil {
@@ -284,7 +260,7 @@ func (LUKS) PrepareDisk(req DiskRequest) (*PreparedDisk, error) {
 	}
 
 	imgPath := filepath.Join(req.WorkDir, req.Name+".luks")
-	ct, err := luks.Create(req.Name, imgPath, []byte(pass), format, req.Size, plainPath)
+	ct, err := luks.Create(req.Name, imgPath, []byte(DefaultPassphrase), format, req.Size, plainPath)
 	if err != nil {
 		return nil, fmt.Errorf("creating LUKS container %s: %w", req.Name, err)
 	}
@@ -294,17 +270,14 @@ func (LUKS) PrepareDisk(req DiskRequest) (*PreparedDisk, error) {
 	}
 	return &PreparedDisk{
 		Image:      ct.Path,
-		DiskSector: sector,
+		DiskSector: req.DiskSector,
 		Container:  ct,
 		HeaderHash: hdrHash,
 	}, nil
 }
 
 func (LUKS) Mount(g *vm.Guest, target MountTarget) (*MountResult, error) {
-	pass := target.Passphrase
-	if pass == "" {
-		pass = DefaultPassphrase
-	}
+	pass := DefaultPassphrase
 	dev := fmt.Sprintf("disk%d", target.DiskNumber)
 	rc, out, err := g.Winluks(fmt.Sprintf("open %s --letter %s", dev, target.Letter), vm.WinluksOpts{Passphrase: &pass})
 	if err != nil {
@@ -313,52 +286,56 @@ func (LUKS) Mount(g *vm.Guest, target MountTarget) (*MountResult, error) {
 	if rc != 0 {
 		return nil, fmt.Errorf("winluks open %s --letter %s failed (rc=%d):\n%s", dev, target.Letter, rc, out)
 	}
-	m := luksVolRE.FindStringSubmatch(out)
-	if m == nil {
+	volNum, ok := luks.VolumeNumber(out)
+	if !ok {
 		return nil, fmt.Errorf("winluks open %s produced no volume number:\n%s", dev, out)
 	}
-	volNum, _ := strconv.Atoi(m[1])
 
 	if target.Initialize && target.FS != nil {
-		if target.HostMade {
-			if target.FS.Caps().OwnVolumes {
-				wait := fmt.Sprintf(`for ($i = 0; $i -lt 30 -and -not (Test-Path %[1]s:\); $i++) { Start-Sleep 1 }; if (-not (Test-Path %[1]s:\)) { throw 'no file system at %[1]s:' }`, target.Letter)
-				if _, err := g.MustPS(wait, 2*time.Minute); err != nil {
-					return nil, fmt.Errorf("host-made %s was not mounted at %s:: %w", target.FS.Windows(), target.Letter, err)
-				}
-			} else if !fs.Recognized(target.FS, out) {
-				return nil, fmt.Errorf("host-made %s was not recognized on %s:\n%s", target.FS.Windows(), dev, out)
-			}
-		} else {
-			if err := formatVolume(g, target.Letter, target.FS, target.Label); err != nil {
-				return nil, err
-			}
+		if err := initialized(g, target, out); err != nil {
+			return nil, err
 		}
 	}
 	return &MountResult{VolumeNumber: volNum, Output: out}, nil
 }
 
+// initialized formats a new volume that WinLUKS just opened; one made on the host must be there.
+func initialized(g *vm.Guest, target MountTarget, openOutput string) error {
+	switch {
+	case !target.HostMade:
+		return formatVolume(g, target.Letter, target.FS, target.Label)
+	case target.FS.Caps().OwnVolumes:
+		if err := g.WaitDrive(target.Letter, 30*time.Second); err != nil {
+			return fmt.Errorf("host-made %s wasn't mounted: %w", target.FS.Windows(), err)
+		}
+	case !fs.Recognized(target.FS, openOutput):
+		return fmt.Errorf("host-made %s was not recognized on disk %d:\n%s", target.FS.Windows(), target.DiskNumber, openOutput)
+	}
+	return nil
+}
+
 func (LUKS) Unmount(g *vm.Guest, target MountTarget) error {
+	const inUse = 4 // winluks.exe's exit code
 	rc, out, err := g.Winluks("close "+target.Letter+":", vm.WinluksOpts{})
-	if err != nil {
-		return err
-	}
-	// "in use" (4): Defender or the indexer may still hold files they opened when the volume
-	// came (seen: all files of a damaged Btrfs volume); a user would try again a little later
-	if rc == 4 {
-		// who (Sysinternals Handle, when it's there: C:\dbg\h)
-		if r, err := g.PS(fmt.Sprintf(`if (Test-Path C:\dbg\h\handle64.exe) { & C:\dbg\h\handle64.exe -accepteula -nobanner %s:\ 2>&1 | Select-Object -First 12 }`, target.Letter), time.Minute); err == nil && strings.TrimSpace(r.Stdout) != "" {
-			report.Logf("winluks close %s: in use; handles:\n%s", target.Letter, strings.TrimSpace(r.Stdout))
+	if err == nil && rc == inUse {
+		// Defender or the indexer may still hold files they opened when the volume came (seen: all
+		// files of a damaged Btrfs volume); a user would try again a little later.
+		// Who (Sysinternals Handle, when it's there: C:\dbg\h):
+		if held := strings.TrimSpace(g.Out(fmt.Sprintf(`if (Test-Path C:\dbg\h\handle64.exe) { & C:\dbg\h\handle64.exe -accepteula -nobanner %s:\ 2>&1 | Select-Object -First 12 }`, target.Letter), time.Minute)); held != "" {
+			report.Logf("winluks close %s: in use; handles:\n%s", target.Letter, held)
 		}
-	}
-	for t0 := time.Now(); rc == 4 && time.Since(t0) < time.Minute; {
+		t0 := time.Now()
 		time.Sleep(5 * time.Second)
-		if rc, out, err = g.Winluks("close "+target.Letter+":", vm.WinluksOpts{}); err != nil {
-			return err
-		}
-		if rc == 0 {
+		wait.Until(time.Minute, 5*time.Second, func() bool {
+			rc, out, err = g.Winluks("close "+target.Letter+":", vm.WinluksOpts{})
+			return err != nil || rc != inUse
+		})
+		if err == nil && rc == 0 {
 			report.Logf("winluks close %s: in use at first, closed %.0f s later", target.Letter, time.Since(t0).Seconds())
 		}
+	}
+	if err != nil {
+		return err
 	}
 	if rc != 0 {
 		// the driver log says why (e.g. what FSCTL_LOCK_VOLUME returned)

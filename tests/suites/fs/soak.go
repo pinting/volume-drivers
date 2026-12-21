@@ -2,7 +2,6 @@ package fs
 
 import (
 	"fmt"
-	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -29,10 +28,7 @@ var soakResult = regexp.MustCompile(`SOAK (\w+) rounds=(\d+) errors=(\d+)`)
 // soak keeps a volume busy the way a working day does, for minutes rather than the seconds
 // of the other tests, with every job checking what it wrote.
 func soak(c *harness.Ctx) {
-	minutes := 20
-	if s := os.Getenv("SOAK_MINUTES"); s != "" {
-		minutes, _ = strconv.Atoi(s)
-	}
+	minutes := harness.EnvInt("SOAK_MINUTES", 20)
 	v := c.NewVolume(harness.VolumeSpec{ID: "s1", Size: 3 * GiB, NVMe: true, Label: "SOAK"})
 	vol := v.Letter + ":"
 

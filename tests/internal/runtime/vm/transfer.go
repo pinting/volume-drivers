@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"volume-drivers.test/internal/common/image"
+	"volume-drivers.test/internal/common/report"
 )
 
 // Files go to the guest over HTTP: the guest fetches them from QEMU's user-network host
@@ -162,7 +163,7 @@ func (g *Guest) Fetch(path string) ([]byte, error) {
 		lines := strings.SplitN(strings.TrimSpace(r.Stdout), "\n", 2)
 		var n int64
 		if _, err := fmt.Sscanf(strings.TrimSpace(lines[0]), "N=%d", &n); err != nil {
-			return nil, fmt.Errorf("reading %s: %q", path, headOf(r.Stdout, 300))
+			return nil, fmt.Errorf("reading %s: %q", path, report.Head(r.Stdout, 300))
 		}
 		if n == 0 {
 			return out, nil
@@ -174,11 +175,4 @@ func (g *Guest) Fetch(path string) ([]byte, error) {
 		out = append(out, b...)
 		off += n
 	}
-}
-
-func headOf(s string, n int) string {
-	if len(s) > n {
-		return s[:n] + "..."
-	}
-	return s
 }

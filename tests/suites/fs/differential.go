@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"volume-drivers.test/internal/common/report"
 	"volume-drivers.test/internal/harness"
 	"volume-drivers.test/internal/targets/enc"
 )
@@ -75,7 +76,7 @@ func differential(c *harness.Ctx, suite string, size int64, minPass int, run fun
 
 	if !c.Enc.Encrypted() {
 		for _, k := range failing {
-			c.Logf("%s %s fails on plain disk (not compared): %s", suite, k, head(base[k].Detail, 200))
+			c.Logf("%s %s fails on plain disk (not compared): %s", suite, k, report.Head(base[k].Detail, 200))
 		}
 		c.Expect(len(basePass) >= minPass, "%s: only %d tests pass on plain disk (minimum %d)", suite, len(basePass), minPass)
 		c.Logf("%s on plain %s: %d tests, %d pass", suite, c.FS.Windows(), len(base), len(basePass))
@@ -100,7 +101,7 @@ func differential(c *harness.Ctx, suite string, size int64, minPass int, run fun
 				m.State = "missing"
 			}
 			regressions = append(regressions, fmt.Sprintf("%s %s: plain passes, %s %s %s",
-				suite, k, c.Enc.Name(), m.State, head(m.Detail, 300)))
+				suite, k, c.Enc.Name(), m.State, report.Head(m.Detail, 300)))
 		}
 	}
 	for k, m := range actual {
@@ -119,13 +120,6 @@ func differential(c *harness.Ctx, suite string, size int64, minPass int, run fun
 	v.HostCheck()
 	v.Done()
 	return regressions
-}
-
-func head(s string, n int) string {
-	if len(s) > n {
-		return s[:n]
-	}
-	return s
 }
 
 func minPass(c *harness.Ctx, ntfsMin int) int {

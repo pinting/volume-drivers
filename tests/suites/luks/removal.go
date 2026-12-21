@@ -12,7 +12,6 @@ import (
 	"volume-drivers.test/internal/common/pattern"
 	"volume-drivers.test/internal/harness"
 	"volume-drivers.test/internal/runtime/guesttools"
-	"volume-drivers.test/internal/runtime/vm"
 	"volume-drivers.test/internal/targets/luks"
 )
 
@@ -33,7 +32,7 @@ func surpriseRemoval(c *harness.Ctx) {
 	// a program with the raw volume open (no file system to refuse the lock) vetoes safe
 	// removal, and a close without --force; the volume stays usable
 	holder := holdRaw(c, guesttools.VolumeDevice(vol), "l7")
-	out := c.PS(c.Tool("ejector.exe")+" "+vm.SerialOf("l7"), 0).Stdout
+	out := c.Eject("l7")
 	c.Expect(strings.Contains(out, "EJECT_VETOED"), "safe removal wasn't vetoed with the raw volume open:\n%s", out)
 	c.Expect(strings.Contains(c.Status(), "active"), "the volume went away although the removal was vetoed")
 	out = c.CloseRC(fmt.Sprint(vol), false, 4)

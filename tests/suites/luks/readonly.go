@@ -118,7 +118,7 @@ func readonlyTrim(c *harness.Ctx) {
 			trimmed++
 			b, err := image.ReadAt(tc.Path, tc.DataOffset+int64(u)*pattern.UnitSize, 4096)
 			c.Must(err, "reading the image")
-			if allZero(b) {
+			if image.AllZero(b) {
 				zero++
 			}
 		}
@@ -134,13 +134,4 @@ func readonlyTrim(c *harness.Ctx) {
 	st := c.Status()
 	c.Expect(strings.Contains(st, "discards"), "the header's persistent allow-discards flag was ignored:\n%s", report.Tail(st, 1000))
 	c.Close(fmt.Sprint(vol))
-}
-
-func allZero(b []byte) bool {
-	for _, x := range b {
-		if x != 0 {
-			return false
-		}
-	}
-	return true
 }

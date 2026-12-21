@@ -16,8 +16,10 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"volume-drivers.test/internal/common/image"
+	"volume-drivers.test/internal/common/report"
 	"volume-drivers.test/internal/runtime/vm"
 )
 
@@ -45,10 +47,6 @@ type Caps struct {
 	// deleted and the source not renamed yet (NTFS's MoveFileEx(MOVEFILE_REPLACE_EXISTING),
 	// even with MOVEFILE_WRITE_THROUGH: seen on plain disks, experiment X1 of 2026-12-08)
 	SplitReplace bool
-	// KeepsDevices: the driver never lets go of a device it has mounted, so that the driver
-	// below (WinLUKS) can't unload any more (WinBtrfs 1.10.0: it doesn't release the reference
-	// that the I/O manager takes for a mount)
-	KeepsDevices bool
 	// LazyFlush: FlushFileBuffers and write-through writes leave the metadata, and the disk's
 	// cache, as they are (WinBtrfs 1.10.0: nothing is safe before its commit every 30 s)
 	LazyFlush bool
@@ -92,6 +90,20 @@ type Driver interface {
 	MountOwnVolume(g *vm.Guest, disk, part int, letter string) error
 	// UnmountOwnVolume cleanly dismounts the volume at letter, offlines disk, and waits for teardown.
 	UnmountOwnVolume(g *vm.Guest, disk int, letter string) error
+}
+
+// TakeOffline locks and dismounts the volume at letter and takes its disk offline while still
+// holding it (e4test offline: so that Windows can't mount it again in between), and waits for the
+// drive letter to go. It is UnmountOwnVolume of the drivers that make their own volume devices.
+func TakeOffline(g *vm.Guest, disk int, letter string) error {
+	r, err := g.PS(fmt.Sprintf(`cmd /c "%s\e4test.exe offline %s %d 2>&1"; "RC=$LASTEXITCODE"`, g.ToolDir, letter, disk), 5*time.Minute)
+	if err != nil {
+		return err
+	}
+	if !strings.Contains(r.Stdout, "RC=0") || !strings.Contains(r.Stdout, "OFFLINE_OK") {
+		return fmt.Errorf("dismounting %s: (disk %d) failed:\n%s", letter, disk, report.Tail(r.Stdout, 2000))
+	}
+	return g.WaitDriveGone(letter, time.Minute)
 }
 
 // OnDemand is an optional interface of a Driver that is deployed (and checked after each test)

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"volume-drivers.test/internal/common/report"
+	"volume-drivers.test/internal/common/wait"
 	"volume-drivers.test/internal/runtime/vm"
 	"volume-drivers.test/internal/targets/fs"
 )
@@ -96,21 +97,20 @@ func (Ext4) Cleanup(g *vm.Guest, expectCorruption bool) (string, []string) {
 	if st == nil {
 		return "", nil
 	}
-	for i := 0; i < 30; i++ {
+	idle := func() bool {
 		st = ReadStats(g)
-		if st["mounted"] == "0" && st["volume_devices"] == "0" && st["pool_allocations"] == "0" {
-			break
-		}
-		if i == 15 {
-			// Cached file pages of an unplugged volume hold file/volume refs until purged.
-			g.PurgeStandbyList()
-		}
-		time.Sleep(time.Second)
+		return st["mounted"] == "0" && st["volume_devices"] == "0" && st["pool_allocations"] == "0"
+	}
+	clean := wait.Until(15*time.Second, time.Second, idle)
+	if !clean {
+		// Cached file pages of an unplugged volume hold file/volume refs until purged.
+		g.PurgeStandbyList()
+		clean = wait.Until(15*time.Second, time.Second, idle)
 	}
 
 	log := ReadLog(g)
 	var problems []string
-	if st["mounted"] != "0" || st["volume_devices"] != "0" || st["pool_allocations"] != "0" {
+	if !clean {
 		problems = append(problems, fmt.Sprintf(
 			"WinExt4 leaked resources after disks were unplugged: %s mounted, %s volume devices, %s pool allocations (%s bytes)",
 			st["mounted"], st["volume_devices"], st["pool_allocations"], st["pool_bytes"],
@@ -151,17 +151,9 @@ func (Ext4) MountOwnVolume(g *vm.Guest, disk, part int, letter string) error {
 		moveOut = r.Stdout
 	}
 
-	waitScript := fmt.Sprintf(`
-for ($i = 0; $i -lt 30 -and -not (Test-Path %[1]s:\); $i++) { Start-Sleep 1 }
-if (Test-Path %[1]s:\) { 'READY' } else { & %[2]s\e4diag.exe volumes; mountvol | Select-Object -Last 12 }
-`, letter, g.ToolDir)
-	r, err := g.PS(waitScript, 2*time.Minute)
-	if err != nil {
-		return err
-	}
-	if !strings.Contains(r.Stdout, "READY") {
-		return fmt.Errorf("no file system at %s: after moving letter of disk %d part %d:\n%s\n%s\n%s",
-			letter, disk, part, moveOut, r.Stdout, report.Tail(ReadLog(g), 2000))
+	if err := g.WaitDrive(letter, 30*time.Second); err != nil {
+		return fmt.Errorf("%w after moving the letter of disk %d part %d:\n%s\n%s\n%s", err, disk, part, moveOut,
+			g.Out(g.ToolDir+`\e4diag.exe volumes; mountvol | Select-Object -Last 12`, time.Minute), report.Tail(ReadLog(g), 2000))
 	}
 	return nil
 }
@@ -169,20 +161,5 @@ if (Test-Path %[1]s:\) { 'READY' } else { & %[2]s\e4diag.exe volumes; mountvol |
 // UnmountOwnVolume cleanly locks/dismounts letter:, takes disk offline, and waits until
 // WinExt4 tears down the volume device.
 func (Ext4) UnmountOwnVolume(g *vm.Guest, disk int, letter string) error {
-	// e4test offline holds the locked/dismounted volume handle across Set-Disk -IsOffline
-	// so Windows cannot silently remount the ext4 volume before the disk goes offline.
-	cmd := fmt.Sprintf(`cmd /c "%s\e4test.exe offline %s %d 2>&1"; "RC=$LASTEXITCODE"`, g.ToolDir, letter, disk)
-	r, err := g.PS(cmd, 5*time.Minute)
-	if err != nil {
-		return err
-	}
-	if !strings.Contains(r.Stdout, "RC=0") || !strings.Contains(r.Stdout, "OFFLINE_OK") {
-		return fmt.Errorf("dismounting %s: (disk %d) failed:\n%s", letter, disk, report.Tail(r.Stdout, 2000))
-	}
-	waitScript := fmt.Sprintf(`
-for ($i = 0; $i -lt 60 -and (Test-Path %[1]s:\); $i++) { Start-Sleep 1 }
-if (Test-Path %[1]s:\) { throw '%[1]s: is still present with its disk offline' }
-`, letter)
-	_, err = g.MustPS(waitScript, 5*time.Minute)
-	return err
+	return fs.TakeOffline(g, disk, letter)
 }

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"volume-drivers.test/internal/common/report"
 	"volume-drivers.test/internal/harness"
 )
 
@@ -127,7 +128,7 @@ func ifsParse(text string) Outcomes {
 			old = "PASS"
 		}
 		if state != "" && rank[state] > rank[old] {
-			set(key, state, head(strings.Join(strings.Fields(strings.Join(lines, " ")), " "), 400))
+			set(key, state, report.Head(strings.Join(strings.Fields(strings.Join(lines, " ")), " "), 400))
 		}
 	}
 
@@ -228,7 +229,7 @@ func runIfsTestOnVolume(c *harness.Ctx, v *harness.Volume, driverDev string) Out
 			continue
 		}
 		c.Expect(strings.Contains(r.Stdout, "IFSTEST EXIT"), "ifstest on %s: did not finish: %s %s",
-			v.Letter, r.Stdout, head(r.Stderr, 500))
+			v.Letter, r.Stdout, report.Head(r.Stderr, 500))
 		break
 	}
 

@@ -6,9 +6,12 @@ package vm
 import (
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
+	"volume-drivers.test/internal/common/wait"
 	"volume-drivers.test/internal/runtime/nbdcache"
 	"volume-drivers.test/internal/runtime/qmp"
 )
@@ -134,22 +137,17 @@ func (m *Machine) Detach(id string) (err error) {
 	if _, err := q.Cmd("device_del", qmp.Args{"id": "d" + id}); err != nil && !(errors.As(err, &qe) && strings.Contains(qe.Desc, "not found")) {
 		return err
 	}
-	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(500 * time.Millisecond) {
+	wait.Until(30*time.Second, 500*time.Millisecond, func() bool {
 		raw, err := q.Cmd("qom-list", qmp.Args{"path": "/machine/peripheral"})
-		if err != nil || !strings.Contains(string(raw), `"d`+id+`"`) {
-			break
-		}
-	}
-	for attempt := 0; ; attempt++ {
+		return err != nil || !strings.Contains(string(raw), `"d`+id+`"`)
+	})
+	return wait.Tries(10, time.Second, func() error {
 		_, err := q.Cmd("blockdev-del", qmp.Args{"node-name": "n" + id})
-		if err == nil || (errors.As(err, &qe) && strings.Contains(qe.Desc, "Failed to find node")) {
+		if errors.As(err, &qe) && strings.Contains(qe.Desc, "Failed to find node") {
 			return nil
 		}
-		if attempt == 9 {
-			return err
-		}
-		time.Sleep(time.Second)
-	}
+		return err
+	})
 }
 
 // DetachAll unplugs every test disk, including ones left behind by an interrupted run.
@@ -181,7 +179,7 @@ func (m *Machine) DetachAll() error {
 		}
 	}
 	var errs []error
-	for _, id := range sortedKeys(ids) {
+	for _, id := range slices.Sorted(maps.Keys(ids)) {
 		if err := m.Detach(id); err != nil {
 			errs = append(errs, err)
 		}

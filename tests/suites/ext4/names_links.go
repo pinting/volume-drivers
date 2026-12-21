@@ -6,7 +6,6 @@ package ext4
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -14,7 +13,6 @@ import (
 	"syscall"
 	"time"
 
-	"volume-drivers.test/internal/common/report"
 	"volume-drivers.test/internal/harness"
 	"volume-drivers.test/internal/targets/fs/ext4img"
 )
@@ -101,8 +99,7 @@ func testNames(c *harness.Ctx) {
 	// Pass 2: Writable round-trip (Windows creates Unicode, escapes, 255B, reserved, case-only rename).
 	diskNum = c.Attach("e3", disk, harness.DiskOpts{NVMe: true})
 	letter = waitExt4Volumes(c, diskNum, 1, "E3 names write")[1].Letter()
-	wout := runE4Test(c, fmt.Sprintf(`names %s:\win_names`, letter), 5*time.Minute)
-	c.Expect(strings.Contains(wout, "NAMES_OK"), "E3 names write:\n%s", wout)
+	e4test(c, "NAMES_OK", fmt.Sprintf(`names %s:\win_names`, letter), 5*time.Minute)
 	dismountAndVerify(c, "e3", diskNum, letter, disk, "E3 names write round-trip", guestWalk(c, letter+`:\`), 512)
 }
 
@@ -173,17 +170,14 @@ func testLinks(c *harness.Ctx) {
 	// Pass 2: Writable round-trip (Windows creates hard links and relative/drive/slow/LX symlinks).
 	diskNum = c.Attach("e6", disk, harness.DiskOpts{NVMe: true})
 	letter = waitExt4Volumes(c, diskNum, 1, "E6 links write")[1].Letter()
-	wout := runE4Test(c, fmt.Sprintf(`links %s:\`, letter), 5*time.Minute)
-	c.Expect(strings.Contains(wout, "LINKS_OK"), "E6 links write:\n%s", wout)
+	e4test(c, "LINKS_OK", fmt.Sprintf(`links %s:\`, letter), 5*time.Minute)
 
 	dismountAndDetach(c, "e6", diskNum, letter)
-	imgs := extractExt4Partitions(c, disk)
-	c.Expect(len(imgs) == 1, "E6: expected 1 ext4 partition")
-	defer os.Remove(imgs[0])
+	img := singlePartition(c, disk, "E6")
+	defer os.Remove(img)
 
-	e2out, err := exec.Command("e2fsck", "-fn", imgs[0]).CombinedOutput()
-	c.Expect(err == nil, "E6 e2fsck failed: %v\n%s", err, report.Tail(string(e2out), 3000))
-	host := hostManifest(c, imgs[0], 512)
+	expectClean(c, img, "E6")
+	host := hostManifest(c, img, 512)
 	c.Expect(host["sym_drv"] != nil && host["sym_drv"].Content == "->/mnt/c/Windows/win.ini", "E6 drive symlink: %+v", host["sym_drv"])
 	c.Expect(host["sym_lx"] != nil && host["sym_lx"].Content == "->/usr/local/bin/example", "E6 LX symlink: %+v", host["sym_lx"])
 	c.Expect(host["sym_rel"] != nil && host["sym_rel"].Content == "->hard1.txt", "E6 rel symlink: %+v", host["sym_rel"])

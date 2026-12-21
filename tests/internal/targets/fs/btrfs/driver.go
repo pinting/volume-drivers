@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"volume-drivers.test/internal/common/report"
+	"volume-drivers.test/internal/common/wait"
 	"volume-drivers.test/internal/runtime/vm"
 	"volume-drivers.test/internal/targets/fs"
 )
@@ -42,38 +43,42 @@ func (Btrfs) Remove(m *vm.Machine) error {
 // DistDir is none: Deploy brings the files, and has its own installer install them.
 func (Btrfs) DistDir(string) string { return "" }
 
+// PushInstaller copies the WinBtrfs built here, with its install.bat, to a guest directory.
+func PushInstaller(g *vm.Guest, repoRoot, dir string) error {
+	for sub, names := range map[string][]string{
+		"":      {"btrfs.inf", "btrfs-vol.inf", "install.bat", "uninstall.bat"},
+		"amd64": {"btrfs.sys", "shellbtrfs.dll", "ubtrfs.dll", "mkbtrfs.exe"},
+	} {
+		var paths []string
+		for _, n := range names {
+			paths = append(paths, filepath.Join(repoRoot, "dist", "btrfs", sub, n))
+		}
+		if err := g.Push(strings.TrimSuffix(dir+`\`+sub, `\`), paths...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Deploy runs install.bat if the guest doesn't run the WinBtrfs built here, and restarts it.
 func (Btrfs) Deploy(m *vm.Machine, repoRoot string) (string, error) {
 	g := m.Guest
-	dist := filepath.Join(repoRoot, "dist", "btrfs")
-	if _, err := os.Stat(filepath.Join(dist, "amd64", "btrfs.sys")); err != nil {
+	if _, err := os.Stat(filepath.Join(repoRoot, "dist", "btrfs", "amd64", "btrfs.sys")); err != nil {
 		return "", fmt.Errorf("%w (run make build)", err)
 	}
 	if _, err := g.MustPS(`Add-MpPreference -ExclusionPath C:\winbtrfs,C:\opt,C:\Windows\System32\drivers\btrfs.sys -ErrorAction SilentlyContinue`, 2*time.Minute); err != nil {
 		return "", err
 	}
-	files := func(dir string, names ...string) (paths []string) {
-		for _, n := range names {
-			paths = append(paths, filepath.Join(dir, n))
-		}
-		return
-	}
-	if err := g.Push(guestDir, files(dist, "btrfs.inf", "btrfs-vol.inf", "install.bat", "uninstall.bat")...); err != nil {
-		return "", err
-	}
-	if err := g.Push(guestDir+`\amd64`, files(filepath.Join(dist, "amd64"), "btrfs.sys", "shellbtrfs.dll", "ubtrfs.dll", "mkbtrfs.exe")...); err != nil {
+	if err := PushInstaller(g, repoRoot, guestDir); err != nil {
 		return "", err
 	}
 	const current = `"CURRENT=" + ((Get-Service btrfs -ErrorAction SilentlyContinue).Status -eq 'Running' -and
  (Get-FileHash C:\winbtrfs\amd64\btrfs.sys).Hash -eq (Get-FileHash C:\Windows\System32\drivers\btrfs.sys -ErrorAction SilentlyContinue).Hash)`
-	r, err := g.PS(current, time.Minute)
-	if err != nil {
-		return "", err
-	}
-	if strings.Contains(r.Stdout, "CURRENT=True") {
+	isCurrent := func() bool { return strings.Contains(g.Out(current, time.Minute), "CURRENT=True") }
+	if isCurrent() {
 		return "WinBtrfs: driver is current\n", nil
 	}
-	r, err = g.PS(`cmd /c "C:\winbtrfs\install.bat --uid 1000 <nul 2>&1"; "RC=$LASTEXITCODE"`, 10*time.Minute)
+	r, err := g.PS(`cmd /c "C:\winbtrfs\install.bat --uid 1000 <nul 2>&1"; "RC=$LASTEXITCODE"`, 10*time.Minute)
 	if err != nil {
 		return "", err
 	}
@@ -83,11 +88,7 @@ func (Btrfs) Deploy(m *vm.Machine, repoRoot string) (string, error) {
 	if err := m.Reboot(15 * time.Minute); err != nil {
 		return "", fmt.Errorf("rebooting after WinBtrfs install: %w", err)
 	}
-	r, err = g.PS(current, time.Minute)
-	if err != nil {
-		return "", err
-	}
-	if !strings.Contains(r.Stdout, "CURRENT=True") {
+	if !isCurrent() {
 		return "", fmt.Errorf("WinBtrfs doesn't run after installing it")
 	}
 	return "WinBtrfs: installed, guest rebooted\n", nil
@@ -160,33 +161,27 @@ if (-not (Test-Path %[3]s:\)) { throw "no file system at %[3]s: (volume '$vol' o
 
 // UnmountOwnVolume locks and dismounts the volume, and takes the disk offline while holding it.
 func (Btrfs) UnmountOwnVolume(g *vm.Guest, disk int, letter string) error {
-	r, err := g.PS(fmt.Sprintf(`cmd /c "%s\e4test.exe offline %s %d 2>&1"; "RC=$LASTEXITCODE"`, g.ToolDir, letter, disk), 5*time.Minute)
-	if err != nil {
-		return err
-	}
-	if !strings.Contains(r.Stdout, "RC=0") || !strings.Contains(r.Stdout, "OFFLINE_OK") {
-		return fmt.Errorf("dismounting %s: (disk %d) failed:\n%s", letter, disk, report.Tail(r.Stdout, 2000))
-	}
-	_, err = g.MustPS(fmt.Sprintf(`
-for ($i = 0; $i -lt 60 -and (Test-Path %[1]s:\); $i++) { Start-Sleep 1 }
-if (Test-Path %[1]s:\) { throw '%[1]s: is still present with its disk offline' }
-`, letter), 5*time.Minute)
-	return err
+	return fs.TakeOffline(g, disk, letter)
 }
 
 // Cleanup verifies that WinBtrfs has let go of its volumes once all test disks are unplugged.
 func (Btrfs) Cleanup(g *vm.Guest, expectCorruption bool) (string, []string) {
 	var left string
-	for i := 0; i < 10; i++ {
-		r, err := g.PS(volumesPS+`"LEFT=" + (@(Btrfs-Volumes) -join ', ')`, 2*time.Minute)
-		if err != nil {
-			return "", []string{"listing WinBtrfs' volumes: " + err.Error()}
+	var err error
+	wait.Until(30*time.Second, 3*time.Second, func() bool {
+		var r vm.PSResult
+		if r, err = g.PS(volumesPS+`"LEFT=" + (@(Btrfs-Volumes) -join ', ')`, 2*time.Minute); err != nil {
+			return true
 		}
 		_, left, _ = strings.Cut(r.Stdout, "LEFT=")
-		if left = strings.TrimSpace(left); left == "" {
-			return "", nil
-		}
-		time.Sleep(3 * time.Second)
+		left = strings.TrimSpace(left)
+		return left == ""
+	})
+	switch {
+	case err != nil:
+		return "", []string{"listing WinBtrfs' volumes: " + err.Error()}
+	case left != "":
+		return "", []string{"WinBtrfs still has volumes after disks were unplugged: " + left}
 	}
-	return "", []string{"WinBtrfs still has volumes after disks were unplugged: " + left}
+	return "", nil
 }

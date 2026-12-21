@@ -51,7 +51,7 @@ func TestHostRoundTrip(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if p := image.Compare(files.Tree(), got, "System Volume Information"); len(p) > 0 {
+				if p := image.Compare(files.Tree(), got); len(p) > 0 {
 					t.Errorf("read back: %v", p)
 				}
 				read := func(off, n int64) ([]byte, error) { return image.ReadAt(img, off, n) }

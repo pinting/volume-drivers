@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -48,6 +49,57 @@ func (f Files) Tree() Tree {
 	}
 	return t
 }
+
+// Write puts the files under dir (names with / are in subdirectories).
+func (f Files) Write(dir string) error {
+	for name, data := range f {
+		p := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(p, data, 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ReadTree hashes the files under root on the host. Symlinks appear as "symlink:" + their target
+// instead of a hash; top-level directories in skip (any case) are left out.
+func ReadTree(root string, skip ...string) (Tree, error) {
+	t := Tree{}
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if d.IsDir() && slices.ContainsFunc(skip, func(s string) bool { return strings.EqualFold(s, rel) }) {
+			return filepath.SkipDir
+		}
+		switch {
+		case d.Type()&fs.ModeSymlink != 0:
+			target, err := os.Readlink(p)
+			if err != nil {
+				return err
+			}
+			t[rel] = "symlink:" + target
+		case d.Type().IsRegular():
+			if t[rel], err = FileSHA256(p); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return t, err
+}
+
+// WindowsDirs are the directories Windows makes in a volume's root by itself: comparisons
+// of trees leave them out.
+var WindowsDirs = []string{"System Volume Information", "$RECYCLE.BIN"}
 
 // MakeTree writes a deterministic file tree under root (replacing it): sizes around sector
 // and page boundaries, unicode and long names, and four directories of small files.

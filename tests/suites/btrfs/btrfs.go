@@ -39,7 +39,7 @@ func init() {
 // verify checks the files in the guest, reopens the volume, checks them again, and then on the host.
 func verify(c *harness.Ctx, v *harness.Volume, want image.Tree, what string) {
 	check := func(when string) {
-		p := image.Compare(want, c.GuestTree(v.Letter+`:\`), "System Volume Information", "$RECYCLE.BIN")
+		p := image.Compare(want, c.GuestTree(v.Letter+`:\`))
 		c.Expect(len(p) == 0, "%s, %s: the files differ: %s", what, when, report.Head(strings.Join(p, "; "), 1500))
 	}
 	check("as written")
@@ -47,7 +47,7 @@ func verify(c *harness.Ctx, v *harness.Volume, want image.Tree, what string) {
 	check("reopened")
 	v.Unmount()
 	v.Unplug()
-	v.HostVerify(want, "System Volume Information", "$RECYCLE.BIN")
+	v.HostVerify(want)
 	v.Done()
 }
 

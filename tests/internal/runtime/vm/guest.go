@@ -12,6 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"volume-drivers.test/internal/common/report"
+	"volume-drivers.test/internal/common/wait"
 	"volume-drivers.test/internal/runtime/winrm"
 )
 
@@ -55,7 +57,7 @@ func (g *Guest) MustPS(script string, timeout time.Duration) (string, error) {
 	}
 	if r.Code != 0 {
 		return r.Stdout, fmt.Errorf("PowerShell failed (%d):\n%s\n--- stdout ---\n%s\n--- stderr ---\n%s", r.Code,
-			head(script, 3000), tail(r.Stdout, 4000), tail(r.Stderr, 4000))
+			report.Head(script, 3000), report.Tail(r.Stdout, 4000), report.Tail(r.Stderr, 4000))
 	}
 	return r.Stdout, nil
 }
@@ -90,15 +92,10 @@ func (g *Guest) CrashDump(keep string, timeout time.Duration) error {
 
 // Wait waits until WinRM answers.
 func (g *Guest) Wait(timeout time.Duration) bool {
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
+	return wait.Until(timeout, 3*time.Second, func() bool {
 		r, err := g.PS("Write-Output WINRM_OK", 15*time.Second)
-		if err == nil && r.Code == 0 && strings.Contains(r.Stdout, "WINRM_OK") {
-			return true
-		}
-		time.Sleep(3 * time.Second)
-	}
-	return false
+		return err == nil && r.Code == 0 && strings.Contains(r.Stdout, "WINRM_OK")
+	})
 }
 
 // Quote makes s a single-quoted PowerShell string literal.
@@ -300,24 +297,53 @@ func (g *Guest) TreeHashes(root string) (map[string]string, error) {
 	return res, nil
 }
 
+// WaitDrive waits until a file system answers at a drive letter.
+func (g *Guest) WaitDrive(letter string, timeout time.Duration) error {
+	return g.waitDrive(letter, timeout, "-not (Test-Path $d)", "no file system at "+letter+":")
+}
+
+// WaitDriveGone waits until nothing answers at a drive letter any more.
+func (g *Guest) WaitDriveGone(letter string, timeout time.Duration) error {
+	return g.waitDrive(letter, timeout, "Test-Path $d", letter+": is still there")
+}
+
+func (g *Guest) waitDrive(letter string, timeout time.Duration, waiting, problem string) error {
+	r, err := g.PS(fmt.Sprintf(`$d = '%s:\'
+for ($i = 0; $i -lt %d -and (%[3]s); $i++) { Start-Sleep 1 }
+if (%[3]s) { 'NO' } else { 'YES' }`, letter, int(timeout.Seconds()), waiting), timeout+5*time.Minute)
+	if err != nil {
+		return err
+	}
+	if !strings.Contains(r.Stdout, "YES") {
+		return fmt.Errorf("%s after %s", problem, timeout)
+	}
+	return nil
+}
+
 // WaitDisk waits for a disk with the serial number to show up; returns its disk number.
 func (g *Guest) WaitDisk(serial string, timeout time.Duration) (int, error) {
-	for deadline := time.Now().Add(timeout); time.Now().Before(deadline); time.Sleep(2 * time.Second) {
-		out := strings.TrimSpace(g.Out(fmt.Sprintf("(Get-Disk | Where-Object { $_.SerialNumber -like '*%s*' } | Select-Object -First 1).Number", serial), time.Minute))
-		if n, err := strconv.Atoi(out); err == nil {
-			return n, nil
-		}
+	number := 0
+	if !wait.Until(timeout, 2*time.Second, func() (found bool) {
+		number, found = g.diskNumber(serial)
+		return found
+	}) {
+		return 0, fmt.Errorf("disk %s didn't appear in the guest", serial)
 	}
-	return 0, fmt.Errorf("disk %s didn't appear in the guest", serial)
+	return number, nil
+}
+
+func (g *Guest) diskNumber(serial string) (int, bool) {
+	out := g.Out(fmt.Sprintf("(Get-Disk | Where-Object { $_.SerialNumber -like '*%s*' } | Select-Object -First 1).Number", serial), time.Minute)
+	n, err := strconv.Atoi(strings.TrimSpace(out))
+	return n, err == nil
 }
 
 // WaitDiskGone waits for a disk to disappear.
 func (g *Guest) WaitDiskGone(serial string, timeout time.Duration) {
-	for deadline := time.Now().Add(timeout); time.Now().Before(deadline); time.Sleep(2 * time.Second) {
-		if strings.TrimSpace(g.Out(fmt.Sprintf("(Get-Disk | Where-Object { $_.SerialNumber -like '*%s*' }).Number", serial), time.Minute)) == "" {
-			return
-		}
-	}
+	wait.Until(timeout, 2*time.Second, func() bool {
+		_, there := g.diskNumber(serial)
+		return !there
+	})
 }
 
 // EnableWriteCache: Windows turns the device write cache off on USB disks ("quick
@@ -387,18 +413,4 @@ $cmd = 3; [WlPurge]::NtSetSystemInformation(80, [ref]$cmd, 4) | Out-Null
 $cmd = 4; [WlPurge]::NtSetSystemInformation(80, [ref]$cmd, 4) | Out-Null
 `
 	g.Out(script, 2*time.Minute)
-}
-
-func head(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n]
-}
-
-func tail(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[len(s)-n:]
 }

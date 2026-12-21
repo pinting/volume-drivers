@@ -6,11 +6,13 @@ package fs
 import (
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
+	"volume-drivers.test/internal/common/report"
+	"volume-drivers.test/internal/common/wait"
 	"volume-drivers.test/internal/harness"
-	"volume-drivers.test/internal/runtime/vm"
 	"volume-drivers.test/internal/targets/luks"
 )
 
@@ -248,98 +250,72 @@ var (
 )
 
 func lowresMeta(c *harness.Ctx) {
-	time.Sleep(90 * time.Second) // wait for Verifier's 1-minute post-boot fault delay
+	c.WaitFaults()
 
-	ct := c.FSContainer("lowresmeta", luks.Default(), 160*MiB, c.FS, nil)
-	c.ProtectHeader(ct)
-
-	dev := fmt.Sprintf("disk%d", c.Attach("lowresmeta", ct.Path, harness.DiskOpts{}))
-	letter := c.Letter()
-	opened, rounds := 0, 0
-	r := newLRMRounds(c, letter)
-	ps, judge, reasons := r.ps, r.judge, r.reasons
-
+	l := newLowresContainer(c, "lowresmeta", c.FSContainer("lowresmeta", luks.Default(), 160*MiB, c.FS, nil))
+	r := newLRMRounds(c, l.letter)
+	l.failures = r.failures
+	opened := 0
 	for round := 0; round < 40; round++ {
-		rc, out := c.Winluks(fmt.Sprintf("open %s --letter %s", dev, letter),
-			vm.WinluksOpts{Passphrase: harness.Pass(pw), Timeout: 5 * time.Minute})
-		if rc != 0 {
-			reasons["open: "+head(lastLine(out), 160)]++
+		if err := l.open(); err != nil {
+			r.failures.add("open", err.Error())
 			continue
 		}
 		opened++
-		out = ps(round)
-		if strings.Contains(out, "CHECKED (changed)") {
-			rounds++
-		}
-		judge(round, out)
-
-		closed, closeOut := closeWithRetry(c, letter, reasons)
-		c.Expect(closed, "round %d: container could not be closed in 30 attempts:\n%s", round, closeOut)
+		r.run(round)
+		l.forceClose(round)
 	}
-
-	logFailureHistogram(c, reasons)
-	c.Logf("low resources, metadata: %d/40 opens, %d rounds done, %d file checks", opened, rounds, r.checked)
-	c.Expect(opened >= 3 && rounds >= 3 && r.checked > 0, "too few opens (%d), finished rounds (%d) or checks (%d)", opened, rounds, r.checked)
-
-	// at the end: what the failures left checks out once more, after a mount (allocations still fail)
-	rc, out := 1, ""
-	for try := 0; try < 20 && rc != 0; try++ {
-		rc, out = c.Winluks(fmt.Sprintf("open %s --letter %s", dev, letter),
-			vm.WinluksOpts{Passphrase: harness.Pass(pw), Timeout: 5 * time.Minute})
-	}
-	c.Expect(rc == 0, "opening the container at the end:\n%s", out)
-	if rc == 0 {
-		judge(1000, ps(1000))
-		for try, rc2 := 0, 1; try < 20 && rc2 != 0; try++ {
-			rc2, out = c.Winluks("close "+letter+":", vm.WinluksOpts{Timeout: 5 * time.Minute})
-			rc = rc2
-		}
-		c.Expect(rc == 0, "closing the container at the end:\n%s", out)
-	}
-	c.Detach("lowresmeta")
-	c.HostCheckFS(c.Decrypt(ct), "the file system after the failures")
+	r.summary(opened, 40)
+	l.finish("lowresmeta", func() { r.run(1000) })
 }
 
 // lrmRounds runs lowresMetaPS on a mounted volume and judges what it printed.
 type lrmRounds struct {
-	c       *harness.Ctx
-	letter  string
-	sparse  bool
-	streams bool
-	reasons map[string]int // failures allowed by the simulation, by what failed
-	checked int            // file checks done
+	c        *harness.Ctx
+	letter   string
+	failures allowed
+	done     int // rounds that got to their end
+	checked  int // file checks done
 }
 
 func newLRMRounds(c *harness.Ctx, letter string) *lrmRounds {
-	caps := c.FS.Caps()
-	return &lrmRounds{c: c, letter: letter, sparse: caps.Sparse, streams: caps.Streams, reasons: map[string]int{}}
+	return &lrmRounds{c: c, letter: letter, failures: allowed{}}
 }
 
 func (r *lrmRounds) script(seed int) string {
+	flag := map[bool]string{true: "$true", false: "$false"}
+	caps := r.c.FS.Caps()
 	return harness.RenderPS(lowresMetaPS, map[string]string{
 		"l":       r.letter,
 		"seed":    fmt.Sprint(seed),
-		"sparse":  map[bool]string{true: "$true", false: "$false"}[r.sparse],
-		"streams": map[bool]string{true: "$true", false: "$false"}[r.streams],
+		"sparse":  flag[caps.Sparse],
+		"streams": flag[caps.Streams],
 	})
 }
 
-func (r *lrmRounds) ps(seed int) string {
-	return r.c.PS(r.script(seed), 10*time.Minute).Stdout
-}
+// run does a round and judges it.
+func (r *lrmRounds) run(round int) { r.judge(round, r.c.PS(r.script(round), 10*time.Minute).Stdout) }
 
 func (r *lrmRounds) judge(round int, out string) {
-	for _, bad := range lrmBadRE.FindAllString(out, -1) {
-		r.c.Expect(false, "round %d: %s", round, bad)
-	}
+	bad := lrmBadRE.FindAllString(out, -1)
+	r.c.Expect(len(bad) == 0, "round %d: %s", round, report.Head(strings.Join(bad, "\n"), 3000))
 	for _, m := range lrmOpFailRE.FindAllStringSubmatch(out, -1) {
-		r.reasons[m[1]+": "+head(strings.TrimSpace(m[2]), 200)]++
+		r.failures.add(m[1], m[2])
 	}
 	for _, m := range lrmCheckedRE.FindAllStringSubmatch(out, -1) {
-		var n int
-		fmt.Sscanf(m[2], "%d", &n)
+		n, _ := strconv.Atoi(m[2])
 		r.checked += n
+		if m[1] == "changed" {
+			r.done++
+		}
 	}
+}
+
+// summary logs what the rounds did, and fails the test if that is too little to prove anything.
+func (r *lrmRounds) summary(mounts, rounds int) {
+	r.failures.log(r.c)
+	r.c.Logf("low resources: %d/%d mounts, %d rounds done, %d file checks", mounts, rounds, r.done, r.checked)
+	r.c.Expect(mounts >= 3 && r.done >= 3 && r.checked > 0, "too few mounts (%d), finished rounds (%d) or checks (%d)", mounts, r.done, r.checked)
 }
 
 // lowresMetaPlain is F21 on a plain disk: the file system's driver is the only one Driver
@@ -349,10 +325,10 @@ func lowresMetaPlain(c *harness.Ctx) {
 	// the volume is made and mounted first: the simulation starts failing allocations a minute
 	// after the boot that turned it on
 	v := c.NewVolume(harness.VolumeSpec{ID: "lowresplain", Size: 160 * MiB})
-	time.Sleep(90 * time.Second)
+	c.WaitFaults()
 
 	r := newLRMRounds(c, v.Letter)
-	mounted, opened, rounds := true, 0, 0
+	mounted, mounts := true, 0
 	// what Windows shows of the volume (after a failed mount or dismount)
 	view := func() string {
 		return c.PS(fmt.Sprintf(`
@@ -369,62 +345,52 @@ $sb = New-Object System.Text.StringBuilder 1024
 	offline := func() {
 		c.PS(fmt.Sprintf("Set-Disk -Number %d -IsOffline $true", v.Disk), 5*time.Minute)
 	}
-	unmount := func(round int) bool {
-		var err error
-		for try := 0; try < 30; try++ {
-			if err = v.TryUnmount(); err == nil {
-				return true
+	unmount := func(round int) {
+		logged := false
+		err := wait.Tries(30, 2*time.Second, func() error {
+			err := v.TryUnmount()
+			if err != nil {
+				r.failures.add("unmount", err.Error())
+				if !logged {
+					c.Logf("round %d: dismount failed (%v); the guest shows:\n%s", round, err, view())
+					logged = true
+				}
 			}
-			if try == 0 {
-				c.Logf("round %d: dismount failed (%v); the guest shows:\n%s", round, err, view())
-			}
-			r.reasons["unmount: "+head(lastLine(err.Error()), 160)]++
-			time.Sleep(2 * time.Second)
+			return err
+		})
+		if err != nil {
+			r.failures.log(c)
 		}
-		logFailureHistogram(c, r.reasons)
-		c.Expect(false, "round %d: the volume could not be dismounted in 30 attempts: %v", round, err)
-		return false
+		c.Expect(err == nil, "round %d: the volume could not be dismounted in 30 attempts: %v", round, err)
 	}
 
 	for round := 0; round < 40; round++ {
 		if !mounted {
 			if err := v.TryMount(); err != nil {
-				r.reasons["mount: "+head(lastLine(err.Error()), 160)]++
-				c.Logf("round %d: mount failed (%s); the guest shows:\n%s", round, head(err.Error(), 1500), view())
+				r.failures.add("mount", err.Error())
+				c.Logf("round %d: mount failed (%s); the guest shows:\n%s", round, report.Head(err.Error(), 1500), view())
 				offline()
 				continue
 			}
-			mounted = true
 		}
-		opened++
+		mounts++
 		c.Logf("round %d: mounted", round)
-		out := r.ps(round)
-		if strings.Contains(out, "CHECKED (changed)") {
-			rounds++
-		}
-		r.judge(round, out)
-		if !unmount(round) {
-			return
-		}
+		r.run(round)
+		unmount(round)
 		mounted = false
 	}
-
-	logFailureHistogram(c, r.reasons)
-	c.Logf("low resources, metadata, plain disk: %d/40 mounts, %d rounds done, %d file checks", opened, rounds, r.checked)
-	c.Expect(opened >= 3 && rounds >= 3 && r.checked > 0, "too few mounts (%d), finished rounds (%d) or checks (%d)", opened, rounds, r.checked)
+	r.summary(mounts, 40)
 
 	// at the end: what the failures left checks out once more, after a mount (allocations still fail)
-	var err error
-	for try := 0; try < 20; try++ {
-		if err = v.TryMount(); err == nil {
-			break
+	err := wait.Tries(20, 0, func() error {
+		err := v.TryMount()
+		if err != nil {
+			offline()
 		}
-		offline()
-	}
+		return err
+	})
 	c.Expect(err == nil, "mounting the volume at the end: %v", err)
-	if err == nil {
-		r.judge(1000, r.ps(1000))
-		unmount(1000)
-	}
+	r.run(1000)
+	unmount(1000)
 	v.HostCheck()
 }

@@ -12,6 +12,7 @@ import (
 
 	"volume-drivers.test/internal/common/image"
 	"volume-drivers.test/internal/common/report"
+	"volume-drivers.test/internal/common/wait"
 	"volume-drivers.test/internal/harness"
 	"volume-drivers.test/internal/targets/luks"
 )
@@ -110,6 +111,17 @@ schtasks /Query /TN WinLuksTray 2>&1 | Out-Null; "task " + ($LASTEXITCODE -eq 0)
 `, 2*time.Minute)), "\r", "")
 }
 
+// expectState waits a little for the machine's state (the Service Control Manager and the task
+// scheduler take their time) to be what it has to be.
+func expectState(c *harness.Ctx, when string, state func(*harness.Ctx) string, want string) {
+	var got string
+	ok := wait.Until(15*time.Second, time.Second, func() bool {
+		got = state(c)
+		return got == want
+	})
+	c.Expect(ok, "%s: the machine's state is\n%s\nexpected\n%s", when, got, want)
+}
+
 func testInstallers(c *harness.Ctx) {
 	const pw = "e19 installers"
 	dumps := c.Bugchecks()
@@ -156,14 +168,7 @@ Remove-Item -Recurse -Force C:\inst -ErrorAction SilentlyContinue`, 2*time.Minut
 		return strings.Join(append(lines, "path "+n, "task "+file), "\n")
 	}
 	expect := func(when string, installed bool) {
-		got, want := "", state(installed)
-		for i := 0; i < 10; i++ {
-			if got = installState(c); got == want {
-				return
-			}
-			time.Sleep(time.Second)
-		}
-		c.Fatalf("E19 %s: the machine's state is\n%s\nexpected\n%s", when, got, want)
+		expectState(c, "E19 "+when, installState, state(installed))
 	}
 	must := func(path string, args ...string) string {
 		rc, out := batch(c, path, args...)

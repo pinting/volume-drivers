@@ -5,8 +5,6 @@ package fs
 
 import (
 	"fmt"
-	"os"
-	"strconv"
 	"strings"
 	"time"
 
@@ -26,10 +24,7 @@ func init() {
 // fsxMany runs short fsx runs with a new seed each: F2 has one long one on an otherwise idle
 // machine, which says little about bugs that depend on when the lazy writer gets to a page.
 func fsxMany(c *harness.Ctx) {
-	rounds := 4
-	if s := os.Getenv("FSX_ROUNDS"); s != "" {
-		rounds, _ = strconv.Atoi(s)
-	}
+	rounds := harness.EnvInt("FSX_ROUNDS", 4)
 	c.PushTree()
 	vols := []*harness.Volume{
 		c.NewVolume(harness.VolumeSpec{ID: "f19n", Size: 384 * MiB, NVMe: fsxOnNVMe(c)}),

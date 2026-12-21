@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
-	iofs "io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -61,14 +60,8 @@ func (b Btrfs) Mkfs(img string, size int64, label string, sector int, files imag
 			return err
 		}
 		defer os.RemoveAll(src)
-		for name, data := range files {
-			p := filepath.Join(src, filepath.FromSlash(name))
-			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-				return err
-			}
-			if err := os.WriteFile(p, data, 0o644); err != nil {
-				return err
-			}
+		if err := files.Write(src); err != nil {
+			return err
 		}
 		args = append(args, "--rootdir", src)
 	}
@@ -107,33 +100,7 @@ func (Btrfs) Read(img, work string) (image.Tree, error) {
 	if r.Code != 0 {
 		return nil, fmt.Errorf("btrfs restore of %s: %s", img, report.Tail(r.Output(), 1500))
 	}
-	t := image.Tree{}
-	err = filepath.WalkDir(out, func(p string, d iofs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, _ := filepath.Rel(out, p)
-		rel = filepath.ToSlash(rel)
-		if d.IsDir() && (strings.EqualFold(rel, "System Volume Information") || strings.EqualFold(rel, "$RECYCLE.BIN")) {
-			return filepath.SkipDir
-		}
-		switch {
-		case d.Type()&iofs.ModeSymlink != 0:
-			target, err := os.Readlink(p)
-			if err != nil {
-				return err
-			}
-			t[rel] = "symlink:" + target
-		case d.Type().IsRegular():
-			h, err := image.FileSHA256(p)
-			if err != nil {
-				return err
-			}
-			t[rel] = h
-		}
-		return nil
-	})
-	return t, err
+	return image.ReadTree(out, image.WindowsDirs...)
 }
 
 // VerifyLayout checks the superblock and its copies (at 64 MiB and 256 GiB): each must name

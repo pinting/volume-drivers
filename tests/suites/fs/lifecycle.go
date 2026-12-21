@@ -157,7 +157,7 @@ func removal(c *harness.Ctx) {
 	// Safe removal vetoed while a file is open.
 	holder, err := c.G.HoldOpen(v.Path("held.txt"), 10*time.Minute)
 	c.Must(err, "holding file open")
-	out := ejector(c, "f6")
+	out := c.Eject("f6")
 	c.Expect(strings.Contains(out, "EJECT_VETOED"), "safe removal not vetoed with open file:\n%s", out)
 	c.Expect(strings.Contains(c.Status(), "active"), "volume closed despite vetoed removal")
 	c.Expect(c.SHA(v.Path("a.bin")) == hashA, "volume unreadable after vetoed removal")
@@ -166,14 +166,14 @@ func removal(c *harness.Ctx) {
 
 	// Safe removal succeeds even with Explorer showing the drive.
 	explorerOn(c, v.Letter, "f6")
-	out = ejector(c, "f6")
+	out = c.Eject("f6")
 	if strings.Contains(out, "EJECT_VETOED Device STORAGE\\Volume") {
 		// seen once in some twenty runs: WinLUKS had let go (it must have), and Windows' volume
 		// device below it refused, as when Explorer looks at the disk just then. A user tries again.
 		c.Logf("F6: safe removal vetoed by the volume below:\n%s", out)
 		c.ExpectNoneOpen("safe removal vetoed with the volume still open")
 		time.Sleep(5 * time.Second)
-		out = ejector(c, "f6")
+		out = c.Eject("f6")
 	}
 	c.Expect(strings.Contains(out, "EJECT_OK"), "safe removal with Explorer open failed:\n%s", out)
 	time.Sleep(3 * time.Second)

@@ -41,7 +41,7 @@ func readonlyTrimFS(c *harness.Ctx) {
 
 	testReadOnlyMounts(c, v, sums)
 	testTrimPropagation(c, v, sums)
-	v.HostVerify(sums, "System Volume Information", "$RECYCLE.BIN")
+	v.HostVerify(sums)
 	testPersistentAllowDiscardsFlag(c, v)
 }
 
