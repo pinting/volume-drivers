@@ -27,6 +27,10 @@
  *       Tries to create a paging file there (NtCreatePagingFile). Prints PAGEFILE_CREATED or
  *       PAGEFILE_REFUSED <NTSTATUS>; exit 0 if refused.
  *
+ *   fsx append <file> <threads> <records> <cached|through|direct>
+ *       Threads that each append records to the file through a handle of their own, as programs
+ *       do that share a log: every record has to be there, whole and in its thread's order.
+ *
  *   fsx hog <MiB> <seconds>
  *       Commits and touches that much memory and holds it.
  *
@@ -880,6 +884,129 @@ static int do_handles(const wchar_t* image, const wchar_t* drive) {
     return 0;
 }
 
+/* ---- append: many writers at the end of one file ---- */
+
+#define APPEND_MAGIC 0x4c4f4741u
+
+typedef struct {
+    uint32_t magic, thread, seq, len;   /* len: with this header */
+} append_rec;
+
+typedef struct {
+    const wchar_t* path;
+    uint32_t thread, records;
+    DWORD flags;
+    DWORD error;
+} append_job;
+
+static uint32_t append_len(uint32_t thread, uint32_t seq, bool direct) {
+    return direct ? 4096 : sizeof(append_rec) + (thread * 131 + seq * 37) % 900;
+}
+
+static DWORD WINAPI append_thread(void* arg) {
+    append_job* j = arg;
+    uint8_t* buf = VirtualAlloc(NULL, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    /* cached: a handle that can only append; direct: "at the end" as the offset (Windows refuses the
+     * other on an unbuffered handle, on NTFS too) */
+    bool direct = (j->flags & FILE_FLAG_NO_BUFFERING) != 0;
+    HANDLE h = CreateFileW(j->path, direct ? GENERIC_WRITE : FILE_APPEND_DATA | SYNCHRONIZE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, j->flags, NULL);
+
+    if (h == INVALID_HANDLE_VALUE) {
+        j->error = GetLastError();
+        return 1;
+    }
+    for (uint32_t i = 0; i < j->records; i++) {
+        append_rec* r = (append_rec*)buf;
+        DWORD n = append_len(j->thread, i, direct), done = 0;
+        OVERLAPPED end = { .Offset = 0xffffffff, .OffsetHigh = 0xffffffff };
+
+        r->magic = APPEND_MAGIC;
+        r->thread = j->thread;
+        r->seq = i;
+        r->len = n;
+        memset(buf + sizeof(*r), (int)(uint8_t)(j->thread * 7 + i), n - sizeof(*r));
+        if (!WriteFile(h, buf, n, &done, direct ? &end : NULL) || done != n) {
+            j->error = GetLastError();
+            break;
+        }
+    }
+    CloseHandle(h);
+    return j->error != 0;
+}
+
+static int do_append(const wchar_t* path, uint32_t threads, uint32_t records, const wchar_t* mode) {
+    append_job jobs[64];
+    HANDLE hs[64], h;
+    uint32_t next[64] = { 0 }, bad = 0;
+    uint64_t want = 0, at = 0, size;
+    LARGE_INTEGER li;
+    uint8_t* data;
+    DWORD flags = !wcscmp(mode, L"direct") ? FILE_FLAG_NO_BUFFERING : !wcscmp(mode, L"through") ? FILE_FLAG_WRITE_THROUGH : 0;
+
+    if (!threads || threads > 64)
+        return 2;
+    h = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) {
+        printf("FAIL creating the file: error %lu\n", GetLastError());
+        return 1;
+    }
+    CloseHandle(h);
+    for (uint32_t i = 0; i < threads; i++) {
+        jobs[i] = (append_job){ path, i, records, flags, 0 };
+        hs[i] = CreateThread(NULL, 0, append_thread, &jobs[i], 0, NULL);
+    }
+    WaitForMultipleObjects(threads, hs, TRUE, INFINITE);
+    for (uint32_t i = 0; i < threads; i++) {
+        if (jobs[i].error) {
+            printf("FAIL thread %u: error %lu\n", i, jobs[i].error);
+            return 1;
+        }
+        for (uint32_t k = 0; k < records; k++)
+            want += append_len(i, k, flags == FILE_FLAG_NO_BUFFERING);
+    }
+
+    h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE || !GetFileSizeEx(h, &li)) {
+        printf("FAIL opening the file again: error %lu\n", GetLastError());
+        return 1;
+    }
+    size = (uint64_t)li.QuadPart;
+    data = malloc(size + 1);
+    for (uint64_t got = 0; got < size;) {
+        DWORD n = 0;
+        if (!ReadFile(h, data + got, (DWORD)min(size - got, 1 << 20), &n, NULL) || !n) {
+            printf("FAIL reading: error %lu\n", GetLastError());
+            return 1;
+        }
+        got += n;
+    }
+    CloseHandle(h);
+    while (at + sizeof(append_rec) <= size) {
+        append_rec* r = (append_rec*)(data + at);
+        bool ok = r->magic == APPEND_MAGIC && r->thread < threads && r->seq == next[r->thread] &&
+                  r->len == append_len(r->thread, r->seq, flags == FILE_FLAG_NO_BUFFERING) && at + r->len <= size;
+
+        for (uint32_t k = sizeof(*r); ok && k < r->len; k++)
+            ok = data[at + k] == (uint8_t)(r->thread * 7 + r->seq);
+        if (!ok) {
+            printf("FAIL at %llu: magic %08x thread %u seq %u len %u\n", (unsigned long long)at, r->magic, r->thread, r->seq, r->len);
+            bad = 1;
+            break;
+        }
+        next[r->thread]++;
+        at += r->len;
+    }
+    if (size != want) {
+        printf("FAIL the file has %llu bytes, %llu were appended\n", (unsigned long long)size, (unsigned long long)want);
+        bad = 1;
+    }
+    free(data);
+    if (bad)
+        return 1;
+    printf("APPEND_OK %u records\n", threads * records);
+    return 0;
+}
+
 int wmain(int argc, wchar_t** argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
 
@@ -895,6 +1022,8 @@ int wmain(int argc, wchar_t** argv) {
         return do_pagefile(argv[2], wcstoul(argv[3], NULL, 10));
     if (argc == 4 && !wcscmp(argv[1], L"handles"))
         return do_handles(argv[2], argv[3]);
+    if (argc == 6 && !wcscmp(argv[1], L"append"))
+        return do_append(argv[2], wcstoul(argv[3], NULL, 10), wcstoul(argv[4], NULL, 10), argv[5]);
     if (argc == 4 && !wcscmp(argv[1], L"hog"))
         return do_hog(wcstoul(argv[2], NULL, 10), wcstoul(argv[3], NULL, 10));
 

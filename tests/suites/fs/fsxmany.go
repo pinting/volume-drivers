@@ -55,8 +55,8 @@ func fsxMany(c *harness.Ctx) {
 		for _, j := range jobs {
 			runs++
 			if text := c.Text(j.out); !strings.Contains(text, "FSX_OK") {
-				bad = append(bad, j.what+": "+fsxVerdict(text)+"\n"+report.Tail(text, 1200))
-				c.Logf("F19 %s: %s", j.what, fsxVerdict(text))
+				bad = append(bad, j.what+": "+FsxVerdict(text)+"\n"+report.Tail(text, 1200))
+				c.Logf("F19 %s: %s", j.what, FsxVerdict(text))
 			}
 		}
 	}

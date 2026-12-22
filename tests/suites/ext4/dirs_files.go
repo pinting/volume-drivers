@@ -110,5 +110,6 @@ func testIndirectBlockFiles(c *harness.Ctx) {
 
 	e4test(c, "FILES_BIG1K_OK", fmt.Sprintf(`files %s:\ big1k`, letter), 10*time.Minute)
 	e4test(c, "FILES_TRUNC_OK", fmt.Sprintf(`files %s:\ truncate`, letter), 10*time.Minute)
+	e4test(c, "FILES_RANGES_OK", fmt.Sprintf(`files %s:\ ranges`, letter), time.Minute)
 	dismountAndVerify(c, "e5b", diskNum, letter, disk, "E5 1k indirect", nil, 512)
 }

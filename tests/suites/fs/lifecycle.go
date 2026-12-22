@@ -211,7 +211,7 @@ func testRemovalRacingForcedClose(c *harness.Ctx, v *harness.Volume) {
 		writer := c.Spawn(fmt.Sprintf("%s fsx %s %d 1000000 8388608 %s", c.Tool("fsx.exe"), v.Path("race.bin"),
 			c.Seed+uint64(round), c.Tool("f6_model.bin")), c.Tool("f6_fsx.txt"))
 		time.Sleep(4 * time.Second)
-		c.Expect(c.G.Alive(writer), "fsx stopped before the removal (round %d): %s", round, fsxVerdict(c.Text(c.Tool("f6_fsx.txt"))))
+		c.Expect(c.G.Alive(writer), "fsx stopped before the removal (round %d): %s", round, FsxVerdict(c.Text(c.Tool("f6_fsx.txt"))))
 		closer := 0
 		if round%3 != 0 { // every third time the disk goes without a close
 			closer = c.Spawn(fmt.Sprintf("%s close %s: --force", c.Tool("winluks.exe"), v.Letter), c.Tool("f6_close.txt"))

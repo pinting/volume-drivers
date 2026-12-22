@@ -109,6 +109,48 @@ func (m *Machine) Attach(id, image string, o DiskOpts) error {
 	return nil
 }
 
+// ChangeMedium swaps the medium of test disk id (attached with Removable) for image, as
+// someone does with the card in a card reader: the disk stays, nobody asks the guest.
+func (m *Machine) ChangeMedium(id, image string) error {
+	d := m.disks[id]
+	if d == nil || !d.Opts.Removable {
+		return fmt.Errorf("%s isn't a disk with removable media", id)
+	}
+	q, err := qmp.Dial(m.qmpSock())
+	if err != nil {
+		return err
+	}
+	defer q.Close()
+	// (the SCSI disk that usb-storage makes for itself has no id of its own)
+	dev := "/machine/peripheral/d" + id + "/d" + id + ".0/legacy[0]"
+	step := func(cmd string, args qmp.Args) error {
+		_, err := q.Cmd(cmd, args)
+		return err
+	}
+	if err := step("blockdev-open-tray", qmp.Args{"id": dev, "force": true}); err != nil {
+		return err
+	}
+	if err := step("blockdev-remove-medium", qmp.Args{"id": dev}); err != nil {
+		return err
+	}
+	time.Sleep(2 * time.Second) // nobody is faster
+	if err := step("blockdev-del", qmp.Args{"node-name": "n" + id}); err != nil {
+		return err
+	}
+	if err := step("blockdev-add", qmp.Args{"driver": "raw", "node-name": "n" + id, "discard": "unmap",
+		"file": map[string]any{"driver": "file", "filename": image, "aio": "threads"}, "cache": map[string]any{"direct": false}}); err != nil {
+		return err
+	}
+	if err := step("blockdev-insert-medium", qmp.Args{"id": dev, "node-name": "n" + id}); err != nil {
+		return err
+	}
+	if err := step("blockdev-close-tray", qmp.Args{"id": dev}); err != nil {
+		return err
+	}
+	d.Image = image
+	return nil
+}
+
 // SerialOf is the serial number a test disk gets by default.
 func SerialOf(id string) string {
 	s := "WL" + strings.ToUpper(id)

@@ -491,6 +491,34 @@ static int cmd_files(const wchar_t* dir, const wchar_t* mode) {
         return 0;
     }
 
+    /* data written into a hole and still in the cache is allocated for whoever asks */
+    if (!wcscmp(mode, L"ranges")) {
+        swprintf(p, 512, L"%ls\\ranges.bin", dir);
+        HANDLE h = CreateFileW(p, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (h == INVALID_HANDLE_VALUE) die("create ranges.bin");
+        FILE_END_OF_FILE_INFO eof = { .EndOfFile.QuadPart = 4 << 20 };
+        if (!SetFileInformationByHandle(h, FileEndOfFileInfo, &eof, sizeof(eof))) die("growing ranges.bin");
+        uint8_t* pat = malloc(65536);
+        memset(pat, 0x5a, 65536);
+        pwrite_at(h, 1 << 20, pat, 65536, "write ranges.bin");
+        DWORD ret;
+        FILE_ALLOCATED_RANGE_BUFFER q = { .FileOffset.QuadPart = 0, .Length.QuadPart = 4 << 20 }, r[8];
+        if (!DeviceIoControl(h, FSCTL_QUERY_ALLOCATED_RANGES, &q, sizeof(q), r, sizeof(r), &ret, NULL))
+            die("FSCTL_QUERY_ALLOCATED_RANGES");
+        bool found = false;
+        for (DWORD i = 0; i < ret / sizeof(r[0]); i++)
+            if (r[i].FileOffset.QuadPart <= 1 << 20 && r[i].FileOffset.QuadPart + r[i].Length.QuadPart >= (1 << 20) + 65536)
+                found = true;
+        if (!found) {
+            fprintf(stderr, "FAIL the data just written is a hole (%lu ranges)\n", ret / (DWORD)sizeof(r[0]));
+            return 2;
+        }
+        CloseHandle(h);
+        free(pat);
+        printf("FILES_RANGES_OK\n");
+        return 0;
+    }
+
     if (!wcscmp(mode, L"big1k")) {
         swprintf(p, 512, L"%ls\\big4g.bin", dir);
         HANDLE h = CreateFileW(p, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);

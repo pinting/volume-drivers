@@ -13,6 +13,9 @@ import (
 	"strings"
 	"time"
 
+	"volume-drivers.test/internal/common/hostexec"
+	"volume-drivers.test/internal/common/image"
+	"volume-drivers.test/internal/common/wait"
 	"volume-drivers.test/internal/harness"
 	"volume-drivers.test/internal/runtime/vm"
 	ext4fs "volume-drivers.test/internal/targets/fs/ext4"
@@ -36,7 +39,7 @@ func init() {
 		ID:    "E15",
 		Name:  "ext4-removal",
 		Run:   testRemoval,
-		Title: "removal: safe removal vetoed while files are open and succeeds when idle; surprise removal with open files, mmap and FileSystemWatcher leaks nothing",
+		Title: "removal: safe removal vetoed while files are open and succeeds when idle; a removal that another volume of the disk refuses brings the closed ones back; surprise removal with open files, mmap and FileSystemWatcher leaks nothing",
 	})
 	register(harness.Test{
 		ID:           "E16",
@@ -206,6 +209,65 @@ func testRemoval(c *harness.Ctx) {
 	c.PS(fmt.Sprintf("Get-ChildItem %s:\\ -ErrorAction SilentlyContinue | Out-Null; Get-Content %s:\\a.txt -ErrorAction SilentlyContinue | Out-Null", letter, letter), time.Minute)
 	c.G.Kill(pid)
 	verifyAllClean(c, disk, "E15 after surprise removal", false)
+
+	// 3. A removal that something else on the disk vetoes.
+	testVetoedByAnother(c)
+}
+
+// testVetoedByAnother asks for the safe removal of a disk that also has a FAT volume with a file
+// open: Windows cancels the removal, and the ext4 volume, which had agreed to it, is still there.
+func testVetoedByAnother(c *harness.Ctx) {
+	fat := c.Path("e15_fat.img")
+	c.Must(image.Sparse(fat, 64*image.MiB), "creating %s", fat)
+	defer os.Remove(fat)
+	_, err := hostexec.Must(nil, "mkfs.vfat", "-F", "32", "-n", "FATVOL", fat)
+	c.Must(err, "mkfs.vfat")
+	for _, ext4First := range []bool{true, false} {
+		part := mkfsExt4(c, "e15v", "", 64)
+		runDebugfs(c, part.img, "mkdir here")
+		parts := []image.Part{{Source: part.img, Size: part.size, MBR: 0x83}, {Source: fat, Size: 64 * image.MiB, MBR: 0x0c}}
+		if !ext4First {
+			parts[0], parts[1] = parts[1], parts[0]
+		}
+		disk := c.Path("e15v.disk")
+		os.Remove(disk)
+		defer os.Remove(disk)
+		_, err := image.MBRDisk(disk, parts, 160*image.MiB, 512)
+		c.Must(err, "creating %s", disk)
+		os.Remove(part.img)
+
+		num := c.Attach("e15v", disk, harness.DiskOpts{})
+		letter := ext4fs.WaitLetter(c.G, num, time.Minute)
+		c.Expect(letter != "", "E15: the ext4 partition has no letter:\n%s", ext4fs.ReadLog(c.G))
+		fatLetter := strings.TrimSpace(c.MustPS(fmt.Sprintf(`
+for ($i = 0; $i -lt 30; $i++) {
+    $l = Get-Partition -DiskNumber %d | Get-Volume | Where-Object FileSystemLabel -eq 'FATVOL' | Where-Object DriveLetter
+    if ($l) { break }
+    Start-Sleep 1
+}
+[IO.File]::WriteAllText("$($l.DriveLetter):\open.txt", 'open'); $l.DriveLetter`, num), 2*time.Minute))
+		c.MustPS(fmt.Sprintf(`[IO.File]::WriteAllText('%s:\before.txt', 'before')`, letter), time.Minute)
+
+		holder := holdFileRead(c, fatLetter+`:\open.txt`)
+		out := c.Eject("e15v")
+		c.Expect(strings.Contains(out, "EJECT_VETOED"), "E15: the removal wasn't vetoed with a file open on the FAT volume:\n%s", out)
+		back := wait.Until(30*time.Second, time.Second, func() bool {
+			return strings.Contains(c.PS(fmt.Sprintf(`Test-Path %s:\before.txt`, letter), time.Minute).Stdout, "True")
+		})
+		log := ext4fs.ReadLog(c.G)
+		c.Logf("E15: ext4 first %v: closed for the removal and opened again: %v", ext4First, strings.Contains(log, "was cancelled: opening it again"))
+		c.Expect(back, "E15: the ext4 volume is gone after a removal the FAT volume vetoed:\n%s", log)
+		c.MustPS(fmt.Sprintf(`[IO.File]::WriteAllText('%s:\after.txt', 'after')`, letter), time.Minute)
+
+		c.G.Kill(holder)
+		time.Sleep(2 * time.Second)
+		ejectAndDetach(c, "e15v")
+		img := singlePartition(c, disk, "E15")
+		expectClean(c, img, "E15 after a removal vetoed by another volume")
+		tree := hostManifest(c, img, 512)
+		c.Expect(tree["here"] != nil && tree["before.txt"] != nil && tree["after.txt"] != nil, "E15: files are missing")
+		os.Remove(img)
+	}
 }
 
 func holdFileRead(c *harness.Ctx, path string) int {

@@ -69,7 +69,7 @@ func expectTree(c *harness.Ctx, root string, want image.Tree, what string, ignor
 func fsx(c *harness.Ctx, v *harness.Volume, file string, seed uint64, ops int) string {
 	model := c.Tool(fmt.Sprintf("%s_model_%s.bin", strings.ToLower(c.Test.ID), v.Spec.ID))
 	out := c.PS(fmt.Sprintf(`& %s fsx %s %d %d 16777216 %s; "RC=$LASTEXITCODE"`, c.Tool("fsx.exe"), v.Path(file), seed, ops, model), time.Hour).Stdout
-	c.Expect(strings.Contains(out, "RC=0"), "fsx on %s failed: %s\n%s", c.FS.Windows(), fsxVerdict(out), report.Tail(out, 3000))
+	c.Expect(strings.Contains(out, "RC=0"), "fsx on %s failed: %s\n%s", c.FS.Windows(), FsxVerdict(out), report.Tail(out, 3000))
 	return model
 }
 
@@ -80,7 +80,8 @@ func fsxOnNVMe(c *harness.Ctx) bool { return c.FS.Name() != "exfat" }
 
 // fsxVerdict returns the line where fsx says what went wrong, which comes before its
 // operation history (and so is the first thing a tail of the output loses).
-func fsxVerdict(out string) string {
+// FsxVerdict finds the line that says what fsx stumbled on.
+func FsxVerdict(out string) string {
 	for _, l := range strings.Split(out, "\n") {
 		l = strings.TrimSpace(l)
 		for _, p := range []string{"MISMATCH", "FAIL", "SHORT READ", "UNBUFFERED READ"} {
