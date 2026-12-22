@@ -163,6 +163,8 @@ func unlock(c *harness.Ctx) {
 			return luks.Corrupt(p, hdrSize, 8)
 		}},
 		{"wiped", func(p string) error { return luks.Wipe(p, 0, luks.DataOffset) }},
+		// mkfs.exfat leaves the second header where it was
+		{"reformatted", func(p string) error { return image.WriteAt(p, 0, []byte("\xeb\x76\x90EXFAT   ")) }},
 	}
 	var parts []image.Part
 	for _, v := range variants {
@@ -214,7 +216,8 @@ func unlock(c *harness.Ctx) {
 	tp(good, p("kdf slot 6 passphrase"), "--key-slot 3", 2, "slot 6's passphrase limited to slot 3")
 
 	for _, r := range []struct{ name, why string }{{"reencrypt", "reencryption in progress"}, {"serpent", "serpent cipher"},
-		{"integrity", "dm-integrity"}, {"future", "unknown mandatory requirement"}, {"badboth", "both headers damaged"}, {"wiped", "no header"}} {
+		{"integrity", "dm-integrity"}, {"future", "unknown mandatory requirement"}, {"badboth", "both headers damaged"}, {"wiped", "no header"},
+		{"reformatted", "another file system now, only the second header left"}} {
 		out := c.OpenFails(part[r.name], pw, "--no-letter", 3)
 		lines := strings.Split(strings.TrimSpace(out), "\n")
 		c.Logf("%s: refused: %s", r.why, strings.TrimSpace(lines[len(lines)-1]))
