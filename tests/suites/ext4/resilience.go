@@ -212,6 +212,49 @@ func testRemoval(c *harness.Ctx) {
 
 	// 3. A removal that something else on the disk vetoes.
 	testVetoedByAnother(c)
+
+	// 4. A USB disk pulled out a second after the last change was made.
+	testPulledAfterCopy(c)
+}
+
+// testPulledAfterCopy pulls a USB disk out ("quick removal": Windows says nothing has to be ejected)
+// a second after files were copied to it, renamed and deleted: all of it is there.
+func testPulledAfterCopy(c *harness.Ctx) {
+	const files = 300
+	part := mkfsExt4(c, "e15q", "", 128)
+	runDebugfs(c, part.img, "mkdir old")
+	disk := wrapMBR(c, "e15q", part, 512)
+	os.Remove(part.img)
+	defer os.Remove(disk)
+	num := c.Attach("e15q", disk, harness.DiskOpts{})
+	letter := ext4fs.WaitLetter(c.G, num, time.Minute)
+	c.Expect(letter != "", "E15: the USB disk has no letter:\n%s", ext4fs.ReadLog(c.G))
+	c.MustPS(harness.RenderPS(`$v = '{{l}}:'
+[IO.File]::WriteAllText("$v\gone.txt", 'gone'); [IO.File]::WriteAllText("$v\before.txt", 'renamed')
+Start-Sleep 2
+mkdir "$v\copy" | Out-Null
+for ($i = 0; $i -lt {{n}}; $i++) { [IO.File]::WriteAllText("$v\copy\f$i.txt", "file $i") }
+[IO.File]::Delete("$v\gone.txt")
+[IO.Directory]::Move("$v\old", "$v\new")
+[IO.File]::Move("$v\before.txt", "$v\after.txt")
+Start-Sleep 1`, map[string]string{"l": letter, "n": fmt.Sprint(files)}), 2*time.Minute)
+	c.Detach("e15q")
+	c.G.WaitDiskGone(vm.SerialOf("e15q"), time.Minute)
+
+	img := singlePartition(c, disk, "E15")
+	defer os.Remove(img)
+	e2fsck(c, img, "-p") // replays the journal, as mounting it would
+	expectClean(c, img, "E15 after pulling a USB disk")
+	tree := hostManifest(c, img, 512)
+	missing := 0
+	for i := 0; i < files; i++ {
+		if tree[fmt.Sprintf("copy/f%d.txt", i)] == nil {
+			missing++
+		}
+	}
+	c.Expect(missing == 0, "E15: %d of %d files copied a second before the disk was pulled are missing", missing, files)
+	c.Expect(tree["gone.txt"] == nil && tree["before.txt"] == nil && tree["old"] == nil && tree["after.txt"] != nil && tree["new"] != nil,
+		"E15: a delete or a rename made a second before the disk was pulled is missing")
 }
 
 // testVetoedByAnother asks for the safe removal of a disk that also has a FAT volume with a file
