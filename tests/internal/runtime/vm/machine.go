@@ -31,6 +31,10 @@ type Machine struct {
 
 	disks          map[string]*Disk // attached test disks, plugged back in after a power cut
 	BootRecoveries []string         // what WaitBoot had to do (the harness reports it)
+
+	cuts          int   // times Windows was stopped the hard way from here, since OwnResets last counted
+	lastUnclean   int64 // the last unclean boot that OwnResets has seen (its event's record)
+	countsUnclean bool
 }
 
 // New describes the VM in dir.
@@ -179,6 +183,7 @@ func (m *Machine) quitQEMU() {
 // disks in keep (nil: all) are returned for plugging back in, with the ones left out.
 func (m *Machine) restart(paused bool, whileOff func()) (map[string]*Disk, error) {
 	disks := m.disks
+	m.cuts++
 	m.quitQEMU()
 	m.disks = map[string]*Disk{}
 	if whileOff != nil {
@@ -225,6 +230,7 @@ func (m *Machine) WaitBoot(timeout time.Duration) bool {
 		case st == "shutdown":
 			m.BootRecoveries = append(m.BootRecoveries, "reset after a guest power-off at the boot manager")
 			if q, err := qmp.Dial(m.qmpSock()); err == nil {
+				m.cuts++
 				_, _ = q.Cmd("system_reset", nil)
 				_, _ = q.Cmd("cont", nil)
 				q.Close()
@@ -284,6 +290,7 @@ func (m *Machine) ColdReboot(timeout time.Duration) error {
 
 // HardReset presses reset: no flush, no shutdown.
 func (m *Machine) HardReset(timeout time.Duration) error {
+	m.cuts++
 	if err := m.QMP("system_reset", nil, nil); err != nil {
 		return err
 	}

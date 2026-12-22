@@ -10,6 +10,7 @@
 #define FILE_DISPOSITION_DELETE                     0x00000001
 #define FILE_DISPOSITION_POSIX_SEMANTICS            0x00000002
 #define FILE_DISPOSITION_FORCE_IMAGE_SECTION_CHECK  0x00000004
+#define FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE  0x00000010
 #endif
 
 // The driver is compiled by Clang (clang-mingw64.cmake), which has no __cpuidex for MinGW, and

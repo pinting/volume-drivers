@@ -158,6 +158,9 @@ func (c *Ctx) settle(dumpsBefore []string) (problems []string) {
 		analysis := c.G.AnalyzeDump(strings.Fields(fresh[len(fresh)-1])[0])
 		problems = append(problems, fmt.Sprintf("BUGCHECK: %v\n%s", fresh, report.Tail(analysis, 4000)))
 	}
+	if resets := m.OwnResets(); len(resets) > 0 {
+		problems = append(problems, "Windows went down by itself during the test, or since the one before: "+strings.Join(resets, "; "))
+	}
 	return problems
 }
 

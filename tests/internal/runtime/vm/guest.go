@@ -76,6 +76,7 @@ func (g *Guest) ColdReboot(timeout time.Duration) error { return g.m.ColdReboot(
 // is set up for it) and restart, waits until it is back, and moves the dump to keep. For a hang or a
 // leak that only shows as something that never lets go: the dump holds who holds what.
 func (g *Guest) CrashDump(keep string, timeout time.Duration) error {
+	g.m.cuts++
 	if err := g.m.QMP("inject-nmi", nil, nil); err != nil {
 		return err
 	}

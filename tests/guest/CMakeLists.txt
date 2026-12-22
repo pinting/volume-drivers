@@ -11,6 +11,7 @@
 #   shared.exe   many writers on one file: records, SQLite (tests F27 and F28)
 #   through.exe  changes that have to be on the disk when the call returns (test F33)
 #   lan.exe      a shared folder, used through the share and locally at once (test F34)
+#   habits.exe   what programs take for granted: times, replacing, zeroing, streams, ACLs (test F37)
 #   verifydisk.sys  a filter that answers a disk's requests as after a timeout (test F20)
 # Built by make build into build/guest.
 
@@ -24,7 +25,7 @@ endif()
 
 set(CMAKE_C_STANDARD 11)
 
-foreach(tool blktest fsx ejector e4diag e4test fsbench btrtest shared through lan)
+foreach(tool blktest fsx ejector e4diag e4test fsbench btrtest shared through lan habits)
     add_executable(${tool} ${tool}.c)
     target_compile_definitions(${tool} PRIVATE _WIN32_WINNT=0x0A00)
     target_compile_options(${tool} PRIVATE -Wall -Wextra -Wno-unused-parameter -O2 -municode)

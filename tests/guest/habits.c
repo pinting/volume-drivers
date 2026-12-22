@@ -1,0 +1,817 @@
+/* SPDX-License-Identifier: LGPL-2.1-or-later
+ * Copyright (C) 2026 Dénes Tornyi */
+
+/* What programs take for granted of a file system, one small check each, for test F37: who may read a
+ * new file, when a file's times change, what may be replaced, what a zeroed range reads as.
+ *
+ *   habits <directory> [acl] [streams] [sparse] [posix] [hidden] [clock]    the words name what the file system has
+ *
+ * Prints "OK <check>" or "BAD <check>: <why>" for each, and HABITS_DONE at the end.
+ */
+
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <winioctl.h>
+#include <winternl.h>
+#include <sddl.h>
+#include <aclapi.h>
+#include <stdarg.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define SECOND 10000000LL
+#define MB (1u << 20)
+#define SHARE_ALL (FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+
+/* newer than some MinGW headers */
+#define INFO_DISPOSITION_EX 21
+#define INFO_RENAME_EX 22
+#define DISPOSE_DELETE 0x01
+#define DISPOSE_POSIX 0x02
+#define DISPOSE_IGNORE_READONLY 0x10
+#define RENAME_REPLACE 0x01
+#define RENAME_POSIX 0x02
+
+typedef struct {
+    DWORD Flags;
+    HANDLE RootDirectory;
+    DWORD FileNameLength;
+    WCHAR FileName[MAX_PATH];
+} rename_info;
+
+static const wchar_t* dir;
+static const char* check;
+static bool bad;
+
+static void wrong(const char* fmt, ...) {
+    va_list ap;
+
+    if (!bad)
+        printf("BAD %s:", check);
+    printf(" ");
+    va_start(ap, fmt);
+    vprintf(fmt, ap);
+    va_end(ap);
+    printf(";");
+    bad = true;
+}
+
+static const wchar_t* in_dir(const wchar_t* name) {
+    static wchar_t buf[8][MAX_PATH];
+    static int n;
+    wchar_t* p = buf[n++ % 8];
+
+    _snwprintf(p, MAX_PATH, L"%ls\\%ls", dir, name);
+    p[MAX_PATH - 1] = 0;
+    return p;
+}
+
+static HANDLE open_as(const wchar_t* name, DWORD access, DWORD share, DWORD disposition, DWORD flags) {
+    HANDLE h = CreateFileW(in_dir(name), access, share, NULL, disposition, flags, NULL);
+
+    if (h == INVALID_HANDLE_VALUE)
+        wrong("opening %ls: error %lu", name, GetLastError());
+    return h;
+}
+
+static void put(HANDLE h, uint64_t off, const void* data, DWORD len) {
+    LARGE_INTEGER pos = { .QuadPart = (LONGLONG)off };
+    DWORD n = 0;
+
+    if (!SetFilePointerEx(h, pos, NULL, FILE_BEGIN) || !WriteFile(h, data, len, &n, NULL) || n != len)
+        wrong("writing at %llu: error %lu", (unsigned long long)off, GetLastError());
+}
+
+static bool holds(HANDLE h, uint64_t off, const void* data, DWORD len) {
+    LARGE_INTEGER pos = { .QuadPart = (LONGLONG)off };
+    char* buf = calloc(1, len);
+    DWORD n = 0;
+    bool same;
+
+    if (!SetFilePointerEx(h, pos, NULL, FILE_BEGIN) || !ReadFile(h, buf, len, &n, NULL))
+        wrong("reading at %llu: error %lu", (unsigned long long)off, GetLastError());
+    same = n == len && !memcmp(buf, data, len);
+    free(buf);
+    return same;
+}
+
+static void make(const wchar_t* name, const char* text) {
+    HANDLE h = open_as(name, GENERIC_WRITE, SHARE_ALL, CREATE_ALWAYS, 0);
+
+    put(h, 0, text, (DWORD)strlen(text));
+    CloseHandle(h);
+}
+
+static bool says(const wchar_t* name, const char* text) {
+    HANDLE h = open_as(name, GENERIC_READ, SHARE_ALL, OPEN_EXISTING, 0);
+    LARGE_INTEGER size = { 0 };
+    bool same;
+
+    GetFileSizeEx(h, &size);
+    same = size.QuadPart == (LONGLONG)strlen(text) && holds(h, 0, text, (DWORD)strlen(text));
+    CloseHandle(h);
+    return same;
+}
+
+static LONGLONG now(void) {
+    FILETIME ft;
+
+    GetSystemTimePreciseAsFileTime(&ft);
+    return ((LONGLONG)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
+}
+
+static LONGLONG written(HANDLE h) {
+    FILE_BASIC_INFO b = { 0 };
+
+    if (!GetFileInformationByHandleEx(h, FileBasicInfo, &b, sizeof(b)))
+        wrong("asking for the times: error %lu", GetLastError());
+    return b.LastWriteTime.QuadPart;
+}
+
+static LONGLONG written_by_name(const wchar_t* name) {
+    HANDLE h = open_as(name, FILE_READ_ATTRIBUTES, SHARE_ALL, OPEN_EXISTING, 0);
+    LONGLONG t = written(h);
+
+    CloseHandle(h);
+    return t;
+}
+
+/* ---- times ---- */
+
+/* a write that doesn't change the size shows in the file's time at once, not when the cache is written */
+static void time_of_a_write(void) {
+    LONGLONG before;
+    HANDLE h;
+
+    make(L"time1", "0123456789");
+    h = open_as(L"time1", GENERIC_READ | GENERIC_WRITE, SHARE_ALL, OPEN_EXISTING, 0);
+    put(h, 0, "a", 1);
+    before = written(h);
+    Sleep(300);
+    put(h, 2, "b", 1);
+    if (written(h) == before)
+        wrong("the write time is the same after a write");
+    CloseHandle(h);
+    if (written_by_name(L"time1") == before)
+        wrong("the write time is the same after the file was closed");
+}
+
+/* and stays that of the write when the cache reaches the disk later */
+static void time_after_the_cache(void) {
+    LONGLONG t, last, later;
+    HANDLE h;
+
+    make(L"time2", "0123456789");
+    Sleep(1500);
+    h = open_as(L"time2", GENERIC_READ | GENERIC_WRITE, SHARE_ALL, OPEN_EXISTING, 0);
+    put(h, 0, "a", 1);
+    put(h, 2, "b", 1);
+    last = now();
+    CloseHandle(h);
+    t = written_by_name(L"time2");
+    Sleep(8000);
+    later = written_by_name(L"time2");
+    if (later != t)
+        wrong("the write time moved by %lld ms while nobody wrote", (later - t) / 10000);
+    if (later > last + SECOND || later < last - SECOND)
+        wrong("the write time is %lld ms from the last write", (later - last) / 10000);
+}
+
+/* an unpacker's or a copier's file keeps the time it was given, whoever's handle gave it */
+static void time_given_by_another_handle(void) {
+    FILETIME given = { .dwLowDateTime = 0x12340000, .dwHighDateTime = 0x01D00000 };
+    LONGLONG want = ((LONGLONG)given.dwHighDateTime << 32) | given.dwLowDateTime, got;
+    HANDLE h, h2;
+
+    make(L"time3", "0123456789");
+    h = open_as(L"time3", GENERIC_READ | GENERIC_WRITE, SHARE_ALL, OPEN_EXISTING, 0);
+    put(h, 0, "a", 1);
+    put(h, 2, "b", 1);
+    CloseHandle(h);
+    h2 = open_as(L"time3", FILE_WRITE_ATTRIBUTES, SHARE_ALL, OPEN_EXISTING, 0);
+    if (!SetFileTime(h2, NULL, NULL, &given))
+        wrong("SetFileTime: error %lu", GetLastError());
+    CloseHandle(h2);
+    Sleep(8000);
+    got = written_by_name(L"time3");
+    if (llabs(got - want) > 2 * SECOND)
+        wrong("the file's time is %lld s from the one it was given", (got - want) / SECOND);
+}
+
+/* the same with both handles open at once, and the cache begun by a third */
+static void time_given_while_open(void) {
+    FILETIME given = { .dwLowDateTime = 0x12340000, .dwHighDateTime = 0x01D00000 };
+    LONGLONG want = ((LONGLONG)given.dwHighDateTime << 32) | given.dwLowDateTime, got;
+    HANDLE reader, h, h2;
+    char c;
+    DWORD n;
+
+    make(L"time4", "0123456789");
+    reader = open_as(L"time4", GENERIC_READ, SHARE_ALL, OPEN_EXISTING, 0);
+    ReadFile(reader, &c, 1, &n, NULL);
+    h = open_as(L"time4", GENERIC_READ | GENERIC_WRITE, SHARE_ALL, OPEN_EXISTING, 0);
+    put(h, 0, "a", 1);
+    put(h, 2, "b", 1);
+    h2 = open_as(L"time4", FILE_WRITE_ATTRIBUTES, SHARE_ALL, OPEN_EXISTING, 0);
+    if (!SetFileTime(h2, NULL, NULL, &given))
+        wrong("SetFileTime: error %lu", GetLastError());
+    CloseHandle(h2);
+    Sleep(8000);
+    got = written(reader);
+    if (llabs(got - want) > 2 * SECOND)
+        wrong("the file's time is %lld s from the one it was given, with the writer's handle open", (got - want) / SECOND);
+    CloseHandle(h);
+    CloseHandle(reader);
+    got = written_by_name(L"time4");
+    if (llabs(got - want) > 2 * SECOND)
+        wrong("the file's time is %lld s from the one it was given, after the writer closed the file", (got - want) / SECOND);
+}
+
+/* a file that stays open long after its last write (a log) was written then, not when it was closed */
+static void time_of_a_long_open_file(void) {
+    LONGLONG last, got;
+    HANDLE h;
+
+    make(L"time5", "0123456789");
+    h = open_as(L"time5", GENERIC_READ | GENERIC_WRITE, SHARE_ALL, OPEN_EXISTING, 0);
+    put(h, 0, "a", 1);
+    put(h, 2, "b", 1);
+    last = now();
+    Sleep(6000);
+    CloseHandle(h);
+    got = written_by_name(L"time5");
+    if (llabs(got - last) > SECOND)
+        wrong("the write time is %lld ms from the last write", (got - last) / 10000);
+}
+
+/* ---- replacing and deleting ---- */
+
+static bool rename_to(HANDLE h, const wchar_t* name, DWORD flags) {
+    rename_info ri = { .Flags = flags };
+
+    wcscpy(ri.FileName, in_dir(name));
+    ri.FileNameLength = (DWORD)(wcslen(ri.FileName) * sizeof(WCHAR));
+    return SetFileInformationByHandle(h, INFO_RENAME_EX, &ri, sizeof(ri));
+}
+
+/* a program's open file isn't replaced under it, unless it allowed that (FILE_SHARE_DELETE) */
+static void replace_an_open_file(void) {
+    HANDLE h, user;
+
+    make(L"doc", "the document");
+    make(L"new", "another");
+    user = open_as(L"doc", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, OPEN_EXISTING, 0);
+    if (MoveFileExW(in_dir(L"new"), in_dir(L"doc"), MOVEFILE_REPLACE_EXISTING)) {
+        wrong("MoveFileEx replaced a file that is in use");
+        make(L"new", "another");
+    }
+    h = open_as(L"new", DELETE | SYNCHRONIZE, SHARE_ALL, OPEN_EXISTING, 0);
+    if (rename_to(h, L"doc", RENAME_REPLACE | RENAME_POSIX))
+        wrong("a POSIX rename replaced a file that is in use");
+    CloseHandle(h);
+    CloseHandle(user);
+    if (!says(L"doc", "the document"))
+        wrong("the document has other data");
+
+    make(L"new", "another");
+    user = open_as(L"doc", GENERIC_READ, SHARE_ALL, OPEN_EXISTING, 0);
+    h = open_as(L"new", DELETE | SYNCHRONIZE, SHARE_ALL, OPEN_EXISTING, 0);
+    if (!rename_to(h, L"doc", RENAME_REPLACE | RENAME_POSIX))
+        wrong("a POSIX rename over a file whose user allows it: error %lu", GetLastError());
+    CloseHandle(h);
+    if (!holds(user, 0, "the document", 12))
+        wrong("the replaced file's user lost its data");
+    CloseHandle(user);
+    if (!says(L"doc", "another"))
+        wrong("the new file isn't there");
+}
+
+/* what rm -r, git and package managers use for read-only files */
+static void delete_read_only(void) {
+    DWORD flags = DISPOSE_DELETE | DISPOSE_POSIX | DISPOSE_IGNORE_READONLY;
+    HANDLE h;
+
+    make(L"readonly", "x");
+    SetFileAttributesW(in_dir(L"readonly"), FILE_ATTRIBUTE_READONLY);
+    if (DeleteFileW(in_dir(L"readonly")))
+        wrong("DeleteFile deleted a read-only file");
+    h = open_as(L"readonly", DELETE, SHARE_ALL, OPEN_EXISTING, 0);
+    if (!SetFileInformationByHandle(h, INFO_DISPOSITION_EX, &flags, sizeof(flags)))
+        wrong("deleting it whatever its attribute: error %lu", GetLastError());
+    CloseHandle(h);
+    if (GetFileAttributesW(in_dir(L"readonly")) != INVALID_FILE_ATTRIBUTES)
+        wrong("it is still there");
+}
+
+/* a file can become a hidden one when it is overwritten; a hidden one isn't overwritten by accident */
+static void overwrite_hidden(void) {
+    HANDLE h;
+
+    make(L"hide", "x");
+    h = open_as(L"hide", GENERIC_WRITE, SHARE_ALL, CREATE_ALWAYS, FILE_ATTRIBUTE_HIDDEN);
+    CloseHandle(h);
+    if (!(GetFileAttributesW(in_dir(L"hide")) & FILE_ATTRIBUTE_HIDDEN))
+        wrong("the file isn't hidden");
+    h = CreateFileW(in_dir(L"hide"), GENERIC_WRITE, SHARE_ALL, NULL, CREATE_ALWAYS, 0, NULL);
+    if (h != INVALID_HANDLE_VALUE) {
+        wrong("a hidden file was overwritten by one that isn't");
+        CloseHandle(h);
+    }
+}
+
+/* Windows sets these two itself: from a caller they mean nothing, and a plain file must stay readable */
+static void attributes_of_others(void) {
+    FILE_BASIC_INFO b = { .FileAttributes = FILE_ATTRIBUTE_ARCHIVE | FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_SPARSE_FILE };
+    HANDLE h;
+    DWORD atts;
+
+    make(L"atts", "plain");
+    h = open_as(L"atts", FILE_WRITE_ATTRIBUTES, SHARE_ALL, OPEN_EXISTING, 0);
+    SetFileInformationByHandle(h, FileBasicInfo, &b, sizeof(b));
+    CloseHandle(h);
+    atts = GetFileAttributesW(in_dir(L"atts"));
+    if (atts & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_SPARSE_FILE))
+        wrong("a plain file has attributes %lx", atts);
+    if (!says(L"atts", "plain"))
+        wrong("its data is gone");
+}
+
+/* ---- ranges of zeros ---- */
+
+static bool zero(HANDLE h, uint64_t from, uint64_t to) {
+    FILE_ZERO_DATA_INFORMATION z = { .FileOffset.QuadPart = (LONGLONG)from, .BeyondFinalZero.QuadPart = (LONGLONG)to };
+    DWORD n;
+
+    return DeviceIoControl(h, FSCTL_SET_ZERO_DATA, &z, sizeof(z), NULL, 0, &n, NULL);
+}
+
+/* more than 32 bits' worth of zeros: nothing of what was there may still be in the cache */
+static void zero_a_long_range(void) {
+    static const uint64_t at[] = { 0, 1ull << 30, 4097ull * MB, 4600ull * MB, 5000ull * MB };
+    static char old[4096], none[4096];
+    HANDLE h = open_as(L"zeros", GENERIC_READ | GENERIC_WRITE, SHARE_ALL, CREATE_ALWAYS, 0);
+    DWORD n;
+
+    memset(old, 'x', sizeof(old));
+    if (!DeviceIoControl(h, FSCTL_SET_SPARSE, NULL, 0, NULL, 0, &n, NULL))
+        wrong("FSCTL_SET_SPARSE: error %lu", GetLastError());
+    for (size_t i = 0; i < sizeof(at) / sizeof(at[0]); i++) {
+        put(h, at[i], old, sizeof(old));
+        if (!holds(h, at[i], old, sizeof(old)))
+            wrong("%llu MB doesn't hold what was written", (unsigned long long)(at[i] / MB));
+    }
+    if (!zero(h, 0, 4900ull * MB))
+        wrong("FSCTL_SET_ZERO_DATA: error %lu", GetLastError());
+    for (size_t i = 0; i < sizeof(at) / sizeof(at[0]); i++)
+        if (!holds(h, at[i], at[i] < 4900ull * MB ? none : old, sizeof(old)))
+            wrong("%llu MB holds the wrong data", (unsigned long long)(at[i] / MB));
+    CloseHandle(h);
+    DeleteFileW(in_dir(L"zeros"));
+}
+
+/* a range zeroed under a mapped view: refused, or zeros for everyone */
+static void zero_a_mapped_range(void) {
+    static char old[4096], none[4096];
+    HANDLE h = open_as(L"mapped", GENERIC_READ | GENERIC_WRITE, SHARE_ALL, CREATE_ALWAYS, 0), map;
+    volatile char* view;
+
+    memset(old, 'x', sizeof(old));
+    for (unsigned i = 0; i < 64; i++)
+        put(h, i * 4096ull, old, sizeof(old));
+    map = CreateFileMappingW(h, NULL, PAGE_READWRITE, 0, 0, NULL);
+    view = map ? MapViewOfFile(map, FILE_MAP_WRITE, 0, 0, 0) : NULL;
+    if (!view) {
+        wrong("mapping the file: error %lu", GetLastError());
+        CloseHandle(h);
+        return;
+    }
+    if (view[8 * 4096] != 'x' || view[20 * 4096] != 'x')
+        wrong("the view doesn't show the file");
+    if (zero(h, 4 * 4096, 16 * 4096)) {
+        if (view[8 * 4096])
+            wrong("the view shows the old data");
+        if (!holds(h, 8 * 4096, none, sizeof(none)))
+            wrong("a read gets the old data");
+        view[8 * 4096 + 1] = 'y';
+    } else if (GetLastError() != ERROR_USER_MAPPED_FILE)
+        wrong("FSCTL_SET_ZERO_DATA: error %lu", GetLastError());
+    view[20 * 4096] = 'z';
+    FlushViewOfFile((const void*)view, 0);
+    UnmapViewOfFile((const void*)view);
+    CloseHandle(map);
+    CloseHandle(h);
+    h = open_as(L"mapped", GENERIC_READ, SHARE_ALL, OPEN_EXISTING, FILE_FLAG_NO_BUFFERING);
+    CloseHandle(h);
+}
+
+/* a copy of a sparse file is made of these: they have to name all data, also what only the cache has */
+static void ranges_of_a_sparse_file(void) {
+    static const uint64_t at[] = { 0, 10 * MB, 30 * MB, 31 * MB, 50 * MB };
+    static char page[4096];
+    FILE_ALLOCATED_RANGE_BUFFER q, r;
+    unsigned seen = 0, rounds = 0;
+    DWORD n;
+    HANDLE h = open_as(L"sparse", GENERIC_READ | GENERIC_WRITE, SHARE_ALL, CREATE_ALWAYS, 0);
+    LARGE_INTEGER size = { .QuadPart = 64 * MB };
+
+    DeviceIoControl(h, FSCTL_SET_SPARSE, NULL, 0, NULL, 0, &n, NULL);
+    SetFilePointerEx(h, size, NULL, FILE_BEGIN);
+    SetEndOfFile(h);
+    memset(page, 's', sizeof(page));
+    for (size_t i = 0; i < 5; i++)
+        put(h, at[i], page, sizeof(page));
+
+    /* one at a time, each time from the end of the last one on */
+    q.FileOffset.QuadPart = 0;
+    q.Length.QuadPart = 64 * MB;
+    for (;;) {
+        bool all = DeviceIoControl(h, FSCTL_QUERY_ALLOCATED_RANGES, &q, sizeof(q), &r, sizeof(r), &n, NULL);
+
+        if (!all && GetLastError() != ERROR_MORE_DATA) {
+            wrong("FSCTL_QUERY_ALLOCATED_RANGES: error %lu", GetLastError());
+            break;
+        }
+        if (n) {
+            for (size_t i = 0; i < 5; i++)
+                if (r.FileOffset.QuadPart <= (LONGLONG)at[i] && r.FileOffset.QuadPart + r.Length.QuadPart >= (LONGLONG)(at[i] + sizeof(page)))
+                    seen |= 1u << i;
+            q.FileOffset.QuadPart = r.FileOffset.QuadPart + r.Length.QuadPart;
+            q.Length.QuadPart = 64 * MB - q.FileOffset.QuadPart;
+        }
+        if (all || !n || ++rounds > 100)
+            break;
+    }
+    if (seen != 31)
+        wrong("the ranges leave out data (seen %x of 1f)", seen);
+
+    /* only what was asked for */
+    q.FileOffset.QuadPart = 20 * MB;
+    q.Length.QuadPart = 5 * MB;
+    if (!DeviceIoControl(h, FSCTL_QUERY_ALLOCATED_RANGES, &q, sizeof(q), &r, sizeof(r), &n, NULL) || n)
+        wrong("a hole has ranges (error %lu, %lu bytes)", GetLastError(), n);
+    CloseHandle(h);
+}
+
+/* pointers that are none: an error, not a crash, and nothing written there */
+static void wild_pointers(void) {
+    static const uintptr_t addr[] = { 0x10, 0x7FFF00000000, 0xFFFFF78000000000, 0xFFFF800000000000, 0xFFFFFFFFFFFFF000 };
+    FILE_ALLOCATED_RANGE_BUFFER q = { .Length.QuadPart = MB };
+    STARTING_VCN_INPUT_BUFFER vcn = { 0 };
+    char out[512];
+    DWORD n;
+    HANDLE h;
+
+    make(L"wild", "0123456789");
+    h = open_as(L"wild", GENERIC_READ | GENERIC_WRITE, SHARE_ALL, OPEN_EXISTING, 0);
+    for (size_t i = 0; i < sizeof(addr) / sizeof(addr[0]); i++) {
+        void* p = (void*)addr[i];
+
+        if (DeviceIoControl(h, FSCTL_QUERY_ALLOCATED_RANGES, &q, sizeof(q), p, 4096, &n, NULL))
+            wrong("the ranges were written to %p", p);
+        if (DeviceIoControl(h, FSCTL_QUERY_ALLOCATED_RANGES, p, sizeof(q), out, sizeof(out), &n, NULL))
+            wrong("a question was read from %p", p);
+        if (DeviceIoControl(h, FSCTL_GET_RETRIEVAL_POINTERS, &vcn, sizeof(vcn), p, 4096, &n, NULL))
+            wrong("the extents were written to %p", p);
+        if (DeviceIoControl(h, FSCTL_GET_RETRIEVAL_POINTERS, p, sizeof(vcn), out, sizeof(out), &n, NULL))
+            wrong("a VCN was read from %p", p);
+    }
+    CloseHandle(h);
+}
+
+/* ---- copies ---- */
+
+static void fill(HANDLE h, unsigned pages, char c) {
+    static char page[4096];
+
+    memset(page, c, sizeof(page));
+    for (unsigned i = 0; i < pages; i++)
+        put(h, i * 4096ull, page, sizeof(page));
+}
+
+static void all_is(HANDLE h, unsigned from, unsigned to, char c, const char* what) {
+    static char page[4096];
+
+    memset(page, c, sizeof(page));
+    for (unsigned i = from; i < to; i++) {
+        if (!holds(h, i * 4096ull, page, sizeof(page))) {
+            wrong("%s holds something else than was written, from page %u on", what, i);
+            return;
+        }
+    }
+}
+
+/* a copy holds what the file holds, also what only the cache knows of (Windows clones blocks where it can) */
+static void copy_of_a_file_being_written(void) {
+    DWORD flags = 0;
+    wchar_t root[MAX_PATH];
+    HANDLE src, dst;
+
+    src = open_as(L"src", GENERIC_READ | GENERIC_WRITE, SHARE_ALL, CREATE_ALWAYS, 0);
+    fill(src, 64, 'a');
+    FlushFileBuffers(src);
+    fill(src, 64, 'b');
+    if (!CopyFileW(in_dir(L"src"), in_dir(L"copy"), FALSE))
+        wrong("CopyFile: error %lu", GetLastError());
+    dst = open_as(L"copy", GENERIC_READ, SHARE_ALL, OPEN_EXISTING, 0);
+    all_is(dst, 0, 64, 'b', "the copy");
+    CloseHandle(dst);
+
+    GetVolumePathNameW(dir, root, MAX_PATH);
+    GetVolumeInformationW(root, NULL, 0, NULL, NULL, &flags, NULL, 0);
+    if (flags & FILE_SUPPORTS_BLOCK_REFCOUNTING) {
+        DUPLICATE_EXTENTS_DATA d = { .FileHandle = src, .SourceFileOffset.QuadPart = 0, .TargetFileOffset.QuadPart = 8 * 4096,
+                                     .ByteCount.QuadPart = 32 * 4096 };
+        DWORD n;
+
+        dst = open_as(L"clone", GENERIC_READ | GENERIC_WRITE, SHARE_ALL, CREATE_ALWAYS, 0);
+        fill(dst, 64, 'x');
+        FlushFileBuffers(dst);
+        fill(dst, 64, 'y');
+        fill(src, 64, 'c');
+        if (!DeviceIoControl(dst, FSCTL_DUPLICATE_EXTENTS_TO_FILE, &d, sizeof(d), NULL, 0, &n, NULL))
+            wrong("FSCTL_DUPLICATE_EXTENTS_TO_FILE: error %lu", GetLastError());
+        all_is(dst, 0, 8, 'y', "the target before the clone");
+        all_is(dst, 8, 40, 'c', "the clone");
+        all_is(dst, 40, 64, 'y', "the target after the clone");
+        CloseHandle(dst);
+    }
+    CloseHandle(src);
+}
+
+/* ---- streams ---- */
+
+static int streams_seen(HANDLE h, const wchar_t* name) {
+    static uint64_t buf[1024];
+    FILE_STREAM_INFO* s = (FILE_STREAM_INFO*)buf;
+    int n = 0;
+
+    if (!GetFileInformationByHandleEx(h, FileStreamInfo, buf, sizeof(buf))) {
+        wrong("listing the streams: error %lu", GetLastError());
+        return 0;
+    }
+    for (;;) {
+        if (!name || (s->StreamNameLength == wcslen(name) * sizeof(WCHAR) && !memcmp(s->StreamName, name, s->StreamNameLength)))
+            n++;
+        if (!s->NextEntryOffset)
+            return n;
+        s = (FILE_STREAM_INFO*)((char*)s + s->NextEntryOffset);
+    }
+}
+
+static void streams_of_a_file(void) {
+    HANDLE h;
+
+    make(L"str", "file");
+    make(L"str:one", "first");
+    make(L"str:two", "second");
+    h = open_as(L"str:one", GENERIC_READ | GENERIC_WRITE, SHARE_ALL, OPEN_EXISTING, 0);
+    if (streams_seen(h, NULL) != 3 || streams_seen(h, L":two:$DATA") != 1)
+        wrong("a stream's handle shows %d streams of the file's 3", streams_seen(h, NULL));
+    if (!zero(h, 1, 3))
+        wrong("zeroing a part of a stream: error %lu", GetLastError());
+    else if (!holds(h, 0, "f\0\0st", 5))
+        wrong("the zeroed part of a stream isn't zeros");
+    CloseHandle(h);
+    if (!says(L"str:two:$data", "second") || !says(L"str::$data", "file"))
+        wrong("the names with a small $data");
+    DeleteFileW(in_dir(L"str")); /* the host wouldn't know what to compare the streams with */
+}
+
+/* names that a driver may want for itself: refused, or a stream like any other */
+static void stream_names(void) {
+    static const wchar_t* const names[] = { L"DOSATTRIB", L"EA", L"reparse", L"casesensitive" };
+
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        rename_info ri = { 0 };
+        wchar_t whole[64];
+        HANDLE h;
+        bool done;
+
+        make(L"own", "file");
+        SetFileAttributesW(in_dir(L"own"), FILE_ATTRIBUTE_HIDDEN);
+        make(L"own:s", "stream");
+        h = open_as(L"own:s", DELETE | SYNCHRONIZE, SHARE_ALL, OPEN_EXISTING, 0);
+        _snwprintf(ri.FileName, MAX_PATH, L":%ls", names[i]);
+        ri.FileNameLength = (DWORD)(wcslen(ri.FileName) * sizeof(WCHAR));
+        done = SetFileInformationByHandle(h, INFO_RENAME_EX, &ri, sizeof(ri));
+        CloseHandle(h);
+        _snwprintf(whole, 64, L"own:%ls", done ? names[i] : L"s");
+        if (!says(whole, "stream"))
+            wrong("%ls doesn't hold the stream", whole);
+        if ((GetFileAttributesW(in_dir(L"own")) & ~FILE_ATTRIBUTE_ARCHIVE) != FILE_ATTRIBUTE_HIDDEN)
+            wrong("the attributes are %lx after a stream became %ls", GetFileAttributesW(in_dir(L"own")), names[i]);
+        SetFileAttributesW(in_dir(L"own"), FILE_ATTRIBUTE_NORMAL);
+        DeleteFileW(in_dir(L"own"));
+    }
+}
+
+/* ---- access ---- */
+
+static HANDLE create_with(const wchar_t* name, const wchar_t* sddl, DWORD access, bool folder) {
+    SECURITY_ATTRIBUTES sa = { .nLength = sizeof(sa) };
+    HANDLE h = INVALID_HANDLE_VALUE;
+
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SDDL_REVISION_1, &sa.lpSecurityDescriptor, NULL)) {
+        wrong("%ls: error %lu", sddl, GetLastError());
+        return h;
+    }
+    if (folder) {
+        if (!CreateDirectoryW(in_dir(name), &sa))
+            wrong("creating %ls: error %lu", name, GetLastError());
+    } else if ((h = CreateFileW(in_dir(name), access, SHARE_ALL, &sa, CREATE_NEW, 0, NULL)) == INVALID_HANDLE_VALUE)
+        wrong("creating %ls: error %lu", name, GetLastError());
+    LocalFree(sa.lpSecurityDescriptor);
+    return h;
+}
+
+static void acl_is(const wchar_t* name, const wchar_t* want) {
+    static uint64_t sd[512];
+    wchar_t* text = NULL;
+    DWORD n;
+
+    /* GetNamedSecurityInfo would tidy it up */
+    if (!GetFileSecurityW(in_dir(name), DACL_SECURITY_INFORMATION, sd, sizeof(sd), &n)) {
+        wrong("reading the ACL of %ls: error %lu", name, GetLastError());
+        return;
+    }
+    ConvertSecurityDescriptorToStringSecurityDescriptorW(sd, SDDL_REVISION_1, DACL_SECURITY_INFORMATION, &text, NULL);
+    if (wcscmp(text, want))
+        wrong("%ls has %ls instead of %ls", name, text, want);
+    LocalFree(text);
+}
+
+/* lets everybody at a file or a folder of the checks again, so that the test can read and delete it */
+static void unlock(const wchar_t* name) {
+    PSECURITY_DESCRIPTOR sd;
+
+    ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;OICI;FA;;;WD)", SDDL_REVISION_1, &sd, NULL);
+    if (!SetFileSecurityW(in_dir(name), DACL_SECURITY_INFORMATION, sd))
+        wrong("unlocking %ls: error %lu", name, GetLastError());
+    LocalFree(sd);
+}
+
+/* a file made with an ACL has that one, not also what its folder hands down */
+static void acl_of_a_new_file(void) {
+    static const wchar_t* const given[][2] = {
+        { L"D:(A;;FA;;;BA)", L"D:(A;;FA;;;BA)" },
+        { L"D:P(A;;FA;;;BA)", L"D:P(A;;FA;;;BA)" },
+        { L"D:AI(A;;FA;;;BA)", L"D:(A;;FA;;;BA)" },
+        { L"D:AR(A;;FA;;;BG)", L"D:(A;;FA;;;BG)" },
+        { L"O:BA", L"D:AI(A;ID;FA;;;BA)(A;ID;FA;;;SY)(A;ID;0x1200a9;;;BU)" },
+    };
+    PSECURITY_DESCRIPTOR sd;
+
+    /* a folder that hands its entries down as folders do that Windows' tools made */
+    create_with(L"acl", L"D:P(A;OICI;FA;;;BA)", 0, true);
+    ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:PAI(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;BU)",
+                                                         SDDL_REVISION_1, &sd, NULL);
+    SetSecurityDescriptorControl(sd, SE_DACL_AUTO_INHERIT_REQ, SE_DACL_AUTO_INHERIT_REQ);
+    if (!SetFileSecurityW(in_dir(L"acl"), DACL_SECURITY_INFORMATION, sd))
+        wrong("setting the folder's ACL: error %lu", GetLastError());
+    LocalFree(sd);
+    make(L"acl\\plain", "x");
+    acl_is(L"acl\\plain", L"D:AI(A;ID;FA;;;BA)(A;ID;FA;;;SY)(A;ID;0x1200a9;;;BU)");
+    for (size_t i = 0; i < sizeof(given) / sizeof(given[0]); i++) {
+        wchar_t name[32];
+
+        _snwprintf(name, 32, L"acl\\f%d", (int)i);
+        CloseHandle(create_with(name, given[i][0], GENERIC_WRITE, false));
+        acl_is(name, given[i][1]);
+        unlock(name);
+    }
+    create_with(L"acl\\folder", L"D:(A;OICI;FA;;;BA)", 0, true);
+    acl_is(L"acl\\folder", L"D:(A;OICI;FA;;;BA)");
+    make(L"acl\\folder\\file", "x");
+    if (GetFileAttributesW(in_dir(L"acl\\folder\\file")) == INVALID_FILE_ATTRIBUTES)
+        wrong("a file in it: error %lu", GetLastError());
+}
+
+static void privilege(const wchar_t* name, bool on) {
+    TOKEN_PRIVILEGES tp = { .PrivilegeCount = 1, .Privileges[0].Attributes = on ? SE_PRIVILEGE_ENABLED : 0 };
+    HANDLE token;
+
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &token))
+        return;
+    LookupPrivilegeValueW(NULL, name, &tp.Privileges[0].Luid);
+    AdjustTokenPrivileges(token, FALSE, &tp, 0, NULL, NULL);
+    CloseHandle(token);
+}
+
+/* who may not delete a file may not replace it either */
+static void replace_without_the_right(void) {
+    HANDLE h;
+
+    privilege(L"SeBackupPrivilege", false);
+    privilege(L"SeRestorePrivilege", false);
+    /* everybody may add files here, nobody may delete another's */
+    create_with(L"drop", L"D:P(A;;0x1200af;;;WD)", 0, true);
+    h = create_with(L"drop\\theirs", L"D:P(A;;FR;;;WD)", GENERIC_READ, false);
+    CloseHandle(h);
+    h = create_with(L"drop\\mine", L"D:P(A;;FA;;;WD)", GENERIC_WRITE | DELETE, false);
+    put(h, 0, "mine", 4);
+    if (rename_to(h, L"drop\\theirs", RENAME_REPLACE))
+        wrong("a file that may not be deleted was replaced");
+    else if (GetLastError() != ERROR_ACCESS_DENIED)
+        wrong("replacing it: error %lu", GetLastError());
+    CloseHandle(h);
+    unlock(L"drop");
+    unlock(L"drop\\theirs");
+}
+
+static bool opens(const wchar_t* name, DWORD access, DWORD flags) {
+    HANDLE h = CreateFileW(in_dir(name), access, SHARE_ALL, NULL, OPEN_EXISTING, flags, NULL);
+
+    if (h == INVALID_HANDLE_VALUE)
+        return false;
+    CloseHandle(h);
+    return true;
+}
+
+/* who may delete what is in a folder needs no right on the file; a backup reads what its user can't */
+static void rights_from_elsewhere(void) {
+    HANDLE h;
+
+    privilege(L"SeBackupPrivilege", false);
+    privilege(L"SeRestorePrivilege", false);
+    create_with(L"mine", L"D:P(A;;FA;;;WD)", 0, true);
+    CloseHandle(create_with(L"mine\\closed", L"D:P(D;;FA;;;WD)", GENERIC_WRITE, false));
+    CloseHandle(create_with(L"mine\\closed2", L"D:P(D;;FR;;;WD)", GENERIC_WRITE, false));
+    if (opens(L"mine\\closed2", GENERIC_READ, 0) || opens(L"mine\\closed2", GENERIC_READ, FILE_FLAG_BACKUP_SEMANTICS))
+        wrong("a closed file was opened");
+    if (GetFileAttributesW(in_dir(L"mine\\closed2")) == INVALID_FILE_ATTRIBUTES)
+        wrong("the attributes of a closed file: error %lu", GetLastError());
+    make(L"mine\\new", "new");
+    h = open_as(L"mine\\new", DELETE | SYNCHRONIZE, SHARE_ALL, OPEN_EXISTING, 0);
+    if (!rename_to(h, L"mine\\closed", RENAME_REPLACE))
+        wrong("replacing a closed file in a folder of ours: error %lu", GetLastError());
+    CloseHandle(h);
+    privilege(L"SeBackupPrivilege", true);
+    if (opens(L"mine\\closed2", GENERIC_READ, 0))
+        wrong("a closed file was opened without asking for a backup");
+    if (!opens(L"mine\\closed2", GENERIC_READ, FILE_FLAG_BACKUP_SEMANTICS))
+        wrong("a backup can't read a closed file: error %lu", GetLastError());
+    if (opens(L"mine\\closed2", GENERIC_WRITE, FILE_FLAG_BACKUP_SEMANTICS))
+        wrong("the right to back up let a file be written");
+    privilege(L"SeBackupPrivilege", false);
+    if (!DeleteFileW(in_dir(L"mine\\closed2")))
+        wrong("deleting a closed file in a folder of ours: error %lu", GetLastError());
+
+    make(L"twice", "twice");
+    if (!opens(L"twice", GENERIC_READ, 0) || !says(L"twice", "twice"))
+        wrong("a plain file");
+}
+
+int wmain(int argc, wchar_t** argv) {
+    static const struct {
+        const char* name;
+        const wchar_t* needs;
+        void (*run)(void);
+    } checks[] = {
+        { "time of a write", L"clock", time_of_a_write },
+        { "time after the cache", L"clock", time_after_the_cache },
+        { "time given by another handle", NULL, time_given_by_another_handle },
+        { "time given while the file is open", NULL, time_given_while_open },
+        { "time of a file open for long", L"clock", time_of_a_long_open_file },
+        { "replacing an open file", L"posix", replace_an_open_file },
+        { "deleting a read-only file", L"posix", delete_read_only },
+        { "overwriting and hidden files", L"hidden", overwrite_hidden },
+        { "attributes that aren't the caller's", NULL, attributes_of_others },
+        { "zeroing a long range", L"sparse", zero_a_long_range },
+        { "zeroing under a mapped view", L"sparse", zero_a_mapped_range },
+        { "the ranges of a sparse file", L"sparse", ranges_of_a_sparse_file },
+        { "wild pointers", NULL, wild_pointers },
+        { "a copy of a file being written", NULL, copy_of_a_file_being_written },
+        { "the streams of a file", L"streams", streams_of_a_file },
+        { "stream names", L"streams", stream_names },
+        { "the ACL of a new file", L"acl", acl_of_a_new_file },
+        { "replacing without the right", L"acl", replace_without_the_right },
+        { "rights that aren't the file's", L"acl", rights_from_elsewhere },
+    };
+
+    setvbuf(stdout, NULL, _IONBF, 0);
+    if (argc < 2) {
+        printf("usage: habits <directory> [acl] [streams] [sparse] [posix] [hidden] [clock]\n");
+        return 2;
+    }
+    dir = argv[1];
+    for (size_t i = 0; i < sizeof(checks) / sizeof(checks[0]); i++) {
+        bool has = !checks[i].needs;
+
+        for (int a = 2; a < argc; a++)
+            has |= checks[i].needs && !wcscmp(argv[a], checks[i].needs);
+        if (!has)
+            continue;
+        check = checks[i].name;
+        bad = false;
+        checks[i].run();
+        if (bad)
+            printf("\n");
+        else
+            printf("OK %s\n", check);
+    }
+    printf("HABITS_DONE\n");
+    return 0;
+}

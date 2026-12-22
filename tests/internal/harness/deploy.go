@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"volume-drivers.test/internal/common/hostexec"
+	"volume-drivers.test/internal/common/report"
 	"volume-drivers.test/internal/targets/enc"
 	"volume-drivers.test/internal/targets/fs"
 )
@@ -126,6 +127,12 @@ func (e *Env) Deploy() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	e.VM.OwnResets() // (the ones before this run aren't its)
+	defer func() {
+		if resets := e.VM.OwnResets(); len(resets) > 0 {
+			report.Logf("WARNING: Windows went down by itself while the drivers were deployed: %s", strings.Join(resets, "; "))
+		}
+	}()
 	e.excludeFromDefender()
 	e.shrinkOverlay()
 	if err := e.disableAutomaticRepair(); err != nil {

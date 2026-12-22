@@ -52,7 +52,6 @@ open_id: Check directory entry 2 still there
 open_id: Open by ID with FILE_OPEN_IF
 open_id: Open by ID with FILE_OVERWRITE_IF
 open_id: Open by ID with FILE_SUPERSEDE
-open_id: Open by object ID
 open_id: Try deleting
 open_id: Try open by ID with FILE_CREATE
 open_id: Try open by ID with FILE_OVERWRITE
@@ -117,17 +116,6 @@ streams: Check FILE_STANDARD_INFORMATION_EX #4
 streams: Check FILE_STANDARD_INFORMATION_EX #5
 streams: Check FILE_STANDARD_INFORMATION_EX #6
 streams: Check FILE_STANDARD_INFORMATION_EX #7
-streams: Open file with ::$data suffix
-streams: Open stream with ::$data suffix
-streams: Query streams #11
-streams: Query streams #3
-streams: Query streams #5
-streams: Query streams #6
-streams: Query streams #7
-streams: Query streams #8
-streams: Query streams #9
-streams: Read from stream #2
-streams: Read from stream #3
 streams: Rename to stream with WTF-16 (1)
 streams: Rename to stream with WTF-16 (2)
 streams: Rename to stream with WTF-16 (3)
@@ -139,7 +127,6 @@ streams: Rename to stream with reserved name (casesensitive)
 streams: Rename to stream with reserved name (reparse)
 streams: Rename to stream with unusual name (colon)
 streams: Rename to stream with unusual name (slash)
-streams: Set zero data
 streams: Try to create ::$DATA stream on directory
 streams: Try to create stream with FILE_DIRECTORY_FILE
 
@@ -157,16 +144,7 @@ delete_ex: Check directory entry still there after file closed
 delete_ex: Check hardlinks #2
 delete_ex: Check name #2
 delete_ex: Check standard information again #4
-delete_ex: Set deletion flag on readonly file with FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE
 delete_ex: Try to set delete on close flag
-fileinfo: Query basic information #13
-fileinfo: Query basic information #14
-fileinfo: Query basic information #19
-fileinfo: Query basic information #2
-fileinfo: Query basic information #20
-fileinfo: Query basic information #3
-fileinfo: Query basic information #5
-fileinfo: Query basic information #6
 fileinfo: Query basic information #7
 fileinfo: Query basic information #8
 io: Check standard information #10
@@ -178,38 +156,25 @@ links: Check links #2
 links: Check name #4
 links: Check standard information of first link
 links: Check standard information of second link
-links: Create link with same name but different case
-links: Create link with same name with ReplaceIfExists
 links: Try linking into non-existent directory
-links: Try to create link #3
 links_ex: Check file 1 hardlinks
 links_ex: Check file 2 hardlinks
 links_ex: Check name of file 2
 links_ex: Try to clear delete bit on file 2
-links_ex: Try to overwrite file 2 using FILE_LINK_POSIX_SEMANTICS
 mmap: Try overwriting mapped image file
 mmap: Try setting file to original size
-overwrite: Overwrite file adding hidden flag
-overwrite: Overwrite file adding system flag
 overwrite: Try overwriting directory, changing to file
 rename: Try renaming to invalid name (slash)
-rename: Try to overwrite file 2 with file 1
 rename_ex: Check file 2 hardlinks
 rename_ex: Check name of file 2
 rename_ex: Overwrite directory 2 using FILE_RENAME_POSIX_SEMANTICS
 rename_ex: Try overwriting non-empty directory using FILE_RENAME_POSIX_SEMANTICS
 rename_ex: Try to clear delete bit on file 2
-rename_ex: Try to overwrite file 2 using FILE_RENAME_POSIX_SEMANTICS
 security: Check SACL still there
 security: Create file within directory
-security: Query DACL #2
 security: Query DACL #3
 security: Query DACL #4
 security: Query DACL #5
 security: Query DACL #6
-security: Query FileAccessInformation #4
 security: Query SACL
 security: Try to create file within directory
-supersede: Supersede adding hidden flag
-supersede: Supersede adding system flag
-supersede: Try superseding while clearing hidden flag
