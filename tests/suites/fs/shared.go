@@ -28,6 +28,13 @@ func init() {
 		Title: "processes that write to one SQLite database (Windows' own winsqlite3.dll) in WAL, delete and truncate mode: every " +
 			"transaction counts once, and the database is sound",
 	})
+	harness.Register(harness.Test{
+		ID:   "F36",
+		Name: "pages",
+		Run:  pages,
+		Title: "pages written here and there in files that grow and shrink, each time with a flush, as databases and virtual machines " +
+			"do: every page is what was written last, also after a remount and on the host",
+	})
 }
 
 // settled checks that every file of v is the same after a remount, and on the host.
@@ -41,6 +48,14 @@ func settled(c *harness.Ctx, v *harness.Volume) {
 	v.Unplug()
 	v.HostVerify(want)
 	v.Done()
+}
+
+func pages(c *harness.Ctx) {
+	v := c.NewVolume(harness.VolumeSpec{ID: "f36", Size: 512 * MiB, NVMe: fsxOnNVMe(c)})
+	out := c.PS(fmt.Sprintf("%s pages %s 90 %d 2>&1 | Out-String", c.Tool("shared.exe"), v.Path(""), c.Seed), 10*time.Minute).Stdout
+	c.Expect(strings.Contains(out, "PAGES_OK"), "F36: %s", out)
+	c.Logf("F36: %s", strings.TrimSpace(out))
+	settled(c, v)
 }
 
 func sharedRecords(c *harness.Ctx) {

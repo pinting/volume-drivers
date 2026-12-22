@@ -8,7 +8,6 @@ import (
 	_ "embed"
 	"fmt"
 	"os"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -107,34 +106,6 @@ func scrub(c *harness.Ctx, v *harness.Volume) (errors, recovered int) {
 
 // ---- WinBtrfs' own tests ----
 
-var ownResultRE = regexp.MustCompile(`^(.*), (PASS|FAIL)(?: \((.*)\))?$`)
-
-// runOwnTests returns the results by "group: test" (with a number, for tests of the same name).
-func runOwnTests(c *harness.Ctx, v *harness.Volume) map[string]string {
-	out := c.PS(fmt.Sprintf(`cmd /c "%s %s:\ 2>&1"; "OWN_RC=$LASTEXITCODE"`, c.Tool("test.exe"), v.Letter), 40*time.Minute).Stdout
-	c.Expect(strings.Contains(out, "OWN_RC=0"), "WinBtrfs' test program didn't finish on %s:\n%s", v.Enc.Name(), report.Tail(out, 2000))
-	res := map[string]string{}
-	seen := map[string]int{}
-	group := ""
-	for _, l := range strings.Split(strings.ReplaceAll(out, "\r", ""), "\n") {
-		if g, ok := strings.CutPrefix(l, "Running test "); ok {
-			group = g
-		}
-		if m := ownResultRE.FindStringSubmatch(l); m != nil {
-			key := group + ": " + m[1]
-			seen[key]++
-			if n := seen[key]; n > 1 {
-				key += fmt.Sprintf(" #%d", n)
-			}
-			res[key] = ""
-			if m[2] == "FAIL" {
-				res[key] = "FAIL " + m[3]
-			}
-		}
-	}
-	return res
-}
-
 // knownOwnFailures lists WinBtrfs' own tests that fail on a plain disk here, each group with the reason: NTFS
 // behaviour WinBtrfs doesn't have, or what Windows' I/O manager does before WinBtrfs is asked. B3 fails on any
 // other failing test, and says which of these pass now (to be taken off the list). A line ending in "*" is a
@@ -205,7 +176,7 @@ func ownTests(c *harness.Ctx) {
 	checks := map[string]string{}
 	run := func(id string, layer enc.Layer) map[string]string {
 		v := c.NewVolume(harness.VolumeSpec{ID: id, Size: 1 << 30, NVMe: true, Enc: layer})
-		res := runOwnTests(c, v)
+		res := fs.WinBtrfsTests(c, "all", v.Letter+`:\`)
 		v.Unmount()
 		v.Unplug()
 		// the tests leave an inline extent behind that Linux finds too large (a bug of WinBtrfs,
@@ -223,7 +194,6 @@ func ownTests(c *harness.Ctx) {
 		v.Done()
 		return res
 	}
-	c.Push(filepath.Join(c.Root, "build", "btrfs", "test.exe")) // (run make build)
 
 	plain := c.Cache("btrfs-own-tests", func() any { return run("b3p", enc.None{}) }).(map[string]string)
 	passed := func(r map[string]string) (n int) {
@@ -271,9 +241,13 @@ func ownTests(c *harness.Ctx) {
 	if p, ok := checks["b3p"]; ok { // (not cached)
 		c.Expect(checks["b3e"] == p || checks["b3e"] == "", "B3: btrfs check finds other errors under %s: %q; on a plain disk: %q", c.Enc.Name(), checks["b3e"], p)
 	}
+	_, varying := knownOwnFailureSet()
 	worseIn := func(got map[string]string) map[string]string {
 		worse := map[string]string{}
 		for _, k := range keys {
+			if hasAnyPrefix(k, varying) {
+				continue
+			}
 			if r, ok := got[k]; plain[k] == "" && (!ok || r != "") {
 				worse[k] = r
 			}

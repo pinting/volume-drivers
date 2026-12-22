@@ -244,12 +244,12 @@ func (m *Machine) WaitBoot(timeout time.Duration) bool {
 func (m *Machine) Reboot(timeout time.Duration) error {
 	_, _ = m.Guest.PS("shutdown.exe /r /t 0 /f", 30*time.Second)
 	time.Sleep(20 * time.Second)
-	if m.WaitBoot(timeout) {
+	if m.WaitBoot(min(timeout, 5*time.Minute)) { // (it takes 15 s as a rule)
 		return nil
 	}
 	// After many warm resets in one QEMU process the emulated TPM can leave Windows Boot
-	// Manager unable to unlock the BitLocker system disk (0xc000000f, before any driver of
-	// ours runs). A fresh QEMU and TPM emulator cure it; the test disks are plugged back in.
+	// Manager unable to unlock the BitLocker system disk (0xc000000f or 0xc0000001, before any
+	// driver of ours runs). A fresh QEMU and TPM emulator cure it; the test disks are plugged back in.
 	shot := m.Diagnose("reboot")
 	m.BootRecoveries = append(m.BootRecoveries, "QEMU and swtpm restarted: the boot manager couldn't start Windows after a reboot")
 	disks, err := m.restart(false, nil)

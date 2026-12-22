@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later
  * Copyright (C) 2026 Dénes Tornyi */
 
-/* Files used by several threads or programs at once, as real ones do (tests F27, F28, F31 and F32).
+/* Files used by several threads or programs at once, as real ones do (tests F27, F28, F31, F32 and F36).
  *
  *   shared records <file> <threads> <seconds> <seed>
  *       Threads that write and read back records of their own in one file. The records are 700
@@ -18,6 +18,11 @@
  *   shared mapped <directory>
  *       A mapped file is deleted, or replaced by a rename, and other files take the free space: the
  *       view still has the file's data (F31). Prints what each step did, and MAPPED_DONE.
+ *
+ *   shared pages <directory> <seconds> <seed>
+ *       What a database does to its file and a virtual machine to its disk: some 4 KiB pages here and there are
+ *       written, then the file is flushed, again and again, in files that also grow and shrink (F36). Every page is
+ *       checked at the end. Prints PAGES_OK.
  *
  *   shared readers <directory> <files> <threads> <seconds>
  *       Threads that open, read and close files <directory>\f<number>, whatever happens to them (F32).
@@ -231,6 +236,8 @@ static int (*db_exec)(sqlite3*, const char*, row_t, void*, char**);
 static int (*db_timeout)(sqlite3*, int);
 static int (*db_close)(sqlite3*);
 static const char* (*db_error)(sqlite3*);
+static int (*db_code)(sqlite3*);
+static int (*db_windows_error)(sqlite3*);
 
 static bool load_sqlite(void) {
     HMODULE m = LoadLibraryW(L"winsqlite3.dll");
@@ -242,7 +249,9 @@ static bool load_sqlite(void) {
     db_timeout = (void*)GetProcAddress(m, "sqlite3_busy_timeout");
     db_close = (void*)GetProcAddress(m, "sqlite3_close");
     db_error = (void*)GetProcAddress(m, "sqlite3_errmsg");
-    return db_open && db_exec && db_timeout && db_close && db_error;
+    db_code = (void*)GetProcAddress(m, "sqlite3_extended_errcode");
+    db_windows_error = (void*)GetProcAddress(m, "sqlite3_system_errno");
+    return db_open && db_exec && db_timeout && db_close && db_error && db_code && db_windows_error;
 }
 
 static int first_column(void* out, int n, char** values, char** names) {
@@ -272,7 +281,11 @@ static bool sql(sqlite3* db, const char* text, char* out) {
     if (out)
         *out = 0;
     if (db_exec(db, text, out ? first_column : NULL, out, NULL)) {
-        printf("FAIL %s: %s\n", text, db_error(db));
+        SYSTEMTIME t;
+
+        GetSystemTime(&t);
+        printf("FAIL %s: %s (SQLite's error %d, Windows' %d) at %02d:%02d:%02d.%03d\n", text, db_error(db), db_code(db),
+               db_windows_error(db), t.wHour, t.wMinute, t.wSecond, t.wMilliseconds);
         return false;
     }
     return true;
@@ -532,6 +545,102 @@ static int readers(const wchar_t* dir, uint32_t files, uint32_t threads, uint32_
     return 0;
 }
 
+/* ---- pages ---- */
+
+#define PAGE 4096u
+#define PAGES 1200u                     /* the most a file has */
+#define PAGE_FILES 3u
+
+/* A database changes its first pages most, a few at a time; a virtual machine's disk is written all over. (WinBtrfs
+ * stopped writing after some thousands of commits of the first kind, in a file of about 300 pages.) */
+static const struct { uint32_t pages, at_once; bool front; } kinds[PAGE_FILES] = { { 300, 12, true }, { PAGES, 64, false }, { 300, 12, true } };
+
+/* the page's content follows from its version; 0: zeros */
+static void fill_page(uint64_t* page, uint32_t file, uint32_t n, uint32_t version) {
+    for (uint32_t i = 0; i < PAGE / 8; i++)
+        page[i] = version ? ((uint64_t)version << 32 | n << 8 | file) * 0x9E3779B97F4A7C15ULL + i : 0;
+}
+
+static int pages(const wchar_t* dir, uint32_t seconds, uint64_t seed) {
+    static uint32_t version[PAGE_FILES][PAGES];
+    static _Alignas(PAGE) uint64_t buf[PAGE / 8];
+    static uint64_t want[PAGE / 8];
+    HANDLE h[PAGE_FILES];
+    wchar_t path[MAX_PATH];
+    uint32_t count[PAGE_FILES] = { 0 }, flushes = 0, written = 0;
+    uint64_t x = seed * 2 + 1;
+    ULONGLONG end = GetTickCount64() + seconds * 1000ULL;
+    DWORD n;
+
+#define RND(m) (x ^= x << 13, x ^= x >> 7, x ^= x << 17, (uint32_t)((x >> 20) % (m)))
+#define AT(o, p) ((o) = (OVERLAPPED){ .Offset = (p) * PAGE })
+    for (uint32_t f = 0; f < PAGE_FILES; f++) {
+        swprintf(path, MAX_PATH, L"%ls\\pages%u.bin", dir, f);
+        h[f] = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, 0, NULL);
+        if (h[f] == INVALID_HANDLE_VALUE) {
+            printf("FAIL creating a file: error %lu\n", GetLastError());
+            return 1;
+        }
+    }
+    while (GetTickCount64() < end) {
+        uint32_t f = flushes / 4000 % PAGE_FILES, most = kinds[f].pages, some = 1 + RND(kinds[f].at_once);
+        OVERLAPPED o;
+
+        if (count[f] > most / 2 && RND(2000) == 0) {    /* shorter, as after VACUUM */
+            LARGE_INTEGER size;
+
+            count[f] = RND(count[f]);
+            memset(&version[f][count[f]], 0, (PAGES - count[f]) * sizeof(version[f][0]));
+            size.QuadPart = (LONGLONG)count[f] * PAGE;
+            if (!SetFilePointerEx(h[f], size, NULL, FILE_BEGIN) || !SetEndOfFile(h[f])) {
+                printf("FAIL shortening file %u: error %lu\n", f, GetLastError());
+                return 1;
+            }
+        }
+        for (uint32_t i = 0; i < some; i++) {
+            uint32_t range = min(count[f] + 8, most), p = count[f] < most / 2 ? count[f] : RND(range);
+
+            if (kinds[f].front && count[f] >= most / 2)
+                p = (uint32_t)((uint64_t)p * p / range * p / range);
+
+            fill_page(buf, f, p, ++written);
+            AT(o, p);
+            if (!WriteFile(h[f], buf, PAGE, &n, &o) || n != PAGE) {
+                printf("FAIL writing page %u of file %u after %u flushes: error %lu\n", p, f, flushes, GetLastError());
+                return 1;
+            }
+            version[f][p] = written;
+            count[f] = max(count[f], p + 1);
+        }
+        if (!FlushFileBuffers(h[f])) {
+            printf("FAIL flushing file %u after %u flushes: error %lu\n", f, flushes, GetLastError());
+            return 1;
+        }
+        flushes++;
+    }
+    for (uint32_t f = 0; f < PAGE_FILES; f++) {
+        CloseHandle(h[f]);
+        swprintf(path, MAX_PATH, L"%ls\\pages%u.bin", dir, f);
+        h[f] = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_FLAG_NO_BUFFERING, NULL);
+        if (h[f] == INVALID_HANDLE_VALUE || GetFileSize(h[f], NULL) != count[f] * PAGE) {
+            printf("FAIL file %u has not the %u pages it should\n", f, count[f]);
+            return 1;
+        }
+        for (uint32_t p = 0; p < count[f]; p++) {
+            fill_page(want, f, p, version[f][p]);
+            if (!ReadFile(h[f], buf, PAGE, &n, NULL) || n != PAGE || memcmp(buf, want, PAGE)) {
+                printf("FAIL page %u of file %u isn't what was written\n", p, f);
+                return 1;
+            }
+        }
+        CloseHandle(h[f]);
+    }
+#undef RND
+#undef AT
+    printf("PAGES_OK %u pages written, %u flushes\n", written, flushes);
+    return 0;
+}
+
 int wmain(int argc, wchar_t** argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
 
@@ -543,6 +652,8 @@ int wmain(int argc, wchar_t** argv) {
         return sqlite_worker(argv[2], wcstoul(argv[3], NULL, 10), wcstoul(argv[4], NULL, 10));
     if (argc == 3 && !wcscmp(argv[1], L"mapped"))
         return mapped_files(argv[2]);
+    if (argc == 5 && !wcscmp(argv[1], L"pages"))
+        return pages(argv[2], wcstoul(argv[3], NULL, 10), _wcstoui64(argv[4], NULL, 10));
     if (argc == 6 && !wcscmp(argv[1], L"readers"))
         return readers(argv[2], wcstoul(argv[3], NULL, 10), wcstoul(argv[4], NULL, 10), wcstoul(argv[5], NULL, 10));
 

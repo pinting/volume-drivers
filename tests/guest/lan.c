@@ -17,8 +17,9 @@
  *
  *   lan oplocks <file>
  *       What a background program does that wants to give way to others: an oplock on the file is
- *       granted, and broken by the next program's open, which then succeeds. Prints OPLOCKS_OK,
- *       or OPLOCKS_NONE if the file system grants none.
+ *       granted, and broken by another program that opens, replaces or deletes the file, which
+ *       waits until the holder has closed its handle, and then succeeds. Prints OPLOCKS_OK, or
+ *       OPLOCKS_NONE if the file system grants none.
  */
 
 #define WIN32_LEAN_AND_MEAN
@@ -280,68 +281,105 @@ static int notify(void) {
     return 0;
 }
 
-static DWORD WINAPI opener(void* path) {
+/* the other programs: each has to wait for the holder, and then succeeds */
+static DWORD WINAPI excluding(void* path) {
     HANDLE h = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
-    DWORD err = h == INVALID_HANDLE_VALUE ? GetLastError() : 0;
-    if (!err)
-        CloseHandle(h);
-    return err;
+    return h == INVALID_HANDLE_VALUE ? GetLastError() : CloseHandle(h) ? 0 : 1;
 }
 
-static int oplocks(wchar_t* path) {
-    static const struct { DWORD level; const char* name; } kinds[] = {
-        { OPLOCK_LEVEL_CACHE_READ | OPLOCK_LEVEL_CACHE_HANDLE, "RH" },
-        { OPLOCK_LEVEL_CACHE_READ | OPLOCK_LEVEL_CACHE_WRITE | OPLOCK_LEVEL_CACHE_HANDLE, "RWH" },
-    };
-    HANDLE h = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
-    DWORD n;
+static DWORD WINAPI sharing(void* path) {
+    HANDLE h = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, SHARE_ALL, NULL, OPEN_EXISTING, 0, NULL);
+    return h == INVALID_HANDLE_VALUE ? GetLastError() : CloseHandle(h) ? 0 : 1;
+}
 
-    if (h == INVALID_HANDLE_VALUE || !WriteFile(h, "some text", 9, &n, NULL)) {
-        printf("FAIL making the file: error %lu\n", GetLastError());
+static DWORD WINAPI replacing(void* path) {
+    wchar_t tmp[MAX_PATH];
+    HANDLE h;
+
+    swprintf(tmp, MAX_PATH, L"%ls.new", (wchar_t*)path);
+    h = CreateFileW(tmp, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE)
+        return GetLastError();
+    CloseHandle(h);
+    return MoveFileExW(tmp, path, MOVEFILE_REPLACE_EXISTING) ? 0 : GetLastError();
+}
+
+static DWORD WINAPI deleting(void* path) { return DeleteFileW(path) ? 0 : GetLastError(); }
+
+#ifndef FILE_FLAG_OPEN_REQUIRING_OPLOCK
+#define FILE_FLAG_OPEN_REQUIRING_OPLOCK 0x00040000
+#endif
+#define RH (OPLOCK_LEVEL_CACHE_READ | OPLOCK_LEVEL_CACHE_HANDLE)
+#define RWH (RH | OPLOCK_LEVEL_CACHE_WRITE)
+
+/* breaks the oplock the holder h has asked for with o, and has h closed as the answer */
+static int broken_by(const char* name, HANDLE h, OVERLAPPED* o, LPTHREAD_START_ROUTINE other, wchar_t* path, DWORD wait) {
+    HANDLE t = CreateThread(NULL, 0, other, path, 0, NULL);
+    DWORD err = 0;
+
+    if (WaitForSingleObject(o->hEvent, 5000) != WAIT_OBJECT_0) {
+        printf("FAIL %s: not told of the other program\n", name);
+        return 1;
+    }
+    if (WaitForSingleObject(t, wait) == WAIT_OBJECT_0) {
+        GetExitCodeThread(t, &err);
+        printf("FAIL %s: the other program didn't wait (its error %lu)\n", name, err);
         return 1;
     }
     CloseHandle(h);
-    for (int k = 0; k < 2; k++) {
-        REQUEST_OPLOCK_INPUT_BUFFER in = { REQUEST_OPLOCK_CURRENT_VERSION, sizeof(in), kinds[k].level, REQUEST_OPLOCK_INPUT_FLAG_REQUEST };
-        REQUEST_OPLOCK_OUTPUT_BUFFER out = { .StructureVersion = REQUEST_OPLOCK_CURRENT_VERSION, .StructureLength = sizeof(out) };
-        OVERLAPPED o = { 0 };
-        HANDLE t;
-        DWORD err;
+    if (WaitForSingleObject(t, 5000) != WAIT_OBJECT_0 || !GetExitCodeThread(t, &err) || err) {
+        printf("FAIL %s: the other program had the error %lu\n", name, err);
+        return 1;
+    }
+    CloseHandle(t);
+    return 0;
+}
 
+static int oplocks(wchar_t* path) {
+    static const struct { DWORD level; LPTHREAD_START_ROUTINE other; const char* name; } kinds[] = {
+        { RH, excluding, "RH, opened exclusively" }, { RWH, excluding, "RWH, opened exclusively" }, { RWH, sharing, "RWH, opened" },
+        { RH, replacing, "RH, replaced" }, { RH, deleting, "RH, deleted" },
+        { 0, excluding, "filter, opened exclusively" }, { 1, sharing, "batch, opened" },
+    };
+    enum { KINDS = 2 * sizeof(kinds) / sizeof(kinds[0]), ROUNDS = 60 };
+    DWORD n;
+
+    /* often: whether the other program finds the handle gone, once it's told so, is a matter of microseconds */
+    for (int i = 0; i < KINDS * ROUNDS; i++) {
+        int k = i % KINDS;
+        REQUEST_OPLOCK_INPUT_BUFFER in = { REQUEST_OPLOCK_CURRENT_VERSION, sizeof(in), kinds[k / 2].level, REQUEST_OPLOCK_INPUT_FLAG_REQUEST };
+        REQUEST_OPLOCK_OUTPUT_BUFFER out = { .StructureVersion = REQUEST_OPLOCK_CURRENT_VERSION, .StructureLength = sizeof(out) };
+        const char* name = kinds[k / 2].name;
+        bool old = kinds[k / 2].level <= 1;
+        OVERLAPPED o = { 0 };
+        DWORD err;
+        HANDLE h = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+
+        if (h == INVALID_HANDLE_VALUE || !WriteFile(h, "some text", 9, &n, NULL)) {
+            printf("FAIL making the file: error %lu\n", GetLastError());
+            return 1;
+        }
+        CloseHandle(h);
         o.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
-        h = CreateFileW(path, GENERIC_READ, SHARE_ALL, NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
+        /* every other time the oplock comes with the open */
+        h = CreateFileW(path, GENERIC_READ, SHARE_ALL, NULL, OPEN_EXISTING,
+                        FILE_FLAG_OVERLAPPED | (k & 1 ? FILE_FLAG_OPEN_REQUIRING_OPLOCK : 0), NULL);
         if (h == INVALID_HANDLE_VALUE) {
             printf("FAIL opening: error %lu\n", GetLastError());
             return 1;
         }
-        if (DeviceIoControl(h, FSCTL_REQUEST_OPLOCK, &in, sizeof(in), &out, sizeof(out), NULL, &o)) {
-            printf("FAIL %s: the oplock was broken at once\n", kinds[k].name);
+        if (old ? DeviceIoControl(h, kinds[k / 2].level ? FSCTL_REQUEST_BATCH_OPLOCK : FSCTL_REQUEST_FILTER_OPLOCK, NULL, 0, NULL, 0, NULL, &o)
+                : DeviceIoControl(h, FSCTL_REQUEST_OPLOCK, &in, sizeof(in), &out, sizeof(out), NULL, &o)) {
+            printf("FAIL %s: the oplock was broken at once\n", name);
             return 1;
         }
         err = GetLastError();
         if (err != ERROR_IO_PENDING) {
-            printf(err == ERROR_INVALID_FUNCTION || err == ERROR_NOT_SUPPORTED ? "OPLOCKS_NONE %s: error %lu\n" : "FAIL %s: error %lu\n",
-                   kinds[k].name, err);
+            printf(err == ERROR_INVALID_FUNCTION || err == ERROR_NOT_SUPPORTED ? "OPLOCKS_NONE %s: error %lu\n" : "FAIL %s: error %lu\n", name, err);
             return 1;
         }
-        /* a program that wants the file to itself: the holder is asked, and gives way */
-        t = CreateThread(NULL, 0, opener, path, 0, NULL);
-        if (WaitForSingleObject(o.hEvent, 5000) != WAIT_OBJECT_0) {
-            printf("FAIL %s: not told of the other program's open\n", kinds[k].name);
+        if (broken_by(name, h, &o, kinds[k / 2].other, path, i < KINDS ? 200 : 5))
             return 1;
-        }
-        Sleep(200);
-        if (WaitForSingleObject(t, 0) == WAIT_OBJECT_0) {
-            GetExitCodeThread(t, &err);
-            printf("FAIL %s: the other program didn't wait (its error %lu)\n", kinds[k].name, err);
-            return 1;
-        }
-        CloseHandle(h);
-        if (WaitForSingleObject(t, 5000) != WAIT_OBJECT_0 || !GetExitCodeThread(t, &err) || err) {
-            printf("FAIL %s: the other program couldn't open the file: error %lu\n", kinds[k].name, err);
-            return 1;
-        }
-        CloseHandle(t);
         CloseHandle(o.hEvent);
     }
     printf("OPLOCKS_OK\n");

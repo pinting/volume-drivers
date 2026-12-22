@@ -42,8 +42,8 @@ links_ex: Check standard link information of file 2
 rename_ex: Check standard link information of file 1
 rename_ex: Check standard link information of file 2
 
-# oplocks: WinBtrfs grants and breaks them differently from NTFS (filter oplocks, FILE_RESERVE_OPFILTER,
-# FILE_COMPLETE_IF_OPLOCKED), and which of these tests fail changes from run to run; not investigated
+# oplocks: the results change from run to run (the program doesn't wait for its own answers to breaks).
+# F35 compares them with NTFS'.
 oplock*
 
 # open by file ID or object ID: dispositions and errors differ from NTFS; not investigated
