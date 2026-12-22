@@ -1,6 +1,6 @@
 # What build/wlqueue runs in the VM, in this order (make test-loop). Read again before each part.
 # name | about, minutes | what | arguments of wltest run
-btrfs_fix | 12 | Btrfs inside LUKS: crashes, freezes, stale data, flushes | --enc luks --fs btrfs --only B2,B6,B8,B9,F4,F26
+btrfs_fix | 12 | Btrfs inside LUKS: crashes, freezes, stale data, flushes | --enc luks --fs btrfs --only B2,B6,B8,B9,F4,F26,F27,F28
 btrfs_luks1 | 45 | Btrfs inside LUKS: its own tests and the basic ones | --enc luks --fs btrfs --only B1,B3,B4,B5,B10,F1,F2,F3
 btrfs_none1 | 10 | Plain Btrfs: the basic tests | --enc none --fs btrfs --only F2,B1,B2,B5
 ext4_luks | 62 | ext4 inside LUKS: everything | --enc luks --fs ext4

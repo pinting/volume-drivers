@@ -31,6 +31,10 @@
  *       Threads that each append records to the file through a handle of their own, as programs
  *       do that share a log: every record has to be there, whole and in its thread's order.
  *
+ *   fsx tail <file>
+ *       Bytes written past the end of a file through a mapped view, which the last page keeps in
+ *       memory: whatever way the file grows over them later, they read as zeros. Prints TAIL_OK.
+ *
  *   fsx hog <MiB> <seconds>
  *       Commits and touches that much memory and holds it.
  *
@@ -1007,6 +1011,86 @@ static int do_append(const wchar_t* path, uint32_t threads, uint32_t records, co
     return 0;
 }
 
+/* ---- tail: garbage past the end of a file ---- */
+
+static int do_tail(const wchar_t* path) {
+    static const char* const how[] = { "SetEndOfFile", "a write further on", "an unbuffered write further on", "a short append, then SetEndOfFile" };
+    uint8_t *page = VirtualAlloc(NULL, 8192, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE), want[8192];
+    int bad = 0;
+
+    /* appended: before the file grows, by a cached write at, or from before, its end; closed: the handles go in between */
+    for (int variant = 0; variant < 4 * 3 * 2; variant++) {
+        int grow = variant % 4, appended = variant / 4 % 3;
+        bool closed = variant / 12;
+        const DWORD rw = GENERIC_READ | GENERIC_WRITE, share = FILE_SHARE_READ | FILE_SHARE_WRITE;
+        HANDLE h = CreateFileW(path, rw, share, NULL, CREATE_ALWAYS, 0, NULL), map, d;
+        uint32_t size = 100, end;
+        uint8_t* view;
+
+        if (h == INVALID_HANDLE_VALUE)
+            die("creating");
+        memset(want, 0, sizeof(want));
+        memset(want, 'a', size);
+        pwrite_all(h, 0, want, size, "writing");
+        map = CreateFileMappingW(h, NULL, PAGE_READWRITE, 0, 0, NULL);
+        view = map ? MapViewOfFile(map, FILE_MAP_WRITE, 0, 0, 0) : NULL;
+        if (!view)
+            die("mapping");
+        memset(view + size, 0xEE, 4096 - size);
+        UnmapViewOfFile(view);
+        CloseHandle(map);
+        if (closed) {
+            CloseHandle(h);
+            h = CreateFileW(path, rw, share, NULL, OPEN_EXISTING, 0, NULL);
+        }
+        if (appended) {
+            uint32_t at = appended == 1 ? size : size - 30;
+
+            memset(want + at, 'b', 80);
+            pwrite_all(h, at, want + at, 80, "appending");
+            size = at + 80;
+        }
+        switch (grow) {
+        case 3:
+            memset(want + size, 'c', 5);
+            pwrite_all(h, size, want + size, 5, "appending again");
+            size += 5;
+            /* fall through */
+        case 0:
+            end = 5000;
+            if (SetFilePointer(h, (LONG)end, NULL, FILE_BEGIN) != end || !SetEndOfFile(h))
+                die("SetEndOfFile");
+            break;
+        case 1:
+            memset(want + 3000, 'd', 10);
+            pwrite_all(h, 3000, want + 3000, 10, "writing further on");
+            end = 3010;
+            break;
+        default:
+            d = CreateFileW(path, rw, share, NULL, OPEN_EXISTING, FILE_FLAG_NO_BUFFERING, NULL);
+            memset(want + 4096, 'e', 4096);
+            memcpy(page, want + 4096, 4096);
+            pwrite_all(d, 4096, page, 4096, "writing unbuffered");
+            CloseHandle(d);
+            end = 8192;
+        }
+        if (pread_some(h, 0, page, end, "reading") != end)
+            die("reading it all");
+        for (uint32_t i = 0; i < end; i++)
+            if (page[i] != want[i]) {
+                printf("FAIL %s, %s%s: byte %u is %02x, not %02x\n", how[grow], appended ? "after an append" : "with no append",
+                       closed ? ", reopened" : "", i, page[i], want[i]);
+                bad = 1;
+                break;
+            }
+        CloseHandle(h);
+    }
+    if (bad)
+        return 1;
+    printf("TAIL_OK\n");
+    return 0;
+}
+
 int wmain(int argc, wchar_t** argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
 
@@ -1024,6 +1108,8 @@ int wmain(int argc, wchar_t** argv) {
         return do_handles(argv[2], argv[3]);
     if (argc == 6 && !wcscmp(argv[1], L"append"))
         return do_append(argv[2], wcstoul(argv[3], NULL, 10), wcstoul(argv[4], NULL, 10), argv[5]);
+    if (argc == 3 && !wcscmp(argv[1], L"tail"))
+        return do_tail(argv[2]);
     if (argc == 4 && !wcscmp(argv[1], L"hog"))
         return do_hog(wcstoul(argv[2], NULL, 10), wcstoul(argv[3], NULL, 10));
 

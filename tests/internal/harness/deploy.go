@@ -78,7 +78,7 @@ func (e *Env) excludeFromDefender() {
 		paths = append(paths, `C:\Windows\System32\drivers\`+drv.DriverName())
 	}
 	_, _ = e.VM.Guest.PS("Add-MpPreference -ExclusionPath '"+strings.Join(paths, "','")+"' "+
-		"-ExclusionProcess 'winluks.exe','blktest.exe','fsx.exe','ejector.exe','e4diag.exe','e4test.exe','fsbench.exe' "+
+		"-ExclusionProcess 'winluks.exe','blktest.exe','fsx.exe','ejector.exe','e4diag.exe','e4test.exe','fsbench.exe','shared.exe' "+
 		"-ErrorAction SilentlyContinue; Remove-MpThreat -ErrorAction SilentlyContinue", 2*time.Minute)
 }
 

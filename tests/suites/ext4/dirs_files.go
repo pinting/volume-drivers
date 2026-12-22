@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 	"time"
 
 	"volume-drivers.test/internal/common/report"
@@ -111,5 +112,8 @@ func testIndirectBlockFiles(c *harness.Ctx) {
 	e4test(c, "FILES_BIG1K_OK", fmt.Sprintf(`files %s:\ big1k`, letter), 10*time.Minute)
 	e4test(c, "FILES_TRUNC_OK", fmt.Sprintf(`files %s:\ truncate`, letter), 10*time.Minute)
 	e4test(c, "FILES_RANGES_OK", fmt.Sprintf(`files %s:\ ranges`, letter), time.Minute)
+	// (NTFS itself fails this one: it shows such bytes)
+	tail := c.PS(fmt.Sprintf(`%s tail %s:\tail.bin 2>&1 | Out-String`, c.Tool("fsx.exe"), letter), time.Minute).Stdout
+	c.Expect(strings.Contains(tail, "TAIL_OK"), "E5: bytes past a file's end show when it grows:\n%s", tail)
 	dismountAndVerify(c, "e5b", diskNum, letter, disk, "E5 1k indirect", nil, 512)
 }
