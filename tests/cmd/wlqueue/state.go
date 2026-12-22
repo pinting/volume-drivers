@@ -178,6 +178,11 @@ func (q queue) writeState() error {
 	p("STATE.txt: how the tests are progressing. Written by build/wlqueue every 30 seconds; don't edit.")
 	p("Updated: %s. If that is more than 2 minutes ago, it has stopped: build/wlqueue start.", now.Format("2006-01-02 15:04:05 UTC"))
 
+	// what whoever continues must know first: the goal, the rules, what's next
+	if text, err := os.ReadFile(q.path("handover.txt")); err == nil {
+		p("\n%s", strings.TrimSpace(string(text)))
+	}
+
 	var rows, failed []string
 	left := 0
 	for _, pt := range parts {

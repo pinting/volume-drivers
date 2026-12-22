@@ -15,7 +15,7 @@
 // changed since: then all of it runs again. What failed gets one more try at the end of the round;
 // after a round in which everything passed the logs move to build/logs/round-<date>, and the next
 // one starts. After a round with failures the queue stops, for somebody to look at them.
-// build/logs/notes.txt is copied into STATE.txt.
+// build/logs/handover.txt (goal, rules, next tasks) and notes.txt are copied into STATE.txt.
 package main
 
 import (
