@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later
  * Copyright (C) 2026 Dénes Tornyi */
 
-/* Several writers on one file, as real programs have them (tests F27 and F28).
+/* Files used by several threads or programs at once, as real ones do (tests F27, F28, F31 and F32).
  *
  *   shared records <file> <threads> <seconds> <seed>
  *       Threads that write and read back records of their own in one file. The records are 700
@@ -14,6 +14,13 @@
  *       Processes that insert into one SQLite database (Windows' own winsqlite3.dll) and count what
  *       they were told is committed. At the end the database has to be sound and to hold that much.
  *       Prints SQLITE_OK.
+ *
+ *   shared mapped <directory>
+ *       A mapped file is deleted, or replaced by a rename, and other files take the free space: the
+ *       view still has the file's data (F31). Prints what each step did, and MAPPED_DONE.
+ *
+ *   shared readers <directory> <files> <threads> <seconds>
+ *       Threads that open, read and close files <directory>\f<number>, whatever happens to them (F32).
  *
  * Exit code 0 means success; anything else is a failure, explained on stdout.
  */
@@ -362,6 +369,169 @@ static int do_sqlite(const wchar_t* path, uint32_t processes, uint32_t seconds, 
     return 0;
 }
 
+/* ---- mapped files ---- */
+
+#define MAPPED (32u << 20)
+
+static void pattern(uint32_t* p, uint32_t seed) {
+    uint64_t x = seed * 0x9E3779B97F4A7C15ULL + 1;
+
+    for (uint32_t i = 0; i < MAPPED / 4; i++)
+        p[i] = rnd(&x);
+}
+
+static bool put_file(const wchar_t* path, uint32_t* buf, uint32_t seed) {
+    HANDLE h = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_FLAG_NO_BUFFERING, NULL);
+    DWORD n = 0;
+    bool ok;
+
+    pattern(buf, seed);
+    ok = h != INVALID_HANDLE_VALUE && WriteFile(h, buf, MAPPED, &n, NULL) && n == MAPPED && FlushFileBuffers(h);
+    if (!ok)
+        printf("writing %ls: error %lu\n", path, GetLastError());
+    if (h != INVALID_HANDLE_VALUE)
+        CloseHandle(h);
+    return ok;
+}
+
+/* the changes made through the view, on top of the file's pattern */
+static void change(uint32_t* p) {
+    for (uint32_t i = 0; i < MAPPED / 4; i += 8192)
+        p[i] = 0xabcd0000 + i / 8192;
+}
+
+static int mapped_files(const wchar_t* dir) {
+    static const char* const step[] = { "delete", "replace", "delete, handle open" };
+    uint32_t* want = VirtualAlloc(NULL, MAPPED, MEM_COMMIT, PAGE_READWRITE);
+    uint32_t* got = VirtualAlloc(NULL, MAPPED, MEM_COMMIT, PAGE_READWRITE);
+    wchar_t file[MAX_PATH], other[MAX_PATH];
+
+    if (!want || !got)
+        return 1;
+    for (uint32_t t = 0; t < 3; t++) {
+        uint32_t bad = 0, spoilt = 0;
+        HANDLE h, m;
+        uint32_t* view;
+        BOOL ok;
+        DWORD err;
+
+        swprintf(file, MAX_PATH, L"%ls\\mapped%u", dir, t);
+        swprintf(other, MAX_PATH, L"%ls\\new%u", dir, t);
+        if (!put_file(file, want, t) || (t == 1 && !put_file(other, want, 50)))
+            return 1;
+        h = CreateFileW(file, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+        m = h == INVALID_HANDLE_VALUE ? NULL : CreateFileMappingW(h, NULL, PAGE_READWRITE, 0, 0, NULL);
+        view = m ? MapViewOfFile(m, FILE_MAP_WRITE, 0, 0, 0) : NULL;
+        if (!view) {
+            printf("mapping: error %lu\n", GetLastError());
+            return 1;
+        }
+        CloseHandle(m);
+        if (t < 2)
+            CloseHandle(h);
+        change(view);
+        ok = t == 1 ? MoveFileExW(other, file, MOVEFILE_REPLACE_EXISTING) : DeleteFileW(file);
+        err = ok ? 0 : GetLastError();
+        for (uint32_t k = 0; k < 6; k++) {
+            swprintf(other, MAX_PATH, L"%ls\\other%u", dir, k);
+            if (!put_file(other, want, 100 + 10 * t + k))
+                return 1;
+        }
+        /* written out and out of our working set: what isn't cached any more is read again */
+        FlushViewOfFile(view, 0);
+        SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
+        pattern(want, t);
+        change(want);
+        for (uint32_t i = 0; i < MAPPED; i += 4096)
+            bad += memcmp((uint8_t*)view + i, (uint8_t*)want + i, 4096) != 0;
+        UnmapViewOfFile(view);
+        if (t == 2)
+            CloseHandle(h);
+        for (uint32_t k = 0; k < 6; k++) {
+            DWORD n = 0;
+            HANDLE o;
+
+            swprintf(other, MAX_PATH, L"%ls\\other%u", dir, k);
+            o = CreateFileW(other, GENERIC_READ, 0, NULL, OPEN_EXISTING, FILE_FLAG_NO_BUFFERING, NULL);
+            pattern(want, 100 + 10 * t + k);
+            spoilt += o == INVALID_HANDLE_VALUE || !ReadFile(o, got, MAPPED, &n, NULL) || memcmp(got, want, MAPPED) != 0;
+            CloseHandle(o);
+            DeleteFileW(other);
+        }
+        if (t == 1)
+            DeleteFileW(file);
+        printf("%s: error %lu, %u of %u pages of the view wrong, %u other files wrong\n", step[t], err, bad, MAPPED / 4096, spoilt);
+    }
+    printf("MAPPED_DONE\n");
+    return 0;
+}
+
+/* ---- readers ---- */
+
+typedef struct {
+    const wchar_t* dir;
+    uint32_t files, seconds;
+    uint64_t rng;
+    bool eager;
+} reader_t;
+
+static DWORD WINAPI reader(void* arg) {
+    reader_t* r = arg;
+    ULONGLONG end = GetTickCount64() + r->seconds * 1000ULL;
+    void* buf = VirtualAlloc(NULL, 4096, MEM_COMMIT, PAGE_READWRITE);     /* (aligned) */
+
+    if (!buf)
+        return 1;
+
+    while (GetTickCount64() < end) {
+        HANDLE h[24], raw = INVALID_HANDLE_VALUE;
+        uint32_t n = 0;
+        DWORD got;
+
+        for (uint32_t i = 0; i < 24; i++) {
+            wchar_t path[MAX_PATH];
+
+            swprintf(path, MAX_PATH, L"%ls\\f%u", r->dir, rnd(&r->rng) % r->files);
+            h[n] = CreateFileW(path, GENERIC_READ, 7, NULL, OPEN_EXISTING, 0, NULL);
+            if (h[n] == INVALID_HANDLE_VALUE)
+                continue;
+            if (++n == 1)
+                raw = CreateFileW(path, GENERIC_READ, 7, NULL, OPEN_EXISTING, FILE_FLAG_NO_BUFFERING, NULL);
+        }
+        /* The odd threads read at once. The others wait until the disk goes: the first cached reads
+         * of these files, and maybe of the volume, then come while it's being removed. */
+        if (!r->eager && raw != INVALID_HANDLE_VALUE)
+            while (GetTickCount64() < end && ReadFile(raw, buf, 4096, &got, &(OVERLAPPED){ 0 }))
+                Sleep(1);
+        for (uint32_t i = 0; i < n; i++) {
+            ReadFile(h[i], buf, 4096, &got, NULL);
+            CloseHandle(h[i]);
+            if (!r->eager)
+                Sleep(rnd(&r->rng) % 4);
+        }
+        if (raw != INVALID_HANDLE_VALUE)
+            CloseHandle(raw);
+        if (!n)
+            Sleep(1);           /* the disk isn't there (yet, or any more) */
+    }
+    return 0;
+}
+
+static int readers(const wchar_t* dir, uint32_t files, uint32_t threads, uint32_t seconds) {
+    static reader_t r[MAX_THREADS];
+    HANDLE h[MAX_THREADS];
+
+    threads = min(threads, MAX_THREADS);
+    for (uint32_t i = 0; i < threads; i++) {
+        r[i] = (reader_t){ dir, files, seconds, (i + 1) * 0x9E3779B97F4A7C15ULL, i % 2 == 1 };
+        h[i] = CreateThread(NULL, 0, reader, &r[i], 0, NULL);
+        if (!h[i])
+            return 1;
+    }
+    WaitForMultipleObjects(threads, h, TRUE, INFINITE);
+    return 0;
+}
+
 int wmain(int argc, wchar_t** argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
 
@@ -371,6 +541,10 @@ int wmain(int argc, wchar_t** argv) {
         return do_sqlite(argv[2], wcstoul(argv[3], NULL, 10), wcstoul(argv[4], NULL, 10), argv[5]);
     if (argc == 5 && !wcscmp(argv[1], L"sqlite-worker"))
         return sqlite_worker(argv[2], wcstoul(argv[3], NULL, 10), wcstoul(argv[4], NULL, 10));
+    if (argc == 3 && !wcscmp(argv[1], L"mapped"))
+        return mapped_files(argv[2]);
+    if (argc == 6 && !wcscmp(argv[1], L"readers"))
+        return readers(argv[2], wcstoul(argv[3], NULL, 10), wcstoul(argv[4], NULL, 10), wcstoul(argv[5], NULL, 10));
 
     printf("usage: see the comment at the top of shared.c\n");
     return 2;

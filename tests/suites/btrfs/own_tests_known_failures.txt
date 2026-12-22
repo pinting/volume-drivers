@@ -61,6 +61,9 @@ open_id: Try to open invalid ID with FILE_OPEN
 open_id: Try to open orphaned inode by file ID
 open_id: Try to query filename without traverse privilege
 
+# expects ObCaseInsensitive=0; Windows' default is 1 (IfsTest changes it while it runs)
+cs: Open file in normal dir without OBJ_CASE_INSENSITIVE with wrong case
+
 # per-directory case sensitivity: inheritance and the checks NTFS makes; not investigated
 cs: Check case-sensitive flag inherited
 cs: Check directory entry with wrong case
@@ -155,7 +158,6 @@ delete_ex: Check hardlinks #2
 delete_ex: Check name #2
 delete_ex: Check standard information again #4
 delete_ex: Set deletion flag on readonly file with FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE
-delete_ex: Try deleting mapped image file with 1 link
 delete_ex: Try to set delete on close flag
 fileinfo: Query basic information #13
 fileinfo: Query basic information #14
@@ -183,13 +185,9 @@ links: Try to create link #3
 links_ex: Check file 1 hardlinks
 links_ex: Check file 2 hardlinks
 links_ex: Check name of file 2
-links_ex: Try overwriting mapped image file by POSIX link
-links_ex: Try overwriting mapped image file by link
 links_ex: Try to clear delete bit on file 2
 links_ex: Try to overwrite file 2 using FILE_LINK_POSIX_SEMANTICS
 mmap: Try overwriting mapped image file
-mmap: Try overwriting mapped image file by linking
-mmap: Try overwriting mapped image file by rename
 mmap: Try setting file to original size
 overwrite: Overwrite file adding hidden flag
 overwrite: Overwrite file adding system flag
@@ -199,8 +197,6 @@ rename: Try to overwrite file 2 with file 1
 rename_ex: Check file 2 hardlinks
 rename_ex: Check name of file 2
 rename_ex: Overwrite directory 2 using FILE_RENAME_POSIX_SEMANTICS
-rename_ex: Try overwriting mapped image file by POSIX rename
-rename_ex: Try overwriting mapped image file by rename
 rename_ex: Try overwriting non-empty directory using FILE_RENAME_POSIX_SEMANTICS
 rename_ex: Try to clear delete bit on file 2
 rename_ex: Try to overwrite file 2 using FILE_RENAME_POSIX_SEMANTICS
