@@ -66,12 +66,10 @@ None of this would be possible without the work of the people named first in eac
 > **Credits:** Mark Harmstone, who wrote [WinBtrfs](https://github.com/maharmstone/btrfs);
 > Chris Mason and the developers of Btrfs in Linux.
 
-* Built from a [fork](https://github.com/pinting/winbtrfs) of WinBtrfs 1.10 with
-  downstream fixes, one commit each, listed with their causes in
-  [FIXES.md](https://github.com/pinting/winbtrfs/blob/master/FIXES.md): 70 so far, 1 security
-  bug, 16 that lost or corrupted data, 38 crashes and hangs, 15 wrong results. Many showed up
-  when a disk went away, memory ran short or the power was cut. FIXES.md also lists what is
-  known and not fixed.
+* Built from a downstream [fork](https://github.com/pinting/winbtrfs) of WinBtrfs 1.10 in which
+  many bugs were fixed, many of them seen when a disk went away, memory ran short or the power was
+  cut. [FIXES.md](https://github.com/pinting/winbtrfs/blob/master/FIXES.md) lists them with their
+  causes, one commit each, and what is known and not fixed.
 * The fixes are WinBtrfs' own code, written fresh: nothing comes from Linux or other GPL
   sources, so the fork stays under the LGPL v3.
 * Tested like the other drivers, on plain disks and inside WinLUKS volumes, under Driver
