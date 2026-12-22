@@ -94,9 +94,11 @@ Step 'programs run from the volume' {
     Need (Test-Path "$V\other.exe") 'a running program was replaced'
     $over = $true; try { [IO.File]::Create("$V\cmd.exe").Dispose() } catch { $over = $false }
     Need (-not $over) 'a running program was overwritten'
-    New-Item -ItemType HardLink "$V\link.exe" -Value "$V\cmd.exe" | Out-Null
-    [IO.File]::Delete("$V\link.exe")
-    Need (-not (Test-Path "$V\link.exe")) "a running program's second name can't be deleted"
+    if (([IO.DriveInfo]$V).DriveFormat -ne 'exFAT') {
+        New-Item -ItemType HardLink "$V\link.exe" -Value "$V\cmd.exe" | Out-Null
+        [IO.File]::Delete("$V\link.exe")
+        Need (-not (Test-Path "$V\link.exe")) "a running program's second name can't be deleted"
+    }
     [IO.File]::Move("$V\cmd.exe", "$V\cmd.old")
     Copy-Item C:\Windows\System32\cmd.exe "$V\cmd.exe"
     Need ((& "$V\cmd.exe" /c echo new) -eq 'new') "the program's new version doesn't run"
