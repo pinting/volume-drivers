@@ -32,6 +32,9 @@ func init() {
 	fs.Register(Ext4{name: "ext4"})
 }
 
+// With returns ext4 that is made with extra mkfs.ext4 options.
+func With(opts ...string) Ext4 { return Ext4{name: "ext4", opts: opts} }
+
 func (e Ext4) Name() string     { return e.name }
 func (Ext4) Windows() string    { return "ext4" }
 func (Ext4) DriverName() string { return "winext4.sys" }

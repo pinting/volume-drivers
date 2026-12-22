@@ -10,7 +10,10 @@
  * reads back what was written. The only error allowed is "disk full", and only where data is added. At "disk full",
  * files can still be renamed, cut short and deleted, and the space of deleted files can be used again.
  *
- * Prints a line for each round, and FULL_OK or what went wrong.
+ * One more file gets its space before all that; at "disk full", pages here and there in it are written: it has the
+ * space for them, but the file system may need some of its own (extents are split).
+ *
+ * Prints a line for each round, how many of those pages were written and refused, and FULL_OK or what went wrong.
  */
 
 #define WIN32_LEAN_AND_MEAN
@@ -289,11 +292,102 @@ static void use_again(writer* w, uint64_t bytes) {
     CloseHandle(h);
 }
 
+/* ---- the file that has its space ---- */
+
+#define OWN_PAGES 12288
+#define OWN_ID 0xFFFFFFFFull
+
+static uint8_t own_there[OWN_PAGES];
+static int own_written, own_refused;
+
+static HANDLE own_new(void) {
+    HANDLE h;
+    FILE_ALLOCATION_INFO a;
+    LARGE_INTEGER end;
+    wchar_t p[MAX_PATH];
+
+    end.QuadPart = a.AllocationSize.QuadPart = (LONGLONG)OWN_PAGES * ALIGN;
+    _snwprintf(p, MAX_PATH, L"%ls\\own", dir);
+    h = CreateFileW(p, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_NEW, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE || !SetFileInformationByHandle(h, FileAllocationInfo, &a, sizeof(a)) ||
+        !SetFilePointerEx(h, end, NULL, FILE_BEGIN) || !SetEndOfFile(h))
+        fail("a file that has its space: error %lu", GetLastError());
+    return h;
+}
+
+/* the writers give up with some blocks left, or give back some: these go to a file as well */
+static void last_blocks(uint8_t* buf, int round) {
+    wchar_t p[MAX_PATH];
+    HANDLE h;
+    DWORD n;
+    int refused = 0;
+
+    _snwprintf(p, MAX_PATH, L"%ls\\last%d", dir, round);
+    h = CreateFileW(p, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE)
+        return; /* (not even that) */
+    memset(buf, 0x77, ALIGN);
+    while (refused < 20) {
+        if (WriteFile(h, buf, refused < 10 ? ALIGN : 1024, &n, NULL) && n)
+            continue;
+        if (GetLastError() != ERROR_DISK_FULL) {
+            fail("writing into the last blocks: error %lu", GetLastError());
+            break;
+        }
+        refused++;
+    }
+    if (!FlushFileBuffers(h))
+        fail("flushing the last blocks: error %lu", GetLastError());
+    CloseHandle(h);
+}
+
+static bool at(HANDLE h, int page) {
+    LARGE_INTEGER to;
+
+    to.QuadPart = (LONGLONG)page * ALIGN;
+    return SetFilePointerEx(h, to, NULL, FILE_BEGIN);
+}
+
+/* one page in so many, others in each round */
+static void own_write(HANDLE h, uint8_t* buf, int round, int rounds) {
+    DWORD n;
+    int i;
+
+    for (i = 2 * round + 1; i < OWN_PAGES && !failed; i += 2 * rounds) {
+        pattern(buf, OWN_ID, (uint64_t)i * ALIGN, ALIGN);
+        if (at(h, i) && WriteFile(h, buf, ALIGN, &n, NULL) && n == ALIGN) {
+            own_there[i] = 1;
+            own_written++;
+        } else if (GetLastError() == ERROR_DISK_FULL)
+            own_refused++;
+        else
+            fail("writing into a file that has its space: error %lu", GetLastError());
+    }
+    if (!FlushFileBuffers(h))
+        fail("flushing the file that has its space: error %lu", GetLastError());
+}
+
+static void own_check(HANDLE h, uint8_t* want, uint8_t* got) {
+    DWORD n;
+    int i;
+
+    for (i = 0; i < OWN_PAGES && !failed; i++) {
+        memset(want, 0, ALIGN);
+        if (own_there[i])
+            pattern(want, OWN_ID, (uint64_t)i * ALIGN, ALIGN);
+        if (!at(h, i) || !ReadFile(h, got, ALIGN, &n, NULL) || n != ALIGN)
+            fail("reading page %d of the file that has its space: error %lu", i, GetLastError());
+        else if (memcmp(want, got, ALIGN))
+            fail("page %d of the file that has its space (%s) reads back wrong", i, own_there[i] ? "written" : "never written");
+    }
+}
+
 int wmain(int argc, wchar_t** argv) {
     static writer w[THREADS];
     int i, j, r, rounds;
     uint64_t empty;
     wchar_t p[MAX_PATH];
+    HANDLE own;
 
     if (argc != 4) {
         printf("usage: full <directory> <rounds> <seed>\n");
@@ -314,6 +408,7 @@ int wmain(int argc, wchar_t** argv) {
             fail("creating a directory: error %lu", GetLastError());
     }
 
+    own = own_new();
     empty = free_space();
     for (r = 0; r < rounds && !failed; r++) {
         uint64_t kept = 0, before = free_space(), full, freed, sum = 0;
@@ -325,6 +420,12 @@ int wmain(int argc, wchar_t** argv) {
             sum += w[i].written;
             files += w[i].count;
         }
+        if (!failed)
+            last_blocks(w[0].buf, r);
+        if (!failed)
+            own_write(own, w[0].buf, r, rounds);
+        _snwprintf(p, MAX_PATH, L"%ls\\last%d", dir, r);
+        DeleteFileW(p);
         if (!failed)
             all(check_and_free, w);
         freed = free_space();
@@ -347,6 +448,9 @@ int wmain(int argc, wchar_t** argv) {
     for (i = 0; i < THREADS; i++) /* what's left is still right */
         for (r = 0; r < w[i].count && !failed; r++)
             check_file(&w[i], &w[i].files[r]);
+    own_check(own, w[0].buf, w[0].back);
+    CloseHandle(own);
+    printf("own space: %d pages written, %d refused\n", own_written, own_refused);
     if (!failed)
         printf("FULL_OK\n");
     return failed ? 1 : 0;

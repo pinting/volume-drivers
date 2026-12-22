@@ -111,3 +111,83 @@ func TestFullInlineDirs(t *testing.T) {
 		}
 	}
 }
+
+// TestFreedSpace deletes a file that took all the space of a volume, and at once does what needs
+// a block of its own: until the deletion can't be undone by a crash its blocks aren't free yet,
+// which must cost time, not a "disk full" with an empty disk.
+func TestFreedSpace(t *testing.T) {
+	walker := e4walk(t)
+	base := filepath.Join(t.TempDir(), "base.img")
+	run(t, "mkfs.ext4", "-q", "-F", "-b", "1024", "-m", "0", base, "16M")
+	long := func(c string) string { return "d/" + strings.Repeat(c, 240) }
+	target := strings.Repeat("t", 200)
+	sc := []string{"mkdir d 755", "mkdir dir 755", "create x 644", "create fill 644"}
+	for _, c := range []string{"a", "b", "c"} { // d's block is full then
+		sc = append(sc, "create "+long(c)+" 644")
+	}
+	at := 0
+	for n := 8 << 20; n >= 1024; n /= 2 {
+		for k := 0; k < 3; k++ {
+			sc = append(sc, fmt.Sprintf("try falloc fill %d %d 0", at, n))
+			at += 8 << 20
+		}
+	}
+	runScript(t, walker, base, strings.Join(sc, "\n")+"\n")
+	for name, op := range map[string]string{
+		"create":           "create " + long("n") + " 644",
+		"rename":           "rename x " + long("n"),
+		"link":             "link x " + long("n"),
+		"xattr":            "setxattr x user.big 700 7",
+		"file to symlink":  "mksym x " + target,
+		"directory to one": "mksym dir " + target,
+	} {
+		t.Run(name, func(t *testing.T) {
+			img := filepath.Join(t.TempDir(), "fs.img")
+			copyFile(base, img)
+			if out := runScript(t, walker, img, "try "+op+"\n"); !strings.Contains(out, "NOSPC") {
+				t.Fatalf("the volume isn't full:\n%s", out)
+			}
+			fsck(t, img, "after what the full volume refused")
+			if out := runScript(t, walker, img, "unlink fill\ntry "+op+"\n"); !strings.Contains(out, "OK") {
+				t.Errorf("right after the space was freed:\n%s", out)
+			}
+			fsck(t, img, "in the freed space")
+		})
+	}
+}
+
+// TestWritesIntoOwnBlocks writes here and there into blocks that a file got when there was space,
+// on a volume that is full since: a cached write there was accepted long before it reaches the core,
+// so none may fail for want of a block for the extent tree.
+func TestWritesIntoOwnBlocks(t *testing.T) {
+	walker := e4walk(t)
+	for _, bs := range []int{1024, 4096} {
+		t.Run(fmt.Sprint(bs), func(t *testing.T) {
+			img := filepath.Join(t.TempDir(), "fs.img")
+			run(t, "mkfs.ext4", "-q", "-F", "-b", fmt.Sprint(bs), "-m", "0", img, "64M")
+			const blocks = 3000
+			sc := []string{"create own 644", fmt.Sprintf("falloc own 0 %d 0", blocks*bs), "create fill 644"}
+			at := 0
+			for n := 32 << 20; n >= bs; n /= 2 {
+				for k := 0; k < 3; k++ {
+					sc = append(sc, fmt.Sprintf("try falloc fill %d %d 0", at, n))
+					at += 32 << 20
+				}
+			}
+			// (small files and directories take what file data may not)
+			for i := 0; i < 200; i++ {
+				sc = append(sc, fmt.Sprintf("try mkdir dir%d 755", i), fmt.Sprintf("try create s%d 644", i), fmt.Sprintf("try write s%d 0 %d 1", i, bs))
+			}
+			runScript(t, walker, img, strings.Join(append(sc, "commit"), "\n")+"\n")
+			sc = nil
+			for i := 0; i < blocks; i += 2 {
+				sc = append(sc, fmt.Sprintf("try write own %d %d 5", i*bs, bs))
+			}
+			out := runScript(t, walker, img, strings.Join(sc, "\n")+"\n")
+			if n := strings.Count(out, "NOSPC"); n > 0 {
+				t.Errorf("%d of %d writes into the file's own blocks failed", n, len(sc))
+			}
+			fsck(t, img, "with the volume full")
+		})
+	}
+}
