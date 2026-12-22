@@ -4,7 +4,8 @@
 /* What programs take for granted of a file system, one small check each, for test F37: who may read a
  * new file, when a file's times change, what may be replaced, what a zeroed range reads as.
  *
- *   habits <directory> [acl] [streams] [sparse] [posix] [hidden] [clock]    the words name what the file system has
+ *   habits <directory> [acl] [streams] [sparse] [posix] [hidden] [clock] [@first-last]    the words name what the file system has,
+ *   @first-last (from 0) runs only some of the checks
  *
  * Prints "OK <check>" or "BAD <check>: <why>" for each, and HABITS_DONE at the end.
  */
@@ -773,7 +774,7 @@ int wmain(int argc, wchar_t** argv) {
         { "time of a write", L"clock", time_of_a_write },
         { "time after the cache", L"clock", time_after_the_cache },
         { "time given by another handle", NULL, time_given_by_another_handle },
-        { "time given while the file is open", NULL, time_given_while_open },
+        { "time given while the file is open", L"clock", time_given_while_open },
         { "time of a file open for long", L"clock", time_of_a_long_open_file },
         { "replacing an open file", L"posix", replace_an_open_file },
         { "deleting a read-only file", L"posix", delete_read_only },
@@ -793,16 +794,20 @@ int wmain(int argc, wchar_t** argv) {
 
     setvbuf(stdout, NULL, _IONBF, 0);
     if (argc < 2) {
-        printf("usage: habits <directory> [acl] [streams] [sparse] [posix] [hidden] [clock]\n");
+        printf("usage: habits <directory> [acl] [streams] [sparse] [posix] [hidden] [clock] [@first-last]\n");
         return 2;
     }
     dir = argv[1];
     for (size_t i = 0; i < sizeof(checks) / sizeof(checks[0]); i++) {
-        bool has = !checks[i].needs;
+        bool has = !checks[i].needs, chosen = true;
+        unsigned first, last;
 
         for (int a = 2; a < argc; a++)
-            has |= checks[i].needs && !wcscmp(argv[a], checks[i].needs);
-        if (!has)
+            if (swscanf(argv[a], L"@%u-%u", &first, &last) == 2)
+                chosen = i >= first && i <= last;
+            else
+                has |= checks[i].needs && !wcscmp(argv[a], checks[i].needs);
+        if (!has || !chosen)
             continue;
         check = checks[i].name;
         bad = false;

@@ -5,6 +5,7 @@ package fs
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -39,6 +40,9 @@ func habitWords(c *harness.Ctx) string {
 		if w.has {
 			words = append(words, w.word)
 		}
+	}
+	if some := os.Getenv("HABITS"); some != "" { // such as @3-5: only these checks
+		words = append(words, "'"+strings.ReplaceAll(some, ",", "' '")+"'")
 	}
 	return strings.Join(words, " ")
 }
