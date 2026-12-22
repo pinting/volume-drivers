@@ -26,6 +26,9 @@ func init() {
 	})
 }
 
+// slowest is the part of plain NTFS' speed below which benchAB takes something for broken.
+const slowest = 0.1
+
 // benchAB compares a file system / encryption combination with plain NTFS, interleaving the
 // runs: P1's columns are measured one after the other, and the buffered rows move with the
 // guest's memory state between them by more than the drivers differ.
@@ -87,6 +90,8 @@ func benchAB(c *harness.Ctx) {
 		out[k] = map[string]float64{"plain_ntfs": p, "this": t, "ratio": t / p}
 		c.Logf("%-13s plain NTFS %12.1f  %s@%s %12.1f  ratio %.2f  (runs: %v / %v)", k, p, c.FS.Name(), c.Enc.Name(), t, t/p,
 			res["plain"][k], res["this"][k])
+		// slower is one thing, unusable another: random writes on Btrfs once were at 0.03, getting slower with each
+		c.Expect(t/p >= slowest, "%s is at %.3f of plain NTFS", k, t/p)
 	}
 	b, _ := json.MarshalIndent(out, "", "  ")
 	path := filepath.Join(c.Env.Work, "bench_ab_"+c.FS.Name()+"_"+c.Enc.Name()+".json")
