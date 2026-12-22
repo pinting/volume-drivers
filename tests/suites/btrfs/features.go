@@ -23,6 +23,7 @@ import (
 	"volume-drivers.test/internal/runtime/nbdcache"
 	"volume-drivers.test/internal/targets/enc"
 	btrfsfs "volume-drivers.test/internal/targets/fs/btrfs"
+	"volume-drivers.test/suites/fs"
 )
 
 func init() {
@@ -569,21 +570,20 @@ $f.Close()`, v.Path("tail.bin")), time.Minute)
 
 // ---- power cuts ----
 
-// powerCut: unlike the other file systems' F5, what a program has flushed needn't be there
-// (Caps.LazyFlush): only what is older than WinBtrfs' commit interval of 30 s.
+// powerCut cuts the power three times, on one volume. What programs were told is safe has to be there, and what
+// nobody flushed but is older than WinBtrfs' commit interval of 30 s.
 func powerCut(c *harness.Ctx) {
 	tree := c.PushTree()
 	v := c.NewVolume(harness.VolumeSpec{ID: "b9", Size: 4 << 30, Cached: true})
 	c.CopyTree(v.Letter, "tree")
-	ack, out := c.Tool("b9_ack.txt"), c.Tool("b9_out.txt")
 	want := tree.Prefixed("tree")
 	for i := 0; i < 3; i++ {
 		dir := fmt.Sprintf("j%d", i)
-		c.PS(fmt.Sprintf(`Remove-Item %s -ErrorAction SilentlyContinue; New-Item -ItemType Directory %s | Out-Null`, ack, v.Path(dir)), time.Minute)
+		c.MustPS("New-Item -ItemType Directory "+v.Path(dir)+" | Out-Null", time.Minute)
 		time.Sleep(40 * time.Second)
-		pid := c.Spawn(fmt.Sprintf("%s journal %s %s %d 3600", c.Tool("fsx.exe"), v.Path(dir), ack, c.Seed+uint64(i)), out)
+		j := fs.StartJournal(c, v, []string{"journal", "through"}[i%2], dir+"f", c.Seed+uint64(i))
 		time.Sleep(time.Duration(37+i*6) * time.Second)
-		c.Expect(c.G.Alive(pid), "B9: fsx stopped before the power cut:\n%s", report.Tail(c.Text(out), 1500))
+		j.ExpectRunning()
 		res, err := c.VM.PowerCut([]*nbdcache.Server{v.Cache}, c.Seed+uint64(i), 0.5, 15*time.Minute)
 		c.Must(err, "power cut")
 		c.Logf("B9 power cut %d: %v", i+1, res)
@@ -594,7 +594,8 @@ func powerCut(c *harness.Ctx) {
 		c.Expect(len(p) == 0, "B9: files older than the commit interval differ after power cut %d: %s", i+1, report.Head(strings.Join(p, "; "), 1500))
 		c.Expect(strings.Contains(c.PS("Test-Path "+v.Path(dir), time.Minute).Stdout, "True"),
 			"B9: a directory older than the commit interval is gone after power cut %d", i+1)
-		c.MustPS("Remove-Item -Recurse -Force "+v.Path(dir), 5*time.Minute)
+		j.Check()
+		c.MustPS(fmt.Sprintf("Remove-Item -Recurse -Force %s, %sf", v.Path(dir), v.Path(dir)), 5*time.Minute)
 	}
 	v.Unmount()
 	v.Unplug()

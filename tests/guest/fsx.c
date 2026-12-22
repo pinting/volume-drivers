@@ -16,6 +16,10 @@
  *       volume). After a power cut, JournalCheck() in tests/internal/pattern replays the acked operations
  *       and checks the volume holds exactly what was acknowledged.
  *
+ *   fsx through <dir> <acklog> <seed> <seconds>
+ *       The same, but nothing is flushed: the files are opened with FILE_FLAG_WRITE_THROUGH, and
+ *       replaced with MOVEFILE_WRITE_THROUGH.
+ *
  *   fsx fill <dir> <seed>
  *       Writes 4 MiB files until the volume is full, then checks that the error was a clean
  *       "disk full" and that every file written before is intact.
@@ -460,6 +464,7 @@ static uint64_t j_size(uint64_t seed, uint64_t k) {
 }
 
 static HANDLE acklog;
+static bool j_through;  /* write-through handles instead of FlushFileBuffers */
 
 static void ack(const char* op, uint64_t k) {
     char line[64];
@@ -472,6 +477,15 @@ static void ack(const char* op, uint64_t k) {
 
 static void j_path(wchar_t* out, const wchar_t* dir, uint64_t k) {
     swprintf(out, MAX_PATH, L"%ls\\f%06llu.bin", dir, (unsigned long long)k);
+}
+
+static HANDLE j_open(const wchar_t* path, DWORD access, DWORD disposition) {
+    return CreateFileW(path, access, 0, NULL, disposition, j_through ? FILE_FLAG_WRITE_THROUGH : FILE_ATTRIBUTE_NORMAL, NULL);
+}
+
+static void j_flush(HANDLE h, const char* what) {
+    if (!j_through && !FlushFileBuffers(h))
+        die(what);
 }
 
 static void flush_path(const wchar_t* path, bool dir) {
@@ -511,13 +525,12 @@ static int do_journal(const wchar_t* dir, const wchar_t* acklog_path, uint64_t s
         /* F: new file, written in pieces, flushed */
         j_path(path, dir, k);
         gen_bytes(seed, J_NEWFILE_STREAM(k), buf, (size_t)size);
-        h = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        h = j_open(path, GENERIC_WRITE, CREATE_ALWAYS);
         if (h == INVALID_HANDLE_VALUE)
             die("create");
         write_all(h, buf, (size_t)(size / 3), "write part 1");
         write_all(h, buf + size / 3, (size_t)(size - size / 3), "write part 2");
-        if (!FlushFileBuffers(h))
-            die("flush new file");
+        j_flush(h, "flush new file");
         CloseHandle(h);
         ack("F", k);
 
@@ -529,7 +542,7 @@ static int do_journal(const wchar_t* dir, const wchar_t* acklog_path, uint64_t s
             if (off + len > tsize)
                 len = tsize - off;
             j_path(path, dir, t);
-            h = CreateFileW(path, GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+            h = j_open(path, GENERIC_WRITE, OPEN_EXISTING);
             if (h == INVALID_HANDLE_VALUE) {
                 /* deleted or truncated meanwhile: still a valid no-op as far as the schedule goes */
             } else {
@@ -539,8 +552,7 @@ static int do_journal(const wchar_t* dir, const wchar_t* acklog_path, uint64_t s
                         len = cur - off;
                     gen_bytes(seed, J_OVER_STREAM(k) + 900000, buf, (size_t)len);
                     pwrite_all(h, off, buf, (size_t)len, "overwrite");
-                    if (!FlushFileBuffers(h))
-                        die("flush overwrite");
+                    j_flush(h, "flush overwrite");
                 }
                 CloseHandle(h);
             }
@@ -551,27 +563,26 @@ static int do_journal(const wchar_t* dir, const wchar_t* acklog_path, uint64_t s
         if (k % 5 == 4) {
             size_t clen = (size_t)(100000 + k);
             gen_bytes(seed, J_CONFIG_STREAM(k), buf, clen);
-            h = CreateFileW(tmp, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+            h = j_open(tmp, GENERIC_WRITE, CREATE_ALWAYS);
             if (h == INVALID_HANDLE_VALUE)
                 die("create config.tmp");
             write_all(h, buf, clen, "write config.tmp");
-            if (!FlushFileBuffers(h))
-                die("flush config.tmp");
+            j_flush(h, "flush config.tmp");
             CloseHandle(h);
             if (!MoveFileExW(tmp, cfg, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
                 die("replace config.dat");
-            flush_path(dir, true);
+            if (!j_through)
+                flush_path(dir, true);
             ack("R", k);
         }
 
         /* T: truncate an older file to half */
         if (k % 13 == 12) {
             j_path(path, dir, k - 6);
-            h = CreateFileW(path, GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+            h = j_open(path, GENERIC_WRITE, OPEN_EXISTING);
             if (h != INVALID_HANDLE_VALUE) {
                 set_eof(h, file_size(h) / 2, "truncate");
-                if (!FlushFileBuffers(h))
-                    die("flush truncate");
+                j_flush(h, "flush truncate");
                 CloseHandle(h);
             }
             ack("T", k);
@@ -580,9 +591,17 @@ static int do_journal(const wchar_t* dir, const wchar_t* acklog_path, uint64_t s
         /* D: delete an older file */
         if (k % 11 == 10) {
             j_path(path, dir, k - 10);
-            if (!DeleteFileW(path) && GetLastError() != ERROR_FILE_NOT_FOUND)
-                die("delete");
-            flush_path(dir, true);
+            if (j_through) {
+                FILE_DISPOSITION_INFO gone = { TRUE };
+                h = j_open(path, DELETE, OPEN_EXISTING);
+                if (h == INVALID_HANDLE_VALUE || !SetFileInformationByHandle(h, FileDispositionInfo, &gone, sizeof(gone)))
+                    die("delete");
+                CloseHandle(h);
+            } else {
+                if (!DeleteFileW(path) && GetLastError() != ERROR_FILE_NOT_FOUND)
+                    die("delete");
+                flush_path(dir, true);
+            }
             ack("D", k);
         }
     }
@@ -1096,7 +1115,8 @@ int wmain(int argc, wchar_t** argv) {
 
     if (argc == 7 && !wcscmp(argv[1], L"fsx"))
         return do_fsx(argv[2], _wcstoui64(argv[3], NULL, 10), wcstoul(argv[4], NULL, 10), _wcstoui64(argv[5], NULL, 10), argv[6]);
-    if (argc == 6 && !wcscmp(argv[1], L"journal"))
+    j_through = argc == 6 && !wcscmp(argv[1], L"through");
+    if (argc == 6 && (j_through || !wcscmp(argv[1], L"journal")))
         return do_journal(argv[2], argv[3], _wcstoui64(argv[4], NULL, 10), wcstoul(argv[5], NULL, 10));
     if (argc == 4 && !wcscmp(argv[1], L"fill"))
         return do_fill(argv[2], _wcstoui64(argv[3], NULL, 10), false);

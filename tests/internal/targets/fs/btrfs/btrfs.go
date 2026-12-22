@@ -36,7 +36,7 @@ func (Btrfs) Windows() string    { return "Btrfs" }
 func (Btrfs) DriverName() string { return "btrfs.sys" }
 func (Btrfs) Caps() fs.Caps {
 	return fs.Caps{ACLs: true, Streams: true, Sparse: true, HostFiles: true, HostOnly: true,
-		PartType: 0x83, OwnVolumes: true, Trim: true, LazyFlush: true,
+		PartType: 0x83, OwnVolumes: true, Trim: true, Journaled: true,
 		// (it writes everything to new places, and what it has freed stays taken for half a minute)
 		MinSize: 1 << 30}
 }

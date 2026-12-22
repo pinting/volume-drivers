@@ -20,6 +20,7 @@ import (
 	"math/rand/v2"
 	"net"
 	"os"
+	"os/exec"
 	"slices"
 	"sync"
 	"time"
@@ -128,6 +129,17 @@ func (s *Server) Err() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.err
+}
+
+// Medium copies what the medium holds now to dst, without what only the cache does: the disk
+// as it would be if its power went at this moment, and nothing of the cache were saved.
+func (s *Server) Medium(dst string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if out, err := exec.Command("cp", "--sparse=always", s.path, dst).CombinedOutput(); err != nil {
+		return fmt.Errorf("copying %s: %w: %s", s.path, err, out)
+	}
+	return nil
 }
 
 // PowerOn makes the disk work again after a crash.

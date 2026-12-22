@@ -9,6 +9,8 @@
 #   fsbench.exe  file system benchmark (test P1)
 #   btrtest.exe  WinBtrfs' own control codes (snapshots, scrub, balance; tests B4 to B6)
 #   shared.exe   many writers on one file: records, SQLite (tests F27 and F28)
+#   through.exe  changes that have to be on the disk when the call returns (test F33)
+#   lan.exe      a shared folder, used through the share and locally at once (test F34)
 #   verifydisk.sys  a filter that answers a disk's requests as after a timeout (test F20)
 # Built by make build into build/guest.
 
@@ -22,7 +24,7 @@ endif()
 
 set(CMAKE_C_STANDARD 11)
 
-foreach(tool blktest fsx ejector e4diag e4test fsbench btrtest shared)
+foreach(tool blktest fsx ejector e4diag e4test fsbench btrtest shared through lan)
     add_executable(${tool} ${tool}.c)
     target_compile_definitions(${tool} PRIVATE _WIN32_WINNT=0x0A00)
     target_compile_options(${tool} PRIVATE -Wall -Wextra -Wno-unused-parameter -O2 -municode)

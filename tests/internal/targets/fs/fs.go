@@ -26,7 +26,7 @@ import (
 // Caps are what a file system offers; tests that need a capability skip file systems
 // without it.
 type Caps struct {
-	Journaled bool // metadata journaling: acknowledged operations survive a power cut
+	Journaled bool // acknowledged operations survive a power cut (a metadata journal, or copy on write)
 	ACLs      bool // security descriptors on files (access checks for other users)
 	Streams   bool // named data streams
 	Sparse    bool // sparse files (FSCTL_SET_ZERO_DATA deallocates)
@@ -47,9 +47,6 @@ type Caps struct {
 	// deleted and the source not renamed yet (NTFS's MoveFileEx(MOVEFILE_REPLACE_EXISTING),
 	// even with MOVEFILE_WRITE_THROUGH: seen on plain disks, experiment X1 of 2026-12-08)
 	SplitReplace bool
-	// LazyFlush: FlushFileBuffers and write-through writes leave the metadata, and the disk's
-	// cache, as they are (WinBtrfs 1.10.0: nothing is safe before its commit every 30 s)
-	LazyFlush bool
 	// MinSize: smaller volumes aren't tested; they are made this big instead
 	MinSize int64
 }
