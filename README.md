@@ -89,6 +89,8 @@ None of this would be possible without the work of the people named first in eac
 
 ## Limitations
 
+What is undecided, unexplained or not finished yet is in [OPEN-QUESTIONS.md](OPEN-QUESTIONS.md).
+
 Both drivers:
 
 * They are test-signed: Secure Boot has to be off and test signing on (`install.bat` does that).
