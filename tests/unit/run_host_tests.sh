@@ -53,13 +53,15 @@ mk exfat; mkfs.exfat "$F/exfat" >/dev/null
 mk fat32; mkfs.vfat -F 32 "$F/fat32" >/dev/null
 mk fat16; mkfs.vfat -F 16 "$F/fat16" >/dev/null
 mk ext4; mkfs.ext4 -q -F "$F/ext4" >/dev/null
+mk btrfs; truncate -s 128M "$F/btrfs"; mkfs.btrfs -q -f "$F/btrfs" >/dev/null
+mk swap; mkswap "$F/swap" >/dev/null 2>&1
 mk gpt; sgdisk -n 1:2048:+16M -t 1:8300 "$F/gpt" >/dev/null
 mk mbr; echo 'start=2048, size=32768, type=83' | sfdisk -q "$F/mbr" >/dev/null
 mk luks; echo -n pw | cryptsetup luksFormat -q --type luks2 --pbkdf pbkdf2 --pbkdf-force-iterations 1000 --key-file - "$F/luks"
 mk zero
 head -c 64M /dev/urandom > "$F/random"
 uuid=$(cryptsetup luksUUID "$F/luks" | tr -d -)
-"$BIN_DIR/luks_foreign_test" 512 - found "$F"/ntfs "$F"/exfat "$F"/fat32 "$F"/fat16 "$F"/ext4 "$F"/gpt "$F"/mbr "$F"/luks
+"$BIN_DIR/luks_foreign_test" 512 - found "$F"/ntfs "$F"/exfat "$F"/fat32 "$F"/fat16 "$F"/ext4 "$F"/btrfs "$F"/swap "$F"/gpt "$F"/mbr "$F"/luks
 "$BIN_DIR/luks_foreign_test" 4096 - found "$F"/gpt "$F"/mbr
 "$BIN_DIR/luks_foreign_test" 512 "$uuid" clean "$F"/luks "$F"/zero "$F"/random
 "$BIN_DIR/luks_foreign_test" random

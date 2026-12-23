@@ -22,14 +22,16 @@ static uint64_t next(void) {
 }
 
 int main(int argc, char** argv) {
-    uint8_t uuid[16] = { 0 }, buf[LUKS_FOREIGN_PROBE_BYTES];
+    uint8_t uuid[16] = { 0 };
+    static uint8_t buf[LUKS_FOREIGN_PROBE_BYTES];
     unsigned sector;
     int bad = 0;
 
     if (argc == 2 && !strcmp(argv[1], "random")) {
         // a million random device starts at both sector sizes: ciphertext must never be refused
         for (long i = 0; i < 1000000; i++) {
-            for (size_t k = 0; k < sizeof(buf); k += 8) {
+            // (only where a signature is looked for)
+            for (size_t k = 0; k < sizeof(buf); k = k + 8 == 8192 ? 65536 : k + 8) {
                 uint64_t v = next();
                 memcpy(buf + k, &v, 8);
             }

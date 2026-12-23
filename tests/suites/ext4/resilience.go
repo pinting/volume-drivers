@@ -265,10 +265,15 @@ func testVetoedByAnother(c *harness.Ctx) {
 	defer os.Remove(fat)
 	_, err := hostexec.Must(nil, "mkfs.vfat", "-F", "32", "-n", "FATVOL", fat)
 	c.Must(err, "mkfs.vfat")
-	for _, ext4First := range []bool{true, false} {
+	// type 0x83: a volume of WinExt4's own; 0x07: one of Windows', on which WinExt4 mounts
+	for _, how := range []struct {
+		typ       byte
+		ext4First bool
+	}{{0x83, true}, {0x83, false}, {0x07, true}, {0x07, false}} {
+		ext4First := how.ext4First
 		part := mkfsExt4(c, "e15v", "", 64)
 		runDebugfs(c, part.img, "mkdir here")
-		parts := []image.Part{{Source: part.img, Size: part.size, MBR: 0x83}, {Source: fat, Size: 64 * image.MiB, MBR: 0x0c}}
+		parts := []image.Part{{Source: part.img, Size: part.size, MBR: how.typ}, {Source: fat, Size: 64 * image.MiB, MBR: 0x0c}}
 		if !ext4First {
 			parts[0], parts[1] = parts[1], parts[0]
 		}
@@ -298,8 +303,8 @@ for ($i = 0; $i -lt 30; $i++) {
 			return strings.Contains(c.PS(fmt.Sprintf(`Test-Path %s:\before.txt`, letter), time.Minute).Stdout, "True")
 		})
 		log := ext4fs.ReadLog(c.G)
-		c.Logf("E15: ext4 first %v: closed for the removal and opened again: %v", ext4First, strings.Contains(log, "was cancelled: opening it again"))
-		c.Expect(back, "E15: the ext4 volume is gone after a removal the FAT volume vetoed:\n%s", log)
+		c.Logf("E15: type %#x, ext4 first %v: closed for the removal and opened again: %v", how.typ, ext4First, strings.Contains(log, "was cancelled: opening it again"))
+		c.Expect(back, "E15: the ext4 volume (type %#x) is gone after a removal the FAT volume vetoed:\n%s", how.typ, log)
 		c.MustPS(fmt.Sprintf(`[IO.File]::WriteAllText('%s:\after.txt', 'after')`, letter), time.Minute)
 
 		c.G.Kill(holder)

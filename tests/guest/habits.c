@@ -255,7 +255,8 @@ static bool rename_to(HANDLE h, const wchar_t* name, DWORD flags) {
 
     wcscpy(ri.FileName, in_dir(name));
     ri.FileNameLength = (DWORD)(wcslen(ri.FileName) * sizeof(WCHAR));
-    return SetFileInformationByHandle(h, INFO_RENAME_EX, &ri, sizeof(ri));
+    /* (FAT and exFAT know only the old way, without flags) */
+    return SetFileInformationByHandle(h, flags ? INFO_RENAME_EX : FileRenameInfo, &ri, sizeof(ri));
 }
 
 /* a program's open file isn't replaced under it, unless it allowed that (FILE_SHARE_DELETE) */
@@ -794,6 +795,38 @@ static void rights_from_elsewhere(void) {
         wrong("a plain file");
 }
 
+/* whether the file h has open is called name now */
+static bool called(HANDLE h, const wchar_t* name) {
+    wchar_t path[1024];
+    DWORD n = GetFinalPathNameByHandleW(h, path, 1024, VOLUME_NAME_NONE);
+    size_t len = wcslen(name);
+
+    return n && n < 1024 && n > len && path[n - len - 1] == L'\\' && !wcscmp(path + n - len, name);
+}
+
+/* a file renamed through one handle has its new name for all of them, also for deleting it */
+static void renamed_through_another_handle(void) {
+    FILE_DISPOSITION_INFO del = { TRUE };
+    HANDLE before, h, after;
+
+    make(L"old name", "renamed");
+    before = open_as(L"old name", DELETE | GENERIC_READ, SHARE_ALL, OPEN_EXISTING, 0);
+    h = open_as(L"old name", DELETE | SYNCHRONIZE, SHARE_ALL, OPEN_EXISTING, 0);
+    after = open_as(L"old name", DELETE | GENERIC_READ, SHARE_ALL, OPEN_EXISTING, 0);
+    if (!rename_to(h, L"new name", 0))
+        wrong("renaming a file with other handles: error %lu", GetLastError());
+    if (!called(before, L"new name") || !called(h, L"new name") || !called(after, L"new name"))
+        wrong("a handle has the old name: %d %d %d", called(before, L"new name"), called(h, L"new name"),
+              called(after, L"new name"));
+    if (!SetFileInformationByHandle(after, FileDispositionInfo, &del, sizeof(del)))
+        wrong("deleting a renamed file through another handle: error %lu", GetLastError());
+    CloseHandle(before);
+    CloseHandle(h);
+    CloseHandle(after);
+    if (GetFileAttributesW(in_dir(L"new name")) != INVALID_FILE_ATTRIBUTES)
+        wrong("a renamed file is still there after it was deleted through another handle");
+}
+
 int wmain(int argc, wchar_t** argv) {
     static const struct {
         const char* name;
@@ -821,6 +854,7 @@ int wmain(int argc, wchar_t** argv) {
         { "the ACL of a new file", L"acl", acl_of_a_new_file },
         { "replacing without the right", L"acl", replace_without_the_right },
         { "rights that aren't the file's", L"acl", rights_from_elsewhere },
+        { "a file renamed through another handle", NULL, renamed_through_another_handle },
     };
 
     setvbuf(stdout, NULL, _IONBF, 0);

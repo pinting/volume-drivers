@@ -4,6 +4,7 @@
 package luks
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -90,6 +91,31 @@ func wrongDevice(c *harness.Ctx, pw string) {
 			return
 		}
 	}
+}
+
+// btrfsDevice does the same with a disk that is Btrfs from end to end, whose superblock is
+// 64 KiB in. Only its magic is there, so WinBtrfs doesn't mount it and it isn't busy.
+func btrfsDevice(c *harness.Ctx, pw string) {
+	img := c.Path("l2btrfs.img")
+	c.Must(image.Sparse(img, 64*MiB), "making the Btrfs disk")
+	f, err := os.OpenFile(img, os.O_WRONLY, 0)
+	c.Must(err, "opening the Btrfs disk")
+	_, err = f.WriteAt([]byte("_BHRfS_M"), 64*1024+64)
+	c.Must(errors.Join(err, f.Close()), "writing Btrfs' magic")
+	before, err := image.FileSHA256(img)
+	c.Must(err, "hashing the Btrfs disk")
+
+	args := fmt.Sprintf("open disk%d --header %s --no-letter", c.Attach("l2btrfs", img, harness.DiskOpts{}), c.Tool("l2_header.img"))
+	rc, out := c.Winluks(args, vm.WinluksOpts{Passphrase: &pw})
+	c.Expect(rc == 3 && strings.Contains(out, "a Btrfs file system"), "detached header on a Btrfs disk: exit code %d:\n%s", rc, out)
+	rc, out = c.Winluks(args, vm.WinluksOpts{Passphrase: &pw, Env: map[string]string{"WINLUKS_TEST_SKIP_DEVICE_CHECK": "1"}})
+	c.Expect(rc != 0 && strings.Contains(out, "partition table, a file system or another container"),
+		"the driver opened a Btrfs disk with a detached header: exit code %d:\n%s", rc, out)
+	c.ExpectNoneOpen("a refused open left a volume behind")
+	c.Detach("l2btrfs")
+	after, err := image.FileSHA256(img)
+	c.Must(err, "hashing the Btrfs disk")
+	c.Expect(after == before, "a refused open changed the Btrfs disk")
 }
 
 func unlock(c *harness.Ctx) {
@@ -240,6 +266,7 @@ func unlock(c *harness.Ctx) {
 	}
 
 	wrongDevice(c, pw)
+	btrfsDevice(c, pw)
 
 	// PARTUUID=: the GPT partition's own GUID, stable when disk numbers change
 	out = c.MustPS(fmt.Sprintf("(Get-Partition -DiskNumber %d -PartitionNumber 1).Guid", nd), 2*time.Minute)
