@@ -44,7 +44,18 @@ type array struct {
 
 const arrayDisk = 512 * mib // of each disk's partition
 
+// newArray makes an array whose disks are behind servers, plugs them in and mounts it.
 func newArray(c *harness.Ctx, id, profile string, disks int) *array {
+	a := makeArray(c, id, profile, disks)
+	for i, img := range a.images {
+		a.disks = append(a.disks, c.CacheDisk(a.disk(i), img, 512))
+	}
+	a.plug()
+	return a
+}
+
+// makeArray makes the images of its disks only.
+func makeArray(c *harness.Ctx, id, profile string, disks int) *array {
 	a := &array{c: c, id: id, profile: profile, letter: c.Letter()}
 	var parts []string
 	for i := range disks {
@@ -57,9 +68,7 @@ func newArray(c *harness.Ctx, id, profile string, disks int) *array {
 		_, err := image.MBRDisk(img, []image.Part{{Source: p, Size: arrayDisk, MBR: 0x83}}, arrayDisk+2*mib, 512)
 		c.Must(err, "making disk %d", i)
 		a.images = append(a.images, img)
-		a.disks = append(a.disks, c.CacheDisk(a.disk(i), img, 512))
 	}
-	a.plug()
 	return a
 }
 
