@@ -108,11 +108,9 @@ func expect(t *testing.T, root string) tree {
 		switch st.Mode & syscall.S_IFMT {
 		case syscall.S_IFREG:
 			e.typ = 'f'
-			b, err := os.ReadFile(p)
-			if err != nil {
+			if e.content, err = ext4img.CrcOfFile(p); err != nil {
 				return err
 			}
-			e.content = crcOf(b)
 		case syscall.S_IFDIR:
 			e.typ = 'd'
 			e.size = -1 // directory sizes differ

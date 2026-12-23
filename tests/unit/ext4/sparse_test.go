@@ -8,11 +8,15 @@ package ext4unit
 // volume (which once gave blocks of bigalloc volumes a wrong place in their cluster).
 
 import (
+	"bufio"
 	"fmt"
+	"io"
+	"maps"
 	"math/rand"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -60,19 +64,50 @@ func TestFarWrites(t *testing.T) {
 				}
 				fsck(t, img, fmt.Sprintf("seed %d", seed))
 				for f := 0; f < files; f++ {
-					out, err := exec.Command("debugfs", "-R", fmt.Sprintf("cat f%d", f), img).Output()
-					if err != nil {
-						t.Fatal(err)
-					}
+					blocks := map[int]int{}
 					for k, s := range written {
-						for o := k[1] * 1024; k[0] == f && o < (k[1]+1)*1024; o++ {
-							if o >= len(out) || out[o] != pat(uint32(s), uint64(o)) {
-								t.Fatalf("seed %d: f%d: wrong byte at %d (size %d)", seed, f, o, len(out))
-							}
+						if k[0] == f {
+							blocks[k[1]] = s
 						}
+					}
+					if err := checkBlocks(img, fmt.Sprintf("f%d", f), blocks); err != nil {
+						t.Fatalf("seed %d: f%d: %v", seed, f, err)
 					}
 				}
 			}
 		})
 	}
+}
+
+// checkBlocks has debugfs read a file, and compares the KiB that were written (place: seed). The file is of
+// up to 200 MiB, so it's read as it comes, not into memory.
+func checkBlocks(img, name string, blocks map[int]int) error {
+	cmd := exec.Command("debugfs", "-R", "cat "+name, img)
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	defer cmd.Wait()
+	defer out.Close() // (first, so that debugfs ends)
+	in := bufio.NewReaderSize(out, 1<<20)
+	buf := make([]byte, 1024)
+	at := 0 // in KiB
+	for _, k := range slices.Sorted(maps.Keys(blocks)) {
+		if _, err := io.CopyN(io.Discard, in, int64(k-at)*1024); err != nil {
+			return fmt.Errorf("it ends before %d: %v", k*1024, err)
+		}
+		if _, err := io.ReadFull(in, buf); err != nil {
+			return fmt.Errorf("it ends in the KiB at %d: %v", k*1024, err)
+		}
+		for i, b := range buf {
+			if o := k*1024 + i; b != pat(uint32(blocks[k]), uint64(o)) {
+				return fmt.Errorf("wrong byte at %d", o)
+			}
+		}
+		at = k + 1
+	}
+	return nil
 }

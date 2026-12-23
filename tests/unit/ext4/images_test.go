@@ -94,17 +94,23 @@ func TestCorrupted(t *testing.T) {
 		// metadata lives in the first few MiB and around the group starts; corrupt there
 		r := rand.New(rand.NewSource(int64(len(mk))))
 		for i := 0; i < rounds; i++ {
-			b := append([]byte(nil), base...)
+			undo := map[int]byte{}
 			for k := 0; k < 1+r.Intn(20); k++ {
 				off := r.Intn(4 << 20)
 				if r.Intn(3) == 0 {
-					off = r.Intn(len(b))
+					off = r.Intn(len(base))
 				}
-				b[off] ^= byte(1 + r.Intn(255))
+				if _, ok := undo[off]; !ok {
+					undo[off] = base[off]
+				}
+				base[off] ^= byte(1 + r.Intn(255))
 			}
 			bad := filepath.Join(t.TempDir(), "bad.img")
-			if err := os.WriteFile(bad, b, 0o644); err != nil {
+			if err := os.WriteFile(bad, base, 0o644); err != nil {
 				t.Fatal(err)
+			}
+			for off, b := range undo {
+				base[off] = b
 			}
 			cmd := exec.Command(walker, bad, "fuzz")
 			out, err := cmd.CombinedOutput()

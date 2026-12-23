@@ -36,9 +36,11 @@ TryOp {
     Remove-Item -Recurse "$work\gone" -ErrorAction Stop
 }
 # Which file is first depends on the volume's random hash seed: it may be the one whose name ends in dots,
-# which only a \\?\ path keeps (Remove-Item fails on it on NTFS too).
+# which only a \\?\ path keeps (Remove-Item fails on it on NTFS too), or a device node of debugfs', which has
+# no permissions at all and is read-only thus, and like any read-only file isn't deleted as such.
 TryOp {
     $first = (Get-ChildItem $vol -File -Force | Select-Object -First 1).Name
+    [IO.File]::SetAttributes('\\?\' + $vol + $first, 'Normal')
     [IO.File]::Delete('\\?\' + $vol + $first)
     if ((Get-ChildItem $vol -File -Force).Name -ccontains $first) { throw "still there after deleting it: $first" }
 }

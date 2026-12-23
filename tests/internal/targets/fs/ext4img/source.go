@@ -11,6 +11,7 @@ package ext4img
 import (
 	"fmt"
 	"hash/crc32"
+	"io"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -23,6 +24,20 @@ var castag = crc32.MakeTable(crc32.Castagnoli)
 
 // CrcOf is the manifest's content checksum (crc32c).
 func CrcOf(b []byte) string { return fmt.Sprintf("%08x", crc32.Checksum(b, castag)) }
+
+// CrcOfFile is CrcOf of a file's contents, without holding them in memory: the sparse ones are of several GiB.
+func CrcOfFile(p string) (string, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := crc32.New(castag)
+	if _, err := io.CopyBuffer(h, struct{ io.Reader }{f}, make([]byte, 1<<20)); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%08x", h.Sum32()), nil
+}
 
 // Pattern is n bytes of deterministic data.
 func Pattern(seed, n int) []byte {
