@@ -69,8 +69,13 @@ func testBtrfsInstaller(c *harness.Ctx) {
 	}
 	expect("before installing", false)
 
+	// as uninstall.bat leaves it, if nobody has logged on after the restart
+	const runOnce = `HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce`
+	c.MustPS(`if (-not (Test-Path `+runOnce+`)) { New-Item `+runOnce+` | Out-Null }; Set-ItemProperty `+runOnce+` WinBtrfs 'cmd /c rem'`, time.Minute)
 	installed = true
 	must(`C:\inst\btrfs\install.bat`, "<nul")
+	c.Expect(strings.TrimSpace(c.PS(`(Get-Item `+runOnce+`).Property -contains 'WinBtrfs'`, time.Minute).Stdout) == "False",
+		"E20: install.bat left the removal of the device for the next logon")
 	expect("after installing", true)
 	must(`C:\inst\btrfs\install.bat`, "--uid", "1234")
 	expect("after installing again", true)
@@ -113,6 +118,8 @@ public static string Owner(string name) {
 	c.MustPS(fmt.Sprintf("Set-Disk -Number %d -IsOffline $true", n), time.Minute)
 	c.Detach("e20")
 	must(`C:\opt\winbtrfs\uninstall.bat`)
+	rc, out := batch(c, `C:\inst\btrfs\install.bat`, "<nul")
+	c.Expect(rc != 0 && strings.Contains(out, "Restart Windows"), "E20: install.bat between uninstall.bat and the restart: exit code %d\n%s", rc, out)
 	reboot()
 	expect("after uninstalling", false)
 	installed = false

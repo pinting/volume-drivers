@@ -204,3 +204,28 @@ func TestRefuseWrites(t *testing.T) {
 		t.Fatalf("%+v, %v", st, s.Err())
 	}
 }
+
+func TestFailReads(t *testing.T) {
+	_, s := setup(t)
+	sock := s.Socket
+	qemuIO(t, sock, "writeback", "write -P 1 0 64k")
+	s.FailReads(Range{16384, 32768})
+	read := func(at string) bool {
+		out, _ := exec.Command("qemu-io", "-f", "raw", "-c", "read -P 1 "+at, "nbd+unix:///?socket="+sock).CombinedOutput()
+		return strings.Contains(string(out), "read 4096/4096")
+	}
+	if !read("12k 4k") || read("16k 4k") || read("28k 4k") || !read("32k 4k") {
+		t.Error("other sectors fail than those asked for")
+	}
+	qemuIO(t, sock, "writeback", "write -P 1 16k 4k")
+	if !read("16k 4k") || read("20k 4k") {
+		t.Error("a sector that was written still fails, or another one doesn't any more")
+	}
+	if s.Stats().FailedReads == 0 {
+		t.Error("failed reads aren't counted")
+	}
+	s.FailReads()
+	if !read("20k 4k") {
+		t.Error("reads still fail")
+	}
+}

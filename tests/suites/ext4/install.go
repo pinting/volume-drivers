@@ -220,6 +220,8 @@ if ($LASTEXITCODE -ne 0) { throw 'icacls /setowner failed' }`, time.Minute)
 	// removal, as the README says: both uninstallers, then a restart
 	must(`C:\opt\bin\uninstall-winluks.bat`)
 	must(`C:\opt\bin\uninstall-winext4.bat`)
+	rc, out = batch(c, `C:\inst\ext4\install.bat`, "<nul")
+	c.Expect(rc != 0 && strings.Contains(out, "Restart Windows"), "E19: install.bat between uninstall.bat and the restart: exit code %d\n%s", rc, out)
 	c.Defer(func() { c.PS(`bcdedit /set testsigning on`, time.Minute) })
 	c.MustPS(`bcdedit /set testsigning off | Out-Null`, time.Minute)
 	reboot()

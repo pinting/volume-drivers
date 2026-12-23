@@ -39,6 +39,18 @@ func (s *Server) store(atom int64, b []byte) error {
 
 func newest(versions [][]byte) []byte { return versions[len(versions)-1] }
 
+// unreadable tells whether a read hits one of the bad parts (see FailReads).
+func (s *Server) unreadable(off, n int64) bool {
+	for _, r := range s.bad {
+		for a := max(off, r.Start) / s.atom; a*s.atom < min(off+n, r.End); a++ {
+			if !s.healed[a] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (s *Server) read(off, n int64) ([]byte, error) {
 	out, err := s.durable(off, n)
 	if err != nil || len(s.pending) == 0 {
@@ -70,6 +82,9 @@ func (s *Server) write(off int64, data []byte, fua bool) error {
 			}
 		}
 		copy(nv[lo-st:hi-st], data[lo-off:hi-off])
+		if len(s.bad) > 0 && hi-lo == s.atom {
+			s.healed[a] = true
+		}
 		if fua {
 			if err := s.store(a, nv); err != nil {
 				return err

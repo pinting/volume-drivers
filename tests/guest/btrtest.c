@@ -1,14 +1,20 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 //
-// btrtest.exe: what WinBtrfs offers beyond files (its control codes; tests B4 to B6)
+// btrtest.exe: what WinBtrfs offers beyond files (its control codes; tests B4 to B6 and B17 to B19)
 //   subvol <dir> <name>                  makes a subvolume
 //   snapshot <subvolume> <dir> <name> [ro]  makes a snapshot of it
 //   compress <file or dir>               turns compression on
+//   nocow <dir>                          files made in it from now on are written in place, without checksums
 //   info <file>                          "INFO subvol=N inode=N size=uncompressed/zlib/lzo/zstd"
 //   reflink <from> <to>                  clones a file (its extents are shared)
 //   scrub <letter>                       scrubs; "SCRUB errors=N recovered=N"
 //   balance <letter> [convert to this metadata/data profile: single|dup]
+//   balusage <letter> <from> <to>        balances the chunks that are so many percent full; "BALUSAGE chunks=N"
+//   devices <letter>                     "DEVICE id=N size=N max=N disk=N missing=N", and what is allocated on each
+//   adddev <letter> <disk number>        adds an empty disk to the file system
+//   rmdev <letter> <device ID> [chunks]  removes one, or stops that after so many chunks; "RMDEV status=N"
+//   resize <letter> <device ID> <size>   grows or shrinks one, 0: as far as the disk goes; "RESIZE status=N"
 //   fill <file>                          writes until the volume is full; "FILL bytes=N error=N"
 //   stress <subvolume> <dir> <seconds> [ops]  writers against a model, snapshots of the subvolume (into dir) checked
 //                                        against it, a balance on the way (test B10); "STRESS ops=N ..."; ops (to
@@ -25,6 +31,18 @@
 //                                        the same handle (WinBtrfs' test reparse5); "SYMWRITE ..."
 //   rpointers <file>                     FSCTL_GET_RETRIEVAL_POINTERS at once and two runs at a time: the same runs,
 //                                        in order, up to the end of the file; "RPOINTERS runs=N"
+//   reread <file> <times>                reads the file without the cache again and again: the driver's nonpaged memory must
+//                                        not grow; "REREAD allocations=N to N"
+//   inode <file> <octal mode> <uid> <gid>  sets what Linux knows of a file and Windows doesn't
+//   stream <file or dir> <name> [value]  makes or replaces a named stream, or deletes it
+//   mknod <dir> <name> b|c|p|s [major minor]  makes a block or character device, a FIFO or a socket
+//   send <stream> <dir> <subvolume> [parent|- [clone source]...]  sends a read-only subvolume into a file, as
+//                                        btrfs send does, while files are made and deleted in <dir>; "SEND bytes=N reads=N"
+//   sendcancel <subvolume> <times>       begins to send it and closes the handle again and again; while it's sent it can't
+//                                        be made writable, afterwards it is; the driver's nonpaged memory must not grow
+//   delsubvol <letter> <rounds>          deletes subvolumes while their files are open and mapped, goes on using the handles,
+//                                        and asks for sends and snapshots of them; <letter>:\keep is a read-only subvolume
+//                                        for that; "DELSUBVOL rounds=N free=N to N"
 // Each ends with "<COMMAND>_OK" if it worked.
 
 #define WIN32_NO_STATUS
@@ -72,12 +90,11 @@ static HANDLE open_path(const wchar_t* path, DWORD access, DWORD disposition) {
     return h;
 }
 
-static HANDLE open_root(const wchar_t* letter) {
-    wchar_t path[8];
+// scrub, balance and send ask for it
+static void enable_manage_volume(void) {
     TOKEN_PRIVILEGES tp = { .PrivilegeCount = 1 };
     HANDLE token;
 
-    // scrub and balance ask for it
     if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &token) ||
         !LookupPrivilegeValueW(NULL, L"SeManageVolumePrivilege", &tp.Privileges[0].Luid))
         die("token");
@@ -85,11 +102,17 @@ static HANDLE open_root(const wchar_t* letter) {
     if (!AdjustTokenPrivileges(token, FALSE, &tp, 0, NULL, NULL) || GetLastError() != ERROR_SUCCESS)
         die("AdjustTokenPrivileges");
     CloseHandle(token);
+}
+
+static HANDLE open_root(const wchar_t* letter) {
+    wchar_t path[8];
+
+    enable_manage_volume();
     swprintf(path, 8, L"%lc:\\", letter[0]);
     return open_path(path, FILE_TRAVERSE | SYNCHRONIZE, OPEN_EXISTING);
 }
 
-static int cmd_subvol(const wchar_t* dir, const wchar_t* name) {
+static void make_subvol(const wchar_t* dir, const wchar_t* name) {
     size_t n = wcslen(name) * sizeof(WCHAR), len = offsetof(btrfs_create_subvol, name) + n;
     btrfs_create_subvol* b = calloc(1, len + sizeof(WCHAR));
     HANDLE h = open_path(dir, FILE_ADD_SUBDIRECTORY | SYNCHRONIZE, OPEN_EXISTING);
@@ -97,6 +120,12 @@ static int cmd_subvol(const wchar_t* dir, const wchar_t* name) {
     b->namelen = (USHORT)n;
     memcpy(b->name, name, n);
     check(ctl(h, FSCTL_BTRFS_CREATE_SUBVOL, b, (ULONG)len, NULL, 0), "FSCTL_BTRFS_CREATE_SUBVOL");
+    CloseHandle(h);
+    free(b);
+}
+
+static int cmd_subvol(const wchar_t* dir, const wchar_t* name) {
+    make_subvol(dir, name);
     printf("SUBVOL_OK\n");
     return 0;
 }
@@ -130,6 +159,19 @@ static int cmd_compress(const wchar_t* path) {
     return 0;
 }
 
+static int cmd_nocow(const wchar_t* path) {
+    HANDLE h = open_path(path, FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | SYNCHRONIZE, OPEN_EXISTING);
+    btrfs_set_inode_info s = { 0 };
+    btrfs_inode_info i;
+
+    check(ctl(h, FSCTL_BTRFS_GET_INODE_INFO, NULL, 0, &i, sizeof(i)), "FSCTL_BTRFS_GET_INODE_INFO");
+    s.flags = i.flags | 0x2; // BTRFS_INODE_NODATACOW
+    s.flags_changed = TRUE;
+    check(ctl(h, FSCTL_BTRFS_SET_INODE_INFO, &s, sizeof(s), NULL, 0), "FSCTL_BTRFS_SET_INODE_INFO");
+    printf("NOCOW_OK\n");
+    return 0;
+}
+
 static int cmd_info(const wchar_t* path) {
     HANDLE h = open_path(path, FILE_READ_ATTRIBUTES | SYNCHRONIZE, OPEN_EXISTING);
     btrfs_inode_info i;
@@ -156,7 +198,7 @@ static int cmd_reflink(const wchar_t* from, const wchar_t* to) {
         die("FileEndOfFileInfo");
     d.from.QuadPart = d.to.QuadPart = 0;
     d.count.QuadPart = (size.QuadPart + 4095) & ~4095LL;
-    if (!DeviceIoControl(t, CTL_CODE(FILE_DEVICE_FILE_SYSTEM, 209, METHOD_BUFFERED, FILE_WRITE_DATA), &d, sizeof(d), NULL, 0, &ret, NULL))
+    if (size.QuadPart && !DeviceIoControl(t, CTL_CODE(FILE_DEVICE_FILE_SYSTEM, 209, METHOD_BUFFERED, FILE_WRITE_DATA), &d, sizeof(d), NULL, 0, &ret, NULL))
         die("FSCTL_DUPLICATE_EXTENTS_TO_FILE");
     printf("REFLINK_OK\n");
     return 0;
@@ -188,10 +230,27 @@ static int cmd_scrub(const wchar_t* letter) {
     return 0;
 }
 
+// Waits until a balance, a removal or a shrinking is over, and returns how it ended. With stop_after, it's stopped after so
+// many chunks.
+static NTSTATUS wait_balance(HANDLE h, uint64_t stop_after) {
+    btrfs_query_balance q;
+
+    for (;;) {
+        check(ctl(h, FSCTL_BTRFS_QUERY_BALANCE, NULL, 0, &q, sizeof(q)), "FSCTL_BTRFS_QUERY_BALANCE");
+        if (!(q.status & (BTRFS_BALANCE_RUNNING | BTRFS_BALANCE_PAUSED)))
+            return q.status & BTRFS_BALANCE_ERROR ? q.error : STATUS_SUCCESS;
+        if (stop_after && q.total_chunks && q.total_chunks - q.chunks_left >= stop_after) {
+            printf("STOPPED with %llu of %llu chunks left\n", (unsigned long long)q.chunks_left, (unsigned long long)q.total_chunks);
+            ctl(h, FSCTL_BTRFS_STOP_BALANCE, NULL, 0, NULL, 0); // (refused if it has just ended)
+            stop_after = 0;
+        }
+        Sleep(stop_after ? 1 : 200);
+    }
+}
+
 static void balance(const wchar_t* letter, const wchar_t* profile) {
     HANDLE h = open_root(letter);
     btrfs_start_balance b = { 0 };
-    btrfs_query_balance q;
 
     for (int i = 0; i < 3; i++) {
         b.opts[i].flags = BTRFS_BALANCE_OPTS_ENABLED;
@@ -201,18 +260,99 @@ static void balance(const wchar_t* letter, const wchar_t* profile) {
         }
     }
     check(ctl(h, FSCTL_BTRFS_START_BALANCE, &b, sizeof(b), NULL, 0), "FSCTL_BTRFS_START_BALANCE");
-    do {
-        Sleep(500);
-        check(ctl(h, FSCTL_BTRFS_QUERY_BALANCE, NULL, 0, &q, sizeof(q)), "FSCTL_BTRFS_QUERY_BALANCE");
-    } while (q.status & (BTRFS_BALANCE_RUNNING | BTRFS_BALANCE_PAUSED));
-    if (q.status & BTRFS_BALANCE_ERROR)
-        check(q.error, "balance");
+    check(wait_balance(h, 0), "balance");
     CloseHandle(h);
 }
 
 static int cmd_balance(const wchar_t* letter, const wchar_t* profile) {
     balance(letter, profile);
     printf("BALANCE_OK\n");
+    return 0;
+}
+
+static int cmd_balusage(const wchar_t* letter, int from, int to) {
+    HANDLE h = open_root(letter);
+    btrfs_start_balance b = { 0 };
+    btrfs_query_balance q;
+
+    for (int i = 0; i < 3; i++) {
+        b.opts[i].flags = BTRFS_BALANCE_OPTS_ENABLED | BTRFS_BALANCE_OPTS_USAGE;
+        b.opts[i].usage_start = (uint8_t)from;
+        b.opts[i].usage_end = (uint8_t)to;
+    }
+    check(ctl(h, FSCTL_BTRFS_START_BALANCE, &b, sizeof(b), NULL, 0), "FSCTL_BTRFS_START_BALANCE");
+    // (how many chunks it takes is known once it has looked at all of them)
+    uint64_t total = 0;
+    do {
+        check(ctl(h, FSCTL_BTRFS_QUERY_BALANCE, NULL, 0, &q, sizeof(q)), "FSCTL_BTRFS_QUERY_BALANCE");
+        if (q.status & BTRFS_BALANCE_RUNNING && q.total_chunks > total)
+            total = q.total_chunks;
+        Sleep(1);
+    } while (q.status & (BTRFS_BALANCE_RUNNING | BTRFS_BALANCE_PAUSED));
+    if (q.status & BTRFS_BALANCE_ERROR)
+        check(q.error, "balance");
+    printf("BALUSAGE chunks=%llu\nBALUSAGE_OK\n", (unsigned long long)total);
+    return 0;
+}
+
+static int cmd_devices(const wchar_t* letter) {
+    const ULONG len = 1 << 16;
+    uint8_t* buf = calloc(1, len);
+    HANDLE h = open_root(letter);
+
+    check(ctl(h, FSCTL_BTRFS_GET_DEVICES, NULL, 0, buf, len), "FSCTL_BTRFS_GET_DEVICES");
+    for (btrfs_device* d = (btrfs_device*)buf;; d = (btrfs_device*)((uint8_t*)d + d->next_entry)) {
+        printf("DEVICE id=%llu size=%llu max=%llu disk=%lu missing=%d\n", (unsigned long long)d->dev_id, (unsigned long long)d->size,
+               (unsigned long long)d->max_size, (unsigned long)d->device_number, d->missing != 0);
+        if (!d->next_entry)
+            break;
+    }
+    if (!ctl(h, FSCTL_BTRFS_GET_USAGE, NULL, 0, buf, len)) {
+        for (btrfs_usage* u = (btrfs_usage*)buf;; u = (btrfs_usage*)((uint8_t*)u + u->next_entry)) {
+            printf("USAGE type=%llx size=%llu used=%llu", (unsigned long long)u->type, (unsigned long long)u->size, (unsigned long long)u->used);
+            for (uint64_t i = 0; i < u->num_devices; i++) {
+                printf(" %llu:%llu", (unsigned long long)u->devices[i].dev_id, (unsigned long long)u->devices[i].alloc);
+            }
+            printf("\n");
+            if (!u->next_entry)
+                break;
+        }
+    }
+    printf("DEVICES_OK\n");
+    return 0;
+}
+
+static int cmd_adddev(const wchar_t* letter, const wchar_t* disk) {
+    wchar_t path[40];
+    HANDLE d, h;
+
+    enable_manage_volume();
+    swprintf(path, 40, L"\\\\.\\PhysicalDrive%ls", disk);
+    d = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (d == INVALID_HANDLE_VALUE)
+        die("opening the disk");
+    h = open_root(letter);
+    check(ctl(h, FSCTL_BTRFS_ADD_DEVICE, &d, sizeof(d), NULL, 0), "FSCTL_BTRFS_ADD_DEVICE");
+    printf("ADDDEV_OK\n");
+    return 0;
+}
+
+static int cmd_rmdev(const wchar_t* letter, uint64_t id, uint64_t stop_after) {
+    HANDLE h = open_root(letter);
+
+    check(ctl(h, FSCTL_BTRFS_REMOVE_DEVICE, &id, sizeof(id), NULL, 0), "FSCTL_BTRFS_REMOVE_DEVICE");
+    printf("RMDEV status=%08lx\nRMDEV_OK\n", (unsigned long)wait_balance(h, stop_after));
+    return 0;
+}
+
+static int cmd_resize(const wchar_t* letter, uint64_t id, uint64_t size) {
+    HANDLE h = open_root(letter);
+    btrfs_resize r = { .device = id, .size = size };
+    NTSTATUS status = ctl(h, FSCTL_BTRFS_RESIZE, &r, sizeof(r), NULL, 0);
+
+    if (status == STATUS_MORE_PROCESSING_REQUIRED) // what's behind the new end is being moved
+        status = wait_balance(h, 0);
+    printf("RESIZE status=%08lx\nRESIZE_OK\n", (unsigned long)status);
     return 0;
 }
 
@@ -1129,6 +1269,487 @@ static int cmd_fullstress(const wchar_t* dir, bool half) {
     return 0;
 }
 
+typedef struct {
+    ULONG Tag, PagedAllocs, PagedFrees;
+    SIZE_T PagedUsed;
+    ULONG NonPagedAllocs, NonPagedFrees;
+    SIZE_T NonPagedUsed;
+} pool_tag;
+
+// how many pieces of nonpaged memory WinBtrfs has
+static LONG nonpaged_pieces(void) {
+    ULONG size = 1 << 20;
+    ULONG* buf = malloc(size);
+    LONG pieces = -1;
+
+    while (buf && NtQuerySystemInformation((SYSTEM_INFORMATION_CLASS)22, buf, size, NULL) == STATUS_INFO_LENGTH_MISMATCH)
+        buf = realloc(buf, size *= 2);
+    if (!buf)
+        die("asking for the pool's tags");
+    for (ULONG i = 0; i < buf[0]; i++) {
+        const pool_tag* t = (const pool_tag*)(buf + 2) + i;
+
+        if (t->Tag == 0x7442484D)      // ALLOC_TAG in btrfs_drv.h
+            pieces = (LONG)(t->NonPagedAllocs - t->NonPagedFrees);
+    }
+    free(buf);
+    if (pieces < 0)
+        die("finding WinBtrfs' tag");
+    return pieces;
+}
+
+static int cmd_reread(const wchar_t* path, int times) {
+    HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                           FILE_FLAG_NO_BUFFERING, NULL);
+    uint8_t* buf = VirtualAlloc(NULL, 1 << 20, MEM_COMMIT, PAGE_READWRITE);
+    LONG before = 0, after;
+    int extents = 0;
+
+    if (h == INVALID_HANDLE_VALUE || !buf)
+        die("opening the file");
+    for (int i = -1; i < times; i++) {      // once before the count, for what is made once
+        LARGE_INTEGER start = { .QuadPart = 0 };
+        DWORD n;
+
+        if (!i)
+            before = nonpaged_pieces();
+        if (!SetFilePointerEx(h, start, NULL, FILE_BEGIN))
+            die("going back");
+        do {
+            if (!ReadFile(h, buf, 1 << 20, &n, NULL))
+                die("reading");
+            extents += n >> 17;
+        } while (n == 1 << 20);
+    }
+    after = nonpaged_pieces();
+    printf("REREAD allocations=%ld to %ld, about %d extents read\n", before, after, extents);
+    if (after - before > extents / 4) {
+        printf("FAIL the driver's nonpaged memory grows\n");
+        return 1;
+    }
+    printf("REREAD_OK\n");
+    return 0;
+}
+
+static int cmd_inode(const wchar_t* path, const wchar_t* mode, const wchar_t* uid, const wchar_t* gid) {
+    HANDLE h = open_path(path, FILE_WRITE_ATTRIBUTES | WRITE_DAC | WRITE_OWNER | SYNCHRONIZE, OPEN_EXISTING);
+    btrfs_set_inode_info s = { 0 };
+
+    s.mode = wcstoul(mode, NULL, 8);
+    s.uid = wcstoul(uid, NULL, 10);
+    s.gid = wcstoul(gid, NULL, 10);
+    s.mode_changed = s.uid_changed = s.gid_changed = TRUE;
+    check(ctl(h, FSCTL_BTRFS_SET_INODE_INFO, &s, sizeof(s), NULL, 0), "FSCTL_BTRFS_SET_INODE_INFO");
+    printf("INODE_OK\n");
+    return 0;
+}
+
+static int cmd_stream(const wchar_t* path, const wchar_t* name, const wchar_t* value) {
+    wchar_t full[400];
+    DWORD n;
+
+    swprintf(full, 400, L"%ls:%ls", path, name);
+    if (value) {
+        HANDLE h = open_path(full, GENERIC_WRITE, OPEN_ALWAYS);
+
+        if (!SetEndOfFile(h) || !WriteFile(h, value, (DWORD)(wcslen(value) * sizeof(WCHAR)), &n, NULL) || !CloseHandle(h))
+            die("writing the stream");
+    } else if (!DeleteFileW(full))
+        die("deleting the stream");
+    printf("STREAM_OK\n");
+    return 0;
+}
+
+static int cmd_mknod(const wchar_t* dir, const wchar_t* name, wchar_t type, uint32_t major, uint32_t minor) {
+    size_t n = wcslen(name) * sizeof(WCHAR), len = offsetof(btrfs_mknod, name) + n;
+    btrfs_mknod* b = calloc(1, len + sizeof(WCHAR));
+    HANDLE h = open_path(dir, FILE_ADD_FILE | SYNCHRONIZE, OPEN_EXISTING);
+
+    b->type = type == L'c' ? 3 : type == L'b' ? 4 : type == L'p' ? 5 : 6; // BTRFS_FT_CHRDEV, ...
+    b->rdev = (minor & 0xFF) | (major & 0xFFF) << 8 | (uint64_t)(minor & ~0xFFu) << 12 | (uint64_t)(major & ~0xFFFu) << 32;
+    b->namelen = (uint16_t)n;
+    memcpy(b->name, name, n);
+    check(ctl(h, FSCTL_BTRFS_MKNOD, b, (ULONG)len, NULL, 0), "FSCTL_BTRFS_MKNOD");
+    printf("MKNOD_OK\n");
+    return 0;
+}
+
+static const wchar_t* churn_dir;
+static volatile LONG churn_stop;
+
+// small files made and deleted, and flushed: the trees change under a send all the time
+static DWORD WINAPI churn_thread(void* p) {
+    (void)p;
+    for (unsigned i = 0; !churn_stop; i++) {
+        wchar_t path[300];
+        char data[3000];
+        DWORD n;
+        HANDLE h;
+
+        swprintf(path, 300, L"%ls\\churn%u", churn_dir, i % 50);
+        memset(data, 'a' + i % 26, sizeof(data));
+        h = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, 0, NULL);
+        if (h == INVALID_HANDLE_VALUE || !WriteFile(h, data, sizeof(data), &n, NULL) || (i % 10 == 0 && !FlushFileBuffers(h)))
+            die("writing beside the send");
+        CloseHandle(h);
+        swprintf(path, 300, L"%ls\\churn%u", churn_dir, (i * 7 + 25) % 50);
+        DeleteFileW(path);
+    }
+    return 0;
+}
+
+static NTSTATUS start_send(HANDLE h, int others, wchar_t** paths) {
+    size_t len = offsetof(btrfs_send_subvol, clones) + (others ? others : 1) * sizeof(HANDLE);
+    btrfs_send_subvol* b = calloc(1, len);
+    NTSTATUS status;
+
+    // the first of the others is the parent
+    for (int i = 0; i < others; i++) {
+        HANDLE o = !wcscmp(paths[i], L"-") ? NULL : open_path(paths[i], FILE_READ_ATTRIBUTES, OPEN_EXISTING);
+
+        if (!i)
+            b->parent = o;
+        else
+            b->clones[b->num_clones++] = o;
+    }
+    status = ctl(h, FSCTL_BTRFS_SEND_SUBVOL, b, (ULONG)len, NULL, 0);
+    if (b->parent)
+        CloseHandle(b->parent);
+    for (ULONG i = 0; i < b->num_clones; i++)
+        CloseHandle(b->clones[i]);
+    free(b);
+    return status;
+}
+
+static NTSTATUS read_send(HANDLE h, void* buf, ULONG len, ULONG* got) {
+    IO_STATUS_BLOCK iosb = { 0 };
+    NTSTATUS status = NtFsControlFile(h, NULL, NULL, NULL, &iosb, FSCTL_BTRFS_READ_SEND_BUFFER, NULL, 0, buf, len);
+
+    *got = (ULONG)iosb.Information;
+    return status;
+}
+
+static int cmd_send(const wchar_t* stream, const wchar_t* dir, const wchar_t* subvol, int others, wchar_t** paths) {
+    static const char magic[17] = "btrfs-stream\0\1\0\0"; // and the version, 1
+    static const uint8_t end[10] = { 0, 0, 0, 0, 21, 0, 0x50, 0x6c, 0xc9, 0x9d };
+    const ULONG size = 256 << 10;           // a fourth of what the driver gathers: it waits often
+    uint8_t* buf = malloc(size);
+    uint64_t total = 0;
+    unsigned reads = 0;
+    HANDLE h, f, t;
+    NTSTATUS status;
+    ULONG n;
+    DWORD w;
+
+    enable_manage_volume();
+    h = open_path(subvol, FILE_READ_ATTRIBUTES, OPEN_EXISTING);
+    f = open_path(stream, GENERIC_WRITE, CREATE_ALWAYS);
+    if (!WriteFile(f, magic, sizeof(magic), &w, NULL))
+        die("writing the stream");
+    churn_dir = dir;
+    t = CreateThread(NULL, 0, churn_thread, NULL, 0, NULL);
+    check(start_send(h, others, paths), "FSCTL_BTRFS_SEND_SUBVOL");
+    while ((status = read_send(h, buf, size, &n)) >= 0) {
+        if (n > size || !WriteFile(f, buf, n, &w, NULL))
+            die("writing the stream");
+        total += n;
+        reads++;
+    }
+    churn_stop = 1;
+    WaitForSingleObject(t, INFINITE);
+    if (status != STATUS_END_OF_FILE)
+        check(status, "FSCTL_BTRFS_READ_SEND_BUFFER");
+    if (!WriteFile(f, end, sizeof(end), &w, NULL) || !CloseHandle(f))
+        die("writing the stream");
+    printf("SEND bytes=%llu reads=%u\nSEND_OK\n", (unsigned long long)total, reads);
+    return 0;
+}
+
+static int cmd_sendcancel(const wchar_t* subvol, int times) {
+    uint8_t* buf = malloc(1 << 20);
+    LONG before = 0, after;
+
+    enable_manage_volume();
+    for (int i = -3; i < times; i++) {      // a few before the count, for what is made once
+        HANDLE h = open_path(subvol, FILE_READ_ATTRIBUTES, OPEN_EXISTING);
+        ULONG n;
+
+        if (!i)
+            before = nonpaged_pieces();
+        check(start_send(h, 0, NULL), "FSCTL_BTRFS_SEND_SUBVOL");
+        if (start_send(h, 0, NULL) != STATUS_DEVICE_NOT_READY) {
+            printf("FAIL a second send with the same handle isn't refused\n");
+            return 1;
+        }
+        if (SetFileAttributesW(subvol, FILE_ATTRIBUTE_NORMAL)) {
+            printf("FAIL the subvolume was made writable while it was sent\n");
+            return 1;
+        }
+        // closed at once; in the middle of what the driver has gathered; when it's going on
+        if (i % 3 == 1)
+            check(read_send(h, buf, 5000, &n), "FSCTL_BTRFS_READ_SEND_BUFFER");
+        else if (i % 3 == 2)
+            check(read_send(h, buf, 1 << 20, &n), "FSCTL_BTRFS_READ_SEND_BUFFER");
+        CloseHandle(h);
+    }
+    after = nonpaged_pieces();
+    printf("SENDCANCEL allocations=%ld to %ld\n", before, after);
+    if (after - before > times / 2) {
+        printf("FAIL the driver's nonpaged memory grows\n");
+        return 1;
+    }
+    if (!SetFileAttributesW(subvol, FILE_ATTRIBUTE_NORMAL))
+        die("making the subvolume writable after the sends");
+    printf("SENDCANCEL_OK\n");
+    return 0;
+}
+
+// ---- a subvolume deleted while its files are open or mapped (test B19) ----
+
+#define DEL_FILE (8u << 20)
+
+// writes out all of the volume, and commits
+static void commit(const wchar_t* letter) {
+    wchar_t path[8];
+    HANDLE h;
+
+    swprintf(path, 8, L"\\\\.\\%lc:", letter[0]);
+    h = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE || !FlushFileBuffers(h))
+        die("flushing the volume");
+    CloseHandle(h);
+}
+
+// as DeleteFile does it: the name goes at once, although others have the file open
+static void posix_delete(const wchar_t* path) {
+    DWORD flags = 0x13; // FILE_DISPOSITION_DELETE, _POSIX_SEMANTICS and _IGNORE_READONLY_ATTRIBUTE
+    HANDLE h = open_path(path, DELETE | SYNCHRONIZE, OPEN_EXISTING);
+
+    if (!SetFileInformationByHandle(h, 21, &flags, sizeof(flags))) // FileDispositionInfoEx
+        die("deleting");
+    CloseHandle(h);
+    if (GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES) {
+        fprintf(stderr, "FAIL %ls is still there after it was deleted\n", path);
+        exit(2);
+    }
+}
+
+// a file whose data has its place on the disk already, although nothing is committed
+static void make_file(const wchar_t* path, unsigned seed) {
+    uint8_t* buf = VirtualAlloc(NULL, DEL_FILE, MEM_COMMIT, PAGE_READWRITE);
+    HANDLE h = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_FLAG_NO_BUFFERING, NULL);
+    DWORD n;
+
+    fcomp_fill(buf, DEL_FILE, seed, true);
+    if (h == INVALID_HANDLE_VALUE || !WriteFile(h, buf, DEL_FILE, &n, NULL) || n != DEL_FILE)
+        die("making a file");
+    CloseHandle(h);
+    VirtualFree(buf, 0, MEM_RELEASE);
+}
+
+static NTSTATUS snapshot_by_handle(HANDLE dir, HANDLE subvol, const wchar_t* name) {
+    size_t n = wcslen(name) * sizeof(WCHAR), len = offsetof(btrfs_create_snapshot, name) + n;
+    btrfs_create_snapshot* b = calloc(1, len + sizeof(WCHAR));
+    NTSTATUS status;
+
+    b->subvol = subvol;
+    b->namelen = (uint16_t)n;
+    memcpy(b->name, name, n);
+    status = ctl(dir, FSCTL_BTRFS_CREATE_SNAPSHOT, b, (ULONG)len, NULL, 0);
+    free(b);
+    return status;
+}
+
+static NTSTATUS send_by_handle(HANDLE subvol, HANDLE parent, HANDLE clone) {
+    btrfs_send_subvol b = { 0 };
+
+    b.parent = parent;
+    b.num_clones = clone != NULL;
+    b.clones[0] = clone;
+    return ctl(subvol, FSCTL_BTRFS_SEND_SUBVOL, &b, sizeof(b), NULL, 0);
+}
+
+static NTSTATUS received_by_handle(HANDLE subvol) {
+    btrfs_received_subvol b = { .generation = 7 };
+
+    memset(b.uuid, 0x5A, sizeof(b.uuid));
+    return ctl(subvol, FSCTL_BTRFS_RECEIVED_SUBVOL, &b, sizeof(b), NULL, 0);
+}
+
+static void refused(NTSTATUS status, const char* what, const char* when) {
+    if (status != STATUS_FILE_DELETED && status != STATUS_ACCESS_DENIED) {
+        fprintf(stderr, "FAIL %s, %s: %08lx\n", what, when, (unsigned long)status);
+        exit(2);
+    }
+}
+
+// Whether these work is up to the driver; the volume has to survive them. (A view that can't be read any more raises
+// an exception here, but not in WriteProcessMemory.) Flushing the file commits.
+static void use_old_handles(HANDLE file, HANDLE dir, uint8_t* view, bool flush) {
+    static uint8_t data[3 * SECTOR_ + 5];
+    LARGE_INTEGER at = { .QuadPart = 2 * 1000 * 1000 + 1 };
+    FILETIME t = { 0, 0x01D00000 };
+    SIZE_T done;
+    DWORD n;
+
+    memset(data, 'x', sizeof(data));
+    SetFilePointerEx(file, at, NULL, FILE_BEGIN);
+    WriteFile(file, data, sizeof(data), &n, NULL);
+    SetFilePointer(file, 0, NULL, FILE_END);
+    WriteFile(file, data, sizeof(data), &n, NULL);
+    if (flush)
+        FlushFileBuffers(file);
+    SetFilePointer(file, 0, NULL, FILE_BEGIN);
+    ReadFile(file, data, SECTOR_, &n, NULL);
+    SetFileTime(file, &t, &t, &t);
+    SetFileTime(dir, &t, &t, &t);
+    for (uint32_t off = 0; off < DEL_FILE; off += DEL_FILE / 16)
+        WriteProcessMemory(GetCurrentProcess(), view + off, data, SECTOR_, &done);
+    FlushViewOfFile(view, 0);
+}
+
+static void still_writable(const wchar_t* letter) {
+    wchar_t path[40];
+    char out[] = "the volume still works", in[sizeof(out)];
+    HANDLE h;
+    DWORD n;
+
+    swprintf(path, 40, L"%lc:\\still writable.txt", letter[0]);
+    h = open_path(path, GENERIC_READ | GENERIC_WRITE, CREATE_ALWAYS);
+    if (!WriteFile(h, out, sizeof(out), &n, NULL) || !FlushFileBuffers(h))
+        die("writing a file afterwards");
+    SetFilePointer(h, 0, NULL, FILE_BEGIN);
+    if (!ReadFile(h, in, sizeof(in), &n, NULL) || n != sizeof(in) || memcmp(in, out, sizeof(in)))
+        die("reading a file afterwards");
+    CloseHandle(h);
+    if (!DeleteFileW(path))
+        die("deleting a file afterwards");
+}
+
+static void delsubvol_round(const wchar_t* letter, bool committed, bool requests, unsigned seed) {
+    const DWORD dir_access = FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY | FILE_READ_ATTRIBUTES |
+                             FILE_WRITE_ATTRIBUTES | SYNCHRONIZE;
+    wchar_t root[8], subvol[24], open[40], mapped[40], folder[24], keep[24];
+    HANDLE hroot, hdir, hopen, hkeep, h, m;
+    uint8_t* view;
+
+    swprintf(root, 8, L"%lc:\\", letter[0]);
+    swprintf(subvol, 24, L"%lc:\\gone", letter[0]);
+    swprintf(open, 40, L"%ls\\open.bin", subvol);
+    swprintf(mapped, 40, L"%ls\\mapped.bin", subvol);
+    swprintf(folder, 24, L"%lc:\\folder", letter[0]);
+    swprintf(keep, 24, L"%lc:\\keep", letter[0]);
+
+    commit(letter); // (what follows is one transaction, unless the driver's own commit comes in between)
+    make_subvol(root, L"gone");
+    make_file(open, seed);
+    make_file(mapped, seed + 1);
+    if (committed)
+        commit(letter);
+
+    hroot = open_path(root, dir_access, OPEN_EXISTING);
+    hkeep = open_path(keep, FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE, OPEN_EXISTING);
+    hdir = open_path(subvol, dir_access, OPEN_EXISTING);
+    hopen = open_path(open, GENERIC_READ | GENERIC_WRITE, OPEN_EXISTING);
+    h = open_path(mapped, GENERIC_READ | GENERIC_WRITE, OPEN_EXISTING);
+    m = CreateFileMappingW(h, NULL, PAGE_READWRITE, 0, 0, NULL);
+    view = m ? MapViewOfFile(m, FILE_MAP_WRITE, 0, 0, 0) : NULL;
+    if (!view)
+        die("mapping a file");
+    CloseHandle(m);
+    CloseHandle(h); // (the view alone keeps the file)
+
+    posix_delete(open);
+    posix_delete(mapped);
+    use_old_handles(hopen, hdir, view, false); // deleted, with its subvolume still there
+    posix_delete(subvol);
+    use_old_handles(hopen, hdir, view, false); // and without it
+
+    if (requests) {
+        FILE_BASIC_INFO readonly = { .FileAttributes = FILE_ATTRIBUTE_READONLY };
+
+        SetFileInformationByHandle(hdir, FileBasicInfo, &readonly, sizeof(readonly)); // (only such a one can be sent)
+        refused(send_by_handle(hdir, NULL, NULL), "sending a deleted subvolume", "before the commit");
+        refused(send_by_handle(hkeep, hdir, NULL), "sending with a deleted parent", "before the commit");
+        refused(send_by_handle(hkeep, NULL, hdir), "sending with a deleted clone source", "before the commit");
+        received_by_handle(hdir); // (may work: the subvolume is still there)
+        refused(snapshot_by_handle(hroot, hdir, L"copy"), "a snapshot of a deleted subvolume", "before the commit");
+        refused(snapshot_by_handle(hdir, hkeep, L"copy"), "a snapshot into a deleted subvolume", "at the commit");
+    }
+    commit(letter);
+    use_old_handles(hopen, hdir, view, true);
+    if (requests) {
+        refused(send_by_handle(hdir, NULL, NULL), "sending a deleted subvolume", "after the commit");
+        refused(send_by_handle(hkeep, hdir, NULL), "sending with a deleted parent", "after the commit");
+        refused(send_by_handle(hkeep, NULL, hdir), "sending with a deleted clone source", "after the commit");
+        refused(received_by_handle(hdir), "marking a deleted subvolume as received", "after the commit");
+        refused(snapshot_by_handle(hroot, hdir, L"copy"), "a snapshot of a deleted subvolume", "after the commit");
+        refused(snapshot_by_handle(hdir, hkeep, L"copy"), "a snapshot into a deleted subvolume", "after the commit");
+    }
+    commit(letter);
+    still_writable(letter);
+
+    CloseHandle(hopen);
+    UnmapViewOfFile(view);
+    commit(letter);
+    CloseHandle(hdir);
+    commit(letter);
+    still_writable(letter);
+
+    if (requests) {
+        if (!CreateDirectoryW(folder, NULL))
+            die("making a folder");
+        if (committed)
+            commit(letter);
+        h = open_path(folder, dir_access, OPEN_EXISTING);
+        posix_delete(folder);
+        refused(snapshot_by_handle(h, hkeep, L"copy"), "a snapshot into a deleted folder", "before the commit");
+        commit(letter);
+        refused(snapshot_by_handle(h, hkeep, L"copy"), "a snapshot into a deleted folder", "after the commit");
+        CloseHandle(h);
+    }
+    CloseHandle(hkeep);
+    CloseHandle(hroot);
+    commit(letter);
+    still_writable(letter);
+}
+
+static uint64_t free_space(const wchar_t* letter) {
+    wchar_t root[8];
+    ULARGE_INTEGER n;
+
+    swprintf(root, 8, L"%lc:\\", letter[0]);
+    if (!GetDiskFreeSpaceExW(root, NULL, NULL, &n))
+        die("GetDiskFreeSpaceEx");
+    return n.QuadPart;
+}
+
+static int cmd_delsubvol(const wchar_t* letter, int rounds) {
+    uint64_t before = 0, after = 0;
+
+    enable_manage_volume();
+    for (int i = -4; i < rounds * 4; i++) { // the first four for what is allocated once
+        if (!i)
+            before = free_space(letter);
+        delsubvol_round(letter, i & 1, i & 2, (unsigned)(i + 5) * 2);
+    }
+    // (a file that was mapped is let go of a little later)
+    for (int i = 0; i < 90; i++) {
+        commit(letter);
+        after = free_space(letter);
+        if (after + (4 << 20) >= before)
+            break;
+        Sleep(1000);
+    }
+    printf("DELSUBVOL rounds=%d free=%llu to %llu\n", rounds * 4, (unsigned long long)before, (unsigned long long)after);
+    if (after + (4 << 20) < before) {
+        printf("FAIL space was lost\n");
+        return 1;
+    }
+    printf("DELSUBVOL_OK\n");
+    return 0;
+}
+
 int wmain(int argc, wchar_t** argv) {
     const wchar_t* c = argc > 2 ? argv[1] : L"";
 
@@ -1138,6 +1759,8 @@ int wmain(int argc, wchar_t** argv) {
         return cmd_snapshot(argv[2], argv[3], argv[4], argc >= 6);
     if (!wcscmp(c, L"compress"))
         return cmd_compress(argv[2]);
+    if (!wcscmp(c, L"nocow"))
+        return cmd_nocow(argv[2]);
     if (!wcscmp(c, L"info"))
         return cmd_info(argv[2]);
     if (argc >= 4 && !wcscmp(c, L"reflink"))
@@ -1146,6 +1769,16 @@ int wmain(int argc, wchar_t** argv) {
         return cmd_scrub(argv[2]);
     if (!wcscmp(c, L"balance"))
         return cmd_balance(argv[2], argc >= 4 ? argv[3] : NULL);
+    if (argc >= 5 && !wcscmp(c, L"balusage"))
+        return cmd_balusage(argv[2], _wtoi(argv[3]), _wtoi(argv[4]));
+    if (!wcscmp(c, L"devices"))
+        return cmd_devices(argv[2]);
+    if (argc >= 4 && !wcscmp(c, L"adddev"))
+        return cmd_adddev(argv[2], argv[3]);
+    if (argc >= 4 && !wcscmp(c, L"rmdev"))
+        return cmd_rmdev(argv[2], _wcstoui64(argv[3], NULL, 10), argc >= 5 ? _wcstoui64(argv[4], NULL, 10) : 0);
+    if (argc >= 5 && !wcscmp(c, L"resize"))
+        return cmd_resize(argv[2], _wcstoui64(argv[3], NULL, 10), _wcstoui64(argv[4], NULL, 10));
     if (!wcscmp(c, L"fill"))
         return cmd_fill(argv[2]);
     if (argc >= 5 && !wcscmp(c, L"stress"))
@@ -1154,10 +1787,24 @@ int wmain(int argc, wchar_t** argv) {
         return cmd_fragcomp(argv[2], !wcscmp(argv[3], L"prop"));
     if (!wcscmp(c, L"symwrite"))
         return cmd_symwrite(argv[2]);
+    if (argc >= 4 && !wcscmp(c, L"reread"))
+        return cmd_reread(argv[2], _wtoi(argv[3]));
     if (!wcscmp(c, L"rpointers"))
         return cmd_rpointers(argv[2]);
     if (!wcscmp(c, L"fullstress"))
         return cmd_fullstress(argv[2], argc >= 4 && !wcscmp(argv[3], L"half"));
+    if (argc >= 6 && !wcscmp(c, L"inode"))
+        return cmd_inode(argv[2], argv[3], argv[4], argv[5]);
+    if (argc >= 4 && !wcscmp(c, L"stream"))
+        return cmd_stream(argv[2], argv[3], argc >= 5 ? argv[4] : NULL);
+    if (argc >= 5 && !wcscmp(c, L"mknod"))
+        return cmd_mknod(argv[2], argv[3], argv[4][0], argc >= 7 ? _wtoi(argv[5]) : 0, argc >= 7 ? _wtoi(argv[6]) : 0);
+    if (argc >= 5 && !wcscmp(c, L"send"))
+        return cmd_send(argv[2], argv[3], argv[4], argc - 5, argv + 5);
+    if (argc >= 4 && !wcscmp(c, L"sendcancel"))
+        return cmd_sendcancel(argv[2], _wtoi(argv[3]));
+    if (argc >= 4 && !wcscmp(c, L"delsubvol"))
+        return cmd_delsubvol(argv[2], _wtoi(argv[3]));
     fprintf(stderr, "usage: see btrtest.c\n");
     return 1;
 }

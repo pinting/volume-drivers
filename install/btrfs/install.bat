@@ -67,6 +67,14 @@ for %%F in (btrfs.inf btrfs-vol.inf amd64\btrfs.sys amd64\shellbtrfs.dll amd64\u
     )
 )
 
+rem uninstalled, but still running: what is installed now would go with the old service
+sc config btrfs start= system >nul 2>&1
+if errorlevel 1072 if not errorlevel 1073 (
+    echo Error: WinBtrfs was uninstalled, but is only removed at the next restart.
+    echo Restart Windows, then run install.bat again.
+    exit /b 1
+)
+
 set "DEFAULT_UID=1000"
 for /f "tokens=3" %%V in ('reg query "%SERVICE%\Mappings" /v %USER_SID% 2^>nul ^| findstr /C:"%USER_SID%"') do set /a "DEFAULT_UID=%%V"
 call :ask_uid %DEFAULT_UID% btrfs || exit /b 1
@@ -100,6 +108,8 @@ if errorlevel 1 (
 )
 
 echo Installing WinBtrfs driver via INF...
+rem left over from uninstall.bat if no administrator has logged on since: it would remove the device at the next logon
+reg delete "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce" /v WinBtrfs /f >nul 2>&1
 pnputil /add-driver "%INSTALL_DIR%\btrfs-vol.inf" >nul
 if errorlevel 1 (
     echo Error: Windows refused btrfs-vol.inf.

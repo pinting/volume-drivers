@@ -7,7 +7,7 @@
 #   ejector.exe  asks for a disk's safe removal, as the tray icon does
 #   e4diag.exe   WinExt4's counters and debug log (its control device)
 #   fsbench.exe  file system benchmark (test P1)
-#   btrtest.exe  WinBtrfs' own control codes (snapshots, scrub, balance; tests B4 to B6)
+#   btrtest.exe  WinBtrfs' own control codes (snapshots, scrub, balance; tests B4 to B6 and B17 to B19)
 #   shared.exe   many writers on one file: records, SQLite (tests F27 and F28)
 #   through.exe  changes that have to be on the disk when the call returns (test F33)
 #   lan.exe      a shared folder, used through the share and locally at once (test F34)

@@ -86,9 +86,10 @@ echo "$(ls "$SEEDS/header" | wc -l) header, $(ls "$SEEDS/unlock" | wc -l) unlock
 
 rc=0
 export E4_SEEDS="$OUT/ext4rw_images"
+export ASAN_OPTIONS="quarantine_size_mb=64${ASAN_OPTIONS:+:$ASAN_OPTIONS}" # less memory: others need it too
 for t in json header unlock ext4 ext4rw; do
     echo "== fuzz_$t: $SECONDS_PER_TARGET s =="
-    if ! "$BIN/fuzz_$t" -max_total_time="$SECONDS_PER_TARGET" -timeout=20 -rss_limit_mb=4096 -max_len=1048576 \
+    if ! "$BIN/fuzz_$t" -max_total_time="$SECONDS_PER_TARGET" -timeout=20 -rss_limit_mb=1024 -max_len=1048576 \
         -print_final_stats=1 -artifact_prefix="$OUT/crashes/${t}-" "$OUT/corpus_$t" "$SEEDS/$t" 2> "$OUT/fuzz_$t.log"; then
         echo "fuzz_$t FOUND A PROBLEM:" >&2
         grep -E 'ERROR|SUMMARY|runtime error|Test unit written' "$OUT/fuzz_$t.log" | head -20 >&2

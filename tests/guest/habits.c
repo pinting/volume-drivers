@@ -35,6 +35,16 @@
 #define DISPOSE_IGNORE_READONLY 0x10
 #define RENAME_REPLACE 0x01
 #define RENAME_POSIX 0x02
+#define REPARSE_HEADER 8 /* of the tags that are Microsoft's own */
+#define INFO_EXTD_DIRECTORY 19
+#define NT_RENAME 10
+#define NT_LINK 11
+#define NT_LINKS 46
+#define NT_LINK_IDS 62
+
+/* (winternl.h leaves them out) */
+NTSTATUS NTAPI NtSetEaFile(HANDLE, PIO_STATUS_BLOCK, PVOID, ULONG);
+NTSTATUS NTAPI NtQueryEaFile(HANDLE, PIO_STATUS_BLOCK, PVOID, ULONG, BOOLEAN, PVOID, ULONG, PULONG, BOOLEAN);
 
 typedef struct {
     DWORD Flags;
@@ -458,6 +468,55 @@ static void ranges_of_a_sparse_file(void) {
 }
 
 /* pointers that are none: an error, not a crash, and nothing written there */
+/* zeroing goes no further than the file, which keeps its length */
+static void zero_past_the_end(void) {
+    static const struct {
+        DWORD size;
+        uint64_t from, to;
+        bool compressed;
+    } cases[] = {
+        { 100, 50, 16 * MB, false },
+        { 100, 0, 100, false },
+        { 5000, 4500, 1ull << 40, false },
+        { 3 * MB + 100, 3 * MB + 10, 3 * MB + 300000, false },
+        { 3 * MB + 100, 12345, 1ull << 33, false },
+        { 200100, 200000, 700000, true },
+        { 200100, 70000, 200100, true },
+    };
+    char* data = malloc(3 * MB + 100);
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        FILE_ZERO_DATA_INFORMATION zi = { { .QuadPart = (LONGLONG)cases[i].from }, { .QuadPart = (LONGLONG)cases[i].to } };
+        USHORT format = COMPRESSION_FORMAT_DEFAULT;
+        LARGE_INTEGER size = { 0 };
+        DWORD n;
+        HANDLE h = open_as(L"past the end", GENERIC_READ | GENERIC_WRITE, SHARE_ALL, CREATE_ALWAYS, 0);
+
+        if (cases[i].compressed)
+            DeviceIoControl(h, FSCTL_SET_COMPRESSION, &format, sizeof(format), NULL, 0, &n, NULL);
+        DeviceIoControl(h, FSCTL_SET_SPARSE, NULL, 0, NULL, 0, &n, NULL);
+        memset(data, 'z', cases[i].size);
+        put(h, 0, data, cases[i].size);
+        FlushFileBuffers(h);
+        if (!DeviceIoControl(h, FSCTL_SET_ZERO_DATA, &zi, sizeof(zi), NULL, 0, &n, NULL))
+            wrong("case %u: error %lu", (unsigned)i, GetLastError());
+        memset(data + cases[i].from, 0, cases[i].size - (size_t)cases[i].from);
+        if (!GetFileSizeEx(h, &size) || size.QuadPart != cases[i].size)
+            wrong("case %u: the file has %lld bytes", (unsigned)i, size.QuadPart);
+        else if (!holds(h, 0, data, cases[i].size))
+            wrong("case %u: other contents", (unsigned)i);
+        /* what comes behind the old end reads as zeros */
+        size.QuadPart = cases[i].size + 20000;
+        SetFilePointerEx(h, size, NULL, FILE_BEGIN);
+        SetEndOfFile(h);
+        memset(data, 0, 20000);
+        if (!holds(h, cases[i].size, data, 20000))
+            wrong("case %u: no zeros behind the old end", (unsigned)i);
+        CloseHandle(h);
+    }
+    free(data);
+}
+
 static void wild_pointers(void) {
     static const uintptr_t addr[] = { 0x10, 0x7FFF00000000, 0xFFFFF78000000000, 0xFFFF800000000000, 0xFFFFFFFFFFFFF000 };
     FILE_ALLOCATED_RANGE_BUFFER q = { .Length.QuadPart = MB };
@@ -827,6 +886,325 @@ static void renamed_through_another_handle(void) {
         wrong("a renamed file is still there after it was deleted through another handle");
 }
 
+/* Whoever asks for a reparse point's removal on something that isn't one is told so, and nothing is lost. */
+static void not_a_reparse_point(void) {
+    static const wchar_t* const names[] = { L"plain file", L"plain folder" };
+    REPARSE_GUID_DATA_BUFFER none = { .ReparseTag = IO_REPARSE_TAG_SYMLINK };
+    DWORD got;
+
+    make(names[0], "contents");
+    CreateDirectoryW(in_dir(names[1]), NULL);
+    for (int i = 0; i < 2; i++) {
+        HANDLE h = open_as(names[i], FILE_WRITE_ATTRIBUTES, SHARE_ALL, OPEN_EXISTING,
+                           FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS);
+
+        SetLastError(0);
+        if (DeviceIoControl(h, FSCTL_DELETE_REPARSE_POINT, &none, REPARSE_HEADER, NULL, 0, &got, NULL) ||
+            GetLastError() != ERROR_NOT_A_REPARSE_POINT)
+            wrong("removing the reparse point of a %ls: error %lu", names[i], GetLastError());
+        CloseHandle(h);
+    }
+    if (!says(names[0], "contents"))
+        wrong("the plain file's contents are gone");
+}
+
+/* A WSL symlink whose data is too short for one: refused, or kept as it is (NTFS doesn't look into it) */
+static void short_symlink(void) {
+    REPARSE_GUID_DATA_BUFFER link = { .ReparseTag = 0xA000001D };
+    LARGE_INTEGER size = { .QuadPart = 0 };
+    DWORD got;
+
+    for (WORD len = 0; len < 4; len++) {
+        HANDLE h;
+
+        make(L"short link", "x");
+        h = open_as(L"short link", GENERIC_READ | GENERIC_WRITE, SHARE_ALL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT);
+        link.ReparseDataLength = len;
+        DeviceIoControl(h, FSCTL_SET_REPARSE_POINT, &link, REPARSE_HEADER + len, NULL, 0, &got, NULL);
+        CloseHandle(h);
+        h = open_as(L"short link", GENERIC_READ, SHARE_ALL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT);
+        if (!GetFileSizeEx(h, &size) || size.QuadPart > 16)
+            wrong("a symlink of %u bytes made a file of %lld bytes, error %lu", len, size.QuadPart, GetLastError());
+        CloseHandle(h);
+        DeleteFileW(in_dir(L"short link"));
+    }
+}
+
+static NTSTATUS set_name(HANDLE h, ULONG class, const wchar_t* name) {
+    rename_info ri = { 0 };
+    IO_STATUS_BLOCK iosb;
+
+    /* a stream's name goes as it is */
+    if (name[0] != L':')
+        wcscpy(ri.FileName, L"\\??\\");
+    wcscat(ri.FileName, name[0] == L':' ? name : in_dir(name));
+    ri.FileNameLength = (DWORD)(wcslen(ri.FileName) * sizeof(WCHAR));
+    return NtSetInformationFile(h, &iosb, &ri, sizeof(ri), (FILE_INFORMATION_CLASS)class);
+}
+
+/* A handle to a file that somebody else has deleted: nothing gives it a name again. */
+static void deleted_file(void) {
+    static const struct {
+        const char* what;
+        ULONG class;
+        const wchar_t* name;
+    } asked[] = {
+        { "rename in its folder", NT_RENAME, L"came back" },
+        { "rename to another folder", NT_RENAME, L"elsewhere\\came back" },
+        { "link", NT_LINK, L"came back" },
+    };
+    uint64_t out[64];
+    IO_STATUS_BLOCK iosb;
+
+    CreateDirectoryW(in_dir(L"elsewhere"), NULL);
+    for (int links = 1; links <= 2; links++) {
+        for (size_t i = 0; i < sizeof(asked) / sizeof(asked[0]); i++) {
+            NTSTATUS st;
+            HANDLE h;
+
+            make(L"deleted", "x");
+            if (links == 2 && !CreateHardLinkW(in_dir(L"its other name"), in_dir(L"deleted"), NULL)) {
+                DeleteFileW(in_dir(L"deleted"));
+                break; /* there are no links here */
+            }
+            h = open_as(L"deleted", GENERIC_READ | GENERIC_WRITE | DELETE, SHARE_ALL, OPEN_EXISTING, 0);
+            if (!DeleteFileW(in_dir(L"deleted")))
+                wrong("deleting it: error %lu", GetLastError());
+            /* (the answer may be anything) */
+            NtQueryInformationFile(h, &iosb, out, sizeof(out), NT_LINKS);
+            NtQueryInformationFile(h, &iosb, out, sizeof(out), NT_LINK_IDS);
+            st = set_name(h, asked[i].class, asked[i].name);
+            if (asked[i].class == NT_LINK && links == 2) { /* it's still a file, so it can have one more name */
+                if (st < 0)
+                    wrong("%s of a deleted file with another name: %08lx", asked[i].what, (unsigned long)st);
+                else if (!says(asked[i].name, "x"))
+                    wrong("the new name of a deleted file doesn't have its contents");
+            } else if (st >= 0)
+                wrong("%s of a deleted file with %d names worked", asked[i].what, links);
+            CloseHandle(h);
+            DeleteFileW(in_dir(asked[i].name));
+            if (GetFileAttributesW(in_dir(L"deleted")) != INVALID_FILE_ATTRIBUTES)
+                wrong("the file is still there after %s", asked[i].what);
+            if (links == 2 && !says(L"its other name", "x"))
+                wrong("its other name lost the file after %s", asked[i].what);
+            DeleteFileW(in_dir(L"its other name"));
+        }
+    }
+}
+
+/* a second name doesn't change what the first is called */
+static void names_of_links(void) {
+    wchar_t name[MAX_PATH];
+    int found = 0, seen = 0;
+    DWORD n = MAX_PATH;
+    HANDLE f;
+
+    make(L"first name", "x");
+    if (!CreateHardLinkW(in_dir(L"second name"), in_dir(L"first name"), NULL)) {
+        wrong("making a link: error %lu", GetLastError());
+        return;
+    }
+    f = FindFirstFileNameW(in_dir(L"first name"), 0, &n, name);
+    if (f == INVALID_HANDLE_VALUE) {
+        wrong("listing the names: error %lu", GetLastError());
+        return;
+    }
+    do {
+        const wchar_t* last = wcsrchr(name, L'\\');
+
+        seen++;
+        if (last && !wcscmp(last + 1, L"first name"))
+            found |= 1;
+        if (last && !wcscmp(last + 1, L"second name"))
+            found |= 2;
+        n = MAX_PATH;
+    } while (FindNextFileNameW(f, &n, name));
+    FindClose(f);
+    if (seen != 2 || found != 3)
+        wrong("of its two names %s%s%s listed (%d)", found & 1 ? "the first" : "", found == 3 ? " and " : "",
+              found & 2 ? "the second" : "", seen);
+    DeleteFileW(in_dir(L"second name"));
+}
+
+/* who may only read a file can't empty it by the way it's opened */
+static void emptied_without_the_right(void) {
+    static const DWORD how[] = { CREATE_ALWAYS, TRUNCATE_EXISTING };
+    HANDLE h;
+
+    privilege(L"SeBackupPrivilege", false);
+    privilege(L"SeRestorePrivilege", false);
+    create_with(L"readers", L"D:P(A;;0x1200af;;;WD)", 0, true);
+    h = create_with(L"readers\\theirs", L"D:P(A;;FA;;;WD)", GENERIC_WRITE, false);
+    put(h, 0, "theirs", 6);
+    CloseHandle(h);
+    {
+        PSECURITY_DESCRIPTOR sd;
+
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;FR;;;WD)", SDDL_REVISION_1, &sd, NULL);
+        SetFileSecurityW(in_dir(L"readers\\theirs"), DACL_SECURITY_INFORMATION, sd);
+        LocalFree(sd);
+    }
+    for (int i = 0; i < 2; i++) {
+        /* (TRUNCATE_EXISTING wants GENERIC_WRITE of its callers) */
+        h = CreateFileW(in_dir(L"readers\\theirs"), i ? GENERIC_WRITE : GENERIC_READ, SHARE_ALL, NULL, how[i], 0, NULL);
+        if (h != INVALID_HANDLE_VALUE) {
+            wrong("a file that may only be read was emptied (%d)", i);
+            CloseHandle(h);
+        } else if (GetLastError() != ERROR_ACCESS_DENIED)
+            wrong("emptying it (%d): error %lu", i, GetLastError());
+        if (!says(L"readers\\theirs", "theirs"))
+            wrong("its contents are gone (%d)", i);
+    }
+    unlock(L"readers");
+    unlock(L"readers\\theirs");
+}
+
+typedef struct {
+    ULONG next;
+    UCHAR flags, name_len;
+    USHORT value_len;
+    CHAR name[4];
+} ea;
+
+/* Extended attributes that are too large are refused; the others are kept, and the volume goes on working. */
+static void large_eas(void) {
+    static const unsigned sizes[][2] = { { 1024, 0 }, { 4000, 0 }, { 15 * 1024, 0 }, { 17 * 1024, 0 }, { 40000, 0 },
+                                         { 9000, 9000 }, { 40000, 40000 }, { 65000, 65000 }, { 65535, 0 } };
+    char* buf = malloc(200000);
+    char* got = malloc(200000);
+
+    for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
+        IO_STATUS_BLOCK iosb;
+        NTSTATUS st;
+        ULONG len = 0;
+        HANDLE h = open_as(L"attributes", FILE_ALL_ACCESS, SHARE_ALL, CREATE_ALWAYS, 0);
+
+        memset(buf, 0, 200000);
+        for (int k = 0; k < 2 && sizes[i][k]; k++) {
+            ea* e = (ea*)(buf + len);
+
+            e->name_len = 2;
+            e->value_len = (USHORT)sizes[i][k];
+            e->name[0] = 'E';
+            e->name[1] = (char)('A' + k);
+            memset(&e->name[3], 'a' + k, sizes[i][k]);
+            len += offsetof(ea, name) + 3 + sizes[i][k];
+            if (!k && sizes[i][1]) {
+                len = (len + 3) & ~3u;
+                e->next = len;
+            }
+        }
+        st = NtSetEaFile(h, &iosb, buf, len);
+        if (!FlushFileBuffers(h))
+            wrong("%u + %u bytes: flushing: error %lu", sizes[i][0], sizes[i][1], GetLastError());
+        CloseHandle(h);
+        h = open_as(L"attributes", FILE_ALL_ACCESS, SHARE_ALL, OPEN_EXISTING, 0);
+        if (st >= 0) {
+            memset(got, 0, 200000);
+            st = NtQueryEaFile(h, &iosb, got, 200000, FALSE, NULL, 0, NULL, TRUE);
+            if (st < 0 || iosb.Information != len || memcmp(got, buf, len))
+                wrong("%u + %u bytes: read back otherwise: %08lx, %lu bytes", sizes[i][0], sizes[i][1], (unsigned long)st,
+                      (unsigned long)iosb.Information);
+        } else if (st != (NTSTATUS)0xC000004F && st != (NTSTATUS)0xC0000050 && st != (NTSTATUS)0x80000014)
+            printf("EAs of %u + %u bytes: %08lx\n", sizes[i][0], sizes[i][1], (unsigned long)st);
+        CloseHandle(h);
+        make(L"after the attributes", "x");
+        if (!DeleteFileW(in_dir(L"attributes")) || !DeleteFileW(in_dir(L"after the attributes")))
+            wrong("%u + %u bytes: deleting: error %lu", sizes[i][0], sizes[i][1], GetLastError());
+    }
+    free(buf);
+    free(got);
+}
+
+static bool id_of(const wchar_t* name, FILE_ID_INFO* id) {
+    HANDLE h = open_as(name, FILE_READ_ATTRIBUTES, SHARE_ALL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS);
+    bool ok = GetFileInformationByHandleEx(h, FileIdInfo, id, sizeof(*id));
+
+    CloseHandle(h);
+    return ok;
+}
+
+static bool opens_by_id(const wchar_t* hint, const FILE_ID_INFO* id) {
+    FILE_ID_DESCRIPTOR fid = { .dwSize = sizeof(fid), .Type = ExtendedFileIdType, .ExtendedFileId = id->FileId };
+    HANDLE vol = open_as(hint, GENERIC_READ, SHARE_ALL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS);
+    HANDLE h = OpenFileById(vol, &fid, GENERIC_READ, SHARE_ALL, NULL, FILE_FLAG_BACKUP_SEMANTICS);
+    DWORD error = GetLastError();
+
+    CloseHandle(vol);
+    if (h == INVALID_HANDLE_VALUE) {
+        SetLastError(error);
+        return false;
+    }
+    CloseHandle(h);
+    return true;
+}
+
+/* a folder that has just been moved, and what's in it, are found by their IDs as before */
+static void ids_after_a_move(void) {
+    FILE_ID_INFO folder, file;
+
+    CreateDirectoryW(in_dir(L"from"), NULL);
+    CreateDirectoryW(in_dir(L"to"), NULL);
+    CreateDirectoryW(in_dir(L"from\\moved"), NULL);
+    make(L"from\\moved\\file", "x");
+    if (!id_of(L"from\\moved", &folder) || !id_of(L"from\\moved\\file", &file) || !opens_by_id(L"to", &file)) {
+        printf("no files by ID here: error %lu\n", GetLastError());
+        return;
+    }
+    if (!MoveFileW(in_dir(L"from\\moved"), in_dir(L"to\\moved")))
+        wrong("moving the folder: error %lu", GetLastError());
+    if (!opens_by_id(L"to", &folder))
+        wrong("the moved folder by its ID: error %lu", GetLastError());
+    if (!opens_by_id(L"to", &file))
+        wrong("a file in it by its ID: error %lu", GetLastError());
+    if (!says(L"to\\moved\\file", "x"))
+        wrong("the file isn't there");
+}
+
+/* a listing with IDs gives each file its own */
+static void ids_in_a_listing(void) {
+    static const wchar_t* const names[] = { L"one", L"two" };
+    static uint64_t buf[2048];
+    int seen = 0;
+    HANDLE h;
+
+    CreateDirectoryW(in_dir(L"listed"), NULL);
+    make(L"listed\\one", "1");
+    make(L"listed\\two", "2");
+    h = open_as(L"listed", GENERIC_READ, SHARE_ALL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS);
+    while (GetFileInformationByHandleEx(h, INFO_EXTD_DIRECTORY, buf, sizeof(buf))) {
+        const char* p = (const char*)buf;
+
+        for (;;) {
+            const struct {
+                ULONG next, index;
+                LARGE_INTEGER times[4], end, alloc;
+                ULONG atts, name_len, ea, tag;
+                FILE_ID_128 id;
+                WCHAR name[1];
+            }* e = (const void*)p;
+
+            for (int i = 0; i < 2; i++) {
+                wchar_t path[32];
+                FILE_ID_INFO id;
+
+                if (e->name_len != wcslen(names[i]) * sizeof(WCHAR) || memcmp(e->name, names[i], e->name_len))
+                    continue;
+                seen++;
+                _snwprintf(path, 32, L"listed\\%ls", names[i]);
+                if (!id_of(path, &id) || memcmp(&id.FileId, &e->id, sizeof(e->id)))
+                    wrong("%ls has another ID in the listing", names[i]);
+            }
+            if (!e->next)
+                break;
+            p += e->next;
+        }
+    }
+    if (seen != 2)
+        printf("no listing with IDs here: error %lu\n", GetLastError());
+    CloseHandle(h);
+}
+
 int wmain(int argc, wchar_t** argv) {
     static const struct {
         const char* name;
@@ -855,6 +1233,15 @@ int wmain(int argc, wchar_t** argv) {
         { "replacing without the right", L"acl", replace_without_the_right },
         { "rights that aren't the file's", L"acl", rights_from_elsewhere },
         { "a file renamed through another handle", NULL, renamed_through_another_handle },
+        { "removing no reparse point", L"posix", not_a_reparse_point },
+        { "a symlink that is too short", L"posix", short_symlink },
+        { "zeroing past the end", L"sparse", zero_past_the_end },
+        { "a handle to a deleted file", L"posix", deleted_file },
+        { "the names of links", L"posix", names_of_links },
+        { "emptying without the right", L"acl", emptied_without_the_right },
+        { "large extended attributes", NULL, large_eas },
+        { "IDs after a move", L"posix", ids_after_a_move },
+        { "IDs in a listing", L"posix", ids_in_a_listing },
     };
 
     setvbuf(stdout, NULL, _IONBF, 0);

@@ -37,6 +37,7 @@ type Stats struct {
 	BytesWritten   int64
 	Crashes        int `json:"crashes"`
 	Refused        int `json:"refused"`
+	FailedReads    int `json:"failed_reads"`
 	FailedWhileOff int
 	PendingAtoms   int `json:"pending_atoms"`
 	Clients        int
@@ -64,6 +65,8 @@ type Server struct {
 	pending map[int64][][]byte // atom index -> versions written since the last flush, oldest first
 	off     bool               // powered off by a crash
 	refuse  bool               // see RefuseWrites
+	bad     []Range            // see FailReads
+	healed  map[int64]bool     // the atoms of bad that have been written since
 	armed   *armedCrash
 	stats   Stats
 	err     error // the first failure of the image file
@@ -160,6 +163,17 @@ func (s *Server) PowerOn() {
 func (s *Server) RefuseWrites(on bool) {
 	s.mu.Lock()
 	s.refuse = on
+	s.mu.Unlock()
+}
+
+// Range is a part of the disk: the bytes from Start up to End.
+type Range struct{ Start, End int64 }
+
+// FailReads has every read of these parts of the disk fail from now on (of no part: all reads work again). What is
+// written there can be read again, as on a disk that puts another sector in a bad one's place.
+func (s *Server) FailReads(bad ...Range) {
+	s.mu.Lock()
+	s.bad, s.healed = bad, map[int64]bool{}
 	s.mu.Unlock()
 }
 

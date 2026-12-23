@@ -75,9 +75,6 @@ cs: Try to set case-sensitive flag #3
 # reparse points: tags, attributes and errors differ from NTFS; not investigated
 reparse: Create reparse point on non-empty directory
 reparse: Delete reparse point #5
-reparse: Delete reparse point #6
-reparse: Delete reparse point #7
-reparse: Delete reparse point #8
 reparse: Delete reparse point #9
 reparse: Open file without FILE_OPEN_REPARSE_POINT #3
 reparse: Open stream without FILE_OPEN_REPARSE_POINT
@@ -87,23 +84,23 @@ reparse: Query FileStatLxInformation #7
 reparse: Query attributes #22
 reparse: Query reparse point #7
 reparse: Set as symlink #3
-reparse: Set as symlink #7
-reparse: Set with Microsoft reparse tag #3
-reparse: Set with generic reparse tag #3
-reparse: Set with same reparse tag but wrong GUID
 reparse: Try checking FileReparsePointInformation
 reparse: Try deleting reparse point with wrong tag
-reparse: Try to delete reparse point again
-reparse: Try to delete reparse point again #2
-reparse: Try to delete reparse point again #3
-reparse: Try to delete reparse point again #4
-reparse: Try to delete reparse point with wrong GUID
-reparse: Try to delete reparse point without GUID
-reparse: Try to set as mount point #3
 reparse: Try to set as mount point #4
+
+# WinBtrfs lets programs without SeCreateSymbolicLinkPrivilege make symlinks, as it always has;
+# NTFS doesn't. The others are on the same files: they expect that there's no reparse point yet, or another one.
 reparse: Try to set as symlink without SeCreateSymbolicLinkPrivilege
-reparse: Try to set with different Microsoft reparse tag
-reparse: Try to set with different reparse tag
+reparse: Delete reparse point #10
+reparse: Delete reparse point #11
+reparse: Delete reparse point #12
+reparse: Open directory without FILE_OPEN_REPARSE_POINT #4
+reparse: Open stream without FILE_OPEN_REPARSE_POINT #2
+reparse: Set as mount point without SeCreateSymbolicLinkPrivilege
+reparse: Set with Microsoft reparse tag #4
+reparse: Set with Microsoft reparse tag #5
+reparse: Set with generic reparse tag #4
+reparse: Set with generic reparse tag #5
 
 # extended attributes: what still differs from NTFS after the EaSize and packing fixes; not investigated
 ea: Open file with FILE_NO_EA_KNOWLEDGE
@@ -133,8 +130,6 @@ streams: Try to create stream with FILE_DIRECTORY_FILE
 # other differences from NTFS; not investigated one by one
 create: Check FileAllInformation
 create: Check alignment information
-create: Check directory entry (FILE_ID_EXTD_BOTH_DIR_INFORMATION)
-create: Check directory entry (FILE_ID_EXTD_DIR_INFORMATION)
 create: Try to check normalized name
 delete: Check directory entry still there after file handle closed
 delete: Check standard information on stream

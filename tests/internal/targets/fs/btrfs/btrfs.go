@@ -76,6 +76,20 @@ func (b Btrfs) Mkfs(img string, size int64, label string, sector int, files imag
 	return nil
 }
 
+// MkfsArray makes one file system on several images; profile is that of the data and the metadata.
+func MkfsArray(imgs []string, size int64, label, profile string) error {
+	for _, img := range imgs {
+		if err := image.Sparse(img, size); err != nil {
+			return err
+		}
+	}
+	r, err := hostexec.Run(nil, 0, append([]string{"mkfs.btrfs", "-q", "-K", "-L", label, "-d", profile, "-m", profile}, imgs...)...)
+	if err == nil && r.Code != 0 {
+		err = fmt.Errorf("mkfs.btrfs (%s): %s", profile, report.Tail(r.Output(), 1500))
+	}
+	return err
+}
+
 // Check runs btrfs check, which also reads all data and checks it against its checksums.
 func (Btrfs) Check(img string) (bool, string, error) {
 	r, err := hostexec.Run(nil, 0, "btrfs", "check", "--readonly", "--check-data-csum", img)
