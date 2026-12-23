@@ -12,6 +12,7 @@ package harness
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -160,15 +161,29 @@ type Skipped struct {
 }
 
 func matchesPattern(inst Instance, patterns []string) bool {
-	name := inst.Name()
-	for _, p := range patterns {
-		if strings.EqualFold(p, inst.Test.ID) ||
-			strings.EqualFold(p, inst.Test.Name) ||
-			strings.EqualFold(p, name) {
-			return true
+	return slices.ContainsFunc(patterns, func(p string) bool {
+		return strings.EqualFold(p, inst.Test.ID) || strings.EqualFold(p, inst.Test.Name) || strings.EqualFold(p, inst.Name())
+	})
+}
+
+// Check returns an error for a pattern of Only or Skip that names no test at all: a typo would
+// otherwise run nothing, or something that was meant to be left out.
+func (s Selection) Check() error {
+	var insts []Instance
+	for _, t := range Tests() {
+		for _, e := range enc.All() {
+			insts = append(insts, Instance{Test: t, Enc: e})
+			for _, f := range fs.All() {
+				insts = append(insts, Instance{Test: t, Enc: e, FS: f})
+			}
 		}
 	}
-	return false
+	for _, p := range slices.Concat(s.Only, s.Skip) {
+		if !slices.ContainsFunc(insts, func(i Instance) bool { return matchesPattern(i, []string{p}) }) {
+			return fmt.Errorf("no test is called %q (wltest list --enc all --fs none,all)", p)
+		}
+	}
+	return nil
 }
 
 // Expand expands the selection into concrete runnable instances and skipped instances.

@@ -10,6 +10,8 @@ ext4_luks_verifier | 18 | ext4 inside LUKS under Driver Verifier | --verifier --
 ext4_none_verifier | 25 | Plain ext4 under Driver Verifier | --verifier --enc none --fs ext4
 ext4_again | 30 | The riskiest ext4 and LUKS tests once more | --enc all --fs ext4 --only F2,F5,F7,F27,F28,F29,F30,F31,F32,F33,F34,F35,F36,F37,F38,F39,F40,F41,E8,E18,E19,E22,E23
 ntfs_exfat | 70 | NTFS and exFAT, plain and inside LUKS | --enc all --fs ntfs,exfat --skip F1,F2,F3,F4,F5
+ntfs_exfat_luks | 25 | NTFS and exFAT inside LUKS: the basic tests | --enc luks --fs ntfs,exfat --only F1,F2,F3,F4,F5
+ntfs_exfat_verifier | 60 | NTFS and exFAT inside LUKS under Driver Verifier | --verifier --enc luks --fs ntfs,exfat --skip F14,F15,F16
 btrfs_luks2 | 25 | Btrfs inside LUKS: power cuts, removal, hibernation and the rest | --enc luks --fs btrfs --skip B1,B2,B3,B4,B5,B6,B8,B9,B10,F1,F2,F3,F4,F14,F15,F16
 btrfs_luks3 | 45 | Btrfs inside LUKS: third-party suites, heavy load | --enc luks --fs btrfs --only F14,F15,F16
 btrfs_none | 70 | Plain Btrfs: everything | --enc none --fs btrfs

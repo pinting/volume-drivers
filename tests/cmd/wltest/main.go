@@ -149,7 +149,7 @@ func (cfg config) selection() (harness.Selection, error) {
 			}
 		}
 	}
-	return sel, nil
+	return sel, sel.Check()
 }
 
 func main() {

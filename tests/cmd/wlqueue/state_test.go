@@ -24,8 +24,8 @@ F4[btrfs@luks]           PASS     21 s     21 MiB  flush
 
 func TestResults(t *testing.T) {
 	r := parseResults(sampleLog)
-	want := []result{{"F4[btrfs@luks]", "PASS", "22:33:29", 21}, {"B2[btrfs@luks]", "PASS", "22:50:00", 61}, {"E1[ext4@none]", "PASS", "22:40:00", 5},
-		{"L3", "FAIL", "22:52:00", 60}, {"L4", "PASS", "22:53:00", 7}}
+	want := []result{{"F4[btrfs@luks]", "PASS", "22:33:29", 21, ""}, {"B2[btrfs@luks]", "PASS", "22:50:00", 61, "22:34:29"},
+		{"E1[ext4@none]", "PASS", "22:40:00", 5, ""}, {"L3", "FAIL", "22:52:00", 60, "22:52:00"}, {"L4", "PASS", "22:53:00", 7, ""}}
 	if !slices.Equal(r, want) {
 		t.Fatalf("got %v", r)
 	}

@@ -91,6 +91,7 @@ func (p part) withSkip(tests []string) []string {
 type result struct {
 	test, status, at string
 	seconds          int
+	failedAt         string // when it failed last, if it did
 }
 
 // (a pass under Driver Verifier has a label: "F1[ext4@luks]+verifier"; LUKS' own tests have no file system: "L1")
@@ -103,7 +104,13 @@ func parseResults(log string) (results []result) {
 	for _, m := range resultRE.FindAllStringSubmatch(log, -1) {
 		r := result{test: m[2], status: m[4], at: m[1]}
 		r.seconds, _ = strconv.Atoi(m[5])
+		if r.status != "PASS" {
+			r.failedAt = r.at
+		}
 		if i := slices.IndexFunc(results, func(o result) bool { return o.test == r.test }); i >= 0 {
+			if r.failedAt == "" {
+				r.failedAt = results[i].failedAt
+			}
 			results[i] = r
 		} else {
 			results = append(results, r)
@@ -183,7 +190,7 @@ func (q queue) writeState() error {
 		p("\n%s", strings.TrimSpace(string(text)))
 	}
 
-	var rows, failed []string
+	var rows, failed, again []string
 	left := 0
 	for _, pt := range parts {
 		results := q.results(pt.name)
@@ -192,6 +199,9 @@ func (q queue) writeState() error {
 			seconds += r.seconds
 			if r.status == "PASS" {
 				pass++
+				if r.failedAt != "" {
+					again = append(again, fmt.Sprintf("  %s: %s: failed at %s, passed at %s", pt.name, r.test, r.failedAt, r.at))
+				}
 				continue
 			}
 			fail++
@@ -236,6 +246,9 @@ func (q queue) writeState() error {
 		failed = []string{"  Nothing."}
 	}
 	p("\nFAILED\n%s", strings.Join(failed, "\n"))
+	if again != nil {
+		p("\nFAILED, THEN PASSED (a bug that shows now and then, unless the test or a driver was corrected in between)\n%s", strings.Join(again, "\n"))
+	}
 	if notes, err := os.ReadFile(q.path("notes.txt")); err == nil {
 		p("\nNOTES (build/logs/notes.txt)\n  %s", strings.ReplaceAll(strings.TrimSpace(string(notes)), "\n", "\n  "))
 	}

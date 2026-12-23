@@ -4,7 +4,9 @@
 package main
 
 import (
+	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"volume-drivers.test/internal/harness"
@@ -66,9 +68,54 @@ func TestSelectionOnly(t *testing.T) {
 }
 
 func TestSelectionUnknown(t *testing.T) {
-	for _, args := range [][]string{{"--enc", "rot13"}, {"--fs", "fat"}} {
+	for _, args := range [][]string{{"--enc", "rot13"}, {"--fs", "fat"}, {"--only", "F2,F999"}, {"--skip", "F2[ntfs@rot13]"}} {
 		if _, err := parseFlags("list", args).selection(); err == nil {
 			t.Errorf("%v: no error", args)
+		}
+	}
+}
+
+// TestQueueCoversEverything: the parts of tests/queue.txt together run every test that isn't a benchmark, on
+// every file system and layer it can run on, and the low-resources ones under Driver Verifier.
+// leftOut are the basic tests on Windows' own file systems on a plain disk: nothing of ours is in them.
+var leftOut = []string{"F1[ntfs@none]", "F2[ntfs@none]", "F4[ntfs@none]", "F5[ntfs@none]", "F1[exfat@none]", "F2[exfat@none]", "F4[exfat@none]"}
+
+func TestQueueCoversEverything(t *testing.T) {
+	b, err := os.ReadFile("../../queue.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, verified := map[string]bool{}, map[string]bool{}
+	for _, line := range strings.Split(string(b), "\n") {
+		f := strings.Split(line, "|")
+		if strings.HasPrefix(line, "#") || len(f) != 4 {
+			continue
+		}
+		args := strings.Fields(f[3])
+		sel := selectionOf(t, args...)
+		insts, _ := sel.Expand(false)
+		if !slices.Contains(args, "--verifier") {
+			for _, i := range insts {
+				plain[i.Name()] = true
+			}
+			continue
+		}
+		low, _ := sel.Expand(true)
+		for _, i := range low {
+			verified[i.Name()] = true
+		}
+	}
+	all := selectionOf(t, "--enc", "all", "--fs", "none,all")
+	insts, _ := all.Expand(false)
+	for _, i := range insts {
+		if !plain[i.Name()] && !slices.Contains(leftOut, i.Name()) {
+			t.Errorf("no part runs %s", i.Name())
+		}
+	}
+	low, _ := all.Expand(true)
+	for _, i := range low {
+		if !verified[i.Name()] {
+			t.Errorf("no part runs %s", i.Name())
 		}
 	}
 }
