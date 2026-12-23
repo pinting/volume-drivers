@@ -4,7 +4,7 @@
 /* What programs take for granted of a file system, one small check each, for test F37: who may read a
  * new file, when a file's times change, what may be replaced, what a zeroed range reads as.
  *
- *   habits <directory> [acl] [streams] [sparse] [posix] [hidden] [clock] [@first-last]    the words name what the file system has,
+ *   habits <directory> [acl] [streams] [sparse] [posix] [hidden] [clock] [linknames] [@first-last]    the words name what the file system has,
  *   @first-last (from 0) runs only some of the checks
  *
  * Prints "OK <check>" or "BAD <check>: <why>" for each, and HABITS_DONE at the end.
@@ -1237,7 +1237,7 @@ int wmain(int argc, wchar_t** argv) {
         { "a symlink that is too short", L"posix", short_symlink },
         { "zeroing past the end", L"sparse", zero_past_the_end },
         { "a handle to a deleted file", L"posix", deleted_file },
-        { "the names of links", L"posix", names_of_links },
+        { "the names of links", L"linknames", names_of_links },
         { "emptying without the right", L"acl", emptied_without_the_right },
         { "large extended attributes", NULL, large_eas },
         { "IDs after a move", L"posix", ids_after_a_move },
@@ -1246,7 +1246,7 @@ int wmain(int argc, wchar_t** argv) {
 
     setvbuf(stdout, NULL, _IONBF, 0);
     if (argc < 2) {
-        printf("usage: habits <directory> [acl] [streams] [sparse] [posix] [hidden] [clock] [@first-last]\n");
+        printf("usage: habits <directory> [acl] [streams] [sparse] [posix] [hidden] [clock] [linknames] [@first-last]\n");
         return 2;
     }
     dir = argv[1];

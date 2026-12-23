@@ -34,8 +34,9 @@ func habitWords(c *harness.Ctx) string {
 		{"streams", c.FS.Caps().Streams},
 		{"sparse", c.FS.Caps().Sparse},
 		{"posix", c.FS.Name() != "exfat"},
-		{"hidden", c.FS.Name() != "ext4"}, // WinExt4 has nowhere to keep the attribute
-		{"clock", c.FS.Name() != "exfat"}, // exFAT's change when the handle is closed, and count in 2 s
+		{"hidden", c.FS.Name() != "ext4"},                              // WinExt4 has nowhere to keep the attribute
+		{"clock", c.FS.Name() != "exfat"},                              // exFAT's change when the handle is closed, and count in 2 s
+		{"linknames", c.FS.Name() != "exfat" && c.FS.Name() != "ext4"}, // ext4 doesn't store them with the file
 	} {
 		if w.has {
 			words = append(words, w.word)
