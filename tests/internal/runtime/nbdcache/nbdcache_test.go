@@ -29,9 +29,9 @@ func qemuIO(t *testing.T, sock, cache string, cmds ...string) string {
 }
 
 // connected runs qemu-io commands in a session that stays connected (with cache=unsafe; QEMU
-// still flushes when it disconnects), waits until the server has seen the writes, and returns
+// still flushes when it disconnects), waits until the server has seen each write, and returns
 // a function that ends the session.
-func connected(t *testing.T, s *Server, sock string, writes int, cmds ...string) func() {
+func connected(t *testing.T, s *Server, sock string, writes ...string) func() {
 	cmd := exec.Command("qemu-io", "-f", "raw", "-t", "unsafe", "nbd+unix:///?socket="+sock)
 	in, err := cmd.StdinPipe()
 	if err != nil {
@@ -40,15 +40,15 @@ func connected(t *testing.T, s *Server, sock string, writes int, cmds ...string)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	want := s.Stats().Writes + writes
-	for _, c := range cmds {
-		if _, err := io.WriteString(in, c+"\n"); err != nil {
+	for _, w := range writes {
+		want := s.Stats().Writes + 1
+		if _, err := io.WriteString(in, w+"\n"); err != nil {
 			t.Fatal(err)
 		}
-	}
-	for deadline := time.Now().Add(10 * time.Second); s.Stats().Writes < want; time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("the writes didn't arrive: %+v", s.Stats())
+		for deadline := time.Now().Add(10 * time.Second); s.Stats().Writes < want; time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("a write didn't arrive: %+v", s.Stats())
+			}
 		}
 	}
 	return func() {
@@ -88,7 +88,7 @@ func TestCacheSemantics(t *testing.T) {
 	img, s := setup(t)
 	sock := filepath.Join(filepath.Dir(img), "nbd.sock")
 	qemuIO(t, sock, "writeback", "write -P 0xaa 0 64k", "flush")
-	end := connected(t, s, sock, 1, "write -P 0xbb 0 64k")
+	end := connected(t, s, sock, "write -P 0xbb 0 64k")
 	st := s.Stats()
 	if st.Flushes < 1 || st.FUAWrites != 0 || st.PendingAtoms != 16 {
 		t.Fatalf("stats after write/flush/write: %+v", st)
@@ -106,7 +106,7 @@ func TestCacheSemantics(t *testing.T) {
 	}
 	s.PowerOn()
 	qemuIO(t, sock, "writethrough", "write -P 0xdd 131072 4k")
-	end = connected(t, s, sock, 1, "write -P 0xcc 65536 8k")
+	end = connected(t, s, sock, "write -P 0xcc 65536 8k")
 	if !bytes.Equal(region(t, img, 131072, 4096), bytes.Repeat([]byte{0xdd}, 4096)) {
 		t.Fatal("a FUA write isn't durable at once")
 	}
@@ -145,5 +145,39 @@ func TestImageFailure(t *testing.T) {
 	}
 	if s.Err() == nil {
 		t.Fatal("the failure isn't reported")
+	}
+}
+
+func TestCutCopy(t *testing.T) {
+	img, s := setup(t)
+	qemuIO(t, s.Socket, "writethrough", "write -P 1 0 64k")
+	end := connected(t, s, s.Socket, "write -P 2 0 32k", "write -P 3 0 16k")
+	defer end()
+	cut := func(p float64) []byte {
+		dst := img + ".cut"
+		if _, err := s.CutCopy(dst, 7, p); err != nil {
+			t.Fatal(err)
+		}
+		b, err := os.ReadFile(dst)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	block := func(b byte) []byte { return bytes.Repeat([]byte{b}, 4096) }
+	if none := cut(0); !bytes.Equal(none[:64<<10], bytes.Repeat([]byte{1}, 64<<10)) {
+		t.Error("nothing of the cache should be in the copy")
+	}
+	all := cut(1)
+	for i := 0; i < 16; i++ {
+		got := all[i*4096 : (i+1)*4096]
+		if i < 4 && !bytes.Equal(got, block(2)) && !bytes.Equal(got, block(3)) ||
+			i >= 4 && i < 8 && !bytes.Equal(got, block(2)) || i >= 8 && !bytes.Equal(got, block(1)) {
+			t.Errorf("block %d isn't one that was written", i)
+		}
+	}
+	// the disk itself hasn't lost anything
+	if st := s.Stats(); st.PendingAtoms != 8 || st.Crashes != 0 {
+		t.Errorf("the disk changed: %+v", st)
 	}
 }

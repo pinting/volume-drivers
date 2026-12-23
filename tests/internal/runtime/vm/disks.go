@@ -151,6 +151,20 @@ func (m *Machine) ChangeMedium(id, image string) error {
 	return nil
 }
 
+// SlowWrites limits what the disk writes in a second, as slow USB sticks do; 0: no limit.
+func (m *Machine) SlowWrites(id string, bytesPerSecond int64) error {
+	d := m.disks[id]
+	if d == nil {
+		return fmt.Errorf("there's no disk %s", id)
+	}
+	dev := "/machine/peripheral/d" + id
+	if !d.Opts.NVMe {
+		dev += "/d" + id + ".0/legacy[0]" // (the SCSI disk that usb-storage makes for itself)
+	}
+	return m.QMP("block_set_io_throttle", qmp.Args{"id": dev,
+		"bps": 0, "bps_rd": 0, "bps_wr": bytesPerSecond, "iops": 0, "iops_rd": 0, "iops_wr": 0}, nil)
+}
+
 // SerialOf is the serial number a test disk gets by default.
 func SerialOf(id string) string {
 	s := "WL" + strings.ToUpper(id)

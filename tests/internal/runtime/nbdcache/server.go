@@ -136,6 +136,10 @@ func (s *Server) Err() error {
 func (s *Server) Medium(dst string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.copyTo(dst)
+}
+
+func (s *Server) copyTo(dst string) error {
 	if out, err := exec.Command("cp", "--sparse=always", s.path, dst).CombinedOutput(); err != nil {
 		return fmt.Errorf("copying %s: %w: %s", s.path, err, out)
 	}
@@ -182,7 +186,39 @@ func (s *Server) Crash(seed uint64, p float64) CrashResult {
 	return res
 }
 
+// CutCopy copies the disk to dst as a power cut at this moment might leave it (see Crash); the disk itself goes on.
+func (s *Server) CutCopy(dst string, seed uint64, p float64) (CrashResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.copyTo(dst); err != nil {
+		return CrashResult{}, err
+	}
+	f, err := os.OpenFile(dst, os.O_WRONLY, 0)
+	if err != nil {
+		return CrashResult{}, err
+	}
+	res := s.survivors(seed, p, func(atom int64, b []byte) {
+		if _, werr := f.WriteAt(b, atom*s.atom); werr != nil && err == nil {
+			err = werr
+		}
+	})
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	res.K = "a copy"
+	return res, err
+}
+
 func (s *Server) crashLocked(seed uint64, p float64) CrashResult {
+	res := s.survivors(seed, p, func(atom int64, b []byte) { _ = s.store(atom, b) }) // (Err tells)
+	s.pending = map[int64][][]byte{}
+	s.stats.Crashes++
+	s.off = true
+	return res
+}
+
+// survivors picks what of the cache reaches the medium in a power cut, and stores it.
+func (s *Server) survivors(seed uint64, p float64, store func(atom int64, b []byte)) CrashResult {
 	r := rand.New(rand.NewPCG(seed, 1))
 	var res CrashResult
 	for _, a := range slices.Sorted(maps.Keys(s.pending)) {
@@ -192,14 +228,11 @@ func (s *Server) crashLocked(seed uint64, p float64) CrashResult {
 			if k != len(v)-1 {
 				res.OlderVersion++
 			}
-			_ = s.store(a, v[k]) // (Err tells)
+			store(a, v[k])
 			res.Applied++
 		} else {
 			res.Dropped++
 		}
 	}
-	s.pending = map[int64][][]byte{}
-	s.stats.Crashes++
-	s.off = true
 	return res
 }

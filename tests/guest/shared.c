@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later
  * Copyright (C) 2026 Dénes Tornyi */
 
-/* Files used by several threads or programs at once, as real ones do (tests F27, F28, F31, F32 and F36).
+/* Files used by several threads or programs at once, as real ones do (tests F27, F28, F31, F32, F36, F40 and F41).
  *
  *   shared records <file> <threads> <seconds> <seed>
  *       Threads that write and read back records of their own in one file. The records are 700
@@ -15,6 +15,13 @@
  *       they were told is committed. At the end the database has to be sound and to hold that much.
  *       Prints SQLITE_OK.
  *
+ *   shared sqlite-ack <database> <wal|truncate|delete> <file>
+ *       One process that inserts into a new database until it's killed, and writes to <file> how many
+ *       transactions it was told are committed (F40).
+ *
+ *   shared sqlite-check <database> <transactions>
+ *       Such a database, after a power cut: it has to be sound, and to hold at least that many. Prints SQLITE_OK.
+ *
  *   shared mapped <directory>
  *       A mapped file is deleted, or replaced by a rename, and other files take the free space: the
  *       view still has the file's data (F31). Prints what each step did, and MAPPED_DONE.
@@ -23,6 +30,10 @@
  *       What a database does to its file and a virtual machine to its disk: some 4 KiB pages here and there are
  *       written, then the file is flushed, again and again, in files that also grow and shrink (F36). Every page is
  *       checked at the end. Prints PAGES_OK.
+ *
+ *   shared slow <directory> <MiB>
+ *       A big file is written to a slow disk, through the cache, while another program uses small files on the same
+ *       volume (F41). Everything is checked at the end. Prints how long the small things took, and SLOW_OK.
  *
  *   shared readers <directory> <files> <threads> <seconds>
  *       Threads that open, read and close files <directory>\f<number>, whatever happens to them (F32).
@@ -293,6 +304,33 @@ static bool sql(sqlite3* db, const char* text, char* out) {
 
 #define KEPT 300                        /* rows that each process leaves in the table */
 
+static bool transaction(sqlite3* db, uint32_t id, int n) {
+    char text[300];
+
+    snprintf(text, sizeof(text), "BEGIN IMMEDIATE; INSERT INTO t VALUES(%u, %d, randomblob(%d)); DELETE FROM t WHERE p = %u AND n <= %d; UPDATE total SET n = n + 1; %s COMMIT",
+             id, n, 50 + n * 37 % 6000, id, n - KEPT, n % 5 == 4 ? "DELETE FROM junk; INSERT INTO junk SELECT randomblob(3000) FROM t LIMIT 20;" : "");
+    return sql(db, text, NULL);
+}
+
+/* a new database with its tables, in that journal mode */
+static sqlite3* new_db(const wchar_t* path, const wchar_t* mode) {
+    char text[300], got[200];
+    sqlite3* db = open_db(path);
+
+    if (!db)
+        return NULL;
+    snprintf(text, sizeof(text), "PRAGMA journal_mode=%ls", mode);
+    if (!sql(db, text, got))
+        return NULL;
+    if (_stricmp(got, !wcscmp(mode, L"wal") ? "wal" : !wcscmp(mode, L"truncate") ? "truncate" : "delete")) {
+        printf("FAIL journal_mode is %s\n", got);
+        return NULL;
+    }
+    if (!sql(db, "CREATE TABLE t(p, n, b); CREATE UNIQUE INDEX i ON t(p, n); CREATE TABLE junk(b); CREATE TABLE total(n); INSERT INTO total VALUES(0)", NULL))
+        return NULL;
+    return db;
+}
+
 /* exit code: the transactions committed; -1 after a failure */
 static int sqlite_worker(const wchar_t* path, uint32_t id, uint32_t seconds) {
     sqlite3* db = open_db(path);
@@ -304,9 +342,7 @@ static int sqlite_worker(const wchar_t* path, uint32_t id, uint32_t seconds) {
     for (; GetTickCount64() < end; n++) {
         char text[300];
 
-        snprintf(text, sizeof(text), "BEGIN IMMEDIATE; INSERT INTO t VALUES(%u, %d, randomblob(%d)); DELETE FROM t WHERE p = %u AND n <= %d; UPDATE total SET n = n + 1; %s COMMIT",
-                 id, n, 50 + n * 37 % 6000, id, n - KEPT, n % 5 == 4 ? "DELETE FROM junk; INSERT INTO junk SELECT randomblob(3000) FROM t LIMIT 20;" : "");
-        if (!sql(db, text, NULL))
+        if (!transaction(db, id, n))
             return -1;
         if (n % 50 == 49 && (!sql(db, "PRAGMA quick_check", text) || strcmp(text, "ok"))) {
             printf("FAIL process %u: quick_check says %s\n", id, text);
@@ -317,6 +353,55 @@ static int sqlite_worker(const wchar_t* path, uint32_t id, uint32_t seconds) {
     return n;
 }
 
+static int sqlite_ack(const wchar_t* path, const wchar_t* mode, const wchar_t* ack) {
+    HANDLE h = CreateFileW(ack, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, 0, NULL);
+    sqlite3* db = new_db(path, mode);
+
+    if (h == INVALID_HANDLE_VALUE || !db)
+        return 1;
+    for (int n = 0;; n++) {
+        char text[20];
+        uint32_t got;
+
+        if (!transaction(db, 0, n))
+            return 1;
+        snprintf(text, sizeof(text), "%10d", n + 1);
+        if (!pio(h, true, 0, text, 10, &got)) {
+            printf("FAIL writing the count: error %lu\n", GetLastError());
+            return 1;
+        }
+    }
+}
+
+static int sqlite_check(const wchar_t* path, int least) {
+    sqlite3* db = open_db(path);
+    char got[200];
+    int n;
+
+    if (!db || !sql(db, "PRAGMA integrity_check", got))
+        return 1;
+    if (strcmp(got, "ok")) {
+        printf("FAIL integrity_check says %s\n", got);
+        return 1;
+    }
+    if (!sql(db, "SELECT n FROM total", got))
+        return 1;
+    n = atoi(got);
+    if (n < least) {
+        printf("FAIL %d transactions were committed, the database has %d\n", least, n);
+        return 1;
+    }
+    if (!sql(db, "SELECT count(*) || ' ' || max(n) FROM t", got))
+        return 1;
+    if (atoi(got) != min(n, KEPT) || atoi(strchr(got, ' ')) != n - 1) {
+        printf("FAIL %d transactions, but the rows are: %s\n", n, got);
+        return 1;
+    }
+    db_close(db);
+    printf("SQLITE_OK %d transactions, %d were told\n", n, least);
+    return 0;
+}
+
 static int do_sqlite(const wchar_t* path, uint32_t processes, uint32_t seconds, const wchar_t* mode) {
     PROCESS_INFORMATION p[MAX_THREADS];
     wchar_t self[MAX_PATH], cmd[2000];
@@ -325,16 +410,7 @@ static int do_sqlite(const wchar_t* path, uint32_t processes, uint32_t seconds, 
     int bad = 0;
     sqlite3* db;
 
-    if (!processes || processes > MAX_THREADS || !(db = open_db(path)))
-        return 1;
-    snprintf(text, sizeof(text), "PRAGMA journal_mode=%ls", mode);
-    if (!sql(db, text, got))
-        return 1;
-    if (_stricmp(got, !wcscmp(mode, L"wal") ? "wal" : !wcscmp(mode, L"truncate") ? "truncate" : "delete")) {
-        printf("FAIL journal_mode is %s\n", got);
-        return 1;
-    }
-    if (!sql(db, "CREATE TABLE t(p, n, b); CREATE UNIQUE INDEX i ON t(p, n); CREATE TABLE junk(b); CREATE TABLE total(n); INSERT INTO total VALUES(0)", NULL))
+    if (!processes || processes > MAX_THREADS || !(db = new_db(path, mode)))
         return 1;
     db_close(db);
 
@@ -641,6 +717,170 @@ static int pages(const wchar_t* dir, uint32_t seconds, uint64_t seed) {
     return 0;
 }
 
+/* ---- a slow disk ---- */
+
+static volatile LONG big_done;
+static const wchar_t* slow_dir;
+enum { CREATE, REWRITE, RENAME, LIST, REMOVE, FLUSH, NSMALL };
+static const char* const small_name[NSMALL] = { "create", "rewrite", "rename", "list", "delete", "flush" };
+static struct { double worst, sum; uint32_t n; } took[NSMALL];
+
+static double seconds_now(void) {
+    LARGE_INTEGER c, f;
+
+    QueryPerformanceCounter(&c);
+    QueryPerformanceFrequency(&f);
+    return (double)c.QuadPart / (double)f.QuadPart;
+}
+
+static void count_time(int what, double since) {
+    double t = seconds_now() - since;
+
+    took[what].worst = max(took[what].worst, t);
+    took[what].sum += t;
+    took[what].n++;
+}
+
+static bool put_small(const wchar_t* path, uint32_t version, DWORD how, bool flush) {
+    HANDLE h = CreateFileW(path, GENERIC_WRITE, 0, NULL, how, 0, NULL);
+    uint32_t text[1000];
+    DWORD n = 0;
+    bool ok;
+
+    for (uint32_t i = 0; i < 1000; i++)
+        text[i] = version + i;
+    ok = h != INVALID_HANDLE_VALUE && WriteFile(h, text, sizeof(text), &n, NULL) && (!flush || FlushFileBuffers(h));
+    if (!ok)
+        printf("FAIL writing %ls: error %lu\n", path, GetLastError());
+    if (h != INVALID_HANDLE_VALUE)
+        CloseHandle(h);
+    return ok;
+}
+
+static bool same_small(const wchar_t* path, uint32_t version) {
+    HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    uint32_t text[1000];
+    DWORD n = 0;
+    bool ok = h != INVALID_HANDLE_VALUE && ReadFile(h, text, sizeof(text), &n, NULL) && n == sizeof(text);
+
+    for (uint32_t i = 0; ok && i < 1000; i++)
+        ok = text[i] == version + i;
+    if (!ok)
+        printf("FAIL %ls isn't what was written (error %lu)\n", path, GetLastError());
+    if (h != INVALID_HANDLE_VALUE)
+        CloseHandle(h);
+    return ok;
+}
+
+/* exit code: the files left, or -1 */
+static DWORD WINAPI small_files(void* arg) {
+    wchar_t a[MAX_PATH], b[MAX_PATH];
+    uint32_t i;
+
+    for (i = 0; !big_done; i++) {
+        WIN32_FIND_DATAW d;
+        HANDLE f;
+        double t = seconds_now();
+
+        swprintf(a, MAX_PATH, L"%ls\\new%u", slow_dir, i);
+        swprintf(b, MAX_PATH, L"%ls\\small%u", slow_dir, i);
+        if (!put_small(a, i, CREATE_NEW, false))
+            return (DWORD)-1;
+        count_time(CREATE, t), t = seconds_now();
+        if (!put_small(a, i * 7, CREATE_ALWAYS, false))
+            return (DWORD)-1;
+        count_time(REWRITE, t), t = seconds_now();
+        if (!MoveFileW(a, b)) {
+            printf("FAIL renaming %ls: error %lu\n", a, GetLastError());
+            return (DWORD)-1;
+        }
+        count_time(RENAME, t), t = seconds_now();
+        swprintf(a, MAX_PATH, L"%ls\\*", slow_dir);
+        f = FindFirstFileW(a, &d);
+        while (f != INVALID_HANDLE_VALUE && FindNextFileW(f, &d))
+            ;
+        FindClose(f);
+        count_time(LIST, t), t = seconds_now();
+        if (i >= 100) {                 /* the newest 100 stay */
+            swprintf(a, MAX_PATH, L"%ls\\small%u", slow_dir, i - 100);
+            if (!same_small(a, (i - 100) * 7) || !DeleteFileW(a)) {
+                printf("FAIL deleting %ls: error %lu\n", a, GetLastError());
+                return (DWORD)-1;
+            }
+            count_time(REMOVE, t);
+        }
+        if (i % 20 == 19) {
+            t = seconds_now();
+            swprintf(a, MAX_PATH, L"%ls\\saved", slow_dir);
+            if (!put_small(a, i, CREATE_ALWAYS, true))
+                return (DWORD)-1;
+            count_time(FLUSH, t);
+        }
+        Sleep(50);
+    }
+    return i;
+}
+
+static int slow(const wchar_t* dir, uint32_t mib) {
+    uint64_t* buf = VirtualAlloc(NULL, 1 << 20, MEM_COMMIT, PAGE_READWRITE);
+    wchar_t path[MAX_PATH];
+    double start = seconds_now(), written, flushed;
+    HANDLE h, other;
+    DWORD n, count;
+
+    slow_dir = dir;
+    swprintf(path, MAX_PATH, L"%ls\\big", dir);
+    h = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
+    other = CreateThread(NULL, 0, small_files, NULL, 0, NULL);
+    if (!buf || h == INVALID_HANDLE_VALUE || !other) {
+        printf("FAIL starting: error %lu\n", GetLastError());
+        return 1;
+    }
+    for (uint32_t m = 0; m < mib; m++) {
+        for (uint32_t i = 0; i < 1 << 17; i++)
+            buf[i] = ((uint64_t)m << 17 | i) * 0x9E3779B97F4A7C15ULL;
+        if (!WriteFile(h, buf, 1 << 20, &n, NULL) || n != 1 << 20) {
+            printf("FAIL writing the big file at %u MiB: error %lu\n", m, GetLastError());
+            return 1;
+        }
+    }
+    written = seconds_now() - start;
+    if (!FlushFileBuffers(h)) {
+        printf("FAIL flushing the big file: error %lu\n", GetLastError());
+        return 1;
+    }
+    flushed = seconds_now() - start;
+    CloseHandle(h);
+    InterlockedExchange(&big_done, 1);
+    if (WaitForSingleObject(other, 300000) || !GetExitCodeThread(other, &count) || count == (DWORD)-1) {
+        printf("FAIL the small files\n");
+        return 1;
+    }
+    for (uint32_t i = count > 100 ? count - 100 : 0; i < count; i++) {
+        swprintf(path, MAX_PATH, L"%ls\\small%u", dir, i);
+        if (!same_small(path, i * 7))
+            return 1;
+    }
+    swprintf(path, MAX_PATH, L"%ls\\big", dir);
+    h = CreateFileW(path, GENERIC_READ, 0, NULL, OPEN_EXISTING, FILE_FLAG_NO_BUFFERING, NULL);
+    for (uint32_t m = 0; m < mib; m++) {
+        bool ok = ReadFile(h, buf, 1 << 20, &n, NULL) && n == 1 << 20;
+
+        for (uint32_t i = 0; ok && i < 1 << 17; i++)
+            ok = buf[i] == ((uint64_t)m << 17 | i) * 0x9E3779B97F4A7C15ULL;
+        if (!ok) {
+            printf("FAIL the big file at %u MiB isn't what was written (error %lu)\n", m, GetLastError());
+            return 1;
+        }
+    }
+    CloseHandle(h);
+    printf("the big file: written in %.1f s, on the disk after %.1f s\n", written, flushed);
+    for (int i = 0; i < NSMALL; i++)
+        printf("%s: %u, %.3f s each, %.3f s the longest\n", small_name[i], took[i].n, took[i].sum / max(took[i].n, 1), took[i].worst);
+    printf("SLOW_OK\n");
+    return 0;
+}
+
 int wmain(int argc, wchar_t** argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
 
@@ -648,12 +888,18 @@ int wmain(int argc, wchar_t** argv) {
         return do_records(argv[2], wcstoul(argv[3], NULL, 10), wcstoul(argv[4], NULL, 10), _wcstoui64(argv[5], NULL, 10));
     if (argc == 6 && !wcscmp(argv[1], L"sqlite"))
         return do_sqlite(argv[2], wcstoul(argv[3], NULL, 10), wcstoul(argv[4], NULL, 10), argv[5]);
+    if (argc == 5 && !wcscmp(argv[1], L"sqlite-ack"))
+        return sqlite_ack(argv[2], argv[3], argv[4]);
+    if (argc == 4 && !wcscmp(argv[1], L"sqlite-check"))
+        return sqlite_check(argv[2], wcstol(argv[3], NULL, 10));
     if (argc == 5 && !wcscmp(argv[1], L"sqlite-worker"))
         return sqlite_worker(argv[2], wcstoul(argv[3], NULL, 10), wcstoul(argv[4], NULL, 10));
     if (argc == 3 && !wcscmp(argv[1], L"mapped"))
         return mapped_files(argv[2]);
     if (argc == 5 && !wcscmp(argv[1], L"pages"))
         return pages(argv[2], wcstoul(argv[3], NULL, 10), _wcstoui64(argv[4], NULL, 10));
+    if (argc == 4 && !wcscmp(argv[1], L"slow"))
+        return slow(argv[2], wcstoul(argv[3], NULL, 10));
     if (argc == 6 && !wcscmp(argv[1], L"readers"))
         return readers(argv[2], wcstoul(argv[3], NULL, 10), wcstoul(argv[4], NULL, 10), wcstoul(argv[5], NULL, 10));
 
