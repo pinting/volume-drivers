@@ -244,7 +244,7 @@ func (a *array) expect(want image.Tree, when string) {
 	slices.Sort(bad)
 	if len(bad) > 0 {
 		name, _, _ := strings.Cut(bad[0], ": ")
-		a.c.Logf("B16 %s, %s: %s", a.profile, when, strings.TrimSpace(a.c.PS(fmt.Sprintf(
+		a.c.Logf("%s %s, %s: %s", a.c.Test.ID, a.profile, when, strings.TrimSpace(a.c.PS(fmt.Sprintf(
 			`Get-ChildItem %[1]s:\ -ErrorVariable e -ErrorAction SilentlyContinue | ForEach-Object Name; "$e"; try { [void][IO.File]::ReadAllBytes('%[1]s:\%[2]s') } catch { "$_" }`,
 			a.letter, strings.ReplaceAll(name, "/", `\`)), time.Minute).Stdout))
 	}

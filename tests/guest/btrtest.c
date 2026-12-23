@@ -13,7 +13,9 @@
 //   balusage <letter> <from> <to>        balances the chunks that are so many percent full; "BALUSAGE chunks=N"
 //   devices <letter>                     "DEVICE id=N size=N max=N disk=N missing=N", and what is allocated on each
 //   adddev <letter> <disk number>        adds an empty disk to the file system
-//   rmdev <letter> <device ID> [chunks]  removes one, or stops that after so many chunks; "RMDEV status=N"
+//   rmdev <letter> <device ID> [stop]    removes one, or stops that at once; "RMDEV status=N"
+//   busy <letter> <device ID>            the device can't be removed while a scrub is running, and a dismount ends a balance,
+//                                        also when a file is still open
 //   resize <letter> <device ID> <size>   grows or shrinks one, 0: as far as the disk goes; "RESIZE status=N"
 //   fill <file>                          writes until the volume is full; "FILL bytes=N error=N"
 //   stress <subvolume> <dir> <seconds> [ops]  writers against a model, snapshots of the subvolume (into dir) checked
@@ -230,21 +232,21 @@ static int cmd_scrub(const wchar_t* letter) {
     return 0;
 }
 
-// Waits until a balance, a removal or a shrinking is over, and returns how it ended. With stop_after, it's stopped after so
-// many chunks.
-static NTSTATUS wait_balance(HANDLE h, uint64_t stop_after) {
+// Waits until a balance, a removal or a shrinking is over, and returns how it ended. With stop, it's stopped as soon as it
+// knows which chunks to move.
+static NTSTATUS wait_balance(HANDLE h, bool stop) {
     btrfs_query_balance q;
 
     for (;;) {
         check(ctl(h, FSCTL_BTRFS_QUERY_BALANCE, NULL, 0, &q, sizeof(q)), "FSCTL_BTRFS_QUERY_BALANCE");
         if (!(q.status & (BTRFS_BALANCE_RUNNING | BTRFS_BALANCE_PAUSED)))
             return q.status & BTRFS_BALANCE_ERROR ? q.error : STATUS_SUCCESS;
-        if (stop_after && q.total_chunks && q.total_chunks - q.chunks_left >= stop_after) {
+        if (stop && q.total_chunks) {
             printf("STOPPED with %llu of %llu chunks left\n", (unsigned long long)q.chunks_left, (unsigned long long)q.total_chunks);
             ctl(h, FSCTL_BTRFS_STOP_BALANCE, NULL, 0, NULL, 0); // (refused if it has just ended)
-            stop_after = 0;
+            stop = false;
         }
-        Sleep(stop_after ? 1 : 200);
+        Sleep(stop ? 1 : 200);
     }
 }
 
@@ -260,7 +262,7 @@ static void balance(const wchar_t* letter, const wchar_t* profile) {
         }
     }
     check(ctl(h, FSCTL_BTRFS_START_BALANCE, &b, sizeof(b), NULL, 0), "FSCTL_BTRFS_START_BALANCE");
-    check(wait_balance(h, 0), "balance");
+    check(wait_balance(h, false), "balance");
     CloseHandle(h);
 }
 
@@ -337,11 +339,59 @@ static int cmd_adddev(const wchar_t* letter, const wchar_t* disk) {
     return 0;
 }
 
-static int cmd_rmdev(const wchar_t* letter, uint64_t id, uint64_t stop_after) {
+static int cmd_rmdev(const wchar_t* letter, uint64_t id, bool stop) {
     HANDLE h = open_root(letter);
 
     check(ctl(h, FSCTL_BTRFS_REMOVE_DEVICE, &id, sizeof(id), NULL, 0), "FSCTL_BTRFS_REMOVE_DEVICE");
-    printf("RMDEV status=%08lx\nRMDEV_OK\n", (unsigned long)wait_balance(h, stop_after));
+    printf("RMDEV status=%08lx\nRMDEV_OK\n", (unsigned long)wait_balance(h, stop));
+    return 0;
+}
+
+// The scrub and the balance are paused, so that they can't be over too early.
+static int cmd_busy(const wchar_t* letter, uint64_t id) {
+    btrfs_start_balance b = { 0 };
+    btrfs_query_balance q;
+    btrfs_query_scrub* s = calloc(1, 1 << 20);
+    HANDLE h = open_root(letter), v;
+    wchar_t path[8];
+    NTSTATUS status;
+    DWORD ret;
+
+    check(ctl(h, FSCTL_BTRFS_START_SCRUB, NULL, 0, NULL, 0), "FSCTL_BTRFS_START_SCRUB");
+    check(ctl(h, FSCTL_BTRFS_PAUSE_SCRUB, NULL, 0, NULL, 0), "FSCTL_BTRFS_PAUSE_SCRUB");
+    status = ctl(h, FSCTL_BTRFS_REMOVE_DEVICE, &id, sizeof(id), NULL, 0);
+    if (status != STATUS_DEVICE_NOT_READY) {
+        printf("FAIL removing a device during a scrub: %08lx\n", (unsigned long)status);
+        return 1;
+    }
+    check(ctl(h, FSCTL_BTRFS_STOP_SCRUB, NULL, 0, NULL, 0), "FSCTL_BTRFS_STOP_SCRUB");
+    do {
+        Sleep(100);
+        check(ctl(h, FSCTL_BTRFS_QUERY_SCRUB, NULL, 0, s, 1 << 20), "FSCTL_BTRFS_QUERY_SCRUB");
+    } while (s->status != BTRFS_SCRUB_STOPPED);
+
+    for (int i = 0; i < 3; i++) {
+        b.opts[i].flags = BTRFS_BALANCE_OPTS_ENABLED;
+    }
+    for (int i = 0; (status = ctl(h, FSCTL_BTRFS_START_BALANCE, &b, sizeof(b), NULL, 0)) == STATUS_DEVICE_NOT_READY && i < 50; i++) {
+        Sleep(100); // (the scrub's thread is about to end)
+    }
+    check(status, "FSCTL_BTRFS_START_BALANCE");
+    check(ctl(h, FSCTL_BTRFS_PAUSE_BALANCE, NULL, 0, NULL, 0), "FSCTL_BTRFS_PAUSE_BALANCE");
+
+    swprintf(path, 8, L"\\\\.\\%lc:", letter[0]);
+    v = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (v == INVALID_HANDLE_VALUE || !DeviceIoControl(v, FSCTL_DISMOUNT_VOLUME, NULL, 0, NULL, 0, &ret, NULL))
+        die("dismounting");
+    CloseHandle(v);
+
+    // h keeps the old volume
+    status = ctl(h, FSCTL_BTRFS_QUERY_BALANCE, NULL, 0, &q, sizeof(q));
+    if (status >= 0 && q.status & (BTRFS_BALANCE_RUNNING | BTRFS_BALANCE_PAUSED)) {
+        printf("FAIL the dismounted volume's balance goes on\n");
+        return 1;
+    }
+    printf("BUSY query=%08lx\nBUSY_OK\n", (unsigned long)status);
     return 0;
 }
 
@@ -351,7 +401,7 @@ static int cmd_resize(const wchar_t* letter, uint64_t id, uint64_t size) {
     NTSTATUS status = ctl(h, FSCTL_BTRFS_RESIZE, &r, sizeof(r), NULL, 0);
 
     if (status == STATUS_MORE_PROCESSING_REQUIRED) // what's behind the new end is being moved
-        status = wait_balance(h, 0);
+        status = wait_balance(h, false);
     printf("RESIZE status=%08lx\nRESIZE_OK\n", (unsigned long)status);
     return 0;
 }
@@ -1776,7 +1826,9 @@ int wmain(int argc, wchar_t** argv) {
     if (argc >= 4 && !wcscmp(c, L"adddev"))
         return cmd_adddev(argv[2], argv[3]);
     if (argc >= 4 && !wcscmp(c, L"rmdev"))
-        return cmd_rmdev(argv[2], _wcstoui64(argv[3], NULL, 10), argc >= 5 ? _wcstoui64(argv[4], NULL, 10) : 0);
+        return cmd_rmdev(argv[2], _wcstoui64(argv[3], NULL, 10), argc >= 5 && !wcscmp(argv[4], L"stop"));
+    if (argc >= 4 && !wcscmp(c, L"busy"))
+        return cmd_busy(argv[2], _wcstoui64(argv[3], NULL, 10));
     if (argc >= 5 && !wcscmp(c, L"resize"))
         return cmd_resize(argv[2], _wcstoui64(argv[3], NULL, 10), _wcstoui64(argv[4], NULL, 10));
     if (!wcscmp(c, L"fill"))
