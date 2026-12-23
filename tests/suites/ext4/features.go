@@ -65,7 +65,13 @@ TryOp {
     1..20 | ForEach-Object { [IO.File]::WriteAllText("$work\gone\x\y\$_", 'z') }
     Remove-Item -Recurse "$work\gone" -ErrorAction Stop
 }
-TryOp { Get-ChildItem $vol -File -Force | Select-Object -First 1 | Remove-Item -Force -ErrorAction Stop }
+# Which file is first depends on the volume's random hash seed: it may be the one whose name ends in dots,
+# which only a \\?\ path keeps (Remove-Item fails on it on NTFS too).
+TryOp {
+    $first = (Get-ChildItem $vol -File -Force | Select-Object -First 1).Name
+    [IO.File]::Delete('\\?\' + $vol + $first)
+    if ((Get-ChildItem $vol -File -Force).Name -ccontains $first) { throw "still there after deleting it: $first" }
+}
 TryOp {
     Get-ChildItem $vol -Directory -Force |
         Where-Object { $_.Name -ne 'lost+found' -and $_.Name -ne 'win' -and $_.Name -ne '$RECYCLE.BIN' } |
