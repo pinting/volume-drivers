@@ -127,12 +127,8 @@ WinExt4:
 WinBtrfs (see [FIXES.md](https://github.com/pinting/winbtrfs/blob/master/FIXES.md) for the
 details):
 
-* Data written into a symlink replaces its target (WinBtrfs keeps a POSIX symlink's target in
-  the file's data); `btrfs check` then reports an inline extent that is too large.
-* If a commit fails (for want of memory, say), the volume turns read-only and reads of what it
-  changed report CRC errors until it is mounted again. The disk itself is fine.
-* An Explorer window open on a Btrfs drive of an internal disk stops "Safely remove" until it is
-  closed.
+* If a commit fails (for want of memory, or because the disk refuses writes), the volume is
+  read-only until it is mounted again, as it was at the last commit.
 * Locking or dismounting the volume can fail while files are open, for example while an
   antivirus scans them.
 * Installing the driver takes a restart.

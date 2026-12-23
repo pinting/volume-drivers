@@ -1,6 +1,6 @@
 # Open questions
 
-As of 2026-12-23, when testing was paused in the middle of a round. Known limits of the drivers are in
+As of 2026-12-23, in the middle of a test round. Known limits of the drivers are in
 the [README](README.md#limitations).
 
 ## To decide
@@ -26,14 +26,11 @@ the [README](README.md#limitations).
 
 ## Not finished
 
-4. **The test round.** 7 of 17 parts had run in full, and an eighth was stopped with 41 tests passed and none
-   failed; no bug of a driver was found in it. Still to run: the rest of plain ext4 under Driver Verifier, the riskiest
-   ext4 and LUKS tests once more, NTFS and exFAT, most of Btrfs (power cuts, removal, third-party
-   suites, everything on plain Btrfs, Driver Verifier), and both parts with failing allocations.
-5. **Two corrected tests haven't run again.** F41 (Btrfs in LUKS) failed because QEMU's USB stick lost
-   a request, which Windows repeats after 21 seconds; the test allows for that now. E2 (plain ext4)
-   failed to delete a file whose name ends in dots, which `Remove-Item` can't do on NTFS either; it
-   uses a `\\?\` path now.
+4. **The test round.** It goes on since 2026-12-23, 13:30 UTC, after a pause. WinBtrfs has changed since (failed
+   commits, dropped chunks, removal), so all its parts run again. How far it is: `build/wlqueue state`.
+5. **A corrected test hasn't run again.** E2 (plain ext4) deletes the first file that it finds, and failed when that
+   was a file whose name ends in dots, then when it was a read-only device node. Neither is WinExt4's fault: NTFS
+   refuses them in the same way. The test handles both now.
 6. **Fuzzing for longer.** `fuzz_json` and `fuzz_header` ran for 25 minutes each without a finding.
    `fuzz_unlock` was stopped halfway when memory ran short, and the other two have only had their
    short run in `make check`. Run them while the VM is off.
