@@ -51,10 +51,7 @@ func runBaseline(c *harness.Ctx, suite string, size int64, run func(v *harness.V
 			Label: "BASE",
 		})
 		res := run(v)
-		c.ExpectChkdsk(v.Letter)
-		v.Unmount()
-		v.Unplug()
-		v.HostCheck()
+		v.CheckOut()
 		os.Remove(v.Image)
 		return res
 	}).(Outcomes)
@@ -114,11 +111,7 @@ func differential(c *harness.Ctx, suite string, size int64, minPass int, run fun
 		suite, len(base), c.FS.Windows(), len(basePass), c.Enc.Name(), len(actual.passing()),
 		len(regressions), c.Enc.Name(), onlyEncrypted)
 
-	c.ExpectChkdsk(v.Letter)
-	v.Unmount()
-	v.Unplug()
-	v.HostCheck()
-	v.Done()
+	v.Finish()
 	return regressions
 }
 

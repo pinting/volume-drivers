@@ -43,7 +43,7 @@ func surpriseRemoval(c *harness.Ctx) {
 	checkPattern(c, "after a vetoed removal and close", vol, seed, payload)
 
 	ack := c.Tool("l7_ack.txt")
-	c.PS("Remove-Item "+ack+" -ErrorAction SilentlyContinue", 0)
+	c.Remove(ack)
 	b := guesttools.BlkRun{Device: guesttools.VolumeDevice(vol), Seed: seed, Epochs: 100000, IOs: ios, Threads: 8, MaxSectors: maxSectors, AckLog: ack}
 	pid := c.Spawn(c.Tool("blktest.exe")+" "+b.Args(), c.Tool("l7_out.txt"))
 	time.Sleep(20 * time.Second)

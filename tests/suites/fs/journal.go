@@ -29,7 +29,8 @@ type Journal struct {
 func StartJournal(c *harness.Ctx, v *harness.Volume, mode, dir string, seed uint64) *Journal {
 	j := &Journal{c: c, v: v, dir: dir, seed: seed,
 		ack: c.Tool(fmt.Sprintf("%s_%s_ack.txt", v.Spec.ID, dir)), out: c.Tool(fmt.Sprintf("%s_%s_out.txt", v.Spec.ID, dir))}
-	c.PS(fmt.Sprintf(`Remove-Item %s -ErrorAction SilentlyContinue; New-Item -ItemType Directory %s | Out-Null`, j.ack, v.Path(dir)), time.Minute)
+	c.Remove(j.ack)
+	c.MustPS(fmt.Sprintf(`New-Item -ItemType Directory %s | Out-Null`, v.Path(dir)), time.Minute)
 	j.pid = c.Spawn(fmt.Sprintf("%s %s %s %s %d 3600", c.Tool("fsx.exe"), mode, v.Path(dir), j.ack, seed), j.out)
 	return j
 }

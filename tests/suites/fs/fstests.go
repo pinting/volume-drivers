@@ -4,6 +4,7 @@
 package fs
 
 import (
+	_ "embed"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -25,55 +26,11 @@ func init() {
 
 const fstGuest = `C:\fstests`
 
-const winfspTestsPS = `
-$ErrorActionPreference = 'Continue'
-$exe  = '{{dir}}\winfsp\winfsp-tests-x64.exe'
-$work = '{{letter}}:\wfs'
-New-Item -ItemType Directory -Force $work | Out-Null
+//go:embed winfsp_tests.ps1
+var winfspTestsPS string
 
-foreach ($t in (& $exe --external --resilient --list)) {
-    $t = $t.Trim()
-    if (-not $t) { continue }
-    Remove-Item -Recurse -Force "$work\*" -ErrorAction SilentlyContinue
-    $p = Start-Process -FilePath $exe -ArgumentList '--external', '--resilient', $t ` + "`" + `
-        -WorkingDirectory $work -NoNewWindow -PassThru ` + "`" + `
-        -RedirectStandardOutput '{{dir}}\o.txt' -RedirectStandardError '{{dir}}\e.txt'
-    if (-not $p.WaitForExit(180000)) {
-        Stop-Process -Id $p.Id -Force
-        "RESULT $t TIMEOUT"
-        continue
-    }
-    $out = "$(Get-Content '{{dir}}\o.txt' -Raw)$(Get-Content '{{dir}}\e.txt' -Raw)"
-    if ($out -match ([regex]::Escape($t) + '\.+ OK')) {
-        "RESULT $t OK"
-    } else {
-        $flat = $out -replace '\s+', ' '
-        "RESULT $t FAIL " + $flat.Substring(0, [Math]::Min(300, $flat.Length))
-    }
-}
-"DONE"
-`
-
-const winfstestPS = `
-$ErrorActionPreference = 'Continue'
-$work = '{{letter}}:\wft'
-New-Item -ItemType Directory -Force $work | Out-Null
-Set-Location $work
-$root = '{{dir}}\winfstest\t'
-
-foreach ($f in Get-ChildItem $root -Recurse -Filter *.t | Sort-Object FullName) {
-    $rel = $f.FullName.Substring($root.Length + 1).Replace('\', '/')
-    $out = & '{{dir}}\python\python.exe' $f.FullName 2>&1
-    foreach ($line in $out) {
-        if ("$line" -match '^(not )?ok (\d+)(.*)$') {
-            $state = if ($Matches[1]) { 'FAIL' } else { 'OK' }
-            "TAP $rel $($Matches[2]) $state$($Matches[3])"
-        }
-    }
-    "FILE $rel $LASTEXITCODE"
-}
-"DONE"
-`
+//go:embed winfstest.ps1
+var winfstestPS string
 
 var fsxRuns = []struct{ name, args, exfat string }{
 	{"cached+uncached", "-N 20000 -S 11 -C -F 4194304 -o 1048576", "-N 2000 -S 11 -C -F 4194304 -o 1048576"},

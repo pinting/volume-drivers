@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+// Copyright (C) 2026 Dénes Tornyi
+
 package fs
 
 import (
@@ -36,14 +39,10 @@ func remount(c *harness.Ctx) {
 	guid("mounted")
 
 	for i := 0; i < rounds; i++ {
-		out := c.PS(fmt.Sprintf(`
-$ErrorActionPreference = 'Stop'
+		rc, out := c.Run(fmt.Sprintf(`$ErrorActionPreference = 'Stop'
 Set-Content -LiteralPath '%s' -Value 'round %d' -NoNewline
-$o = fsutil volume dismount %s: 2>&1 | Out-String
-"RC=$LASTEXITCODE"
-$o`, v.Path(fmt.Sprintf("r%02d.txt", i)), i, v.Letter), 2*time.Minute)
-		text := out.Stdout + out.Stderr
-		c.Expect(strings.Contains(text, "RC=0"), "round %d: fsutil volume dismount failed:\n%s", i, report.Tail(text, 1000))
+fsutil volume dismount %s: 2>&1 | Out-String`, v.Path(fmt.Sprintf("r%02d.txt", i)), i, v.Letter), 2*time.Minute)
+		c.Expect(rc == 0, "round %d: fsutil volume dismount failed (%d):\n%s", i, rc, report.Tail(out, 1000))
 
 		// the next access mounts the volume again; everything written so far is there
 		got := c.PS(fmt.Sprintf(`
@@ -55,9 +54,5 @@ foreach ($j in 0..%d) { $p = '%s:\r{0:D2}.txt' -f $j; if (Test-Path -LiteralPath
 	}
 
 	guid("after the remounts")
-	c.ExpectChkdsk(v.Letter)
-	v.Unmount()
-	v.Unplug()
-	v.HostCheck()
-	v.Done()
+	v.Finish()
 }

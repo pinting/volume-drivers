@@ -14,6 +14,7 @@ import (
 	"volume-drivers.test/internal/common/report"
 	"volume-drivers.test/internal/common/wait"
 	"volume-drivers.test/internal/harness"
+	"volume-drivers.test/internal/runtime/vm"
 	"volume-drivers.test/internal/targets/luks"
 )
 
@@ -29,13 +30,18 @@ func init() {
 
 // batch runs a batch file from the pushed dist folders as administrator, as a user would.
 func batch(c *harness.Ctx, path string, args ...string) (int, string) {
-	r := c.PS(fmt.Sprintf(`$o = cmd /c '"%s" %s 2>&1' | Out-String
-"RC=$LASTEXITCODE"
-$o`, path, strings.Join(args, " ")), 10*time.Minute)
-	rc := -1
-	fmt.Sscanf(strings.TrimSpace(r.Stdout), "RC=%d", &rc)
-	c.Logf("E19 %s: exit code %d\n%s", path, rc, report.Tail(strings.TrimSpace(r.Stdout+r.Stderr), 1500))
-	return rc, r.Stdout + r.Stderr
+	rc, out := c.Run(fmt.Sprintf(`cmd /c '"%s" %s 2>&1' | Out-String`, path, strings.Join(args, " ")), 10*time.Minute)
+	c.Logf("%s %s: exit code %d\n%s", c.Test.ID, path, rc, report.Tail(out, 1500))
+	return rc, out
+}
+
+// installedWinluks runs the winluks.exe that the installer put into C:\opt\bin, with a passphrase if it isn't "".
+func installedWinluks(c *harness.Ctx, pass, args string) (int, string) {
+	stdin := ""
+	if pass != "" {
+		stdin = vm.Quote(pass) + " | "
+	}
+	return c.Run(stdin+`& C:\opt\bin\winluks.exe `+args+` 2>&1 | Out-String`, 5*time.Minute)
 }
 
 // lockUser is the standard user E19 and E20 try the installed folders as.
@@ -243,8 +249,8 @@ if ($LASTEXITCODE -ne 0) { throw 'icacls /setowner failed' }`, time.Minute)
 	plain := mkfsExt4(c, "e19", "", 128)
 	ct := c.ContainerWith("e19", luks.Default(), plain.size, plain.img, pw)
 	n := c.Attach("e19", ct.Path, harness.DiskOpts{NVMe: true})
-	opened := c.PS(fmt.Sprintf(`$o = '%s' | & C:\opt\bin\winluks.exe open disk%d 2>&1 | Out-String; "RC=$LASTEXITCODE"; $o`, pw, n), 5*time.Minute).Stdout
-	c.Expect(strings.Contains(opened, "RC=0"), "E19: opening the container:\n%s", opened)
+	rc, opened := installedWinluks(c, pw, fmt.Sprintf("open disk%d", n))
+	c.Expect(rc == 0, "E19: opening the container:\n%s", opened)
 	status := c.Status()
 	letter := ""
 	for _, l := range strings.Fields(status) {
@@ -267,19 +273,19 @@ if ([IO.DriveInfo]::new('%[1]s').DriveFormat -ne 'ext4') { throw 'not ext4: ' + 
 	un := c.Attach("e19u", usb.Path, harness.DiskOpts{})
 	for _, allow := range []bool{false, true} {
 		var args []string
-		want := "RC=5"
+		want := 5
 		if allow {
-			args, want = []string{"--allow-removable"}, "RC=0"
+			args, want = []string{"--allow-removable"}, 0
 		}
 		must(`C:\inst\luks\install.bat`, args...)
-		out := c.PS(fmt.Sprintf(`$o = '%s' | & C:\opt\bin\winluks.exe open disk%d --no-letter 2>&1 | Out-String; "RC=$LASTEXITCODE"; $o`, pw, un), 5*time.Minute).Stdout
-		c.Expect(strings.Contains(out, want), "E19: a container on a USB disk after install.bat %v:\n%s", args, out)
+		rc, out := installedWinluks(c, pw, fmt.Sprintf("open disk%d --no-letter", un))
+		c.Expect(rc == want, "E19: a container on a USB disk after install.bat %v: exit code %d, expected %d:\n%s", args, rc, want, out)
 	}
 	got := c.MustPS(fmt.Sprintf(`[IO.File]::ReadAllText('%s:\file.txt')`, letter), 2*time.Minute)
 	c.Expect(strings.TrimSpace(got) == "written by the installed drivers", "E19: the file in the open container reads %q", got)
 
-	closed := c.PS(`$o = & C:\opt\bin\winluks.exe close --all 2>&1 | Out-String; "RC=$LASTEXITCODE"; $o`, 5*time.Minute).Stdout
-	c.Expect(strings.Contains(closed, "RC=0"), "E19: closing the container:\n%s", closed)
+	rc, out = installedWinluks(c, "", "close --all")
+	c.Expect(rc == 0, "E19: closing the container:\n%s", out)
 	c.Detach("e19")
 	c.Detach("e19u")
 	dec := c.Decrypt(ct)

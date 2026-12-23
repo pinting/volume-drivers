@@ -19,3 +19,14 @@ func VolumeNumber(openOutput string) (int, bool) {
 	n, err := strconv.Atoi(m[1])
 	return n, err == nil
 }
+
+var trimsRE = regexp.MustCompile(`(\d+) trims`)
+
+// TrimCount is how many TRIM requests the volume passed down, as "winluks status" shows it (0 if it doesn't).
+func TrimCount(status string) int {
+	n := 0
+	if m := trimsRE.FindStringSubmatch(status); m != nil {
+		n, _ = strconv.Atoi(m[1])
+	}
+	return n
+}

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"volume-drivers.test/internal/common/image"
@@ -68,7 +67,7 @@ Get-Disk -Number %d | Initialize-Disk -PartitionStyle MBR -PassThru |
 		if _, err := g.MustPS(script, 10*time.Minute); err != nil {
 			return nil, fmt.Errorf("initializing MBR disk %d: %w", target.DiskNumber, err)
 		}
-		if err := formatVolume(g, target.Letter, target.FS, target.Label); err != nil {
+		if err := FormatVolume(g, target.Letter, target.FS, target.Label); err != nil {
 			return nil, err
 		}
 		return &MountResult{}, nil
@@ -140,15 +139,14 @@ func (None) FSSize(disk *PreparedDisk) (int64, error) {
 	return size, err
 }
 
-func formatVolume(g *vm.Guest, letter string, fsys fs.FileSystem, label string) error {
-	cmd := fmt.Sprintf(`format %s: /FS:%s /Q /Y /V:%s 2>&1 | Out-String; "RC=$LASTEXITCODE"`,
-		letter, fsys.Windows(), label)
-	r, err := g.PS(cmd, 30*time.Minute)
+// FormatVolume has Windows format letter: with a file system.
+func FormatVolume(g *vm.Guest, letter string, fsys fs.FileSystem, label string) error {
+	rc, out, err := g.Run(fmt.Sprintf(`format %s: /FS:%s /Q /Y /V:%s 2>&1 | Out-String`, letter, fsys.Windows(), label), 30*time.Minute)
 	if err != nil {
 		return err
 	}
-	if !strings.Contains(r.Stdout, "RC=0") {
-		return fmt.Errorf("format %s: as %s failed:\n%s", letter, fsys.Windows(), report.Tail(r.Stdout, 2000))
+	if rc != 0 {
+		return fmt.Errorf("format %s: as %s failed (%d):\n%s", letter, fsys.Windows(), rc, report.Tail(out, 2000))
 	}
 	return nil
 }

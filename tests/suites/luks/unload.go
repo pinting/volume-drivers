@@ -23,9 +23,9 @@ func unload(c *harness.Ctx) {
 	c.ProtectHeader(ct)
 	n := c.Attach("l10", ct.Path, harness.DiskOpts{})
 	vol := c.Open(fmt.Sprintf("disk%d", n), pw, "--no-letter").Volume
-	out := c.PS(`sc.exe stop winluks; "RC=$LASTEXITCODE"`, 0).Stdout
-	c.Expect(!strings.Contains(out, "RC=0"), "sc stop unloaded the driver with a volume open:\n%s", out)
-	rc, out := c.Winluks("uninstall", vm.WinluksOpts{})
+	rc, out := c.Run(`sc.exe stop winluks`, 0)
+	c.Expect(rc != 0, "sc stop unloaded the driver with a volume open:\n%s", out)
+	rc, out = c.Winluks("uninstall", vm.WinluksOpts{})
 	c.Expect(rc == 4, "uninstall with a volume open: exit code %d, expected 4:\n%s", rc, out)
 	c.Expect(strings.Contains(c.Status(), "active"), "the volume went away")
 	c.Close(fmt.Sprint(vol))

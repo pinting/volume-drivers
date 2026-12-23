@@ -43,11 +43,7 @@ func settled(c *harness.Ctx, v *harness.Volume) {
 	v.Remount()
 	diffs := image.Compare(want, c.GuestTree(v.Path("")))
 	c.Expect(len(diffs) == 0, "%s: files differ after a remount: %s", v.Spec.ID, report.Head(strings.Join(diffs, "; "), 1500))
-	c.ExpectChkdsk(v.Letter)
-	v.Unmount()
-	v.Unplug()
-	v.HostVerify(want)
-	v.Done()
+	v.FinishWith(want)
 }
 
 func pages(c *harness.Ctx) {

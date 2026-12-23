@@ -70,7 +70,7 @@ func (l *lowresContainer) close() error { return l.winluks("close "+l.letter+":"
 func (l *lowresContainer) forceClose(round int) {
 	err := wait.Tries(30, 0, func() error {
 		err := l.winluks("close "+l.letter+": --force", vm.WinluksOpts{})
-		if err != nil && l.noneOpen() {
+		if err != nil && l.c.NoneOpen() {
 			return nil
 		}
 		if err != nil {
@@ -79,10 +79,6 @@ func (l *lowresContainer) forceClose(round int) {
 		return err
 	})
 	l.c.Expect(err == nil, "round %d: container could not be closed in 30 attempts:\n%v", round, err)
-}
-
-func (l *lowresContainer) noneOpen() bool {
-	return strings.Contains(l.c.Status(), "no containers are open")
 }
 
 // finish checks at the end that what the failures left is mounted (check looks at the volume),

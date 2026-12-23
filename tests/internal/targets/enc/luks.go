@@ -250,11 +250,7 @@ func (LUKS) PrepareDisk(req DiskRequest) (*PreparedDisk, error) {
 	if req.HostMade && req.FS != nil {
 		plainPath = filepath.Join(req.WorkDir, req.Name+"_plain_payload.img")
 		defer os.Remove(plainPath)
-		label := req.Label
-		if len(label) > 11 {
-			label = label[:11]
-		}
-		if err := req.FS.Mkfs(plainPath, req.Size, label, format.EncSector(), req.HostFiles); err != nil {
+		if err := req.FS.Mkfs(plainPath, req.Size, fs.Label(req.Label), format.EncSector(), req.HostFiles); err != nil {
 			return nil, fmt.Errorf("making %s payload for %s: %w", req.FS.Windows(), req.Name, err)
 		}
 	}
@@ -303,7 +299,7 @@ func (LUKS) Mount(g *vm.Guest, target MountTarget) (*MountResult, error) {
 func initialized(g *vm.Guest, target MountTarget, openOutput string) error {
 	switch {
 	case !target.HostMade:
-		return formatVolume(g, target.Letter, target.FS, target.Label)
+		return FormatVolume(g, target.Letter, target.FS, target.Label)
 	case target.FS.Caps().OwnVolumes:
 		if err := g.WaitDrive(target.Letter, 30*time.Second); err != nil {
 			return fmt.Errorf("host-made %s wasn't mounted: %w", target.FS.Windows(), err)

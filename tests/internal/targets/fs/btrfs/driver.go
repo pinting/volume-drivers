@@ -25,17 +25,20 @@ var (
 // guestDir is where the installer is put in the guest (it installs to C:\opt\winbtrfs).
 const guestDir = `C:\winbtrfs`
 
+// Uninstall is the command that removes an installed WinBtrfs.
+const Uninstall = `cmd /c "C:\opt\winbtrfs\uninstall.bat <nul 2>&1"`
+
 // Remove uninstalls WinBtrfs: it's deployed only for runs that test Btrfs.
 func (Btrfs) Remove(m *vm.Machine) error {
-	r, err := m.Guest.PS(`if (Get-Service btrfs -ErrorAction SilentlyContinue) { cmd /c "C:\opt\winbtrfs\uninstall.bat <nul 2>&1"; "RC=$LASTEXITCODE" } else { 'NONE' }`, 10*time.Minute)
+	rc, out, err := m.Guest.Run(`if (Get-Service btrfs -ErrorAction SilentlyContinue) { `+Uninstall+` } else { 'NONE' }`, 10*time.Minute)
 	if err != nil {
 		return err
 	}
-	if strings.Contains(r.Stdout, "NONE") {
+	if strings.Contains(out, "NONE") {
 		return nil
 	}
-	if !strings.Contains(r.Stdout, "RC=0") {
-		return fmt.Errorf("uninstalling WinBtrfs:\n%s", report.Tail(r.Stdout, 2000))
+	if rc != 0 {
+		return fmt.Errorf("uninstalling WinBtrfs (%d):\n%s", rc, report.Tail(out, 2000))
 	}
 	return m.Reboot(15 * time.Minute)
 }
@@ -78,12 +81,12 @@ func (Btrfs) Deploy(m *vm.Machine, repoRoot string) (string, error) {
 	if isCurrent() {
 		return "WinBtrfs: driver is current\n", nil
 	}
-	r, err := g.PS(`cmd /c "C:\winbtrfs\install.bat --uid 1000 <nul 2>&1"; "RC=$LASTEXITCODE"`, 10*time.Minute)
+	rc, out, err := g.Run(`cmd /c "C:\winbtrfs\install.bat --uid 1000 <nul 2>&1"`, 10*time.Minute)
 	if err != nil {
 		return "", err
 	}
-	if !strings.Contains(r.Stdout, "RC=0") {
-		return "", fmt.Errorf("installing WinBtrfs:\n%s", report.Tail(r.Stdout, 2000))
+	if rc != 0 {
+		return "", fmt.Errorf("installing WinBtrfs (%d):\n%s", rc, report.Tail(out, 2000))
 	}
 	if err := m.Reboot(15 * time.Minute); err != nil {
 		return "", fmt.Errorf("rebooting after WinBtrfs install: %w", err)

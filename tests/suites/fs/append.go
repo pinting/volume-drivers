@@ -32,9 +32,5 @@ func sharedAppend(c *harness.Ctx) {
 			c.Expect(strings.Contains(out, "APPEND_OK"), "F26 round %d, %s: %s", round, mode.name, out)
 		}
 	}
-	c.ExpectChkdsk(v.Letter)
-	v.Unmount()
-	v.Unplug()
-	v.HostCheck()
-	v.Done()
+	v.Finish()
 }

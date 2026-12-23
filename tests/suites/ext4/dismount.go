@@ -8,7 +8,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"os"
-	"strings"
 	"time"
 
 	"volume-drivers.test/internal/harness"
@@ -42,17 +41,10 @@ func testDismountWithOpenUnlinkedFile(c *harness.Ctx, opt string) {
 	defer os.Remove(disk)
 
 	outFile := c.Tool("e17_hold.txt")
-	c.PS("Remove-Item "+outFile+" -ErrorAction SilentlyContinue", time.Minute)
-	holder := c.Spawn(fmt.Sprintf(`%s holdunlink %s:\unlinked.bin`, c.Tool("e4test.exe"), letter), outFile)
-	ready := false
-	for i := 0; i < 30 && !ready; i++ {
-		ready = strings.Contains(c.Text(outFile), "HOLD_READY")
-		time.Sleep(time.Second)
-	}
-	c.Expect(ready, "%s: holdunlink did not reach HOLD_READY:\n%s", what, c.Text(outFile))
+	holder := holdUnlinked(c, letter, outFile)
 
-	out := c.PS(fmt.Sprintf(`fsutil volume dismount %s: 2>&1 | Out-String; "RC=$LASTEXITCODE"`, letter), time.Minute).Stdout
-	c.Expect(strings.Contains(out, "RC=0"), "%s: fsutil volume dismount: %s", what, out)
+	rc, out := c.Run(fmt.Sprintf(`fsutil volume dismount %s: 2>&1 | Out-String`, letter), time.Minute)
+	c.Expect(rc == 0, "%s: fsutil volume dismount: %s", what, out)
 	// the disk goes before anything mounts the volume again and tidies up
 	c.Detach("e17")
 	c.G.WaitDiskGone(vm.SerialOf("e17"), time.Minute)

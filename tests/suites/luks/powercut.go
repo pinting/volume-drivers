@@ -33,7 +33,7 @@ func powerCut(c *harness.Ctx) {
 		n := c.Attach(id, ct.Path, harness.DiskOpts{Cache: cd})
 		vol := c.Open(fmt.Sprintf("disk%d", n), pw, "--no-letter").Volume
 		ack := c.Tool("l6_ack.txt")
-		c.PS("Remove-Item "+ack+" -ErrorAction SilentlyContinue", 0)
+		c.Remove(ack)
 		b := guesttools.BlkRun{Device: guesttools.VolumeDevice(vol), Seed: seed, Epochs: 100000, IOs: ios, Threads: 8, MaxSectors: maxSectors, AckLog: ack}
 		pid := c.Spawn(c.Tool("blktest.exe")+" "+b.Args(), c.Tool("l6_out.txt"))
 		time.Sleep(delay)

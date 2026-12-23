@@ -131,7 +131,7 @@ func (NTFS) Read(img, work string) (image.Tree, error) {
 			_ = os.RemoveAll(filepath.Join(out, n))
 		}
 	}
-	return image.HashTree(out)
+	return image.ReadTree(out)
 }
 
 func (NTFS) VerifyLayout(read func(off, n int64) ([]byte, error), size int64, sector int) error {

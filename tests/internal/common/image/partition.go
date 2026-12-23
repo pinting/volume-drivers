@@ -63,25 +63,36 @@ func MBRDisk(path string, parts []Part, size int64, sector int) ([]int64, error)
 	if err := Sparse(path, size); err != nil {
 		return nil, err
 	}
-	mbr := make([]byte, 512)
+	mbr := partitionTable()
 	_, _ = rand.Read(mbr[440:444]) // disk signature
 	var offs []int64
 	pos := MiB
 	for i, p := range parts {
-		e := mbr[446+16*i:]
-		copy(e[1:4], []byte{0xfe, 0xff, 0xff})
-		e[4] = p.MBR
-		copy(e[5:8], []byte{0xfe, 0xff, 0xff})
-		binary.LittleEndian.PutUint32(e[8:], uint32(pos/int64(sector)))
-		binary.LittleEndian.PutUint32(e[12:], uint32(p.Size/int64(sector)))
+		putEntry(mbr, i, p.MBR, pos/int64(sector), p.Size/int64(sector))
 		if err := CopyRegion(p.Source, 0, path, pos, p.Size, false); err != nil {
 			return nil, err
 		}
 		offs = append(offs, pos)
 		pos += (p.Size + MiB - 1) / MiB * MiB
 	}
-	mbr[510], mbr[511] = 0x55, 0xaa
 	return offs, WriteAt(path, 0, mbr)
+}
+
+// partitionTable is an MBR or EBR without partitions.
+func partitionTable() []byte {
+	b := make([]byte, 512)
+	b[510], b[511] = 0x55, 0xaa
+	return b
+}
+
+// putEntry fills in entry i of a partition table: n sectors from lba on.
+func putEntry(table []byte, i int, typ byte, lba, n int64) {
+	e := table[446+16*i:]
+	copy(e[1:4], []byte{0xfe, 0xff, 0xff}) // (the CHS addresses: none)
+	e[4] = typ
+	copy(e[5:8], []byte{0xfe, 0xff, 0xff})
+	binary.LittleEndian.PutUint32(e[8:], uint32(lba))
+	binary.LittleEndian.PutUint32(e[12:], uint32(n))
 }
 
 // MBRPartition returns the byte offset and length of MBR partition n (1-based) of a disk image.
@@ -108,14 +119,6 @@ func MBRLogicalDisk(path string, parts []Part, size int64, sector int) ([]int64,
 	if err := Sparse(path, size); err != nil {
 		return nil, err
 	}
-	le := binary.LittleEndian
-	entry := func(b []byte, typ byte, lba, n int64) {
-		copy(b[1:4], []byte{0xfe, 0xff, 0xff})
-		b[4] = typ
-		copy(b[5:8], []byte{0xfe, 0xff, 0xff})
-		le.PutUint32(b[8:], uint32(lba))
-		le.PutUint32(b[12:], uint32(n))
-	}
 	s := int64(sector)
 	extStart := MiB
 	pos := extStart
@@ -132,21 +135,19 @@ func MBRLogicalDisk(path string, parts []Part, size int64, sector int) ([]int64,
 		pos = start + (p.Size+MiB-1)/MiB*MiB
 	}
 	for i, e := range ebrs {
-		b := make([]byte, 512)
-		entry(b[446:], parts[i].MBR, (e.part-e.at)/s, parts[i].Size/s)
+		b := partitionTable()
+		putEntry(b, 0, parts[i].MBR, (e.part-e.at)/s, parts[i].Size/s)
 		if i+1 < len(ebrs) {
 			next := ebrs[i+1]
 			end := next.part + (parts[i+1].Size+MiB-1)/MiB*MiB
-			entry(b[462:], 0x05, (next.at-extStart)/s, (end-next.at)/s)
+			putEntry(b, 1, 0x05, (next.at-extStart)/s, (end-next.at)/s)
 		}
-		b[510], b[511] = 0x55, 0xaa
 		if err := WriteAt(path, e.at, b); err != nil {
 			return nil, err
 		}
 	}
-	mbr := make([]byte, 512)
+	mbr := partitionTable()
 	_, _ = rand.Read(mbr[440:444])
-	entry(mbr[446:], 0x0F, extStart/s, (pos-extStart)/s)
-	mbr[510], mbr[511] = 0x55, 0xaa
+	putEntry(mbr, 0, 0x0F, extStart/s, (pos-extStart)/s)
 	return offs, WriteAt(path, 0, mbr)
 }

@@ -43,7 +43,7 @@ func databaseCut(c *harness.Ctx) {
 	told := func(p program) int { n, _ := strconv.Atoi(strings.TrimSpace(c.Text(p.ack))); return n }
 	for i, mode := range modes {
 		p := program{ack: c.Tool("f40_" + mode + "_ack.txt"), out: c.Tool("f40_" + mode + "_out.txt")}
-		c.PS("Remove-Item "+p.ack+" -ErrorAction SilentlyContinue", time.Minute)
+		c.Remove(p.ack)
 		p.pid = c.Spawn(fmt.Sprintf("%s sqlite-ack %s %s %s", tool, v.Path(mode+".db"), mode, p.ack), p.out)
 		programs[i] = p
 	}
@@ -89,10 +89,7 @@ func databaseCut(c *harness.Ctx) {
 				bad = append(bad, fmt.Sprintf("cut %d, %s: %s", i, mode, out))
 			}
 		}
-		c.ExpectChkdsk(v.Letter)
-		v.Unmount()
-		v.Unplug()
-		v.HostCheck()
+		v.CheckOut()
 	}
 	c.Expect(len(bad) == 0, "F40: %s", strings.Join(bad, "\n"))
 	v.Done()

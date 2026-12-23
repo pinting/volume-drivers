@@ -93,12 +93,12 @@ type Driver interface {
 // holding it (e4test offline: so that Windows can't mount it again in between), and waits for the
 // drive letter to go. It is UnmountOwnVolume of the drivers that make their own volume devices.
 func TakeOffline(g *vm.Guest, disk int, letter string) error {
-	r, err := g.PS(fmt.Sprintf(`cmd /c "%s\e4test.exe offline %s %d 2>&1"; "RC=$LASTEXITCODE"`, g.ToolDir, letter, disk), 5*time.Minute)
+	rc, out, err := g.Run(fmt.Sprintf(`cmd /c "%s\e4test.exe offline %s %d 2>&1"`, g.ToolDir, letter, disk), 5*time.Minute)
 	if err != nil {
 		return err
 	}
-	if !strings.Contains(r.Stdout, "RC=0") || !strings.Contains(r.Stdout, "OFFLINE_OK") {
-		return fmt.Errorf("dismounting %s: (disk %d) failed:\n%s", letter, disk, report.Tail(r.Stdout, 2000))
+	if rc != 0 || !strings.Contains(out, "OFFLINE_OK") {
+		return fmt.Errorf("dismounting %s: (disk %d) failed (%d):\n%s", letter, disk, rc, report.Tail(out, 2000))
 	}
 	return g.WaitDriveGone(letter, time.Minute)
 }
@@ -157,6 +157,9 @@ func Drivers() []Driver {
 	}
 	return out
 }
+
+// Label cuts a volume label to the 11 characters that every file system takes.
+func Label(s string) string { return s[:min(len(s), 11)] }
 
 // Recognized is how winluks.exe reports a volume it opened with this file system on it.
 func Recognized(f FileSystem, openOutput string) bool {

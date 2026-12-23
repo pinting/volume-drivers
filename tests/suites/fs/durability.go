@@ -83,10 +83,7 @@ func throughFS(c *harness.Ctx) {
 				c.Fatalf("F33: after %s, %s is %s", change, other, s)
 			}
 		}
-		c.ExpectChkdsk(v.Letter)
-		v.Unmount()
-		v.Unplug()
-		v.HostCheck()
+		v.CheckOut()
 	}
 	c.Expect(len(lost) == 0, "F33: a power cut right after the call would have undone: %s", strings.Join(lost, ", "))
 	v.Done()

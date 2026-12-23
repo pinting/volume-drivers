@@ -62,6 +62,29 @@ func (g *Guest) MustPS(script string, timeout time.Duration) (string, error) {
 	return r.Stdout, nil
 }
 
+var exitLine = regexp.MustCompile(`(?m)^RC=(-?\d*)\s*\z`)
+
+// Run runs a command line, in PowerShell's syntax, and returns the exit code of the last program in
+// it and what it printed. The code is -1 if no program ran; PowerShell's errors are in the output then.
+func (g *Guest) Run(command string, timeout time.Duration) (rc int, out string, err error) {
+	r, err := g.PS(command+"\n\"RC=$LASTEXITCODE\"", timeout)
+	if err != nil {
+		return -1, r.Stdout, err
+	}
+	out = strings.ReplaceAll(r.Stdout, "\r", "")
+	rc = -1
+	if m := exitLine.FindStringSubmatchIndex(out); m != nil {
+		if n, err := strconv.Atoi(out[m[2]:m[3]]); err == nil {
+			rc = n
+		}
+		out = out[:m[0]]
+	}
+	if rc != 0 && strings.TrimSpace(r.Stderr) != "" {
+		out += "\n" + r.Stderr
+	}
+	return rc, strings.TrimSpace(out), nil
+}
+
 // Out runs a script and returns its output (empty on failure; for queries whose absence of
 // output is an answer).
 func (g *Guest) Out(script string, timeout time.Duration) string {

@@ -6,8 +6,6 @@ package luks
 import (
 	"fmt"
 	"os"
-	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
@@ -23,17 +21,6 @@ func init() {
 	register(harness.Test{ID: "L9", Name: "readonly-trim", Run: readonlyTrim,
 		Title: "read-only (--readonly and write-protected media) refuses raw writes and leaves the disk unchanged; TRIM is " +
 			"refused unless allowed (--allow-discards or the header's persistent flag), and translated to the right ciphertext range"})
-}
-
-var trimsRE = regexp.MustCompile(`(\d+) trims`)
-
-func trimCount(st string) int {
-	m := trimsRE.FindStringSubmatch(st)
-	if m == nil {
-		return 0
-	}
-	n, _ := strconv.Atoi(m[1])
-	return n
 }
 
 func readonlyTrim(c *harness.Ctx) {
@@ -87,7 +74,7 @@ func readonlyTrim(c *harness.Ctx) {
 		// are garbage, whatever the disk below does
 		out := c.PS(fmt.Sprintf("& %s trim %s 0 1048576 0", c.Tool("blktest.exe"), guesttools.VolumeDevice(vol)), 0).Stdout
 		c.Expect(strings.Contains(out, "TRIM_FAILED"), "a TRIM asking for zeros afterwards wasn't refused: %s", out)
-		got := trimCount(c.Status())
+		got := luks.TrimCount(c.Status())
 		mapText := c.Text(mapFile)
 		c.Close(fmt.Sprint(vol))
 		c.Detach("l9t")

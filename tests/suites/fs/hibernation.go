@@ -100,7 +100,7 @@ func (h *hibState) loadAndFiles(tag string) []int {
 		c.CopyTree(v.Letter, tag)
 		c.MustPS(fmt.Sprintf("[IO.File]::WriteAllText('%s', '%s')", v.Path(tag+".txt"), text), 0)
 		out := c.Tool(fmt.Sprintf("f12_%s_out.txt", v.Letter))
-		c.PS("Remove-Item "+out+" -ErrorAction SilentlyContinue", 0)
+		c.Remove(out)
 		pids = append(pids, c.Spawn(fmt.Sprintf("%s fsx %s %d 1000000 8388608 %s", c.Tool("fsx.exe"), v.Path("fsx_"+tag+".bin"), c.Seed,
 			c.Tool(fmt.Sprintf("f12_%s_model.bin", v.Letter))), out))
 	}

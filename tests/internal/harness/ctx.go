@@ -225,6 +225,14 @@ func (c *Ctx) MustPS(script string, timeout time.Duration) string {
 	return out
 }
 
+// Run runs a command line in the guest (PowerShell syntax); returns the last program's exit code, and
+// what was printed.
+func (c *Ctx) Run(command string, timeout time.Duration) (rc int, out string) {
+	rc, out, err := c.G.Run(command, timeout)
+	c.Must(err, "running %s", report.Head(command, 200))
+	return rc, out
+}
+
 // GuestMemMiB returns the guest's physical memory and the part of it that is free, in MiB
 // (memory-pressure tests size their hogs from it, so they work with any VM_MEM).
 func (c *Ctx) GuestMemMiB() (total, free int) {
@@ -246,6 +254,22 @@ func (c *Ctx) SHA(path string) string {
 
 // Text reads a text file from the guest (empty string if missing).
 func (c *Ctx) Text(path string) string { return c.G.Text(path) }
+
+// WaitText waits until a guest text file contains want, and returns what is in it.
+func (c *Ctx) WaitText(path, want string, timeout time.Duration) string {
+	var text string
+	ok := wait.Until(timeout, time.Second, func() bool {
+		text = c.Text(path)
+		return strings.Contains(text, want)
+	})
+	c.Expect(ok, "%s: no %q within %s:\n%s", path, want, timeout, report.Tail(text, 2000))
+	return text
+}
+
+// Remove deletes a file in the guest, if it's there.
+func (c *Ctx) Remove(path string) {
+	c.PS("Remove-Item -Force -LiteralPath "+vm.Quote(path)+" -ErrorAction SilentlyContinue", time.Minute)
+}
 
 // Spawn launches a background command in the guest that outlives the WinRM shell.
 func (c *Ctx) Spawn(cmd, outFile string) int {
@@ -277,15 +301,8 @@ func (c *Ctx) PushTree() image.Tree {
 
 // CopyTree copies TreeGuest into letter:\sub using robocopy.
 func (c *Ctx) CopyTree(letter, sub string) {
-	out := c.PS(fmt.Sprintf(`robocopy %s %s:\%s /E /R:0 /W:0 /NFL /NDL /NJH /NP; "RC=$LASTEXITCODE"`,
-		TreeGuest, letter, sub), 30*time.Minute).Stdout
-	m := regexp.MustCompile(`RC=(\d+)`).FindStringSubmatch(out)
-	ok := false
-	if m != nil {
-		n, _ := strconv.Atoi(m[1])
-		ok = n < 8
-	}
-	c.Expect(ok, "robocopy to %s: failed:\n%s", letter, report.Tail(out, 2000))
+	rc, out := c.Run(fmt.Sprintf(`robocopy %s %s:\%s /E /R:0 /W:0 /NFL /NDL /NJH /NP`, TreeGuest, letter, sub), 30*time.Minute)
+	c.Expect(rc >= 0 && rc < 8, "robocopy to %s: failed (%d):\n%s", letter, rc, report.Tail(out, 2000))
 }
 
 // GuestTree hashes all files under root in the guest.
@@ -363,9 +380,7 @@ func (c *Ctx) ExpectChkdsk(letter string) {
 
 // Format formats letter: with the active file system.
 func (c *Ctx) Format(letter, label string) {
-	out := c.PS(fmt.Sprintf(`format %s: /FS:%s /Q /Y /V:%s 2>&1 | Out-String; "RC=$LASTEXITCODE"`,
-		letter, c.FS.Windows(), label), 30*time.Minute).Stdout
-	c.Expect(strings.Contains(out, "RC=0"), "format %s: as %s failed:\n%s", letter, c.FS.Windows(), report.Tail(out, 2000))
+	c.Must(enc.FormatVolume(c.G, letter, c.FS, label), "formatting %s:", letter)
 }
 
 // HostCheckFS verifies a plaintext file system image on the host with FS.Check.

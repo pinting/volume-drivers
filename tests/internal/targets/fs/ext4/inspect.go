@@ -100,12 +100,12 @@ func ReadLog(g *vm.Guest) string {
 
 // ReadStats returns WinExt4's diagnostic counters, or nil if the driver is not loaded.
 func ReadStats(g *vm.Guest) map[string]string {
-	r, err := g.PS(g.ToolDir+`\e4diag.exe stats; "RC=$LASTEXITCODE"`, time.Minute)
-	if err != nil || !strings.Contains(r.Stdout, "RC=0") {
+	rc, out, err := g.Run(g.ToolDir+`\e4diag.exe stats`, time.Minute)
+	if err != nil || rc != 0 {
 		return nil
 	}
 	stats := map[string]string{}
-	for _, line := range strings.Split(r.Stdout, "\n") {
+	for _, line := range strings.Split(out, "\n") {
 		if k, v, ok := strings.Cut(strings.TrimSpace(line), "="); ok {
 			stats[k] = v
 		}
@@ -116,14 +116,12 @@ func ReadStats(g *vm.Guest) map[string]string {
 // WalkTree walks root in the guest via e4diag walk and parses the e4walk manifest.
 func WalkTree(g *vm.Guest, root string) (ext4img.Tree, error) {
 	outFile := g.ToolDir + `\walk.txt`
-	cmd := fmt.Sprintf(`cmd /c "%s\e4diag.exe walk %s > %s 2> %s.err"; "RC=$LASTEXITCODE"; Get-Content -Raw %s.err`,
-		g.ToolDir, root, outFile, outFile, outFile)
-	r, err := g.PS(cmd, time.Hour)
+	rc, out, err := g.Run(fmt.Sprintf(`cmd /c "%s\e4diag.exe walk %s > %s 2> %[3]s.err"; Get-Content -Raw %[3]s.err`, g.ToolDir, root, outFile), time.Hour)
 	if err != nil {
 		return nil, err
 	}
-	if !strings.Contains(r.Stdout, "RC=0") {
-		return nil, fmt.Errorf("e4diag walk %s: %s", root, strings.TrimSpace(r.Stdout))
+	if rc != 0 {
+		return nil, fmt.Errorf("e4diag walk %s (%d): %s", root, rc, out)
 	}
 	data, err := g.Fetch(outFile)
 	if err != nil {

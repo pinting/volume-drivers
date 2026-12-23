@@ -139,24 +139,6 @@ func MakeTree(root string, seed uint64) (Tree, error) {
 	return out, nil
 }
 
-// HashTree hashes every file under root.
-func HashTree(root string) (Tree, error) {
-	out := Tree{}
-	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		h, err := FileSHA256(p)
-		if err != nil {
-			return err
-		}
-		rel, _ := filepath.Rel(root, p)
-		out[filepath.ToSlash(rel)] = h
-		return nil
-	})
-	return out, err
-}
-
 // Compare lists how got differs from expected; paths in got starting with one of ignore
 // are allowed extras, as are those in WindowsDirs.
 func Compare(expected, got Tree, ignore ...string) []string {

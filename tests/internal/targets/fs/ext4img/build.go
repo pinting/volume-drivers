@@ -10,39 +10,33 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"volume-drivers.test/internal/common/hostexec"
+	"volume-drivers.test/internal/common/image"
 )
 
-func run(name string, args ...string) (string, error) {
-	out, err := exec.Command(name, args...).CombinedOutput()
-	if err != nil {
-		s := string(out)
-		if len(s) > 3000 {
-			s = "..." + s[len(s)-3000:]
-		}
-		return s, fmt.Errorf("%s %s: %v\n%s", name, strings.Join(args, " "), err, s)
-	}
-	return string(out), nil
+// run runs a host program that must succeed; returns what it printed.
+func run(argv ...string) (string, error) {
+	r, err := hostexec.Must(nil, argv...)
+	return r.Output(), err
 }
 
 // Build makes the profile's image (img, a new file) from the source tree src.
 func Build(p Profile, src, img string) error {
 	os.Remove(img)
-	f, err := os.Create(img)
-	if err != nil {
+	if err := image.Sparse(img, int64(p.SizeMB)<<20); err != nil {
 		return err
 	}
-	f.Truncate(int64(p.SizeMB) << 20)
-	f.Close()
 	args := append([]string{"-F", "-q", "-L", "e4test"}, p.Mkfs...)
 	args = append(args, "-d", src, img)
-	if _, err := run("mkfs.ext4", args...); err != nil {
+	if _, err := run(append([]string{"mkfs.ext4"}, args...)...); err != nil {
 		return err
 	}
 	if p.Fix {
 		exec.Command("e2fsck", "-fy", img).Run()
 	}
 	if p.Tune != nil {
-		if _, err := run("tune2fs", append(p.Tune, img)...); err != nil {
+		if _, err := run(append([]string{"tune2fs"}, append(p.Tune, img)...)...); err != nil {
 			return err
 		}
 	}
@@ -54,7 +48,7 @@ func Build(p Profile, src, img string) error {
 	if p.Rehash {
 		exec.Command("e2fsck", "-fyD", img).Run()
 	}
-	_, err = run("e2fsck", "-fn", img)
+	_, err := run("e2fsck", "-fn", img)
 	return err
 }
 
@@ -111,8 +105,8 @@ func BuildWalker(repo, out, sanitize string) error {
 	args = append(args, hsrcs...)
 	args = append(args, srcs...)
 	args = append(args, "-lpthread")
-	if o, err := exec.Command("gcc", args...).CombinedOutput(); err != nil {
-		return fmt.Errorf("building e4walk: %v\n%s", err, o)
+	if _, err := run(append([]string{"gcc"}, args...)...); err != nil {
+		return fmt.Errorf("building e4walk: %w", err)
 	}
 	return nil
 }

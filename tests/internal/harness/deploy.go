@@ -67,7 +67,8 @@ func (e *Env) distFiles() ([]string, error) {
 
 // excludeFromDefender keeps Defender's ML heuristics off our tool folders, installed drivers and
 // test binaries, so that freshly built unsigned ones aren't quarantined mid-run. Mounted test
-// volumes remain scanned (IfsTest's Virus group relies on it).
+// volumes remain scanned (IfsTest's Virus group relies on it), and so are the files that programs
+// missing below open: a user's programs aren't excluded either.
 func (e *Env) excludeFromDefender() {
 	paths := []string{`C:\winluks`, `C:\fstests`, `C:\ifstest`, `C:\hlkstorage`}
 	for _, layer := range enc.All() {

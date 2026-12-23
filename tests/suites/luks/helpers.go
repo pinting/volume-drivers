@@ -35,12 +35,7 @@ func register(t harness.Test) {
 }
 
 func blktest(c *harness.Ctx, args string, timeout time.Duration) string {
-	r := c.PS(fmt.Sprintf(`& %s %s; "RC=$LASTEXITCODE"`, c.Tool("blktest.exe"), args), timeout)
-	out := r.Stdout
-	// PowerShell's own errors (blktest not started at all) go to stderr: keep them
-	if s := strings.TrimSpace(r.Stderr); s != "" && !strings.Contains(out, "RC=0") {
-		out += "\nSTDERR: " + report.Tail(s, 2000)
-	}
+	_, out := c.Run(fmt.Sprintf(`& %s %s`, c.Tool("blktest.exe"), args), timeout)
 	return out
 }
 

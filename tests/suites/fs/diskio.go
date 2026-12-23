@@ -68,11 +68,7 @@ New-SmbShare -Name wldiskio -Path '{{dir}}' -FullAccess Everyone | Out-Null
 	c.ExpectNoNewBugchecks(dumps)
 	c.PS(fmt.Sprintf("Remove-SmbShare -Name wldiskio -Force; Get-ChildItem %s -ErrorAction SilentlyContinue | Remove-Item -Force",
 		v.Path("dio")), 5*time.Minute)
-	c.ExpectChkdsk(v.Letter)
-	v.Unmount()
-	v.Unplug()
-	v.HostCheck()
-	v.Done()
+	v.Finish()
 	c.Expect(len(problems) == 0, "DiskIO found problems:\n%s", strings.Join(problems, "\n"))
 }
 

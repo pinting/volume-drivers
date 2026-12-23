@@ -49,8 +49,8 @@ func waitExt4Volumes(c *harness.Ctx, diskNum, wantCount int, what string) map[in
 
 // e4test runs a command of e4test.exe, which has to exit with 0 and print ok.
 func e4test(c *harness.Ctx, ok, args string, timeout time.Duration) string {
-	out := c.PS(fmt.Sprintf(`cmd /c "%s %s 2>&1"; "RC=$LASTEXITCODE"`, c.Tool("e4test.exe"), args), timeout).Stdout
-	c.Expect(strings.Contains(out, "RC=0") && strings.Contains(out, ok), "e4test %s failed (no %s, or not RC=0):\n%s", args, ok, report.Tail(out, 3000))
+	rc, out := c.Run(fmt.Sprintf(`cmd /c "%s %s 2>&1"`, c.Tool("e4test.exe"), args), timeout)
+	c.Expect(rc == 0 && strings.Contains(out, ok), "e4test %s failed (%d; %s expected):\n%s", args, rc, ok, report.Tail(out, 3000))
 	return out
 }
 

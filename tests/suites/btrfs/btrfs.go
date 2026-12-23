@@ -112,8 +112,8 @@ func formatted(c *harness.Ctx) {
 		{"mkbtrfs", `mkbtrfs.exe %s: NEW 2>&1 | Out-String`},
 	} {
 		v := c.NewVolume(harness.VolumeSpec{ID: "b2" + p.id[:2], Size: 400 * mib, HostFiles: image.Files{"old.txt": []byte("old")}})
-		out := c.PS(fmt.Sprintf(p.cmd, v.Letter)+`; "RC=$LASTEXITCODE"`, 10*time.Minute).Stdout
-		c.Expect(strings.Contains(out, "RC=0"), "B2 %s failed:\n%s", p.id, report.Tail(out, 2000))
+		rc, out := c.Run(fmt.Sprintf(p.cmd, v.Letter), 10*time.Minute)
+		c.Expect(rc == 0, "B2 %s failed:\n%s", p.id, report.Tail(out, 2000))
 		c.MustPS(fmt.Sprintf(`
 for ($i = 0; $i -lt 30 -and -not (Test-Path %[1]s:\); $i++) { Start-Sleep 1 }
 if (-not (Test-Path %[1]s:\)) { throw 'no volume after formatting' }`, v.Letter), 2*time.Minute)

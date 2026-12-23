@@ -85,13 +85,8 @@ func mediumCheck(c *harness.Ctx) {
 	writer = fsx(c.Seed + 1)
 	time.Sleep(4 * time.Second)
 	VerifyWanted(c, "other")
-	open := true
-	for i := 0; i < 30 && open; i++ {
-		time.Sleep(time.Second)
-		open = !strings.Contains(c.Status(), "no containers are open")
-	}
+	c.WaitNoneOpen(time.Minute, "the volume is still open on another medium")
 	c.G.Kill(writer)
-	c.Expect(!open, "the volume is still open on another medium:\n%s", c.Status())
 	v.Unplug()
 
 	// the first one is intact

@@ -67,7 +67,7 @@ func testPowerCutDuringMetadataStorm(c *harness.Ctx) {
 
 	ackFile := c.Tool("e8_ack.txt")
 	outFile := c.Tool("e8_out.txt")
-	c.PS("Remove-Item "+ackFile+" -ErrorAction SilentlyContinue", time.Minute)
+	c.Remove(ackFile)
 
 	pid := c.Spawn(fmt.Sprintf(`%s storm %s:\storm %s %d 600`, c.Tool("e4test.exe"), letter, ackFile, c.Seed+88), outFile)
 	time.Sleep(25 * time.Second)
@@ -142,6 +142,14 @@ func testLinuxAndWindowsOrphans(c *harness.Ctx, variant string, mkfsOpts []strin
 	verifyAllClean(c, disk, "E9 "+variant, true)
 }
 
+// holdUnlinked starts a program that creates unlinked.bin, deletes it and keeps it open; returns once it has.
+func holdUnlinked(c *harness.Ctx, letter, outFile string) (pid int) {
+	c.Remove(outFile)
+	pid = c.Spawn(fmt.Sprintf(`%s holdunlink %s:\unlinked.bin`, c.Tool("e4test.exe"), letter), outFile)
+	c.WaitText(outFile, "HOLD_READY", 30*time.Second)
+	return pid
+}
+
 func testPowerCutWithOpenUnlinkedFile(c *harness.Ctx) {
 	part := mkfsExt4(c, "e9_cut", "", 128)
 	disk := wrapMBR(c, "e9cut", part, 512)
@@ -154,19 +162,7 @@ func testPowerCutWithOpenUnlinkedFile(c *harness.Ctx) {
 	diskNum := c.Attach("e9cut", disk, harness.DiskOpts{Cache: cache})
 	letter := waitExt4Volumes(c, diskNum, 1, "E9 cut")[1].Letter()
 
-	outFile := c.Tool("e9_hold.txt")
-	c.PS("Remove-Item "+outFile+" -ErrorAction SilentlyContinue", time.Minute)
-	c.Spawn(fmt.Sprintf(`%s holdunlink %s:\unlinked.bin`, c.Tool("e4test.exe"), letter), outFile)
-
-	ready := false
-	for i := 0; i < 30; i++ {
-		if strings.Contains(c.Text(outFile), "HOLD_READY") {
-			ready = true
-			break
-		}
-		time.Sleep(time.Second)
-	}
-	c.Expect(ready, "E9 holdunlink did not reach HOLD_READY:\n%s", c.Text(outFile))
+	holdUnlinked(c, letter, c.Tool("e9_hold.txt"))
 
 	res, err := c.VM.PowerCut([]*nbdcache.Server{cache}, c.Seed+99, 0.5, 15*time.Minute)
 	c.Must(err, "E9 power cut")

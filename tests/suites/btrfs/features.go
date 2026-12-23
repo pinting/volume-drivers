@@ -474,10 +474,10 @@ func removal(c *harness.Ctx) {
 		_, err := btrfsfs.Btrfs{}.Deploy(c.VM, c.Root)
 		c.Must(err, "installing WinBtrfs again")
 	}()
-	r := c.PS(`cmd /c "C:\opt\winbtrfs\uninstall.bat <nul 2>&1"; "RC=$LASTEXITCODE"`, 10*time.Minute)
-	c.Expect(strings.Contains(r.Stdout, "RC=0"), "B7: uninstalling after the removal:\n%s", report.Tail(r.Stdout+r.Stderr, 2000))
+	rc, out := c.Run(btrfsfs.Uninstall, 10*time.Minute)
+	c.Expect(rc == 0, "B7: uninstalling after the removal:\n%s", report.Tail(out, 2000))
 	c.Must(c.VM.Reboot(15*time.Minute), "rebooting")
-	out := c.PS(`'SERVICE=' + [bool](Get-Service btrfs -ErrorAction SilentlyContinue)`, time.Minute).Stdout
+	out = c.PS(`'SERVICE=' + [bool](Get-Service btrfs -ErrorAction SilentlyContinue)`, time.Minute).Stdout
 	c.Expect(strings.Contains(out, "SERVICE=False"), "B7: WinBtrfs is still there: %s", out)
 	c.ExpectNoNewBugchecks(dumps)
 	v.Done()

@@ -11,6 +11,7 @@ import (
 
 	"volume-drivers.test/internal/common/image"
 	"volume-drivers.test/internal/common/pattern"
+	"volume-drivers.test/internal/common/wait"
 	"volume-drivers.test/internal/runtime/vm"
 	"volume-drivers.test/internal/targets/fs"
 	"volume-drivers.test/internal/targets/luks"
@@ -43,11 +44,7 @@ func (c *Ctx) PatternContainer(name string, f luks.Format, payload int64, seed u
 func (c *Ctx) FSContainer(name string, f luks.Format, payload int64, fsys fs.FileSystem, files image.Files) *luks.Container {
 	plain := c.Path(name + "_plain.img")
 	defer os.Remove(plain)
-	label := strings.ToUpper(name)
-	if len(label) > 11 {
-		label = label[:11]
-	}
-	c.Must(fsys.Mkfs(plain, payload, label, f.EncSector(), files), "making %s for %s", fsys.Windows(), name)
+	c.Must(fsys.Mkfs(plain, payload, fs.Label(strings.ToUpper(name)), f.EncSector(), files), "making %s for %s", fsys.Windows(), name)
 	return c.Container(name, f, payload, plain)
 }
 
@@ -130,6 +127,16 @@ func (c *Ctx) CloseRC(target string, force bool, wantRC int) string {
 func (c *Ctx) Status() string {
 	_, out := c.Winluks("status", vm.WinluksOpts{Timeout: 2 * time.Minute})
 	return out
+}
+
+// NoneOpen reports whether no container is open, as "winluks status" shows it.
+func (c *Ctx) NoneOpen() bool { return strings.Contains(c.Status(), "no containers are open") }
+
+// WaitNoneOpen fails the test unless the driver has let go of every container within timeout.
+func (c *Ctx) WaitNoneOpen(timeout time.Duration, why string) {
+	if !wait.Until(timeout, time.Second, c.NoneOpen) {
+		c.ExpectNoneOpen(why)
+	}
 }
 
 // ExpectNoneOpen asserts that no WinLUKS containers are currently open.

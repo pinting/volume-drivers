@@ -179,8 +179,8 @@ func (m *Machine) quitQEMU() {
 	_ = m.make("stop") // swtpm and pid files
 }
 
-// restart quits QEMU and starts a fresh one (paused: the caller continues it). The test
-// disks in keep (nil: all) are returned for plugging back in, with the ones left out.
+// restart quits QEMU and starts a fresh one (paused: the caller continues it). It returns the test
+// disks that were plugged in, for replug.
 func (m *Machine) restart(paused bool, whileOff func()) (map[string]*Disk, error) {
 	disks := m.disks
 	m.cuts++

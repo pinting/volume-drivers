@@ -65,9 +65,7 @@ func (c *Ctx) NewVolume(spec VolumeSpec) *Volume {
 	if spec.Label == "" {
 		spec.Label = strings.ToUpper(spec.ID)
 	}
-	if len(spec.Label) > 11 {
-		spec.Label = spec.Label[:11]
-	}
+	spec.Label = fs.Label(spec.Label)
 	if c.FS.Caps().HostOnly {
 		spec.HostMade = true // Windows cannot format this file system
 	}
@@ -236,6 +234,30 @@ func (v *Volume) HostVerify(expected image.Tree, ignore ...string) {
 	diffs := image.Compare(expected, got, ignore...)
 	v.c.Expect(len(diffs) == 0, "%s: files read on host differ from expected: %s",
 		v.Spec.ID, report.Head(strings.Join(diffs, "; "), 1500))
+}
+
+// CheckOut has chkdsk (in the guest) and the host's checker look at the file system, which is dismounted
+// and its disk unplugged in between.
+func (v *Volume) CheckOut() {
+	v.c.ExpectChkdsk(v.Letter)
+	v.Unmount()
+	v.Unplug()
+	v.HostCheck()
+}
+
+// Finish is how most tests end: CheckOut, then Done.
+func (v *Volume) Finish() {
+	v.CheckOut()
+	v.Done()
+}
+
+// FinishWith is Finish, and the host has to find exactly the files of want.
+func (v *Volume) FinishWith(want image.Tree) {
+	v.c.ExpectChkdsk(v.Letter)
+	v.Unmount()
+	v.Unplug()
+	v.HostVerify(want)
+	v.Done()
 }
 
 // Done verifies encryption-layer metadata integrity and deletes the disk image.

@@ -5,8 +5,6 @@ package fs
 
 import (
 	"fmt"
-	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
@@ -112,7 +110,7 @@ $f.Close()
 		trims := 0
 		for deadline := time.Now().Add(wait); time.Now().Before(deadline); {
 			time.Sleep(5 * time.Second)
-			trims = parseTrimCount(c.Status())
+			trims = luks.TrimCount(c.Status())
 			if allow && trims > 0 {
 				time.Sleep(10 * time.Second)
 				break
@@ -153,15 +151,4 @@ func testPersistentAllowDiscardsFlag(c *harness.Ctx, v *harness.Volume) {
 	c.Open(fmt.Sprintf("disk%d", diskNum), pw, "--letter "+v.Letter)
 	c.Expect(strings.Contains(c.Status(), "discards"), "persistent allow-discards LUKS2 header flag was ignored")
 	c.Close(v.Letter + ":")
-}
-
-var trimsRE = regexp.MustCompile(`(\d+) trims`)
-
-func parseTrimCount(status string) int {
-	m := trimsRE.FindStringSubmatch(status)
-	if m == nil {
-		return 0
-	}
-	n, _ := strconv.Atoi(m[1])
-	return n
 }

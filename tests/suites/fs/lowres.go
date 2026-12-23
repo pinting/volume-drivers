@@ -4,6 +4,7 @@
 package fs
 
 import (
+	_ "embed"
 	"fmt"
 	"regexp"
 	"strings"
@@ -35,32 +36,8 @@ var (
 	lowresReadOnlyRE = regexp.MustCompile(`(?s)WRITEFAIL: [^\n]*write protected.*\(first: [^\n]*Insufficient system resources`)
 )
 
-const lowresRoundPS = `
-$ErrorActionPreference = 'Stop'
-function Get-Sha($path) {
-    $h = [Security.Cryptography.SHA256]::Create()
-    [BitConverter]::ToString($h.ComputeHash([IO.File]::ReadAllBytes($path))).Replace('-', '').ToLower()
-}
-# failures are allowed: each step is tried a few times (the mount takes the most memory)
-function Attempt($name, $step) {
-    for ($k = 1; ; $k++) {
-        try { & $step; return } catch {
-            $m = "$($_.Exception.Message)"; if ($k -eq 1) { $first = $m }
-            if ($k -eq 8 -or $m -match 'ould not find file') { if ($k -gt 1 -and $first -ne $m) { "${name}: $m (first: $first)" } else { "${name}: $m" }; return }
-        }
-    }
-}
-for ($k = 0; $k -lt 60 -and -not [IO.Directory]::Exists('{{l}}:\'); $k++) { Start-Sleep -Milliseconds 50 }
-Attempt 'XFAIL' { "X=$(Get-Sha '{{l}}:\x.bin')" }
-Attempt 'WFAIL' { "W=$(Get-Sha '{{l}}:\w.bin')" }
-$buf = New-Object byte[] 4194304
-(New-Object Random {{i}}).NextBytes($buf)
-Attempt 'WRITEFAIL' {
-    $fs = New-Object IO.FileStream('{{l}}:\w.bin', 'Create', 'Write', 'None')
-    try { $fs.Write($buf, 0, $buf.Length); $fs.Flush($true) } finally { $fs.Dispose() }
-    "WRITTEN=$([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($buf)).Replace('-', '').ToLower())"
-}
-`
+//go:embed lowres_round.ps1
+var lowresRoundPS string
 
 var lowresHashRE = regexp.MustCompile(`(?m)^(X|W|WRITTEN)=([0-9a-f]{64})`)
 
@@ -100,7 +77,7 @@ func lowres(c *harness.Ctx) {
 	for round := 0; round < rounds; round++ {
 		if err := l.open(); err != nil {
 			l.failures.add("open", err.Error())
-			c.Expect(!strings.Contains(err.Error(), "in use") || !l.noneOpen(),
+			c.Expect(!strings.Contains(err.Error(), "in use") || !c.NoneOpen(),
 				"round %d: disk held open despite no active container (leaked handle):\n%v", round, err)
 			continue
 		}

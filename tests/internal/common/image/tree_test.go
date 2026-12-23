@@ -32,7 +32,7 @@ func TestMakeTree(t *testing.T) {
 	if got := hex.EncodeToString(h[:]); len(tree) != 257 || got != "05924eb9bfc6bf55adaf80ddf2664225d450b2dcc0094240becdb82e91c3136f" {
 		t.Errorf("tree: %d files, hash %s", len(tree), got)
 	}
-	back, err := HashTree(filepath.Join(filepath.Dir(filepath.Join(t.TempDir(), "x")), "tree"))
+	back, err := ReadTree(filepath.Join(filepath.Dir(filepath.Join(t.TempDir(), "x")), "tree"))
 	if err == nil && len(back) != 0 {
 		t.Errorf("HashTree of a missing directory: %v", back)
 	}

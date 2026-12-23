@@ -218,12 +218,7 @@ func testRemovalRacingForcedClose(c *harness.Ctx, v *harness.Volume) {
 			time.Sleep(time.Duration(round) * 100 * time.Millisecond)
 		}
 		v.Unplug()
-		open := true
-		for i := 0; i < 20 && open; i++ {
-			time.Sleep(time.Second)
-			open = !strings.Contains(c.Status(), "no containers are open")
-		}
-		c.Expect(!open, "round %d: the volume is still open after a forced close and a removal:\n%s", round, c.Status())
+		c.WaitNoneOpen(30*time.Second, fmt.Sprintf("round %d: the volume is still open after a forced close and a removal", round))
 		c.G.Kill(writer)
 		if closer != 0 {
 			c.G.Kill(closer)

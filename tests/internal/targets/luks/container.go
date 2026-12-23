@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 
 	"volume-drivers.test/internal/common/hostexec"
@@ -18,7 +19,10 @@ import (
 // headers and key slots).
 const DataOffset = 16 * image.MiB
 
-var cs = []string{"cryptsetup", "--batch-mode", "--disable-locks"}
+// cryptsetup is a command line of cryptsetup with the suite's defaults.
+func cryptsetup(args ...string) []string {
+	return append([]string{"cryptsetup", "--batch-mode", "--disable-locks"}, args...)
+}
 
 // Container is a LUKS container image whose header luksFormat wrote and whose payload
 // cryptsetup encrypted.
@@ -58,8 +62,8 @@ func Create(name, path string, pass []byte, f Format, payload int64, plain strin
 	if c.IsLUKS1() {
 		off = []string{"--align-payload", strconv.FormatInt(c.DataOffset/512, 10)}
 	}
-	args := append(append(append(append([]string{}, cs...), "luksFormat", "--key-file", "-", "--volume-key-file", vk), off...), f.Args()...)
-	if _, err := hostexec.Must(pass, append(args, path)...); err != nil {
+	args := slices.Concat(cryptsetup("luksFormat", "--key-file", "-", "--volume-key-file", vk), off, f.Args(), []string{path})
+	if _, err := hostexec.Must(pass, args...); err != nil {
 		return nil, err
 	}
 	if c.IsLUKS1() {
@@ -94,7 +98,7 @@ type segInfo struct {
 }
 
 func segment0(path string, extra ...string) (segInfo, error) {
-	r, err := hostexec.Must(nil, append(append([]string{"cryptsetup", "luksDump", "--dump-json-metadata"}, extra...), path)...)
+	r, err := hostexec.Must(nil, slices.Concat([]string{"cryptsetup", "luksDump", "--dump-json-metadata"}, extra, []string{path})...)
 	if err != nil {
 		return segInfo{}, err
 	}
@@ -201,7 +205,7 @@ func (c *Container) encryptWithCryptsetup(plain, vk string) error {
 	if err := os.Truncate(scratch, c.PayloadSize+2*DataOffset); err != nil {
 		return err
 	}
-	args := append(append([]string{}, cs...), "--force-offline-reencrypt", "reencrypt", "--encrypt", "--type", "luks2",
+	args := cryptsetup("--force-offline-reencrypt", "reencrypt", "--encrypt", "--type", "luks2",
 		"--cipher", c.Format.Cipher, "--key-size", strconv.Itoa(c.Format.KeyBits), "--sector-size", strconv.Itoa(c.Sector),
 		"--volume-key-file", vk, "--pbkdf", "pbkdf2", "--pbkdf-force-iterations", "1000",
 		"--reduce-device-size", strconv.FormatInt(2*DataOffset/512, 10)+"s", "--key-file", "-", scratch)
@@ -216,15 +220,6 @@ func (c *Container) encryptWithCryptsetup(plain, vk string) error {
 		return fmt.Errorf("scratch encryption: unexpected segment %+v", seg)
 	}
 	return image.CopyRegion(scratch, DataOffset, c.Path, c.DataOffset, c.PayloadSize, false)
-}
-
-// HeaderHash hashes the header area (everything before the payload) of the container as
-// it sits in disk at base.
-func (c *Container) HeaderHash(disk string, base int64) (string, error) {
-	if disk == "" {
-		disk = c.Path
-	}
-	return image.RegionSHA256(disk, base, c.DataOffset)
 }
 
 // DecryptTo decrypts the payload into plain, a sparse image; disk/base: where the container
@@ -261,11 +256,11 @@ func (c *Container) DecryptWithCryptsetup(plain, disk string, base int64) error 
 		return err
 	}
 	if c.IsLUKS1() { // offline LUKS1 reencryption needs a loop device: convert (metadata only)
-		if _, err := hostexec.Must(nil, append(append([]string{}, cs...), "convert", "--type", "luks2", tmp)...); err != nil {
+		if _, err := hostexec.Must(nil, cryptsetup("convert", "--type", "luks2", tmp)...); err != nil {
 			return err
 		}
 	}
-	args := append(append([]string{}, cs...), "--force-offline-reencrypt", "reencrypt", "--decrypt", "--header", hdr, "--key-file", "-", tmp)
+	args := cryptsetup("--force-offline-reencrypt", "reencrypt", "--decrypt", "--header", hdr, "--key-file", "-", tmp)
 	if _, err := hostexec.Must(c.Passphrase, args...); err != nil {
 		return err
 	}
@@ -275,15 +270,14 @@ func (c *Container) DecryptWithCryptsetup(plain, disk string, base int64) error 
 
 // AddKey adds a key slot: newKey (a file) unlocks it; extra: luksAddKey arguments.
 func (c *Container) AddKey(newKeyFile string, extra ...string) error {
-	args := append(append(append([]string{}, cs...), "luksAddKey", "--key-file", "-"), extra...)
-	_, err := hostexec.Must(c.Passphrase, append(args, c.Path, newKeyFile)...)
+	_, err := hostexec.Must(c.Passphrase, slices.Concat(cryptsetup("luksAddKey", "--key-file", "-"), extra, []string{c.Path, newKeyFile})...)
 	return err
 }
 
 // HeaderBackup writes the header to a file (a detached header).
 func (c *Container) HeaderBackup(file string) error {
 	_ = os.Remove(file)
-	_, err := hostexec.Must(nil, append(append([]string{}, cs...), "luksHeaderBackup", c.Path, "--header-backup-file", file)...)
+	_, err := hostexec.Must(nil, cryptsetup("luksHeaderBackup", c.Path, "--header-backup-file", file)...)
 	return err
 }
 
@@ -295,6 +289,6 @@ func (c *Container) Dump() (string, error) {
 
 // Cryptsetup runs cryptsetup with the suite's defaults on the container, the passphrase on stdin.
 func Cryptsetup(stdin []byte, args ...string) error {
-	_, err := hostexec.Must(stdin, append(append([]string{}, cs...), args...)...)
+	_, err := hostexec.Must(stdin, cryptsetup(args...)...)
 	return err
 }

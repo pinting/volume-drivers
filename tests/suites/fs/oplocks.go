@@ -32,12 +32,12 @@ var ownResultRE = regexp.MustCompile(`^(.*), (PASS|FAIL)(?: \((.*)\))?$`)
 // name): "" for a pass.
 func WinBtrfsTests(c *harness.Ctx, test, dir string) map[string]string {
 	c.Push(filepath.Join(c.Root, "build", "btrfs", "test.exe")) // (run make build)
-	out := c.PS(fmt.Sprintf(`cmd /c "%s %s %s 2>&1"; "OWN_RC=$LASTEXITCODE"`, c.Tool("test.exe"), test, dir), 40*time.Minute).Stdout
-	c.Expect(strings.Contains(out, "OWN_RC=0"), "WinBtrfs' test program (%s) didn't finish in %s:\n%s", test, dir, report.Tail(out, 2000))
+	rc, out := c.Run(fmt.Sprintf(`cmd /c "%s %s %s 2>&1"`, c.Tool("test.exe"), test, dir), 40*time.Minute)
+	c.Expect(rc == 0, "WinBtrfs' test program (%s) didn't finish in %s (%d):\n%s", test, dir, rc, report.Tail(out, 2000))
 	res := map[string]string{}
 	seen := map[string]int{}
 	group := ""
-	for _, l := range strings.Split(strings.ReplaceAll(out, "\r", ""), "\n") {
+	for _, l := range strings.Split(out, "\n") {
 		if g, ok := strings.CutPrefix(l, "Running test "); ok {
 			group = g
 		}
@@ -109,9 +109,5 @@ func oplocks(c *harness.Ctx) {
 	c.Logf("F35: %d tests, %d fail that pass on C:", total, len(worse))
 	c.Expect(total > 700, "F35: only %d results", total)
 	c.Expect(len(worse) == 0, "F35: %d tests pass on C:, but not here:\n%s", len(worse), strings.Join(worse, "\n"))
-	c.ExpectChkdsk(v.Letter)
-	v.Unmount()
-	v.Unplug()
-	v.HostCheck()
-	v.Done()
+	v.Finish()
 }

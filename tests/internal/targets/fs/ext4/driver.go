@@ -80,12 +80,8 @@ if ((Get-Service winext4).Status -ne 'Running') {
 		msg = "WinExt4: installed, guest rebooted\n"
 	}
 
-	st, err := g.PS(g.ToolDir+`\e4diag.exe stats; "RC=$LASTEXITCODE"`, time.Minute)
-	if err != nil {
-		return "", err
-	}
-	if !strings.Contains(st.Stdout, "RC=0") || !strings.Contains(st.Stdout, "self_test_failures=0") {
-		return "", fmt.Errorf("WinExt4 did not start cleanly: %s %s", st.Stdout, st.Stderr)
+	if st := ReadStats(g); st["self_test_failures"] != "0" {
+		return "", fmt.Errorf("WinExt4 did not start cleanly: %v", st)
 	}
 	return msg, nil
 }

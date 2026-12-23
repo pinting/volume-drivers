@@ -45,7 +45,7 @@ func fsxMany(c *harness.Ctx) {
 				seed := c.Seed + uint64(round*100+vi*10+k)
 				name := fmt.Sprintf("f19_%s_%d", v.Letter, k)
 				out := c.Tool(name + ".txt")
-				c.PS("Remove-Item "+out+" -ErrorAction SilentlyContinue", time.Minute)
+				c.Remove(out)
 				pids = append(pids, c.Spawn(fmt.Sprintf("%s fsx %s %d 3000 8388608 %s", c.Tool("fsx.exe"),
 					v.Path(fmt.Sprintf("fsx%d.bin", k)), seed, c.Tool(name+".bin")), out))
 				jobs = append(jobs, job{out, fmt.Sprintf("round %d, %s, seed %d", round, v.Spec.ID, seed)})
@@ -64,10 +64,6 @@ func fsxMany(c *harness.Ctx) {
 	c.Expect(len(bad) == 0, "%d of %d fsx runs failed:\n%s", len(bad), runs, strings.Join(bad, "\n"))
 
 	for _, v := range vols {
-		c.ExpectChkdsk(v.Letter)
-		v.Unmount()
-		v.Unplug()
-		v.HostCheck()
-		v.Done()
+		v.Finish()
 	}
 }

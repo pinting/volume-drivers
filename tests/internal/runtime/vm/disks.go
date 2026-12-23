@@ -43,6 +43,39 @@ func (m *Machine) blockNodes() ([]map[string]any, error) {
 	return nodes, err
 }
 
+// blockNode are the arguments of blockdev-add for test disk id's medium.
+func blockNode(id, image string, o DiskOpts) qmp.Args {
+	file := map[string]any{"driver": "file", "filename": image, "aio": "threads"}
+	if o.Cache != nil {
+		file = map[string]any{"driver": "nbd", "server": map[string]any{"type": "unix", "path": o.Cache.Socket}, "export": "disk"}
+	}
+	discard := "unmap"
+	if o.NoDiscard {
+		discard = "ignore"
+	}
+	return qmp.Args{"driver": "raw", "node-name": "n" + id, "read-only": o.ReadOnly,
+		"discard": discard, "file": file, "cache": map[string]any{"direct": false}}
+}
+
+// device is the QOM path of the device that does test disk id's I/O.
+func (d *Disk) device(id string) string {
+	dev := "/machine/peripheral/d" + id
+	if !d.Opts.NVMe {
+		dev += "/d" + id + ".0/legacy[0]" // (the SCSI disk that usb-storage makes for itself has no id)
+	}
+	return dev
+}
+
+// freePort returns a PCIe hotplug port without a disk, or "".
+func (m *Machine) freePort() string {
+	for _, p := range hotplugPorts {
+		if !slices.ContainsFunc(slices.Collect(maps.Values(m.disks)), func(d *Disk) bool { return d.port == p }) {
+			return p
+		}
+	}
+	return ""
+}
+
 // Attach hot-plugs image as test disk id: USB storage, or NVMe.
 func (m *Machine) Attach(id, image string, o DiskOpts) error {
 	if o.Sector == 0 {
@@ -66,33 +99,11 @@ func (m *Machine) Attach(id, image string, o DiskOpts) error {
 		return err
 	}
 	defer q.Close()
-	file := map[string]any{"driver": "file", "filename": image, "aio": "threads"}
-	if o.Cache != nil {
-		file = map[string]any{"driver": "nbd", "server": map[string]any{"type": "unix", "path": o.Cache.Socket}, "export": "disk"}
-	}
-	discard := "unmap"
-	if o.NoDiscard {
-		discard = "ignore"
-	}
-	if _, err := q.Cmd("blockdev-add", qmp.Args{"driver": "raw", "node-name": "n" + id, "read-only": o.ReadOnly,
-		"discard": discard, "file": file, "cache": map[string]any{"direct": false}}); err != nil {
-		return err
-	}
 	d := &Disk{Image: image, Opts: o}
 	args := qmp.Args{"id": "d" + id, "drive": "n" + id, "serial": o.Serial, "logical_block_size": o.Sector,
 		"physical_block_size": o.Phys}
 	if o.NVMe {
-		used := map[string]bool{}
-		for _, other := range m.disks {
-			used[other.port] = true
-		}
-		for _, p := range hotplugPorts {
-			if !used[p] {
-				d.port = p
-				break
-			}
-		}
-		if d.port == "" {
+		if d.port = m.freePort(); d.port == "" {
 			return fmt.Errorf("no free PCIe hotplug port for %s", id)
 		}
 		args["driver"], args["bus"] = "nvme", d.port
@@ -102,7 +113,11 @@ func (m *Machine) Attach(id, image string, o DiskOpts) error {
 			args["write-cache"] = "on"
 		}
 	}
+	if _, err := q.Cmd("blockdev-add", blockNode(id, image, o)); err != nil {
+		return err
+	}
 	if _, err := q.Cmd("device_add", args); err != nil {
+		_, _ = q.Cmd("blockdev-del", qmp.Args{"node-name": "n" + id})
 		return err
 	}
 	m.disks[id] = d
@@ -121,31 +136,24 @@ func (m *Machine) ChangeMedium(id, image string) error {
 		return err
 	}
 	defer q.Close()
-	// (the SCSI disk that usb-storage makes for itself has no id of its own)
-	dev := "/machine/peripheral/d" + id + "/d" + id + ".0/legacy[0]"
-	step := func(cmd string, args qmp.Args) error {
-		_, err := q.Cmd(cmd, args)
-		return err
-	}
-	if err := step("blockdev-open-tray", qmp.Args{"id": dev, "force": true}); err != nil {
-		return err
-	}
-	if err := step("blockdev-remove-medium", qmp.Args{"id": dev}); err != nil {
-		return err
-	}
-	time.Sleep(2 * time.Second) // nobody is faster
-	if err := step("blockdev-del", qmp.Args{"node-name": "n" + id}); err != nil {
-		return err
-	}
-	if err := step("blockdev-add", qmp.Args{"driver": "raw", "node-name": "n" + id, "discard": "unmap",
-		"file": map[string]any{"driver": "file", "filename": image, "aio": "threads"}, "cache": map[string]any{"direct": false}}); err != nil {
-		return err
-	}
-	if err := step("blockdev-insert-medium", qmp.Args{"id": dev, "node-name": "n" + id}); err != nil {
-		return err
-	}
-	if err := step("blockdev-close-tray", qmp.Args{"id": dev}); err != nil {
-		return err
+	dev, node := d.device(id), "n"+id
+	for _, step := range []struct {
+		cmd  string
+		args qmp.Args
+	}{
+		{"blockdev-open-tray", qmp.Args{"id": dev, "force": true}},
+		{"blockdev-remove-medium", qmp.Args{"id": dev}},
+		{"blockdev-del", qmp.Args{"node-name": node}},
+		{"blockdev-add", blockNode(id, image, DiskOpts{})},
+		{"blockdev-insert-medium", qmp.Args{"id": dev, "node-name": node}},
+		{"blockdev-close-tray", qmp.Args{"id": dev}},
+	} {
+		if step.cmd == "blockdev-del" {
+			time.Sleep(2 * time.Second) // nobody changes a card faster
+		}
+		if _, err := q.Cmd(step.cmd, step.args); err != nil {
+			return fmt.Errorf("%s: %w", step.cmd, err)
+		}
 	}
 	d.Image = image
 	return nil
@@ -157,11 +165,7 @@ func (m *Machine) SlowWrites(id string, bytesPerSecond int64) error {
 	if d == nil {
 		return fmt.Errorf("there's no disk %s", id)
 	}
-	dev := "/machine/peripheral/d" + id
-	if !d.Opts.NVMe {
-		dev += "/d" + id + ".0/legacy[0]" // (the SCSI disk that usb-storage makes for itself)
-	}
-	return m.QMP("block_set_io_throttle", qmp.Args{"id": dev,
+	return m.QMP("block_set_io_throttle", qmp.Args{"id": d.device(id),
 		"bps": 0, "bps_rd": 0, "bps_wr": bytesPerSecond, "iops": 0, "iops_rd": 0, "iops_wr": 0}, nil)
 }
 

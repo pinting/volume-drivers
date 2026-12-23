@@ -83,12 +83,7 @@ func interop(c *harness.Ctx) {
 		}
 		c.CopyTree(v.Letter, "tree")
 		expectTree(c, v.Path("tree"), tree, desc)
-		c.ExpectChkdsk(v.Letter)
-
-		v.Unmount()
-		v.Unplug()
-		v.HostVerify(want)
-		v.Done()
+		v.FinishWith(want)
 	}
 }
 
