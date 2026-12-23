@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -179,5 +180,27 @@ func TestCutCopy(t *testing.T) {
 	// the disk itself hasn't lost anything
 	if st := s.Stats(); st.PendingAtoms != 8 || st.Crashes != 0 {
 		t.Errorf("the disk changed: %+v", st)
+	}
+}
+
+// Refused writes fail and change nothing; what was there can be read, and later writes work.
+func TestRefuseWrites(t *testing.T) {
+	_, s := setup(t)
+	qemuIO(t, s.Socket, "writethrough", "write -P 1 0 64k")
+	s.RefuseWrites(true)
+	out, err := exec.Command("qemu-io", "-f", "raw", "-t", "writethrough", "-c", "write -P 2 0 4k", "nbd+unix:///?socket="+s.Socket).CombinedOutput()
+	if err == nil && !bytes.Contains(out, []byte("failed")) {
+		t.Fatalf("a refused write succeeded:\n%s", out)
+	}
+	if out := qemuIO(t, s.Socket, "writethrough", "read -P 1 0 64k"); strings.Contains(out, "failed") {
+		t.Fatalf("the refused write changed the disk:\n%s", out)
+	}
+	s.RefuseWrites(false)
+	qemuIO(t, s.Socket, "writethrough", "write -P 3 0 64k")
+	if out := qemuIO(t, s.Socket, "writethrough", "read -P 3 0 64k"); strings.Contains(out, "failed") {
+		t.Fatalf("a write after the refused one was lost:\n%s", out)
+	}
+	if st := s.Stats(); st.Refused == 0 || s.Err() != nil {
+		t.Fatalf("%+v, %v", st, s.Err())
 	}
 }

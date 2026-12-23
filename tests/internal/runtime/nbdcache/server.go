@@ -36,6 +36,7 @@ type Stats struct {
 	WriteZeroes    int `json:"write_zeroes"`
 	BytesWritten   int64
 	Crashes        int `json:"crashes"`
+	Refused        int `json:"refused"`
 	FailedWhileOff int
 	PendingAtoms   int `json:"pending_atoms"`
 	Clients        int
@@ -62,6 +63,7 @@ type Server struct {
 	atom    int64
 	pending map[int64][][]byte // atom index -> versions written since the last flush, oldest first
 	off     bool               // powered off by a crash
+	refuse  bool               // see RefuseWrites
 	armed   *armedCrash
 	stats   Stats
 	err     error // the first failure of the image file
@@ -150,6 +152,14 @@ func (s *Server) copyTo(dst string) error {
 func (s *Server) PowerOn() {
 	s.mu.Lock()
 	s.off = false
+	s.mu.Unlock()
+}
+
+// RefuseWrites has every write (and TRIM) fail from now on, or work again; reads and flushes go on:
+// a disk that can't store anything any more.
+func (s *Server) RefuseWrites(on bool) {
+	s.mu.Lock()
+	s.refuse = on
 	s.mu.Unlock()
 }
 

@@ -33,8 +33,8 @@ func init() {
 		OnlyEnc:    "none",
 		OnlyEncWhy: "a plain NVMe disk (WinLUKS's volumes aren't PnP)",
 		OnlyFS:     "btrfs",
-		Title: "an NVMe disk hot-unplugged politely (PCIe: Windows asks first) with an idle Btrfs volume mounted " +
-			"through WinBtrfs's own volume device: it goes, and what was written is on it",
+		Title: "an NVMe disk hot-unplugged politely (PCIe: Windows asks first) with a Btrfs volume mounted through " +
+			"WinBtrfs's own volume device and shown in Explorer: it goes, and what was written is on it",
 	})
 }
 
@@ -80,10 +80,14 @@ func politeUnplug(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "f23", Size: 256 * MiB, NVMe: true})
 	putFiles(c, v, files)
 	want := writeLate(c, v, files)
+
+	// Explorer showing a folder doesn't stand in the way: told that the disk is to go, it closes its handles
+	c.MustPS(fmt.Sprintf(`New-Item -ItemType Directory %s | Out-Null`, v.Path("shown")), time.Minute)
+	explorerOn(c, v.Letter, "shown")
 	time.Sleep(3 * time.Second)
 
 	err := c.VM.Detach("f23")
-	c.Expect(err == nil, "the polite unplug of the idle volume's disk failed (refused?): %v", err)
+	c.Expect(err == nil, "the polite unplug of the disk, with Explorer showing its volume, failed (refused?): %v", err)
 	if err != nil {
 		return
 	}

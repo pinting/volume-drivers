@@ -170,7 +170,8 @@ func (s *Server) serve(c net.Conn) {
 			s.mu.Unlock()
 			return
 		}
-		if a := s.armed; a != nil && (typ == cmdWrite || typ == cmdWriteZeroes || typ == cmdTrim) {
+		writes := typ == cmdWrite || typ == cmdWriteZeroes || typ == cmdTrim
+		if a := s.armed; a != nil && writes {
 			a.left--
 			if a.left <= 0 && !a.fired {
 				s.armed = nil
@@ -183,7 +184,10 @@ func (s *Server) serve(c net.Conn) {
 		case s.off && typ != cmdDisc:
 			errno = eIO
 			s.stats.FailedWhileOff++
-		case (typ == cmdRead || typ == cmdWrite || typ == cmdTrim || typ == cmdWriteZeroes) && off+ln > s.size:
+		case s.refuse && writes:
+			errno = eIO
+			s.stats.Refused++
+		case (typ == cmdRead || writes) && off+ln > s.size:
 			errno = eInval
 			if typ == cmdWrite {
 				errno = eNoSpc
