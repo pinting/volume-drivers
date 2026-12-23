@@ -9,6 +9,7 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -57,6 +58,93 @@ func TestOneHash(t *testing.T) {
 	}
 	runScript(t, walker, img, strings.Join(append(sc, "unlink d"), "\n")+"\n")
 	fsck(t, img, "with the names out")
+}
+
+// TestListingWhileGrowing lists a small directory in two goes and fills it in between, so that it
+// gets a block of its own or an index: a name that was there all along comes once, not twice.
+func TestListingWhileGrowing(t *testing.T) {
+	walker := e4walk(t)
+	for _, v := range []struct {
+		name, opts string
+		files      int
+	}{{"block", "^inline_data", 60}, {"inline", "inline_data", 8}, {"no index", "^dir_index", 60}} {
+		t.Run(v.name, func(t *testing.T) {
+			dir := t.TempDir()
+			img, src := filepath.Join(dir, "fs.img"), filepath.Join(dir, "src")
+			if err := os.MkdirAll(filepath.Join(src, "d"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for i := 0; i < v.files; i++ {
+				if err := os.WriteFile(filepath.Join(src, "d", fmt.Sprintf("f%d", i)), nil, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			run(t, "mkfs.ext4", "-q", "-F", "-b", "4096", "-O", v.opts, "-d", src, img, "16M")
+			sc := []string{fmt.Sprintf("list d %d", v.files/2)}
+			for i := 0; i < 400; i++ {
+				sc = append(sc, fmt.Sprintf("create d/new%d 644", i))
+			}
+			seen := map[string]int{}
+			for _, l := range strings.Split(runScript(t, walker, img, strings.Join(append(sc, "list d 0"), "\n")+"\n"), "\n") {
+				if n, ok := strings.CutPrefix(l, "listed "); ok {
+					seen[n]++
+				}
+			}
+			twice := 0
+			for n, times := range seen {
+				if times > 1 {
+					twice++
+					t.Logf("%s is listed %d times", n, times)
+				}
+			}
+			if twice > 0 {
+				t.Errorf("%d names are listed more than once", twice)
+			}
+			for i := 0; i < v.files; i++ {
+				if seen[fmt.Sprintf("f%d", i)] == 0 {
+					t.Errorf("f%d is missing", i)
+				}
+			}
+			fsck(t, img, "after filling the directory")
+		})
+	}
+}
+
+// TestDamagedNotEmpty removes a directory whose block can't be read: it has files, for all anyone
+// knows, so it isn't removed as an empty one.
+func TestDamagedNotEmpty(t *testing.T) {
+	walker := e4walk(t)
+	for _, opts := range []string{"metadata_csum", "^metadata_csum", "^metadata_csum,^dir_index"} {
+		t.Run(opts, func(t *testing.T) {
+			img := filepath.Join(t.TempDir(), "fs.img")
+			run(t, "mkfs.ext4", "-q", "-F", "-b", "4096", "-O", opts, img, "16M")
+			runScript(t, walker, img, "mkdir d 755\ncreate d/file 644\nmkdir e 755\n")
+			// (after debugfs' own line)
+			words := strings.Fields(run(t, "debugfs", "-R", "blocks /d", img))
+			blk, err := strconv.ParseInt(words[len(words)-1], 10, 64)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f, err := os.OpenFile(img, os.O_RDWR, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// ("."'s record length)
+			if _, err := f.WriteAt([]byte{3, 0}, blk*4096+4); err != nil {
+				t.Fatal(err)
+			}
+			f.Close()
+			script := img + ".script"
+			if err := os.WriteFile(script, []byte("try unlink d\ntry unlink e\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			// (its exit code tells of the damage, too)
+			out, _, _ := walkerRun(walker, nil, "-w", img, "run", script)
+			if !strings.Contains(out, "try 1 CORRUPT") || !strings.Contains(out, "try 2 OK") {
+				t.Fatalf("removing the damaged directory and a good one: %s", out)
+			}
+		})
+	}
 }
 
 // TestFullInlineDirs moves files between directories kept in their inodes when no block is

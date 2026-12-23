@@ -542,6 +542,35 @@ static void copy_of_a_file_being_written(void) {
     CloseHandle(src);
 }
 
+/* what a file held before someone emptied it doesn't come back when it grows, also not from the cache */
+static void emptied_while_open(void) {
+    HANDLE h = open_as(L"emptied", GENERIC_READ | GENERIC_WRITE, SHARE_ALL, CREATE_ALWAYS, 0), other;
+    OVERLAPPED at = { .Offset = 60 * 4096 };
+    DWORD n;
+
+    fill(h, 64, 'a');
+    other = open_as(L"emptied", GENERIC_WRITE, SHARE_ALL, CREATE_ALWAYS, 0);
+    if (GetFileSize(h, NULL) != 0)
+        wrong("the emptied file has %lu bytes", GetFileSize(h, NULL));
+    if (!WriteFile(h, "b", 1, &n, &at))
+        wrong("writing to it: error %lu", GetLastError());
+    all_is(h, 0, 60, 0, "the emptied file");
+    CloseHandle(other);
+    CloseHandle(h);
+}
+
+/* a folder isn't a volume of its own (asked for its volume's name, it must not give it) */
+static void volume_of_a_folder(void) {
+    wchar_t root[MAX_PATH];
+
+    CreateDirectoryW(in_dir(L"folder"), NULL);
+    make(L"folder\\file", "file");
+    if (!GetVolumePathNameW(in_dir(L"folder\\file"), root, MAX_PATH) || wcslen(root) != 3)
+        wrong("a file is on the volume %ls: error %lu", root, GetLastError());
+    if (!GetVolumePathNameW(in_dir(L"folder"), root, MAX_PATH) || wcslen(root) != 3)
+        wrong("a folder is on the volume %ls: error %lu", root, GetLastError());
+}
+
 /* ---- streams ---- */
 
 static int streams_seen(HANDLE h, const wchar_t* name) {
@@ -785,6 +814,8 @@ int wmain(int argc, wchar_t** argv) {
         { "the ranges of a sparse file", L"sparse", ranges_of_a_sparse_file },
         { "wild pointers", NULL, wild_pointers },
         { "a copy of a file being written", NULL, copy_of_a_file_being_written },
+        { "emptying an open file", NULL, emptied_while_open },
+        { "the volume of a folder", NULL, volume_of_a_folder },
         { "the streams of a file", L"streams", streams_of_a_file },
         { "stream names", L"streams", stream_names },
         { "the ACL of a new file", L"acl", acl_of_a_new_file },

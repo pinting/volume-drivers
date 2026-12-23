@@ -548,6 +548,26 @@ static int op_write(const char *path, uint64_t off, uint64_t len, uint32_t seed)
     return err;
 }
 
+/* prints the next n names (0: all that are left) of the script's one listing, which goes on
+ * from where it was whatever happens to the directory in between, as a program's does */
+static int op_list(const char *path, size_t n) {
+    static struct entlist l;
+    struct e4_inode *dir;
+    int err = resolve(path, &dir);
+    if (err)
+        return err;
+    size_t from = l.n;
+    l.limit = n;
+    l.got = 0;
+    e4_ilock_shared(dir);
+    err = e4_readdir(dir, l.last_next, collect, &l);
+    e4_iunlock(dir);
+    e4_iput(dir);
+    for (size_t i = from; i < l.n; i++)
+        printf("listed %s\n", l.e[i].name);
+    return err;
+}
+
 static int run_line(char *line) {
     char *v[8] = {0};
     int n = 0;
@@ -727,6 +747,9 @@ static int run_line(char *line) {
                 err = 0;
                 break;
             }
+    } else if (!strcmp(op, "list")) {
+        NEED(2);
+        err = op_list(v[1], strtoull(v[2], NULL, 0));
     } else if (!strcmp(op, "commit")) {
         err = e4_commit(fs);
     } else if (!strcmp(op, "nomem")) {
