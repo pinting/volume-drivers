@@ -93,10 +93,10 @@ type result struct {
 	seconds          int
 }
 
-// (a pass under Driver Verifier has a label: "F1[ext4@luks]+verifier")
+// (a pass under Driver Verifier has a label: "F1[ext4@luks]+verifier"; LUKS' own tests have no file system: "L1")
 var (
-	resultRE = regexp.MustCompile(`(?m)^(\d\d:\d\d:\d\d) ===== (\S+?\])(\+\S+)?: (PASS|FAIL|ERROR) \((\d+) s`)
-	startRE  = regexp.MustCompile(`(?m)^(\d\d:\d\d:\d\d) ===== (\S+?\](?:\+\S+)?): (.*)$`)
+	resultRE = regexp.MustCompile(`(?m)^(\d\d:\d\d:\d\d) ===== (\w+(?:\[\S+?\])?)(\+\S+)?: (PASS|FAIL|ERROR) \((\d+) s`)
+	startRE  = regexp.MustCompile(`(?m)^(\d\d:\d\d:\d\d) ===== (\w+(?:\[\S+?\])?(?:\+\S+)?): (.*)$`)
 )
 
 func parseResults(log string) (results []result) {

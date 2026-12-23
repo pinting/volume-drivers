@@ -15,16 +15,21 @@ const sampleLog = `22:33:08 ===== F4[btrfs@luks]: Flush really flushes: (31 s) n
 22:34:29 ===== B2[btrfs@luks]: FAIL (60 s, work peak 1 MiB, kept in /tmp/x, 22.3 GiB free)
 22:40:00 ===== E1[ext4@none]+verifier: PASS (5 s, work peak 1 MiB, 22.3 GiB free)
 22:50:00 ===== B2[btrfs@luks]: PASS (61 s, work peak 1 MiB, 22.3 GiB free)
+22:51:00 ===== L3: raw block oracle: blktest on every cipher
+22:52:00 ===== L3: FAIL (60 s, work peak 1 MiB, 22.3 GiB free)
+22:53:00 ===== L4+verifier: PASS (7 s, work peak 1 MiB, 22.3 GiB free)
+22:53:00 ===== summary
 F4[btrfs@luks]           PASS     21 s     21 MiB  flush
 `
 
 func TestResults(t *testing.T) {
 	r := parseResults(sampleLog)
-	want := []result{{"F4[btrfs@luks]", "PASS", "22:33:29", 21}, {"B2[btrfs@luks]", "PASS", "22:50:00", 61}, {"E1[ext4@none]", "PASS", "22:40:00", 5}}
+	want := []result{{"F4[btrfs@luks]", "PASS", "22:33:29", 21}, {"B2[btrfs@luks]", "PASS", "22:50:00", 61}, {"E1[ext4@none]", "PASS", "22:40:00", 5},
+		{"L3", "FAIL", "22:52:00", 60}, {"L4", "PASS", "22:53:00", 7}}
 	if !slices.Equal(r, want) {
 		t.Fatalf("got %v", r)
 	}
-	if s := testSeconds(sampleLog); s != 21+60+61+5 {
+	if s := testSeconds(sampleLog); s != 21+60+61+5+60+7 {
 		t.Fatalf("%d seconds", s)
 	}
 }
