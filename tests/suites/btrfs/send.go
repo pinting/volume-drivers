@@ -218,6 +218,8 @@ MoveTo 'in\it.txt' 'moved\it.txt'; DeleteAll 'in'; SetSize 'big.bin' 0; PutData 
 	// stopped sends first: that snapshot is deleted afterwards
 	btrtest(c, "snapshot", fmt.Sprintf(`%[1]s:\work %[1]s:\ spare ro`, l))
 	c.Logf("B17: %s", strings.TrimSpace(btrtest(c, "sendcancel", l+`:\spare 60`)))
+	c.Logf("B17: %s", strings.TrimSpace(btrtest(c, "senddismount", fmt.Sprintf(`%[1]s %[1]s:\s1`, l))))
+	c.MustPS(fmt.Sprintf(`for ($i = 0; $i -lt 30 -and -not (Test-Path %[1]s:\); $i++) { Start-Sleep 1 }`, l), 2*time.Minute)
 	c.MustPS(fmt.Sprintf(`[IO.Directory]::Delete('%[1]s:\spare', $true); [void](mkdir %[1]s:\streams, %[1]s:\churn)`, l), 5*time.Minute)
 
 	streams := []struct{ of, from string }{ // from: the parent, and the subvolumes to clone from

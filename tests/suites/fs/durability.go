@@ -123,7 +123,9 @@ $f.Close()
 	c.Expect(s2.FUAWrites > s1.FUAWrites || s2.Flushes > s1.Flushes,
 		"write-through reached disk neither as FUA nor flush: %+v -> %+v", s1, s2)
 
-	// 3. Clean unmount must flush the disk.
+	// 3. Clean unmount must flush the disk. It needs something to flush: the write-through may have left nothing.
+	c.MustPS(harness.RenderPS(`[IO.File]::WriteAllBytes('{{path}}', (New-Object byte[] 1048576))`,
+		map[string]string{"path": v.Path("unflushed.bin")}), 0)
 	v.Unmount()
 	s3 := cache.Stats()
 	if v.Encrypted() {
@@ -131,6 +133,7 @@ $f.Close()
 	} else {
 		c.Logf("plain disk offlined: %d atom(s) remaining in disk volatile cache", s3.PendingAtoms)
 	}
+	c.Expect(s3.BytesWritten-s2.BytesWritten >= 1<<20, "dismount did not write the last file: %+v -> %+v", s2, s3)
 	c.Expect(s3.Flushes > s2.Flushes, "dismount did not flush the disk: %+v -> %+v", s2, s3)
 
 	v.Unplug()

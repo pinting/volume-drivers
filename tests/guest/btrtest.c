@@ -45,6 +45,7 @@
 //   delsubvol <letter> <rounds>          deletes subvolumes while their files are open and mapped, goes on using the handles,
 //                                        and asks for sends and snapshots of them; <letter>:\keep is a read-only subvolume
 //                                        for that; "DELSUBVOL rounds=N free=N to N"
+//   senddismount <letter> <subvolume>    dismounts the volume in the middle of a send, which then ends with an error
 // Each ends with "<COMMAND>_OK" if it worked.
 
 #define WIN32_NO_STATUS
@@ -1515,6 +1516,42 @@ static int cmd_send(const wchar_t* stream, const wchar_t* dir, const wchar_t* su
     return 0;
 }
 
+static int cmd_senddismount(const wchar_t* letter, const wchar_t* subvol) {
+    uint8_t* buf = malloc(1 << 20);
+    HANDLE h, v;
+    wchar_t path[8];
+    NTSTATUS status, again;
+    ULONG n;
+    DWORD ret;
+
+    enable_manage_volume();
+    h = open_path(subvol, FILE_READ_ATTRIBUTES, OPEN_EXISTING);
+    check(start_send(h, 0, NULL), "FSCTL_BTRFS_SEND_SUBVOL");
+    check(read_send(h, buf, 5000, &n), "FSCTL_BTRFS_READ_SEND_BUFFER"); // (the driver has more, and waits)
+
+    swprintf(path, 8, L"\\\\.\\%lc:", letter[0]);
+    v = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (v == INVALID_HANDLE_VALUE || !DeviceIoControl(v, FSCTL_DISMOUNT_VOLUME, NULL, 0, NULL, 0, &ret, NULL))
+        die("dismounting");
+    CloseHandle(v);
+
+    // h keeps the old volume
+    status = read_send(h, buf, 1 << 20, &n);
+    again = start_send(h, 0, NULL);
+    printf("SENDDISMOUNT read=%08lx start=%08lx\n", (unsigned long)status, (unsigned long)again);
+    if (status >= 0 || status == STATUS_END_OF_FILE) {
+        printf("FAIL the send goes on after the dismount, or looks complete\n");
+        return 1;
+    }
+    if (again >= 0) {
+        printf("FAIL a send starts on the dismounted volume\n");
+        return 1;
+    }
+    CloseHandle(h);
+    printf("SENDDISMOUNT_OK\n");
+    return 0;
+}
+
 static int cmd_sendcancel(const wchar_t* subvol, int times) {
     uint8_t* buf = malloc(1 << 20);
     LONG before = 0, after;
@@ -1855,6 +1892,8 @@ int wmain(int argc, wchar_t** argv) {
         return cmd_send(argv[2], argv[3], argv[4], argc - 5, argv + 5);
     if (argc >= 4 && !wcscmp(c, L"sendcancel"))
         return cmd_sendcancel(argv[2], _wtoi(argv[3]));
+    if (argc >= 4 && !wcscmp(c, L"senddismount"))
+        return cmd_senddismount(argv[2], argv[3]);
     if (argc >= 4 && !wcscmp(c, L"delsubvol"))
         return cmd_delsubvol(argv[2], _wtoi(argv[3]));
     fprintf(stderr, "usage: see btrtest.c\n");
