@@ -358,7 +358,7 @@ static void op(const uint8_t *p) {
             if (p[0] % 32 == 28)
                 e4_rename(in, tmp, len, src, nd, n, len2, victim, 0);
             else if (!dir)
-                e4_link(nd, n, len2, src);
+                e4_link(nd, n, len2, src, victim);
             while (nv)
                 e4_iunlock(v[--nv]);
         }

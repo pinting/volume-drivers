@@ -137,9 +137,43 @@ func (m *model) genLink(add func(string), base string) {
 	_, n, _ := m.lookup(src)
 	p, d := m.dirOf(base)
 	name := m.newName(d)
-	add(fmt.Sprintf("link %s %s", src, join(p, name)))
+	if victim := m.victim(d, n); victim != "" && m.r.Intn(3) == 0 {
+		add(fmt.Sprintf("link %s %s replace", src, join(p, victim)))
+		old := d.children[victim]
+		if old == n {
+			return // two names of one inode: nothing happens
+		}
+		m.dropName(old)
+		name = victim
+	} else {
+		add(fmt.Sprintf("link %s %s", src, join(p, name)))
+	}
 	d.children[name] = n
 	n.names++
+}
+
+// victim picks a name in d that n may replace ("": there's none).
+func (m *model) victim(d, n *mnode) string {
+	var cands []string
+	for name, c := range d.children {
+		if c.foreign || (c.typ == 'd') != (n.typ == 'd') || (c.typ == 'd' && (c == n || len(c.children) > 0)) {
+			continue
+		}
+		cands = append(cands, name)
+	}
+	if len(cands) == 0 {
+		return ""
+	}
+	sort.Strings(cands)
+	return cands[m.r.Intn(len(cands))]
+}
+
+// dropName takes one name from n.
+func (m *model) dropName(n *mnode) {
+	n.names--
+	if n.names == 0 && !m.isHeld(n) {
+		m.used -= int64(len(n.data))
+	}
 }
 
 func (m *model) genUnlink(add func(string), base string) {
@@ -158,10 +192,7 @@ func (m *model) genUnlink(add func(string), base string) {
 	add("unlink " + p)
 	delete(dir.children, name)
 	if n.typ != 'd' {
-		n.names--
-		if n.names == 0 && !m.isHeld(n) {
-			m.used -= int64(len(n.data))
-		}
+		m.dropName(n)
 	}
 }
 
@@ -178,18 +209,9 @@ func (m *model) genRename(add func(string), base string) {
 	}
 	name := m.newName(d)
 	var victim *mnode
-	if m.r.Intn(3) == 0 && len(d.children) > 0 {
-		var cands []string
-		for cn, c := range d.children {
-			if c == sn || c.foreign || (c.typ == 'd') != (sn.typ == 'd') || (c.typ == 'd' && len(c.children) > 0) {
-				continue
-			}
-			cands = append(cands, cn)
-		}
-		sort.Strings(cands)
-		if len(cands) > 0 {
-			name = cands[m.r.Intn(len(cands))]
-			victim = d.children[name]
+	if m.r.Intn(3) == 0 {
+		if v := m.victim(d, sn); v != "" {
+			name, victim = v, d.children[v]
 		}
 	}
 	if victim != nil && victim.typ != 'd' && sn.typ != 'd' && sdir == d && sname == name {
@@ -201,10 +223,7 @@ func (m *model) genRename(add func(string), base string) {
 	}
 	delete(sdir.children, sname)
 	if victim != nil && victim.typ != 'd' {
-		victim.names--
-		if victim.names == 0 && !m.isHeld(victim) {
-			m.used -= int64(len(victim.data))
-		}
+		m.dropName(victim)
 	}
 	d.children[name] = sn
 }

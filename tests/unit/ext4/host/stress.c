@@ -212,7 +212,7 @@ static void op_rename_or_link(struct thread *t, bool link) {
             e4_getattr(in, &a);
             if (link) {
                 if ((a.mode & E4_S_IFMT) != E4_S_IFDIR)
-                    check("link", e4_link(d2, n2, l2, in));
+                    check("link", e4_link(d2, n2, l2, in, victim));
             } else
                 check("rename", e4_rename(d1, n1, l1, in, d2, n2, l2, victim, 0));
             while (n)

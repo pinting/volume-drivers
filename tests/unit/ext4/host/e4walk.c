@@ -618,11 +618,17 @@ static int run_line(char *line) {
         err = resolve(v[1], &in);
         if (!err)
             err = split(v[2], &dir, &name);
+        if (!err && n > 3 && !strcmp(v[3], "replace"))
+            err = resolve(v[2], &victim);
         if (!err) {
             e4_ilock_excl(dir);
             if (in != dir)
                 e4_ilock_excl(in);
-            err = e4_link(dir, name, strlen(name), in);
+            if (victim && victim != in && victim != dir)
+                e4_ilock_excl(victim);
+            err = e4_link(dir, name, strlen(name), in, victim);
+            if (victim && victim != in && victim != dir)
+                e4_iunlock(victim);
             if (in != dir)
                 e4_iunlock(in);
             e4_iunlock(dir);
