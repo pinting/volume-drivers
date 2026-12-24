@@ -24,7 +24,7 @@ func init() {
 		OnlyEnc: "none",
 		Run:     unreadableLeaf,
 		Title: "one block of the file system's tree can't be read: the file whose extents are in it gives an error, not zeros, the folder " +
-			"whose names are in it isn't listed in part, and nothing new takes the number of a file that can't be seen",
+			"whose names are in it isn't listed in part, nothing new takes the number of a file that can't be seen, and a balance stops",
 	})
 }
 
@@ -37,8 +37,8 @@ type leaf struct {
 	total int
 }
 
-// leaves returns those of the tree of the files, in their order, of a file system on one disk with one copy of everything.
-func leaves(c *harness.Ctx, a *array) (all []*leaf) {
+// leaves returns those of a tree, in their order, of a file system on one disk with one copy of everything.
+func leaves(c *harness.Ctx, a *array, tree string) (all []*leaf) {
 	disk, fs := c.Path("leaves_disk.img"), c.Path("leaves_fs.img")
 	defer os.Remove(disk)
 	defer os.Remove(fs)
@@ -65,7 +65,7 @@ func leaves(c *harness.Ctx, a *array) (all []*leaf) {
 		}
 	}
 	var last *leaf
-	for _, l := range dump("5") {
+	for _, l := range dump(tree) {
 		var n int
 		var v int64
 		l = strings.TrimSpace(l)
@@ -126,7 +126,7 @@ for ($i = 0; $i -lt %[4]d; $i++) { [IO.File]::WriteAllText(('%[1]s:\names\a file
 	a.forget()
 	want, count := hash(), fmt.Sprint(names)
 	c.Expect(len(want) == 64 && list() == count, "B22: before anything fails: %q, %s files", want, list())
-	all := leaves(c, a)
+	all := leaves(c, a, "5")
 	c.Logf("B22: the tree has %d leaves", len(all))
 
 	for _, p := range []struct {
@@ -160,6 +160,28 @@ for ($i = 0; $i -lt %[4]d; $i++) { [IO.File]::WriteAllText(('%[1]s:\names\a file
 		c.Expect(h == want && n == count, "B22, %s can be read again: %s, not %s; %s files, not %s", p.what, h, want, n, count)
 		c.MustPS(fmt.Sprintf(`[IO.File]::WriteAllText('%[1]s:\after.txt', 'x'); Remove-Item %[1]s:\after.txt`, a.letter), time.Minute)
 	}
+
+	// Nor may anything be moved whose users can't all be found.
+	extents := leaves(c, a, "2")
+	c.Expect(len(extents) > 4, "B22: the tree of the extents has only %d leaves", len(extents))
+	for _, i := range []int{len(extents) / 3, len(extents) - 1} {
+		at := fmt.Sprintf("block %d of %d of the list of extents", i+1, len(extents))
+		before := a.failed()
+		a.forget() // (it couldn't be mounted later: what's used of each chunk is in this tree, too)
+		a.disks[0].FailReads(nbdcache.Range{Start: extents[i].disk, End: extents[i].disk + nodeSize})
+		out := c.PS(fmt.Sprintf(`cmd /c "%s balance %s 2>&1"`, c.Tool("btrtest.exe"), a.letter), 10*time.Minute).Stdout
+		c.Logf("B22, %s: %s", at, lastLines(out, 1))
+		c.Expect(!strings.Contains(out, "BALANCE_OK"), "B22, %s: the balance says that all went well", at)
+		c.Expect(a.failed() > before, "B22, %s: no read failed", at)
+		a.works()
+		c.PS(fmt.Sprintf(`fsutil volume dismount %[1]s:; for ($i = 0; $i -lt 30 -and -not (Test-Path %[1]s:\); $i++) { Start-Sleep 1 }`, a.letter), 2*time.Minute)
+		h, n := hash(), list()
+		c.Expect(h == want && n == count, "B22, %s can be read again: %s, not %s; %s files, not %s", at, h, want, n, count)
+	}
+	btrtest(c, "balance", a.letter)
+	a.forget()
+	h, n := hash(), list()
+	c.Expect(h == want && n == count, "B22, after a balance: %s, not %s; %s files, not %s", h, want, n, count)
 	a.dismount()
 	disk, fs := c.Path("b22_medium.img"), c.Path("b22_fs.img")
 	defer os.Remove(disk)
