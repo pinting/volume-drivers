@@ -132,6 +132,11 @@ func expectState(c *harness.Ctx, when string, state func(*harness.Ctx) string, w
 func testInstallers(c *harness.Ctx) {
 	const pw = "e19 installers"
 	dumps := c.Bugchecks()
+	// WinBtrfs' files in C:\opt\bin would keep it in the PATH
+	c.MustPS(`[void](New-Item -ItemType Directory -Force C:\e19); Get-Item C:\opt\bin\btrfs.exe,C:\opt\bin\uninstall-winbtrfs.bat -ErrorAction SilentlyContinue | Move-Item -Destination C:\e19 -Force; exit 0`, time.Minute)
+	c.Defer(func() {
+		c.PS(`if (Test-Path C:\e19) { [void](New-Item -ItemType Directory -Force C:\opt\bin); Get-ChildItem C:\e19 | Move-Item -Destination C:\opt\bin -Force; [IO.Directory]::Delete('C:\e19') }`, time.Minute)
+	})
 	// a failure may leave a driver uninstalled: put back what the other tests need
 	c.Defer(func() {
 		c.PS(`taskkill /F /IM winlukstray.exe 2>&1 | Out-Null

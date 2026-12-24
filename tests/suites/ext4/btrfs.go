@@ -30,7 +30,9 @@ func btrfsState(c *harness.Ctx) string {
 	return strings.ReplaceAll(strings.TrimSpace(c.MustPS(`
 'service ' + [bool](Get-Service btrfs -ErrorAction SilentlyContinue)
 foreach ($f in 'drivers\btrfs.sys','shellbtrfs.dll','ubtrfs.dll','mkbtrfs.exe') { "file $f " + (Test-Path "$env:SystemRoot\System32\$f") }
-'folder ' + (Test-Path C:\opt\winbtrfs)
+'command ' + (Test-Path C:\opt\bin\btrfs.exe)
+'uninstaller ' + (Test-Path C:\opt\bin\uninstall-winbtrfs.bat)
+'path ' + (([Environment]::GetEnvironmentVariable('Path', 'Machine') -split ';') -contains 'C:\opt\bin')
 'package ' + [bool](Select-String -Quiet -SimpleMatch -Path "$env:SystemRoot\INF\oem*.inf" 'ROOT\btrfs')
 foreach ($s in 'Root','TrustedPublisher') { "$s " + [bool](Get-ChildItem "Cert:\LocalMachine\$s" | Where-Object Subject -like 'CN=WinBtrfs on *') }
 'key ' + [bool](Get-ChildItem Cert:\LocalMachine\My | Where-Object Subject -like 'CN=WinBtrfs on *')
@@ -43,7 +45,7 @@ func testBtrfsInstaller(c *harness.Ctx) {
 	expect := func(when string, installed bool) {
 		yes := map[bool]string{true: " True", false: " False"}[installed]
 		var want []string
-		for _, l := range []string{"service", `file drivers\btrfs.sys`, "file shellbtrfs.dll", "file ubtrfs.dll", "file mkbtrfs.exe", "folder", "package", "Root", "TrustedPublisher"} {
+		for _, l := range []string{"service", `file drivers\btrfs.sys`, "file shellbtrfs.dll", "file ubtrfs.dll", "file mkbtrfs.exe", "command", "uninstaller", "path", "package", "Root", "TrustedPublisher"} {
 			want = append(want, l+yes)
 		}
 		want = append(want, "key False", "shell"+yes)
@@ -66,9 +68,21 @@ func testBtrfsInstaller(c *harness.Ctx) {
 	c.MustPS(`Add-MpPreference -ExclusionPath C:\inst,C:\opt -ErrorAction SilentlyContinue`, 2*time.Minute)
 	c.Must(btrfsfs.PushInstaller(c.G, c.Root, `C:\inst\btrfs`), "pushing WinBtrfs")
 	if strings.Contains(btrfsState(c), "service True") { // (from tests of Btrfs)
-		must(`C:\opt\winbtrfs\uninstall.bat`)
+		must(`C:\opt\bin\uninstall-winbtrfs.bat`)
 		reboot()
 	}
+	// The PATH has to go with the last tool. What the harness and WinExt4 have there is put aside meanwhile.
+	c.MustPS(`if (Test-Path C:\opt\bin) { Rename-Item C:\opt\bin bin.e20 }
+$p = [Environment]::GetEnvironmentVariable('Path', 'Machine'); Set-Content C:\inst\path.txt $p
+[Environment]::SetEnvironmentVariable('Path', (($p -split ';' | Where-Object { $_ -and $_.TrimEnd('\') -ne 'C:\opt\bin' }) -join ';'), 'Machine')`, time.Minute)
+	c.Defer(func() {
+		c.PS(`if (Test-Path C:\opt\bin.e20) {
+    foreach ($f in @(Get-ChildItem C:\opt\bin -ErrorAction SilentlyContinue)) { Move-Item $f.FullName C:\opt\bin.e20 -Force }
+    if (Test-Path C:\opt\bin) { [IO.Directory]::Delete('C:\opt\bin') }
+    Rename-Item C:\opt\bin.e20 bin
+    [Environment]::SetEnvironmentVariable('Path', (Get-Content C:\inst\path.txt), 'Machine')
+}`, 2*time.Minute)
+	})
 	expect("before installing", false)
 
 	// as uninstall.bat leaves it, if nobody has logged on after the restart
@@ -93,7 +107,8 @@ $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 	rc, out := batch(c, `C:\inst\btrfs\install.bat`, "--dir-mode", "rwx", "<nul")
 	c.Expect(rc != 0 && strings.Contains(out, "not permissions"), "E20: install.bat --dir-mode rwx: exit code %d\n%s", rc, out)
 	expect("after installing again", true)
-	expectLocked(c, "E20 after installing", makeLockUser(c), `C:\opt\winbtrfs`, `amd64\btrfs.sys`)
+	expectLocked(c, "E20 after installing", makeLockUser(c), `C:\opt\bin`, `btrfs.exe`)
+	c.Expect(!strings.Contains(c.MustPS(`Test-Path C:\opt\bin\winbtrfs-setup`, time.Minute), "True"), "E20: install.bat left its temporary folder")
 	reboot()
 	c.Expect(strings.TrimSpace(c.MustPS(`(Get-Service btrfs).Status`, time.Minute)) == "Running", "E20: WinBtrfs doesn't run")
 
@@ -105,6 +120,7 @@ Initialize-Disk %[1]d -PartitionStyle GPT
 $p = New-Partition -DiskNumber %[1]d -UseMaximumSize -AssignDriveLetter
 $l = $p.DriveLetter
 mkbtrfs.exe "${l}:" e20
+if ((Get-Command btrfs.exe).Source -ne 'C:\opt\bin\btrfs.exe') { throw 'btrfs is not in the PATH' }
 if ($LASTEXITCODE) { throw "mkbtrfs: $LASTEXITCODE" }
 for ($i = 0; $i -lt 30; $i++) { $d = [IO.DriveInfo]::GetDrives() | Where-Object { $_.IsReady -and $_.DriveFormat -eq 'Btrfs' }; if ($d) { break }; Start-Sleep 1 }
 if (-not $d) { throw 'no Btrfs volume' }
@@ -159,7 +175,7 @@ public static string Owner(string name) {
 	c.EjectIdle("e20u")
 	c.Detach("e20u")
 
-	must(`C:\opt\winbtrfs\uninstall.bat`)
+	must(`C:\opt\bin\uninstall-winbtrfs.bat`)
 	rc, out = batch(c, `C:\inst\btrfs\install.bat`, "<nul")
 	c.Expect(rc != 0 && strings.Contains(out, "Restart Windows"), "E20: install.bat between uninstall.bat and the restart: exit code %d\n%s", rc, out)
 	reboot()

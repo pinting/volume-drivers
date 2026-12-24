@@ -75,10 +75,12 @@ None of this would be possible without the work of the people named first in eac
   lists the bugs fixed on the way.
 * RAID0, 1, 10, 5 and 6, subvolumes, snapshots, send and receive, reflink copies, compression
   (zlib, LZO, Zstd), scrub, balance, ACLs and alternate data streams.
-* Flushes and write-through writes commit before they return. USB disks set for quick removal
-  commit within 100 ms of a change.
+* Flushes and write-through writes commit before they return. On USB disks set for quick removal,
+  everything written is on the disk within about a second.
+* A `btrfs` command, used like the one on Linux, for subvolumes, snapshots, send and receive,
+  devices, balance and scrub.
 * No code comes from Linux or other GPL sources, so it stays under the LGPL v3.
-* Tested like the other drivers, plus tests of Btrfs' own (`B1` to `B24`). After each test
+* Tested like the other drivers, plus tests of Btrfs' own (`B1` to `B25`). After each test
   `btrfs check` reads the disk on the host.
 * `install.bat` maps your Windows account and Administrators to a Linux user (WinBtrfs' `Mappings`
   and `GroupMappings`), so the files you create belong to that user.
@@ -93,7 +95,6 @@ None of this would be possible without the work of the people named first in eac
 
 ## Limitations
 
-What is undecided, unexplained or not finished yet is in [OPEN-QUESTIONS.md](OPEN-QUESTIONS.md).
 
 All drivers:
 
@@ -175,9 +176,9 @@ Back up your disks first.
    Each driver's folder has an `install.bat` of its own, too. If Defender quarantines the files,
    exclude them: `Add-MpPreference -ExclusionPath C:\opt,C:\Windows\System32\drivers`
 
-   Only administrators may change `C:\opt\bin` and `C:\opt\winbtrfs` (programs that run as
-   administrator start from them), nor rename `C:\opt`. The installers set that, and stop if they
-   find a file there that an administrator didn't put there.
+   Only administrators may change `C:\opt\bin` (programs that run as administrator start from it),
+   or rename `C:\opt`. The installers set that, and stop if they find a file there that an
+   administrator didn't put there.
 4. Open the container from the tray icon or an elevated prompt. Leave out `--readonly` once you
    trust the drivers.
 
@@ -188,8 +189,8 @@ Back up your disks first.
    ```
 
 
-To uninstall, run `C:\opt\bin\uninstall-winluks.bat`, `C:\opt\bin\uninstall-winext4.bat` and
-`C:\opt\winbtrfs\uninstall.bat` and restart, then `bcdedit /set testsigning off`.
+To uninstall, run `uninstall-winluks.bat`, `uninstall-winext4.bat` and `uninstall-winbtrfs.bat` in
+`C:\opt\bin` and restart, then `bcdedit /set testsigning off`.
 
 ## Building and testing
 

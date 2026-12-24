@@ -123,6 +123,15 @@ for ($i = 0; $i -lt %[4]d; $i++) { [IO.File]::WriteAllText(('%[1]s:\names\a file
 	list := func() string {
 		return strings.TrimSpace(c.PS(fmt.Sprintf(`try { "$([IO.Directory]::GetFiles('%[1]s:\names').Count)" } catch { 'ERROR' }`, a.letter), 5*time.Minute).Stdout)
 	}
+	// whatever has failed: what the disk holds is a whole file system
+	check := func(when string) {
+		disk, fs := c.Path("b22_medium.img"), c.Path("b22_fs.img")
+		defer os.Remove(disk)
+		defer os.Remove(fs)
+		c.Must(a.disks[0].Medium(disk), "copying the disk")
+		c.Must(image.CopyRegion(disk, partOf, fs, 0, arrayDisk, true), "copying the file system")
+		c.HostCheckFS(fs, "B22, "+when)
+	}
 	a.forget()
 	want, count := hash(), fmt.Sprint(names)
 	c.Expect(len(want) == 64 && list() == count, "B22: before anything fails: %q, %s files", want, list())
@@ -158,7 +167,8 @@ for ($i = 0; $i -lt %[4]d; $i++) { [IO.File]::WriteAllText(('%[1]s:\names\a file
 		a.forget()
 		h, n := hash(), list()
 		c.Expect(h == want && n == count, "B22, %s can be read again: %s, not %s; %s files, not %s", p.what, h, want, n, count)
-		c.MustPS(fmt.Sprintf(`[IO.File]::WriteAllText('%[1]s:\after.txt', 'x'); Remove-Item %[1]s:\after.txt`, a.letter), time.Minute)
+		c.MustPS(fmt.Sprintf(`[IO.File]::WriteAllText('%[1]s:\after.txt', 'x'); Remove-Item %[1]s:\after.txt; Write-VolumeCache %[1]s`, a.letter), time.Minute)
+		check(p.what)
 	}
 
 	// Nor may anything be moved whose users can't all be found.
@@ -177,18 +187,14 @@ for ($i = 0; $i -lt %[4]d; $i++) { [IO.File]::WriteAllText(('%[1]s:\names\a file
 		c.PS(fmt.Sprintf(`fsutil volume dismount %[1]s:; for ($i = 0; $i -lt 30 -and -not (Test-Path %[1]s:\); $i++) { Start-Sleep 1 }`, a.letter), 2*time.Minute)
 		h, n := hash(), list()
 		c.Expect(h == want && n == count, "B22, %s can be read again: %s, not %s; %s files, not %s", at, h, want, n, count)
+		check(at)
 	}
 	btrtest(c, "balance", a.letter)
 	a.forget()
 	h, n := hash(), list()
 	c.Expect(h == want && n == count, "B22, after a balance: %s, not %s; %s files, not %s", h, want, n, count)
 	a.dismount()
-	disk, fs := c.Path("b22_medium.img"), c.Path("b22_fs.img")
-	defer os.Remove(disk)
-	defer os.Remove(fs)
-	c.Must(a.disks[0].Medium(disk), "copying the disk")
-	c.Must(image.CopyRegion(disk, partOf, fs, 0, arrayDisk, true), "copying the file system")
-	c.HostCheckFS(fs, "B22, in the end")
+	check("in the end")
 	c.Detach(a.disk(0))
 	a.disks[0].Stop()
 	c.ExpectNoNewBugchecks(dumps)

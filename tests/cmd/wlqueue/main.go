@@ -236,11 +236,12 @@ func (q queue) passed(p part) bool {
 	return err == nil && string(b) == q.version(p)
 }
 
-// version names the drivers a part tests: the last commits of their source.
+// version names the drivers a part tests: the last commits of their source. What Explorer and the command line use to
+// control WinBtrfs is no part of its driver: B17, B25 and E20 are enough for a change there.
 func (q queue) version(p part) string {
 	var v []string
 	for _, d := range p.drivers() {
-		out, err := exec.Command("git", "-C", filepath.Join(q.root, d), "log", "-1", "--format=%h", "--", "src").Output()
+		out, err := exec.Command("git", "-C", filepath.Join(q.root, d), "log", "-1", "--format=%h", "--", "src", ":(exclude)src/cli", ":(exclude)src/shellext", ":(exclude)src/*.inf").Output()
 		if err != nil {
 			out = []byte("?")
 		}

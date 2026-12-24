@@ -128,7 +128,6 @@ install: build
 	$(WLVM) push 'C:\install\luks' $(DIST)/luks/*
 	$(WLVM) push 'C:\install\ext4' $(DIST)/ext4/*
 	$(WLVM) push 'C:\install\btrfs' $(DIST)/btrfs/*.*
-	$(WLVM) push 'C:\install\btrfs\amd64' $(DIST)/btrfs/amd64/*
 	$(PS) 'cmd /c "C:\install\install.bat $(INSTALL_FLAGS) 2>&1 <nul"; if ($$LASTEXITCODE -ne 0) { throw "install.bat failed" }'
 	$(PS) 'Restart-Computer -Force' || true
 	sleep 15

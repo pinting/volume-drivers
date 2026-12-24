@@ -22,11 +22,14 @@ var (
 	_ fs.OnDemand = Btrfs{}
 )
 
-// guestDir is where the installer is put in the guest (it installs to C:\opt\winbtrfs).
+// guestDir is where the installer is put in the guest (it installs to C:\opt\bin).
 const guestDir = `C:\winbtrfs`
 
 // Uninstall is the command that removes an installed WinBtrfs.
-const Uninstall = `cmd /c "C:\opt\winbtrfs\uninstall.bat <nul 2>&1"`
+const Uninstall = `cmd /c "C:\opt\bin\uninstall-winbtrfs.bat <nul 2>&1"`
+
+// Command is the command line tool of WinBtrfs, as installed.
+const Command = `C:\opt\bin\btrfs.exe`
 
 // Remove uninstalls WinBtrfs: it's deployed only for runs that test Btrfs.
 func (Btrfs) Remove(m *vm.Machine) error {
@@ -48,25 +51,17 @@ func (Btrfs) DistDir(string) string { return "" }
 
 // PushInstaller copies the WinBtrfs built here, with its install.bat, to a guest directory.
 func PushInstaller(g *vm.Guest, repoRoot, dir string) error {
-	for sub, names := range map[string][]string{
-		"":      {"btrfs.inf", "btrfs-vol.inf", "install.bat", "uninstall.bat"},
-		"amd64": {"btrfs.sys", "shellbtrfs.dll", "ubtrfs.dll", "mkbtrfs.exe"},
-	} {
-		var paths []string
-		for _, n := range names {
-			paths = append(paths, filepath.Join(repoRoot, "dist", "btrfs", sub, n))
-		}
-		if err := g.Push(strings.TrimSuffix(dir+`\`+sub, `\`), paths...); err != nil {
-			return err
-		}
+	var paths []string
+	for _, n := range []string{"btrfs.inf", "btrfs-vol.inf", "install.bat", "uninstall.bat", "btrfs.sys", "shellbtrfs.dll", "ubtrfs.dll", "mkbtrfs.exe", "btrfs.exe"} {
+		paths = append(paths, filepath.Join(repoRoot, "dist", "btrfs", n))
 	}
-	return nil
+	return g.Push(dir, paths...)
 }
 
 // Deploy runs install.bat if the guest doesn't run the WinBtrfs built here, and restarts it.
 func (Btrfs) Deploy(m *vm.Machine, repoRoot string) (string, error) {
 	g := m.Guest
-	if _, err := os.Stat(filepath.Join(repoRoot, "dist", "btrfs", "amd64", "btrfs.sys")); err != nil {
+	if _, err := os.Stat(filepath.Join(repoRoot, "dist", "btrfs", "btrfs.sys")); err != nil {
 		return "", fmt.Errorf("%w (run make build)", err)
 	}
 	if _, err := g.MustPS(`Add-MpPreference -ExclusionPath C:\winbtrfs,C:\opt,C:\Windows\System32\drivers\btrfs.sys -ErrorAction SilentlyContinue`, 2*time.Minute); err != nil {
@@ -75,8 +70,9 @@ func (Btrfs) Deploy(m *vm.Machine, repoRoot string) (string, error) {
 	if err := PushInstaller(g, repoRoot, guestDir); err != nil {
 		return "", err
 	}
-	const current = `"CURRENT=" + ((Get-Service btrfs -ErrorAction SilentlyContinue).Status -eq 'Running' -and
- (Get-FileHash C:\winbtrfs\amd64\btrfs.sys).Hash -eq (Get-FileHash C:\Windows\System32\drivers\btrfs.sys -ErrorAction SilentlyContinue).Hash)`
+	const current = `"CURRENT=" + ((Get-Service btrfs -ErrorAction SilentlyContinue).Status -eq 'Running' -and -not (@{
+	'btrfs.sys' = 'C:\Windows\System32\drivers'; 'shellbtrfs.dll' = 'C:\Windows\System32'; 'btrfs.exe' = 'C:\opt\bin' }.GetEnumerator() |
+ Where-Object { (Get-FileHash "C:\winbtrfs\$($_.Key)").Hash -ne (Get-FileHash "$($_.Value)\$($_.Key)" -ErrorAction SilentlyContinue).Hash }))`
 	isCurrent := func() bool { return strings.Contains(g.Out(current, time.Minute), "CURRENT=True") }
 	if isCurrent() {
 		return "WinBtrfs: driver is current\n", nil

@@ -86,16 +86,21 @@ func withoutADisk(c *harness.Ctx, profile string, disks int) {
 
 	want := image.Tree{}
 	n := uint64(0)
+	const gaps, small = 1000, 12 << 10
+	guest := `C:\wltree20`
 	change := func(name string) { // new files, one that takes the place of an old one, and one less
 		dir := c.Path(name)
 		files := image.Files{"replaced.bin": pattern.Bytes(c.Seed, 8300+n, 2*mib+int(n)*1001)}
 		for i := range 20 {
 			files[fmt.Sprintf("%s/f%02d.bin", name, i)] = pattern.Bytes(c.Seed, 8320+n*20+uint64(i), 50+i*17001)
 		}
+		// each time a part of the gaps between old files is filled (see below)
+		for i := range gaps / 8 {
+			files[fmt.Sprintf("%s/g%03d.bin", name, i)] = pattern.Bytes(c.Seed, 9000+n*gaps+uint64(i), small)
+		}
 		n++
 		c.Must(files.Write(dir), "writing files")
 		defer os.RemoveAll(dir)
-		guest := `C:\wltree20`
 		c.Must(c.G.PushTree(dir, guest), "pushing files")
 		c.MustPS(fmt.Sprintf(`robocopy %[1]s %[2]s:\ /E /IS /R:0 /W:0 /NFL /NDL /NJH /NP | Out-Null; if ($LASTEXITCODE -ge 8) { throw "robocopy: $LASTEXITCODE" }
 Remove-Item -Recurse -Force %[1]s; Write-VolumeCache %[2]s -ErrorAction Stop; exit 0`, guest, a.letter), 5*time.Minute)
@@ -113,6 +118,25 @@ Remove-Item -Recurse -Force %[1]s; Write-VolumeCache %[2]s -ErrorAction Stop; ex
 	}
 	attach(all...)
 	mount(0)
+	// Stripes that are full of gaps: whatever is written into one keeps a neighbour that was written long before, maybe
+	// while a disk was away. The stripe gets new parity then, which mustn't be made from what that disk still has.
+	files := image.Files{}
+	for i := range gaps {
+		files[fmt.Sprintf("gaps/%04d.bin", i)] = pattern.Bytes(c.Seed, 100000+uint64(i), small)
+	}
+	c.Must(files.Write(c.Path("gaps")), "writing files")
+	c.Must(c.G.PushTree(c.Path("gaps"), guest), "pushing files")
+	_ = os.RemoveAll(c.Path("gaps"))
+	c.MustPS(fmt.Sprintf(`robocopy %[1]s %[2]s:\ /E /R:0 /W:0 /NFL /NDL /NJH /NP | Out-Null; if ($LASTEXITCODE -ge 8) { throw "robocopy: $LASTEXITCODE" }
+Remove-Item -Recurse -Force %[1]s; Write-VolumeCache %[2]s -ErrorAction Stop
+for ($i = 0; $i -lt %[3]d; $i++) { if ($i %% 4) { [IO.File]::Delete(('%[2]s:\gaps\{0:d4}.bin' -f $i)) } }
+Write-VolumeCache %[2]s -ErrorAction Stop; exit 0`, guest, a.letter, gaps), 5*time.Minute)
+	for name, h := range files.Tree() {
+		var i int
+		if _, err := fmt.Sscanf(name, "gaps/%d.bin", &i); err != nil || i%4 == 0 {
+			want[name] = h
+		}
+	}
 	change("first")
 	a.forget()
 	a.expect(want, "with all disks")
