@@ -119,7 +119,7 @@ WinBtrfsFork:
   once.
 * If a commit fails, the volume is read-only until it is mounted again.
 * Defragmentation isn't implemented. Quotas aren't kept up to date.
-* RAID on removable disks isn't supported.
+* RAID on removable disks only works with partitions of a Linux type.
 
 ## Installing
 
