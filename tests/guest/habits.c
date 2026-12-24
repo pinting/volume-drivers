@@ -974,6 +974,31 @@ static void short_symlink(void) {
     }
 }
 
+/* A reparse point set through a handle to a stream: refused, or it's the file's. The stream keeps its data either way. */
+static void reparse_through_a_stream(void) {
+    REPARSE_GUID_DATA_BUFFER link = { .ReparseTag = 0xA000001D, .ReparseDataLength = 10 };
+    char got[16] = { 0 };
+    DWORD n = 0;
+    HANDLE h;
+    BOOL set;
+
+    make(L"has a stream", "contents");
+    make(L"has a stream:s", "in a stream");
+    memcpy(&link.ReparseGuid, "\2\0\0\0target", 10); /* (a tag of Microsoft's has no GUID: the data is there) */
+    h = open_as(L"has a stream:s", GENERIC_READ | GENERIC_WRITE, SHARE_ALL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT);
+    set = DeviceIoControl(h, FSCTL_SET_REPARSE_POINT, &link, REPARSE_HEADER + 10, NULL, 0, &n, NULL);
+    CloseHandle(h);
+    h = open_as(L"has a stream:s", GENERIC_READ, SHARE_ALL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT);
+    if (!ReadFile(h, got, sizeof(got), &n, NULL) || n != 11 || memcmp(got, "in a stream", 11))
+        wrong("the stream has %lu bytes, '%.15s', after a reparse point was set through it (%d)", n, got, set);
+    CloseHandle(h);
+    if (set && !(GetFileAttributesW(in_dir(L"has a stream")) & FILE_ATTRIBUTE_REPARSE_POINT))
+        wrong("a reparse point set through a stream isn't there");
+    if (!set && !says(L"has a stream", "contents"))
+        wrong("the file's contents are gone after a reparse point was refused");
+    DeleteFileW(in_dir(L"has a stream"));
+}
+
 static NTSTATUS set_name(HANDLE h, ULONG class, const wchar_t* name) {
     rename_info ri = { 0 };
     IO_STATUS_BLOCK iosb;
@@ -1307,6 +1332,7 @@ int wmain(int argc, wchar_t** argv) {
         { "a file renamed through another handle", NULL, renamed_through_another_handle },
         { "removing no reparse point", L"posix", not_a_reparse_point },
         { "a symlink that is too short", L"posix", short_symlink },
+        { "a reparse point through a stream", L"streams", reparse_through_a_stream },
         { "zeroing past the end", L"sparse", zero_past_the_end },
         { "a handle to a deleted file", L"posix", deleted_file },
         { "the names of links", L"linknames", names_of_links },
