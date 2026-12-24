@@ -152,8 +152,13 @@ if ($vol) {
 } elseif ($p.DriveLetter -ne '%[3]s') {
     $p | Set-Partition -NewDriveLetter %[3]s
 }
-for ($i = 0; $i -lt 30 -and -not (Test-Path %[3]s:\); $i++) { Start-Sleep 1 }
-if (-not (Test-Path %[3]s:\)) { throw "no file system at %[3]s: (volume '$vol' of $id): $(@(Btrfs-Volumes) -join ', ')" }
+# (Test-Path throws if the volume refuses to be opened, as it does for a moment while it's dismounted)
+$there = $false; $why = ''
+for ($i = 0; $i -lt 30 -and -not $there; $i++) {
+    if ($i) { Start-Sleep 1 }
+    try { $there = Test-Path %[3]s:\ } catch { $why = "$_" }
+}
+if (-not $there) { throw "no file system at %[3]s: (volume '$vol' of $id; $why): $(@(Btrfs-Volumes) -join ', ')" }
 `, disk, part, letter), 5*time.Minute)
 	return err
 }
