@@ -118,7 +118,8 @@ WinBtrfsFork:
 * If Linux crashed and left a log tree on the volume, it mounts read-only until Linux has mounted it
   once.
 * If a commit fails, the volume is read-only until it is mounted again.
-* Quotas aren't kept up to date. Defragmentation and RAID on removable disks aren't supported.
+* Defragmentation isn't implemented. Quotas aren't kept up to date.
+* RAID on removable disks isn't supported.
 
 ## Installing
 
