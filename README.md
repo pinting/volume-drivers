@@ -11,7 +11,7 @@
 > Everything is provided as is, with no warranty of any kind!
 > It may corrupt your file system! Use at your own risk!
 
-So far the drivers have been tested for **over 108 hours**.
+So far the drivers have been tested for **over 109 hours**.
 
 * [WinLUKS](https://github.com/pinting/winluks) (`luks`) opens LUKS1 and LUKS2 containers as Windows volumes.
 * [WinExt4](https://github.com/pinting/winext4) (`ext4`) reads and writes ext2, ext3 and ext4. A complete rewrite, based on Ext4Fsd.
