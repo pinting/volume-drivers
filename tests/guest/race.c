@@ -26,6 +26,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #define MAX_THREADS 32
 #define ALL (FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
@@ -373,11 +374,80 @@ static void what_is_written_stays(int threads, DWORD milliseconds, LPTHREAD_STAR
     DeleteFileW(path);
 }
 
+/* ---- a file that's mapped for a moment, as virus scanners do it, can be cut short and emptied all the same ---- */
+
+static HANDLE is_mapped;
+
+static DWORD WINAPI map_it(void* arg) {
+    HANDLE h = CreateFileW(path, GENERIC_READ, ALL, NULL, OPEN_EXISTING, 0, NULL);
+    HANDLE section = CreateFileMappingW(h, NULL, PAGE_READONLY, 0, 0, NULL);
+    volatile char* view = section ? MapViewOfFile(section, FILE_MAP_READ, 0, 0, 0) : NULL;
+
+    if (!view || view[0] != 'r') {
+        printf("FAIL mapping a file: error %lu\n", GetLastError());
+        InterlockedIncrement(&failures);
+    }
+    SetEvent(is_mapped);
+    Sleep((DWORD)(uintptr_t)arg);
+    if (view)
+        UnmapViewOfFile((const void*)view);
+    if (section)
+        CloseHandle(section);
+    CloseHandle(h);
+    return 0;
+}
+
+static void mapped_for(DWORD milliseconds, bool can_be_cut) {
+    static char block[65536];
+    static const char* const how[] = { "cutting short", "setting the allocation of", "overwriting" };
+
+    memset(block, 'r', sizeof(block));
+    for (int i = 0; i < 3; i++) {
+        FILE_END_OF_FILE_INFO end = { .EndOfFile.QuadPart = 4096 };
+        FILE_ALLOCATION_INFO allocation = { .AllocationSize.QuadPart = 4096 };
+        LARGE_INTEGER size = { 0 };
+        DWORD n, error = 0;
+        BOOL done_it;
+        HANDLE h = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, ALL, NULL, CREATE_ALWAYS, 0, NULL), mapper, again = NULL;
+
+        if (h == INVALID_HANDLE_VALUE || !WriteFile(h, block, sizeof(block), &n, NULL)) {
+            printf("FAIL making a file to map: error %lu\n", GetLastError());
+            failures++;
+            return;
+        }
+        mapper = CreateThread(NULL, 0, map_it, (void*)(uintptr_t)milliseconds, 0, NULL);
+        WaitForSingleObject(is_mapped, INFINITE);
+        if (i == 0)
+            done_it = SetFileInformationByHandle(h, FileEndOfFileInfo, &end, sizeof(end));
+        else if (i == 1)
+            done_it = SetFileInformationByHandle(h, FileAllocationInfo, &allocation, sizeof(allocation));
+        else {
+            again = CreateFileW(path, GENERIC_WRITE, ALL, NULL, CREATE_ALWAYS, 0, NULL);
+            done_it = again != INVALID_HANDLE_VALUE;
+        }
+        if (!done_it)
+            error = GetLastError();
+        GetFileSizeEx(h, &size);
+        if (!done_it != !can_be_cut || size.QuadPart != (!can_be_cut ? (LONGLONG)sizeof(block) : i == 2 ? 0 : 4096)) {
+            printf("FAIL %s a file that's mapped for %lu ms: error %lu, its size is %lld\n", how[i], milliseconds, error,
+                   size.QuadPart);
+            failures++;
+        }
+        WaitForSingleObject(mapper, INFINITE);
+        CloseHandle(mapper);
+        if (again && done_it)
+            CloseHandle(again);
+        CloseHandle(h);
+    }
+    DeleteFileW(path);
+}
+
 int wmain(int argc, wchar_t** argv) {
     HANDLE thread[MAX_THREADS];
     uint64_t rounds[KINDS] = { 0 }, nobody[KINDS] = { 0 };
     int threads = argc == 4 ? _wtoi(argv[2]) : 0;
     DWORD ms = argc == 4 ? _wtoi(argv[3]) * 1000 : 0, can = 0;
+    wchar_t system[32] = L"";
     ULONGLONG end = GetTickCount64() + ms / 2;
 
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -387,7 +457,7 @@ int wmain(int argc, wchar_t** argv) {
     }
     CreateDirectoryW(argv[1], NULL);
     GetVolumePathNameW(argv[1], path, MAX_PATH);
-    if (!GetVolumeInformationW(path, NULL, 0, NULL, NULL, &can, NULL, 0)) {
+    if (!GetVolumeInformationW(path, NULL, 0, NULL, NULL, &can, system, 32)) {
         printf("FAIL asking for the file system's abilities: error %lu\n", GetLastError());
         return 1;
     }
@@ -433,6 +503,10 @@ int wmain(int argc, wchar_t** argv) {
     what_is_written_stays(threads, ms / 8, own_page);
     what_is_written_stays(threads, ms / 8, cut_short);
     printf("written and closed: %ld times; cut short: %ld times\n", written, cut);
+    is_mapped = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (wcscmp(system, L"NTFS")) /* (which refuses it at once) */
+        mapped_for(30, true);
+    mapped_for(2000, false);
     for (int i = 0; i < KINDS; i++) {
         printf("%s: %llu times", kind[i].what, (unsigned long long)rounds[i]);
         if (nobody[i])
