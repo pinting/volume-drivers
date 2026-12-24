@@ -1011,6 +1011,56 @@ static NTSTATUS set_name(HANDLE h, ULONG class, const wchar_t* name) {
     return NtSetInformationFile(h, &iosb, &ri, sizeof(ri), (FILE_INFORMATION_CLASS)class);
 }
 
+/* A folder moved into itself would have no path: whoever looks for its name would never end. */
+static void folder_into_itself(void) {
+    static const wchar_t* const to[] = { L"a folder\\x", L"a folder\\below", L"a folder\\below\\x", L"A FOLDER\\x" };
+    HANDLE h;
+
+    CreateDirectoryW(in_dir(L"a folder"), NULL);
+    CreateDirectoryW(in_dir(L"a folder\\below"), NULL);
+    for (int i = 0; i < 4; i++) {
+        NTSTATUS st;
+
+        h = open_as(L"a folder", DELETE, SHARE_ALL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS);
+        st = set_name(h, NT_RENAME, to[i]);
+        CloseHandle(h);
+        if (NT_SUCCESS(st))
+            wrong("a folder was moved to %ls", to[i]);
+        else if (i == 0 && st != (NTSTATUS)0xc000000d /* STATUS_INVALID_PARAMETER */)
+            wrong("moving a folder to %ls: %08lx", to[i], st);
+    }
+    if (!RemoveDirectoryW(in_dir(L"a folder\\below")) || !RemoveDirectoryW(in_dir(L"a folder")))
+        wrong("the folder can't be deleted: error %lu", GetLastError());
+}
+
+/* Characters that can't be in names, for the programs that take a name for a pattern would do something else with it. */
+static void forbidden_characters(void) {
+    make(L"allowed", "x");
+    for (const wchar_t* c = L"*?<>\"|\x01\x1f"; *c; c++) {
+        wchar_t name[] = L"b.d", below[] = L"b.d\\x";
+        NTSTATUS st;
+        HANDLE h;
+
+        name[1] = below[1] = *c;
+        for (int i = 0; i < 2; i++) {
+            h = CreateFileW(in_dir(i ? below : name), GENERIC_WRITE, SHARE_ALL, NULL, CREATE_ALWAYS, 0, NULL);
+            if (h != INVALID_HANDLE_VALUE) {
+                CloseHandle(h);
+                wrong("a file with character %02x in its name was created", *c);
+            } else if (GetLastError() != ERROR_INVALID_NAME)
+                wrong("creating a file with character %02x in its path: error %lu", *c, GetLastError());
+        }
+        for (int i = 0; i < 2; i++) {
+            h = open_as(L"allowed", DELETE | FILE_WRITE_ATTRIBUTES, SHARE_ALL, OPEN_EXISTING, 0);
+            st = set_name(h, i ? NT_LINK : NT_RENAME, name);
+            CloseHandle(h);
+            if (st != (NTSTATUS)0xc0000033 /* STATUS_OBJECT_NAME_INVALID */)
+                wrong("%s a name with character %02x: %08lx", i ? "linking to" : "renaming to", *c, st);
+        }
+    }
+    DeleteFileW(in_dir(L"allowed"));
+}
+
 /* A handle to a file that somebody else has deleted: nothing gives it a name again. */
 static void deleted_file(void) {
     static const struct {
@@ -1335,6 +1385,8 @@ int wmain(int argc, wchar_t** argv) {
         { "a reparse point through a stream", L"streams", reparse_through_a_stream },
         { "zeroing past the end", L"sparse", zero_past_the_end },
         { "a handle to a deleted file", L"posix", deleted_file },
+        { "a folder moved into itself", NULL, folder_into_itself },
+        { "characters that can't be in names", NULL, forbidden_characters },
         { "the names of links", L"linknames", names_of_links },
         { "emptying without the right", L"acl", emptied_without_the_right },
         { "large extended attributes", NULL, large_eas },

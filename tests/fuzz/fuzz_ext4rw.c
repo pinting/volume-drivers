@@ -203,7 +203,7 @@ static void op(const uint8_t *p) {
     char tmp[256];
 
     if (p[0] % 32 == 0) { /* by number, as files are opened by ID */
-        if (!e4_iget(fs, p[2] | (p[3] & 3) << 8, &in2))
+        if (!(p[3] & 4 ? e4_iget_id : e4_iget)(fs, p[2] | (p[3] & 3) << 8, &in2))
             put(a, in2);
         return;
     }

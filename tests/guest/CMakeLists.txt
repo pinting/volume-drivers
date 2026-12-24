@@ -14,6 +14,7 @@
 #   habits.exe   what programs take for granted: times, replacing, zeroing, streams, ACLs (test F37)
 #   full.exe     writers on a volume that gets full (test F38)
 #   race.exe     programs that create or open one name at the same moment (test F39)
+#   pool.exe     requests that may leave memory of the kernel behind (test F44)
 #   verifydisk.sys  a filter that answers a disk's requests as after a timeout (test F20)
 # Built by make build into build/guest.
 
@@ -27,7 +28,7 @@ endif()
 
 set(CMAKE_C_STANDARD 11)
 
-foreach(tool blktest fsx ejector e4diag e4test fsbench btrtest shared through lan habits full race)
+foreach(tool blktest fsx ejector e4diag e4test fsbench btrtest shared through lan habits full race pool)
     add_executable(${tool} ${tool}.c)
     target_compile_definitions(${tool} PRIVATE _WIN32_WINNT=0x0A00)
     target_compile_options(${tool} PRIVATE -Wall -Wextra -Wno-unused-parameter -O2 -municode)
