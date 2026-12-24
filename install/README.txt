@@ -19,8 +19,8 @@ Installing
 ----------
 
 Turn off Secure Boot, hibernation and BitLocker, then run install.bat and restart. It turns on
-Windows' test signing mode, and asks which Linux user the files you create belong to, their
-permissions, and whether USB and other removable disks are to be used, too. "install.bat /?" shows
+Windows' test signing mode and asks which Linux user the files you create belong to, their
+permissions and whether USB and other removable disks are to be used, too. "install.bat /?" shows
 the flags for the answers. See README.md in the source code for the details.
 
 

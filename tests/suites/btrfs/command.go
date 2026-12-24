@@ -51,7 +51,8 @@ func commandLine(c *harness.Ctx) {
 	run(0, `subvolume.*scrub`, "help")
 	run(0, `usage: btrfs subvolume snapshot`, "subvolume snapshot --help")
 	run(1, `unknown command 'nosuch'`, "nosuch")
-	run(1, `not supported by WinBtrfs`, `subvolume list @\`)
+	run(1, `not supported by WinBtrfs`, `filesystem defragment @\`)
+	run(0, `^$`, `subvolume list @\`)
 	run(1, `too few arguments.*usage: btrfs subvolume create`, "subvolume create")
 	run(1, `ERROR: `, `filesystem df C:\`)
 	run(1, `ERROR: `, `subvolume create @\no\such\folder`)
@@ -110,12 +111,16 @@ func commandLine(c *harness.Ctx) {
 		want[sub+"/later.txt"] = image.BytesSHA256([]byte("later"))
 	}
 
+	listSubvolumes(c, run)
+
 	// deleting: not with a subvolume in it, unless that is asked for
 	run(0, `Create subvolume`, `subvolume create @\outer @\outer\inner`)
 	run(1, `ERROR: `, `subvolume delete @\outer`)
 	run(0, `Delete subvolume`, `subvolume delete -R @\outer`)
 	run(0, `Delete subvolume.*\(commit\)`, `subvolume delete -c "@\with space"`)
 	run(1, `ERROR: `, `subvolume delete @\one\d1`)
+	list := run(0, ``, `subvolume list @\`)
+	c.Expect(!strings.Contains(list, "outer") && !strings.Contains(list, "with space"), "B25: deleted subvolumes are in the list:\n%s", list)
 	c.Expect(ps(`(Test-Path '@\outer'), (Test-Path '@\with space') -join ' '`) == "False False", "B25: deleted subvolumes are still there")
 
 	// the file system and its devices
@@ -151,6 +156,8 @@ func commandLine(c *harness.Ctx) {
 
 	a.forget()
 	a.expect(want, "after all commands")
+	run(0, ``, `filesystem sync @\`)
+	list = run(0, ``, `subvolume list -c -u -q -R @\`)
 	a.dismount()
 	c.Detach("b25a2")
 	c.Detach("b25a3")
@@ -159,8 +166,53 @@ func commandLine(c *harness.Ctx) {
 	for n, h := range want {
 		c.Expect(got[n] == h, "B25: Linux finds %s as %q, not %s", n, got[n], h)
 	}
-	r, err := hostexec.Run(nil, 0, "btrfs", "filesystem", "label", disk(2))
+	// what Linux' tools read from the disk about the subvolumes is what the list said
+	r, err := hostexec.Must(nil, "btrfs", "inspect-internal", "dump-tree", "-t", "root", disk(2))
+	c.Must(err, "reading the root tree")
+	onDisk := string(r.Stdout)
+	lines := regexp.MustCompile(`(?m)^ID (\d+) gen (\d+) cgen (\d+) top level (\d+) parent_uuid (\S+) received_uuid (\S+) uuid (\S+) path (.+?)\r?$`).
+		FindAllStringSubmatch(list, -1)
+	c.Expect(len(lines) == 8 && len(lines) == strings.Count(onDisk, "ROOT_BACKREF"), "B25: subvolume list:\n%s", list)
+	for _, l := range lines {
+		item := regexp.MustCompile(`(?s)key \(` + l[1] + ` ROOT_ITEM .*?\n\titem `).FindString(onDisk)
+		ref := regexp.MustCompile(`(?s)key \(` + l[1] + ` ROOT_BACKREF ` + strings.Replace(l[4], "5", "(5|FS_TREE)", 1) + `\)[^\n]*\n[^\n]*? name ([^\n]+)`).
+			FindStringSubmatch(onDisk)
+		c.Expect(ref != nil && l[8][strings.LastIndex(l[8], `\`)+1:] == ref[len(ref)-1], "B25: not the name or the parent on the disk: %s", l[0])
+		for _, field := range []string{"generation " + l[2], "otransid " + l[3], "parent_uuid " + l[5], "received_uuid " + l[6], "uuid " + l[7]} {
+			field = strings.TrimSuffix(field, " -") // (dump-tree shows a UUID of zeros)
+			c.Expect(regexp.MustCompile(`\b`+field+`\b`).MatchString(item), "B25: %s: the disk has something else than %q:\n%s", l[0], field, item)
+		}
+	}
+	r, err = hostexec.Run(nil, 0, "btrfs", "filesystem", "label", disk(2))
 	c.Must(err, "reading the label")
 	c.Expect(strings.TrimSpace(r.Output()) == "b25 label", "B25: Linux reads the label as %s", report.Head(r.Output(), 200))
 	c.ExpectNoNewBugchecks(dumps)
+}
+
+// listSubvolumes tries the options of "subvolume list".
+func listSubvolumes(c *harness.Ctx, run func(code int, pat, args string) string) {
+	paths := func(args string) string {
+		var p []string
+		for _, m := range regexp.MustCompile(`(?m)^ID \d+ .*?path (.+)$`).FindAllStringSubmatch(run(0, ``, "subvolume list "+args), -1) {
+			p = append(p, m[1])
+		}
+		return strings.Join(p, "|")
+	}
+	want := func(args, paths_ string) {
+		got := paths(args)
+		c.Expect(got == paths_, "B25: btrfs subvolume list %s: %s, not %s", args, got, paths_)
+	}
+	want(`@\`, `one|with space|a\b\nested|snap1|snap2|writable|back\snap1|back\snap2|piped\snap2`)
+	want(`@\one\d1`, `one|with space|a\b\nested|snap1|snap2|writable|back\snap1|back\snap2|piped\snap2`)
+	want(`-o @\one`, ``)
+	want(`--sort=-path @\`, `writable|with space|snap2|snap1|piped\snap2|one|back\snap2|back\snap1|a\b\nested`)
+	snapshots, readonly := paths(`-s @\`), paths(`-r @\`)
+	c.Expect(strings.HasPrefix(snapshots, "snap1|snap2|writable") && !strings.Contains(snapshots, "one"), "B25: subvolume list -s: %s", snapshots)
+	c.Expect(strings.HasPrefix(readonly, "snap1|snap2|back") && !strings.Contains(readonly, "writable"), "B25: subvolume list -r: %s", readonly)
+	run(0, `ID \d+ gen \d+ cgen \d+ top level 5 otime 20\d\d-\d\d-\d\d \d\d:\d\d:\d\d path snap1`, `subvolume list -s @\`)
+	run(0, `^ID\s+gen\s+parent\s+top level\s+path\s+--\s+---.*\d+\s+\d+\s+5\s+5\s+one`, `subvolume list -t -p @\`)
+	want(`-C +999999 @\`, ``)
+	run(1, `not a generation`, `subvolume list -G x @\`)
+	run(1, `unrecognized sort key`, `subvolume list --sort=size @\`)
+	run(1, `ERROR: `, `subvolume list C:\`)
 }

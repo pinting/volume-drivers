@@ -1,26 +1,35 @@
-# Code Similarity Audit Pipeline
+# Code similarity audit
 
-`audit/` is a self-contained license and copied-code audit pipeline built in Go on top of Dick Grune's `sim_c` (Similarity Tester, `audit/bin/sim_c`, BSD-3-Clause, upstream source in `audit/sim/`). It scans target C/C++ projects (`WinLUKS`, `WinExt4`) against stronger or incompatible reference codebases (`WinBtrfs`, the upstream Linux kernel including `dm-crypt`, and `cryptsetup`), and maintains a persistent, hash-keyed CSV review database in `similarities.csv`.
+`audit/` checks whether code in `WinLUKS` or `WinExt4` was copied from projects with a stronger or
+incompatible licence. It is written in Go and uses Dick Grune's similarity tester `sim_c`
+(`audit/bin/sim_c`, BSD-3-Clause, upstream source in `audit/sim/`) to compare them with `WinBtrfs`,
+the Linux kernel (including `dm-crypt`) and `cryptsetup`. Findings and their reviews are kept in
+`similarities.csv`.
 
-## Third-Party Reference Repositories (`3rd_party/`)
+## Reference repositories (`3rd_party/`)
 
-Running the pipeline automatically clones upstream references into `audit/3rd_party/` (whose subfolders are gitignored via `3rd_party/.gitignore`):
+The pipeline clones these into `audit/3rd_party/`, where `3rd_party/.gitignore` keeps them out of git:
 
-- `3rd_party/linux` — Upstream Linux kernel (`GPL-2.0-only`, shallow clone). Includes `dm-crypt` (`drivers/md/dm-crypt.c`), `fs/ext4/`, `fs/jbd2/`, `fs/btrfs/`, `crypto/`, `lib/`, and all other kernel sources.
-- `3rd_party/cryptsetup` — Upstream `cryptsetup` (`GPL-2.0-or-later`, shallow clone).
+- `3rd_party/linux`: the upstream Linux kernel (`GPL-2.0-only`, shallow clone), with `dm-crypt`
+  (`drivers/md/dm-crypt.c`), `fs/ext4/`, `fs/jbd2/`, `fs/btrfs/`, `crypto/`, `lib/` and all other
+  kernel sources.
+- `3rd_party/cryptsetup`: upstream `cryptsetup` (`GPL-2.0-or-later`, shallow clone).
 
-## CSV Database (`similarities.csv`)
+## Findings (`similarities.csv`)
 
-Every verified finding is recorded in `audit/similarities.csv` using a **3-hash composite key**:
+The key of a row in `audit/similarities.csv` is made of three hashes:
 
-1. `similarity_hash` — Deterministic SHA-256 hex digest of the matched project names, relative file paths, line ranges, and normalized target/reference source excerpts.
-2. `target_commit` — Full Git `HEAD` commit hash of the target repository.
-3. `ref_commit` — Full Git `HEAD` commit hash of the reference repository.
+1. `similarity_hash`: SHA-256 (hex) of the matched project names, relative file paths, line ranges and
+   normalized excerpts of the target's and the reference's source.
+2. `target_commit`: the full hash of the target repository's `HEAD` commit.
+3. `ref_commit`: the full hash of the reference repository's `HEAD` commit.
 
-**Non-overwriting merge semantics:**
-- Whenever a finding with an already-recorded `(similarity_hash, target_commit, ref_commit)` key is encountered again, the existing row in `similarities.csv` (including its `review` and `okay` columns) is preserved untouched and never overwritten.
-- Newly discovered similarities (or existing similarities observed under a new target/reference Git commit) are appended with empty `review` and `okay` columns.
-- During review, `review` records the audit rationale and `okay` (next to `review`) is set to `true` when the similarity is boilerplate/non-copyrightable only, or `false` when actual code was copied.
+If a finding's `(similarity_hash, target_commit, ref_commit)` is in the file already, its row stays as
+it is, including the `review` and `okay` columns. New similarities and known ones at a new commit of
+the target or the reference are appended with both columns empty.
+
+A reviewer writes the reasons into `review` and sets `okay` to `true` if the similarity is only
+boilerplate or can't be copyrighted, `false` if code was copied.
 
 ## Usage
 
@@ -32,15 +41,15 @@ make update-deps    # fast-forward pulls latest shallow commits in 3rd_party/
 make build          # builds bin/sim_c and ./check
 make unreviewed     # lists rows in similarities.csv with an empty review column
 make test           # runs Go unit tests
-make clean          # removes bin/, ./check, and object files
+make clean          # removes bin/, ./check and object files
 make distclean      # clean + removes cloned 3rd_party/ repositories
 ```
 
-### Selected CLI Flags (`./check`)
+### Flags of `./check`
 
-- `--csv PATH` — CSV database path (default: `similarities.csv`)
-- `--no-csv` — Run without reading/writing `similarities.csv`
-- `--list-unreviewed` — Print all unreviewed rows in `--csv` and exit
-- `--fail-on-unreviewed` — Exit with status 1 if any unreviewed rows remain
-- `--jobs N` — Maximum concurrent `sim_c` workers (default: `4`)
-- `--target NAME:LIC:PATH` / `--ref NAME:LIC:PATH` — Override default projects
+- `--csv PATH`: path of the CSV file (default: `similarities.csv`)
+- `--no-csv`: don't read or write `similarities.csv`
+- `--list-unreviewed`: print all unreviewed rows in `--csv` and exit
+- `--fail-on-unreviewed`: exit with status 1 if there are unreviewed rows
+- `--jobs N`: how many `sim_c` run at once at most (default: `4`)
+- `--target NAME:LIC:PATH` / `--ref NAME:LIC:PATH`: use other projects than the default ones

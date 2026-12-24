@@ -37,7 +37,7 @@ None of this would be possible without the work of the people named first in eac
 > Linux' dm-crypt.
 
 * Creates a volume device for each open container. It is neither a filter driver nor part of
-  the boot path, and Windows only loads it when a container is opened.
+  the boot path and Windows only loads it when a container is opened.
 * The cipher is 8-way pipelined AES-NI XTS. Worker threads encrypt and send queued requests on
   several CPUs; a large write is shared out between them in 512 KiB pieces.
 * It runs at `DISPATCH_LEVEL` in short chunks, so that no register holding round keys is saved
@@ -61,18 +61,19 @@ None of this would be possible without the work of the people named first in eac
   without opening the file.
 * Metadata is journaled (jbd2) and the journal is replayed at mount. Freed clusters are TRIMmed
   once the journal can't bring them back.
+* On USB disks set for quick removal, everything written is on the disk within about a second.
 
 ### WinBtrfs
 
 > **Credits:** Mark Harmstone, who wrote [WinBtrfs](https://github.com/maharmstone/btrfs) from
-> scratch and has maintained it since 2016: without his work this driver could not exist, and most
+> scratch and has maintained it since 2016: without his work this driver could not exist and most
 > of its code is still his. Pierre Schweitzer and the other contributors to his project. Chris
-> Mason, who created Btrfs, and its developers in Linux.
+> Mason, who created Btrfs. The developers of Btrfs in Linux.
 
 * Starts from his version 1.10. The write path, flushes, disk removal, RAID with failing disks,
-  send and receive, scrub, and much of the file semantics have been reworked or rewritten since. The [README](https://github.com/pinting/winbtrfs#what-has-changed)
-  tells what changed, and [FIXES.md](https://github.com/pinting/winbtrfs/blob/master/FIXES.md)
-  lists the bugs fixed on the way.
+  send and receive, scrub and much of the file semantics have been reworked or rewritten since. Its
+  [README](https://github.com/pinting/winbtrfs#what-has-changed) tells what changed.
+  [FIXES.md](https://github.com/pinting/winbtrfs/blob/master/FIXES.md) lists the bugs fixed on the way.
 * RAID0, 1, 10, 5 and 6, subvolumes, snapshots, send and receive, reflink copies, compression
   (zlib, LZO, Zstd), scrub, balance, ACLs and alternate data streams.
 * Flushes and write-through writes commit before they return. On USB disks set for quick removal,
@@ -95,7 +96,6 @@ None of this would be possible without the work of the people named first in eac
 
 ## Limitations
 
-
 All drivers:
 
 * They are test-signed: Secure Boot has to be off and test signing on (`install.bat` turns test
@@ -110,7 +110,7 @@ WinLUKS:
 * Close containers on USB disks before unplugging the disk.
 * No shadow copies (Previous Versions, VSS backups), paging files, hibernation files or crash
   dumps on its volumes.
-* Only AES (XTS, CBC). It doesn't create containers or change key slots, and refuses
+* Only AES (XTS, CBC). It doesn't create containers or change key slots and refuses
   dm-integrity and containers being re-encrypted.
 * The key is in kernel memory while a container is open, so a crash dump can contain it.
 * Disk Management shows a whole-disk container as uninitialized; initializing it destroys the
@@ -135,11 +135,11 @@ WinBtrfs (see its [README](https://github.com/pinting/winbtrfs#limitations) for 
 
 * Btrfs' log tree isn't replayed: a volume that Linux left with one, after a crash or a power cut,
   is mounted read-only until Linux has mounted it once.
-* If a commit fails (the disk refuses writes, or Windows is out of memory for more than a moment),
+* If a commit fails (the disk refuses writes or Windows is out of memory for more than a moment),
   the volume is read-only until it is mounted again, as it was at the last commit.
 * Locking or dismounting the volume can fail while files are open, for example while an
   antivirus scans them.
-* Quotas aren't kept up to date, and there is no defragmentation. RAID on removable media isn't
+* Quotas aren't kept up to date and there is no defragmentation. RAID on removable media isn't
   supported.
 * Installing the driver takes a restart.
 
@@ -149,8 +149,8 @@ Back up your disks first.
 
 1. Build the drivers on Linux (`git clone --recursive`, then `make build`, see
    [below](#building-and-testing)) and copy `dist` to the Windows machine.
-2. Turn off Secure Boot in the firmware settings, and hibernation and BitLocker (until the next
-   restart) from an elevated prompt:
+2. Turn off Secure Boot in the firmware settings. Turn off hibernation and BitLocker (until the
+   next restart) from an elevated prompt:
 
    ```
    powercfg /h off
@@ -164,11 +164,11 @@ Back up your disks first.
                [--allow-removable | --no-removable]
    ```
 
-   It asks for what the flags don't give. Enter takes the default, or keeps what is set already:
+   It asks for what the flags don't give. Enter takes the default or keeps what is set already:
 
    | Question | Flag | Default |
    |---|---|---|
-   | The Linux user that owns the files you create on ext4 and Btrfs, and their group | `--uid N` | 1000 |
+   | The Linux user that owns the files you create on ext4 and Btrfs and their group | `--uid N` | 1000 |
    | The permissions of new files, as `chmod` takes them | `--file-mode MODE` | 644 |
    | The permissions of new folders | `--dir-mode MODE` | 755 |
    | Whether to use USB and other removable disks, too | `--allow-removable`, `--no-removable` | no |
@@ -176,9 +176,9 @@ Back up your disks first.
    Each driver's folder has an `install.bat` of its own, too. If Defender quarantines the files,
    exclude them: `Add-MpPreference -ExclusionPath C:\opt,C:\Windows\System32\drivers`
 
-   Only administrators may change `C:\opt\bin` (programs that run as administrator start from it),
-   or rename `C:\opt`. The installers set that, and stop if they find a file there that an
-   administrator didn't put there.
+   The installers let only administrators change `C:\opt\bin` (programs that run as administrator
+   start from it) or rename `C:\opt`. They stop if they find a file there that an administrator
+   didn't put there.
 4. Open the container from the tray icon or an elevated prompt. Leave out `--readonly` once you
    trust the drivers.
 
@@ -187,7 +187,6 @@ Back up your disks first.
    winluks open disk1p1 --readonly
    winluks close E:
    ```
-
 
 To uninstall, run `uninstall-winluks.bat`, `uninstall-winext4.bat` and `uninstall-winbtrfs.bat` in
 `C:\opt\bin` and restart, then `bcdedit /set testsigning off`.
