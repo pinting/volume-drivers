@@ -671,6 +671,50 @@ static void streams_of_a_file(void) {
 }
 
 /* names that a driver may want for itself: refused, or a stream like any other */
+/* The cache writes streams out later, and tells the file system their sizes then. Neither is a change of the file. */
+static void time_after_a_stream(void) {
+    enum { FILES = 60, SIZE = 5000 };
+    static char data[SIZE];
+    LONGLONG then = now() - 1000 * SECOND;
+    unsigned times = 0, sizes = 0;
+    wchar_t name[32];
+
+    memset(data, 's', SIZE);
+    for (unsigned i = 0; i < FILES; i++) {
+        FILE_BASIC_INFO info = { .LastWriteTime.QuadPart = then + i };
+        HANDLE h;
+
+        swprintf(name, 32, L"after%u", i);
+        make(name, "file");
+        swprintf(name, 32, L"after%u:stream", i);
+        h = open_as(name, GENERIC_WRITE, SHARE_ALL, CREATE_ALWAYS, 0);
+        put(h, 0, data, SIZE - i);
+        CloseHandle(h);
+        swprintf(name, 32, L"after%u", i);
+        h = open_as(name, FILE_WRITE_ATTRIBUTES, SHARE_ALL, OPEN_EXISTING, 0);
+        if (!SetFileInformationByHandle(h, FileBasicInfo, &info, sizeof(info)))
+            wrong("setting the time: error %lu", GetLastError());
+        CloseHandle(h);
+    }
+    Sleep(8000);
+    for (unsigned i = 0; i < FILES; i++) {
+        LARGE_INTEGER size;
+        HANDLE h;
+
+        swprintf(name, 32, L"after%u", i);
+        times += written_by_name(name) / 10000 != (then + i) / 10000; /* (in ms) */
+        swprintf(name, 32, L"after%u:stream", i);
+        h = open_as(name, GENERIC_READ, SHARE_ALL, OPEN_EXISTING, 0);
+        sizes += !GetFileSizeEx(h, &size) || size.QuadPart != SIZE - i;
+        CloseHandle(h);
+        swprintf(name, 32, L"after%u", i);
+        DeleteFileW(in_dir(name)); /* (as in streams_of_a_file) */
+    }
+    if (times || sizes)
+        wrong("seconds after a stream was written, %u of %u files have another write time than was set, %u streams another size",
+              times, FILES, sizes);
+}
+
 static void stream_names(void) {
     static const wchar_t* const names[] = { L"DOSATTRIB", L"EA", L"reparse", L"casesensitive" };
 
@@ -1242,6 +1286,7 @@ int wmain(int argc, wchar_t** argv) {
         { "large extended attributes", NULL, large_eas },
         { "IDs after a move", L"posix", ids_after_a_move },
         { "IDs in a listing", L"posix", ids_in_a_listing },
+        { "the time after a stream was written", L"streams", time_after_a_stream },
     };
 
     setvbuf(stdout, NULL, _IONBF, 0);
