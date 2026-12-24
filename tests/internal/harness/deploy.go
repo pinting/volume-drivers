@@ -99,6 +99,12 @@ foreach ($s in 'wuauserv','UsoSvc','DoSvc') {
   Stop-Service $s -Force -ErrorAction SilentlyContinue
   Set-Service $s -StartupType Disabled -ErrorAction SilentlyContinue
 }
+# maintenance when idle: a cleanup that fails and starts over, and a "defrag" that moves what C:
+# holds (seen: 9 GB more in the overlay within 20 minutes)
+Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\Maintenance' MaintenanceDisabled 1 -Type DWord -ErrorAction SilentlyContinue
+Disable-ScheduledTask -TaskPath '\Microsoft\Windows\Servicing\' -TaskName StartComponentCleanup -ErrorAction SilentlyContinue | Out-Null
+Disable-ScheduledTask -TaskPath '\Microsoft\Windows\Defrag\' -TaskName ScheduledDefrag -ErrorAction SilentlyContinue | Out-Null
+Remove-Item C:\Windows\LiveKernelReports\*.dmp -Force -ErrorAction SilentlyContinue
 $dl = 'C:\Windows\SoftwareDistribution\Download'
 Remove-Item "$dl\*" -Recurse -Force -ErrorAction SilentlyContinue
 # a full kernel dump of an earlier run is as big as a good part of the guest's memory (the
