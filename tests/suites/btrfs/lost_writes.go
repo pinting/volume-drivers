@@ -123,6 +123,5 @@ foreach ($i in 0..49) { [IO.File]::WriteAllText("%[3]s:\after\late$i.txt", "late
 	check("most of them deleted")
 	v.Unmount()
 	v.Unplug()
-	v.HostVerify(files.Tree())
-	v.Done()
+	v.LastVerify(files.Tree())
 }

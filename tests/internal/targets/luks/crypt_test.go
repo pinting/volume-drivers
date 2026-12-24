@@ -148,6 +148,31 @@ func TestSparsePayload(t *testing.T) {
 	if a, b := mustHash(t, plain), mustHash(t, out); a != b {
 		t.Errorf("DecryptTo doesn't give the sparse plaintext back")
 	}
+
+	// MoveTo gives the same, keeps the header and frees the rest
+	header := func() string {
+		h, err := image.RegionSHA256(c.Path, 0, c.DataOffset)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	before, moved := header(), filepath.Join(dir, "moved.img")
+	if err := c.MoveTo(moved); err != nil {
+		t.Fatal(err)
+	}
+	if a, b := mustHash(t, plain), mustHash(t, moved); a != b {
+		t.Errorf("MoveTo doesn't give the sparse plaintext back")
+	}
+	if header() != before {
+		t.Errorf("MoveTo changed the header")
+	}
+	if err := image.DataRanges(c.Path, c.DataOffset, size, func(off, n int64) error {
+		t.Errorf("MoveTo left %d bytes at %d", n, off)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func mustHash(t *testing.T, p string) string {

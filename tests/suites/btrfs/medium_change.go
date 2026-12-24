@@ -67,7 +67,7 @@ func swapCards(c *harness.Ctx, what string, quiet time.Duration) {
 
 	for i, disk := range []*enc.PreparedDisk{first.Prepared, second} {
 		img := c.Path(fmt.Sprintf("B12_%d_fs.img", i))
-		c.Must(c.Enc.ExtractFS(disk, img), "extracting card %d", i)
+		c.Must(c.Enc.ExtractFS(disk, img, false), "extracting card %d", i)
 		c.HostCheckFS(img, fmt.Sprintf("B12, %s: card %d", what, i))
 		tree := c.HostReadFS(img)
 		c.Expect(tree[fmt.Sprintf("only%d.txt", i)] != "" && tree[fmt.Sprintf("only%d.txt", 1-i)] == "", "B12, %s: card %d has the other's files", what, i)

@@ -341,7 +341,10 @@ func (LUKS) Unmount(g *vm.Guest, target MountTarget) error {
 	return nil
 }
 
-func (LUKS) ExtractFS(disk *PreparedDisk, outPath string) error {
+func (LUKS) ExtractFS(disk *PreparedDisk, outPath string, move bool) error {
+	if move {
+		return disk.Container.MoveTo(outPath)
+	}
 	return disk.Container.DecryptTo(outPath, "", 0)
 }
 

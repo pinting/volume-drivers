@@ -137,8 +137,7 @@ $f.Close()
 	c.Expect(s3.Flushes > s2.Flushes, "dismount did not flush the disk: %+v -> %+v", s2, s3)
 
 	v.Unplug()
-	v.HostCheck()
-	v.Done()
+	v.LastCheck()
 }
 
 func powerCutFS(c *harness.Ctx) {
@@ -165,6 +164,5 @@ func powerCutFS(c *harness.Ctx) {
 	v.Unmount()
 	v.Unplug()
 	v.Cache.Stop()
-	v.HostCheck()
-	v.Done()
+	v.LastCheck()
 }

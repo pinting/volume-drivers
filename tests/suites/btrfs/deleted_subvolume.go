@@ -30,6 +30,5 @@ func deletedSubvolume(c *harness.Ctx) {
 	c.Logf("B19: %s", strings.TrimSpace(btrtest(c, "delsubvol", v.Letter+" 4")))
 	v.Unmount()
 	v.Unplug()
-	v.HostVerify(files.Tree())
-	v.Done()
+	v.LastVerify(files.Tree())
 }

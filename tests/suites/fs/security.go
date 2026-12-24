@@ -57,6 +57,5 @@ Set-Content '{{l}}:\private\secret.txt' 'classified-4711'
 
 	v.Unmount()
 	v.Unplug()
-	v.HostCheck()
-	v.Done()
+	v.LastCheck()
 }

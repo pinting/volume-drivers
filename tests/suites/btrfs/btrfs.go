@@ -50,8 +50,7 @@ func verify(c *harness.Ctx, v *harness.Volume, want image.Tree, what string) {
 	check("reopened")
 	v.Unmount()
 	v.Unplug()
-	v.HostVerify(want)
-	v.Done()
+	v.LastVerify(want)
 }
 
 func linuxMade(c *harness.Ctx) {

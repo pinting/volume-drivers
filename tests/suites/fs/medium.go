@@ -96,6 +96,5 @@ func mediumCheck(c *harness.Ctx) {
 	c.Expect(c.SHA(v.Path("a.bin")) == hashA, "a file damaged by the change of the medium")
 	v.Unmount()
 	v.Unplug()
-	v.HostCheck()
-	v.Done()
+	v.LastCheck()
 }

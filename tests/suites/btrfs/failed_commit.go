@@ -96,6 +96,5 @@ $e | Where-Object { "$($_.TargetObject)" -notmatch '\\(new|late|sub|snap|gone)' 
 	v.Unmount()
 	v.Unplug()
 	v.Cache.Stop()
-	v.HostCheck()
-	v.Done()
+	v.LastCheck()
 }

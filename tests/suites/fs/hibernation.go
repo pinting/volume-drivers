@@ -173,8 +173,7 @@ func hibernationRun(c *harness.Ctx, s3 bool) {
 	for _, v := range h.vols {
 		v.Unmount()
 		v.Unplug()
-		v.HostVerify(h.expect, "fsx_")
-		v.Done()
+		v.LastVerify(h.expect, "fsx_")
 	}
 }
 

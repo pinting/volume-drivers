@@ -141,10 +141,15 @@ func (c *Container) payloadRanges(path string, base int64, fn func(off, n int64)
 }
 
 // convert reads the payload runs that hold data from src (payload at srcBase), en- or
-// decrypts them and writes them to dst (payload at dstBase); skip leaves out chunks.
+// decrypts them and writes them to dst (payload at dstBase); skip leaves out chunks, move frees
+// what has been converted in src.
 func (c *Container) convert(cr *Crypter, src string, srcBase int64, dst string, dstBase int64, encrypt bool,
-	skip func([]byte) bool) error {
-	in, err := os.Open(src)
+	skip func([]byte) bool, move bool) error {
+	mode := os.O_RDONLY
+	if move {
+		mode = os.O_RDWR
+	}
+	in, err := os.OpenFile(src, mode, 0)
 	if err != nil {
 		return err
 	}
@@ -174,6 +179,11 @@ func (c *Container) convert(cr *Crypter, src string, srcBase int64, dst string, 
 					return err
 				}
 			}
+			if move {
+				if err := image.PunchHole(in, srcBase+off, n); err != nil {
+					return err
+				}
+			}
 			off += n
 		}
 		return nil
@@ -190,7 +200,7 @@ func (c *Container) encryptPayload(plain, vk string) error {
 	if err != nil {
 		return c.encryptWithCryptsetup(plain, vk)
 	}
-	return c.convert(cr, plain, 0, c.Path, c.DataOffset, true, nil)
+	return c.convert(cr, plain, 0, c.Path, c.DataOffset, true, nil, false)
 }
 
 // encryptWithCryptsetup has cryptsetup encrypt a scratch copy of the plaintext with the same
@@ -228,6 +238,14 @@ func (c *Container) encryptWithCryptsetup(plain, vk string) error {
 // all-zero chunk of ciphertext, which no written data encrypts to), so a mostly empty
 // volume costs little tmpfs; ciphers that code lacks go through cryptsetup.
 func (c *Container) DecryptTo(plain, disk string, base int64) error {
+	return c.decryptTo(plain, disk, base, false)
+}
+
+// MoveTo is DecryptTo that frees the container's data as it goes, so that it isn't in memory twice;
+// the header stays. (Not for the ciphers that go through cryptsetup: those are copied.)
+func (c *Container) MoveTo(plain string) error { return c.decryptTo(plain, "", 0, true) }
+
+func (c *Container) decryptTo(plain, disk string, base int64, move bool) error {
 	if disk == "" {
 		disk = c.Path
 	}
@@ -238,7 +256,7 @@ func (c *Container) DecryptTo(plain, disk string, base int64) error {
 	if err := image.Sparse(plain, c.PayloadSize); err != nil {
 		return err
 	}
-	return c.convert(cr, disk, base+c.DataOffset, plain, 0, false, image.AllZero)
+	return c.convert(cr, disk, base+c.DataOffset, plain, 0, false, image.AllZero, move)
 }
 
 // DecryptWithCryptsetup is DecryptTo by cryptsetup (offline reencrypt --decrypt): an image

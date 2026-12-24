@@ -198,9 +198,11 @@ func (v *Volume) Size() int64 {
 
 // PlainImage extracts/decrypts the plaintext file system image to a scratch file on the host.
 // The caller is responsible for removing the returned file.
-func (v *Volume) PlainImage() string {
+func (v *Volume) PlainImage() string { return v.plainImage(false) }
+
+func (v *Volume) plainImage(move bool) string {
 	out := v.c.Path(v.c.Test.ID + "_" + v.Spec.ID + "_fs.img")
-	v.c.Must(v.Enc.ExtractFS(v.Prepared, out), "extracting file system image of %s", v.Spec.ID)
+	v.c.Must(v.Enc.ExtractFS(v.Prepared, out, move), "extracting file system image of %s", v.Spec.ID)
 	return out
 }
 
@@ -229,6 +231,10 @@ func (v *Volume) HostCheckResult() (ok bool, out string) {
 func (v *Volume) HostVerify(expected image.Tree, ignore ...string) {
 	img := v.PlainImage()
 	defer os.Remove(img)
+	v.hostVerify(img, expected, ignore...)
+}
+
+func (v *Volume) hostVerify(img string, expected image.Tree, ignore ...string) {
 	v.c.HostCheckFS(img, v.Spec.ID)
 	got := v.c.HostReadFS(img)
 	diffs := image.Compare(expected, got, ignore...)
@@ -236,28 +242,46 @@ func (v *Volume) HostVerify(expected image.Tree, ignore ...string) {
 		v.Spec.ID, report.Head(strings.Join(diffs, "; "), 1500))
 }
 
+// LastCheck is HostCheck, then Done. The disk's data isn't copied for the check but moved, so that it
+// isn't in memory twice. If the check fails, the file system's image is left in the work directory.
+func (v *Volume) LastCheck() {
+	img := v.plainImage(true)
+	v.c.HostCheckFS(img, v.Spec.ID)
+	_ = os.Remove(img)
+	v.Done()
+}
+
+// LastVerify is HostVerify, then Done, as LastCheck does it.
+func (v *Volume) LastVerify(expected image.Tree, ignore ...string) {
+	img := v.plainImage(true)
+	v.hostVerify(img, expected, ignore...)
+	_ = os.Remove(img)
+	v.Done()
+}
+
 // CheckOut has chkdsk (in the guest) and the host's checker look at the file system, which is dismounted
 // and its disk unplugged in between.
 func (v *Volume) CheckOut() {
-	v.c.ExpectChkdsk(v.Letter)
-	v.Unmount()
-	v.Unplug()
+	v.putAway()
 	v.HostCheck()
 }
 
-// Finish is how most tests end: CheckOut, then Done.
+func (v *Volume) putAway() {
+	v.c.ExpectChkdsk(v.Letter)
+	v.Unmount()
+	v.Unplug()
+}
+
+// Finish is how most tests end: CheckOut and Done, with the data moved as in LastCheck.
 func (v *Volume) Finish() {
-	v.CheckOut()
-	v.Done()
+	v.putAway()
+	v.LastCheck()
 }
 
 // FinishWith is Finish, and the host has to find exactly the files of want.
 func (v *Volume) FinishWith(want image.Tree) {
-	v.c.ExpectChkdsk(v.Letter)
-	v.Unmount()
-	v.Unplug()
-	v.HostVerify(want)
-	v.Done()
+	v.putAway()
+	v.LastVerify(want)
 }
 
 // Done verifies encryption-layer metadata integrity and deletes the disk image.

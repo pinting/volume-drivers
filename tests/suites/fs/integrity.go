@@ -132,7 +132,6 @@ func reboot(c *harness.Ctx) {
 	for _, v := range vols {
 		v.Unmount()
 		v.Unplug()
-		v.HostVerify(tree.Prefixed("tree"))
-		v.Done()
+		v.LastVerify(tree.Prefixed("tree"))
 	}
 }

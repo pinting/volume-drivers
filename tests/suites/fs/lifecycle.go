@@ -67,8 +67,7 @@ func closeSemantics(c *harness.Ctx) {
 	testForcedCloseRacingCreation(c, v, keepHash)
 
 	v.Unplug()
-	v.HostCheck()
-	v.Done()
+	v.LastCheck()
 }
 
 func testBusyCloseRefused(c *harness.Ctx, v *harness.Volume, keepHash string) {

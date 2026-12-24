@@ -505,8 +505,7 @@ $f.Close()`, v.Path("tail.bin")), time.Minute)
 	c.Expect(out == "0", "B8: stale data in a file cut short and extended: %s bytes of 3480 not zero", out)
 	v.Unmount()
 	v.Unplug()
-	v.HostCheck()
-	v.Done()
+	v.LastCheck()
 
 	// snapshots deleted while the files are written: space leaked - the block groups counted more as used than their
 	// extents took, about the data of each snapshot (btrfs check: "block group ... used ... but extent items used";
@@ -574,6 +573,5 @@ func powerCut(c *harness.Ctx) {
 	v.Unmount()
 	v.Unplug()
 	v.Cache.Stop()
-	v.HostVerify(want)
-	v.Done()
+	v.LastVerify(want)
 }

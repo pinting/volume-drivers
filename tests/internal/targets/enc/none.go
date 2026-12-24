@@ -118,10 +118,13 @@ func (None) Unmount(g *vm.Guest, target MountTarget) error {
 	return err
 }
 
-func (None) ExtractFS(disk *PreparedDisk, outPath string) error {
+func (None) ExtractFS(disk *PreparedDisk, outPath string, move bool) error {
 	off, size, err := image.MBRPartition(disk.Image, 1, disk.DiskSector)
 	if err != nil {
 		return fmt.Errorf("reading MBR partition table: %w", err)
+	}
+	if move {
+		return image.MoveRegion(disk.Image, off, outPath, 0, size)
 	}
 	return image.CopyRegion(disk.Image, off, outPath, 0, size, true)
 }

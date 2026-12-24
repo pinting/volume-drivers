@@ -69,6 +69,30 @@ var PreallocReserve = 2 * GiB
 // CopyRegion copies length bytes from src at srcOff to dst at dstOff; create makes dst a
 // new sparse file of dstOff+length bytes first.
 func CopyRegion(src string, srcOff int64, dst string, dstOff, length int64, create bool) error {
+	return copyRegion(src, srcOff, dst, dstOff, length, create, func(off, n int64) error { return nil })
+}
+
+// MoveRegion is CopyRegion into a new file that frees what it has copied in src, so that the data
+// isn't in memory twice (the images are in a tmpfs).
+func MoveRegion(src string, srcOff int64, dst string, dstOff, length int64) error {
+	f, err := os.OpenFile(src, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return copyRegion(src, srcOff, dst, dstOff, length, true, func(off, n int64) error { return PunchHole(f, off, n) })
+}
+
+// PunchHole frees the space of [off, off+n) of f, which reads as zeros then.
+func PunchHole(f *os.File, off, n int64) error {
+	const keepSize, punchHole = 1, 2
+	if err := syscall.Fallocate(int(f.Fd()), keepSize|punchHole, off, n); err != nil {
+		return fmt.Errorf("freeing %d bytes at %d of %s: %w", n, off, f.Name(), err)
+	}
+	return nil
+}
+
+func copyRegion(src string, srcOff int64, dst string, dstOff, length int64, create bool, copied func(off, n int64) error) error {
 	if create {
 		if err := Sparse(dst, dstOff+length); err != nil {
 			return err
@@ -99,6 +123,9 @@ func CopyRegion(src string, srcOff int64, dst string, dstOff, length int64, crea
 				}
 			}
 		} else if _, err := out.WriteAt(buf[:n], dstOff); err != nil {
+			return err
+		}
+		if err := copied(srcOff, n); err != nil {
 			return err
 		}
 		srcOff += n

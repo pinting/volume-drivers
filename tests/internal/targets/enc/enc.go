@@ -84,7 +84,8 @@ type Layer interface {
 	Unmount(g *vm.Guest, target MountTarget) error
 
 	// ExtractFS copies/decrypts the plaintext file system image to outPath on the host.
-	ExtractFS(disk *PreparedDisk, outPath string) error
+	// move frees the data in the disk's image as it goes: only the encryption's header is left there.
+	ExtractFS(disk *PreparedDisk, outPath string, move bool) error
 	// ReadFSRegion reads n plaintext bytes at offset off of the file system on the host.
 	ReadFSRegion(disk *PreparedDisk, off, n int64) ([]byte, error)
 	// FSSize returns the file system's usable byte size.

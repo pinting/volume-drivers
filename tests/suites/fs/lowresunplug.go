@@ -120,6 +120,5 @@ func lowresUnplug(c *harness.Ctx) {
 	err = wait.Tries(30, 2*time.Second, v.TryUnmount)
 	c.Expect(err == nil, "the volume could not be dismounted at the end in 30 attempts: %v", err)
 	v.Unplug()
-	v.HostCheck()
-	v.Done()
+	v.LastCheck()
 }
