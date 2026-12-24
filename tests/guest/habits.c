@@ -1110,6 +1110,34 @@ typedef struct {
     CHAR name[4];
 } ea;
 
+/* NTFS makes the names of attributes upper case (WinExt4 doesn't, as Linux tells them apart), but the caller's list stays
+ * as it is: it may be in memory that can only be read. */
+static void callers_eas(void) {
+    ea* list = VirtualAlloc(NULL, 4096, MEM_COMMIT, PAGE_READWRITE);
+    HANDLE h = open_as(L"callers", FILE_ALL_ACCESS, SHARE_ALL, CREATE_ALWAYS, 0);
+    char got[64] = { 0 };
+    IO_STATUS_BLOCK iosb;
+    DWORD old;
+    NTSTATUS st;
+
+    list->name_len = 5;
+    list->value_len = 1;
+    memcpy(list->name, "lower\0v", 8);
+    if (!VirtualProtect(list, 4096, PAGE_READONLY, &old))
+        wrong("VirtualProtect: error %lu", GetLastError());
+    st = NtSetEaFile(h, &iosb, list, offsetof(ea, name) + 7);
+    if (st < 0)
+        wrong("setting one from read-only memory: %08lx", (unsigned long)st);
+    if (memcmp(list->name, "lower", 5))
+        wrong("the caller's list was changed: %.5s", list->name);
+    st = NtQueryEaFile(h, &iosb, got, sizeof(got), FALSE, NULL, 0, NULL, TRUE);
+    if (st < 0 || _stricmp(((ea*)got)->name, "lower") || got[offsetof(ea, name) + 6] != 'v')
+        wrong("read back: %08lx, %.5s", (unsigned long)st, ((ea*)got)->name);
+    CloseHandle(h);
+    DeleteFileW(in_dir(L"callers"));
+    VirtualFree(list, 0, MEM_RELEASE);
+}
+
 /* Extended attributes that are too large are refused; the others are kept, and the volume goes on working. */
 static void large_eas(void) {
     static const unsigned sizes[][2] = { { 1024, 0 }, { 4000, 0 }, { 15 * 1024, 0 }, { 17 * 1024, 0 }, { 40000, 0 },
@@ -1287,6 +1315,7 @@ int wmain(int argc, wchar_t** argv) {
         { "IDs after a move", L"posix", ids_after_a_move },
         { "IDs in a listing", L"posix", ids_in_a_listing },
         { "the time after a stream was written", L"streams", time_after_a_stream },
+        { "the caller's list of attributes", NULL, callers_eas },
     };
 
     setvbuf(stdout, NULL, _IONBF, 0);

@@ -57,7 +57,7 @@ for i in {1..30}; do [ -S $(VM)/swtpm.sock ] && break; sleep 0.1; done
 [ -S $(VM)/swtpm.sock ] || { echo "swtpm did not start" >&2; exit 1; }
 qemu-system-x86_64 -name volume-drivers -enable-kvm -machine q35,smm=on,accel=kvm \
 	-global ICH9-LPC.disable_s3=0 -global ICH9-LPC.disable_s4=0 \
-	-cpu host,hv_relaxed,hv_spinlocks=0x1fff,hv_vapic,hv_time,hv_vpindex,hv_synic,hv_stimer,hv_reset \
+	-cpu host,hv_relaxed,hv_spinlocks=0x1fff,hv_vapic,hv_time,hv_vpindex,hv_synic,hv_stimer,hv_reset,hv_crash \
 	-smp $(VM_CPUS),sockets=1,cores=$(VM_CPUS),threads=1 -m $(VM_MEM) $(1) -drive if=pflash,format=raw,unit=1,file=$(3) \
 	-chardev socket,id=chrtpm,path=$(VM)/swtpm.sock -tpmdev emulator,id=tpm0,chardev=chrtpm -device tpm-crb,tpmdev=tpm0 \
 	-drive id=disk0,if=none,file=$(2),format=qcow2,cache=writeback,discard=unmap,detect-zeroes=unmap \
@@ -66,7 +66,7 @@ qemu-system-x86_64 -name volume-drivers -enable-kvm -machine q35,smm=on,accel=kv
 	-vga std -usb -device usb-tablet -device qemu-xhci,id=xhci \
 	-device pcie-root-port,id=rp1,chassis=1,slot=1 -device pcie-root-port,id=rp2,chassis=2,slot=2 \
 	-display vnc=127.0.0.1:0 -qmp unix:$(VM)/qmp.sock,server=on,wait=off -serial file:$(5)/serial.log -rtc base=utc \
-	-msg timestamp=on -action shutdown=pause,panic=pause -D $(5)/qemu.log -d guest_errors \
+	-msg timestamp=on -action shutdown=pause,panic=none -D $(5)/qemu.log -d guest_errors \
 	-daemonize -pidfile $(VM)/qemu.pid $${WL_START_PAUSED:+-S} </dev/null 2>>$(5)/qemu.stderr || {
 	kill $$(cat $(VM)/swtpm.pid) 2>/dev/null; exit 1; }
 endef

@@ -46,6 +46,15 @@ func New(dir, work string) *Machine {
 
 func (m *Machine) qmpSock() string { return filepath.Join(m.Dir, "qmp.sock") }
 
+// qemuLog is where the Makefile's start target puts QEMU's log: next to the VM's overlay.
+func qemuLog() string {
+	work := os.Getenv("TEST_WORK")
+	if work == "" {
+		work = "/tmp/volume-drivers"
+	}
+	return filepath.Join(work, "vm", "qemu.log")
+}
+
 // QMP runs one QMP command and decodes its result into out (may be nil).
 func (m *Machine) QMP(name string, args qmp.Args, out any) error {
 	return qmp.Call(m.qmpSock(), name, args, out)
@@ -123,12 +132,28 @@ func (m *Machine) Diagnose(tag string) string {
 	shot := filepath.Join(m.Work, fmt.Sprintf("screen_%s_%s.png", tag, time.Now().Format("150405")))
 	q, err := qmp.Dial(m.qmpSock())
 	if err != nil {
-		return fmt.Sprintf("QEMU unreachable (%v); see %s", err, filepath.Join(m.Dir, "qemu.log"))
+		return fmt.Sprintf("QEMU unreachable (%v); see %s", err, qemuLog())
 	}
 	defer q.Close()
 	st, _ := q.Cmd("query-status", nil)
 	_, _ = q.Cmd("screendump", qmp.Args{"filename": shot, "format": "png"})
-	return fmt.Sprintf("QEMU status %s, screenshot %s", string(st), shot)
+	return fmt.Sprintf("QEMU status %s, screenshot %s%s", string(st), shot, crashes())
+}
+
+// crashes returns what QEMU logged of the guest's bugchecks since it was started: Windows tells the
+// hypervisor the code and its parameters, also when it can't write a dump.
+func crashes() string {
+	log, err := os.ReadFile(qemuLog())
+	if err != nil {
+		return ""
+	}
+	var found string
+	for _, line := range strings.Split(string(log), "\n") {
+		if _, crash, ok := strings.Cut(line, "HV crash parameters: "); ok {
+			found += "; bugcheck " + crash
+		}
+	}
+	return found
 }
 
 // waitExit waits for a process of the host to end.

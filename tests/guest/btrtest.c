@@ -38,7 +38,16 @@
 //                                        not grow; "REREAD allocations=N to N"
 //   inode <file> <octal mode> <uid> <gid>  sets what Linux knows of a file and Windows doesn't
 //   stream <file or dir> <name> [value]  makes or replaces a named stream, or deletes it
-//   mknod <dir> <name> b|c|p|s [major minor]  makes a block or character device, a FIFO or a socket
+//   mknod <dir> <name> b|c|p|s [major minor]  makes a block or character device, a FIFO or a socket (or a file: f, or a directory: d)
+//   mknods <letter> <files>              many threads make files of the same names in <letter>:\mknods, with this request and
+//                                        as usual, while the volume is flushed: each name goes to one of them; none is made
+//                                        in a deleted directory; the driver forgets them, as it does other files; "MKNODS ..."
+//   snapvolume <letter>                  asks for a snapshot of the volume's own handle, which has no subvolume: it's refused
+//   oldhandles <letter>                  attributes set through a handle from before the subvolume became read-only, a subvolume in
+//                                        a read-only one renamed and deleted, unknown inode flags, a stream made of the data of
+//                                        a file with two names; "OLDHANDLES ..." and a line for each that is wrong
+//   usage <letter>                       the sizes of all disks' parts of the chunks add up; "USAGE ..."
+//   aclagain <file or dir> <SDDL>        sets the ACL as btrfs receive does, commits, removes it, and sets it again at once
 //   send <stream> <dir> <subvolume> [parent|- [clone source]...]  sends a read-only subvolume into a file, as
 //                                        btrfs send does, while files are made and deleted in <dir>; "SEND bytes=N reads=N"
 //   sendcancel <subvolume> <times>       begins to send it and closes the handle again and again; while it's sent it can't
@@ -55,6 +64,7 @@
 #include <winioctl.h>
 #include <winternl.h>
 #include <ntstatus.h>
+#include <sddl.h>
 #include <stdint.h>
 #include <stdbool.h>
 #include <stdarg.h>
@@ -66,6 +76,7 @@
 
 #define SECTOR_ 4096
 
+NTSTATUS NTAPI NtSetEaFile(HANDLE, PIO_STATUS_BLOCK, PVOID, ULONG);
 NTSTATUS NTAPI NtFsControlFile(HANDLE, HANDLE, PIO_APC_ROUTINE, PVOID, PIO_STATUS_BLOCK, ULONG, PVOID, ULONG, PVOID, ULONG);
 
 static void die(const char* what) {
@@ -1425,16 +1436,25 @@ static int cmd_stream(const wchar_t* path, const wchar_t* name, const wchar_t* v
     return 0;
 }
 
-static int cmd_mknod(const wchar_t* dir, const wchar_t* name, wchar_t type, uint32_t major, uint32_t minor) {
+static NTSTATUS make_node(HANDLE dir, const wchar_t* name, wchar_t type, uint32_t major, uint32_t minor) {
     size_t n = wcslen(name) * sizeof(WCHAR), len = offsetof(btrfs_mknod, name) + n;
     btrfs_mknod* b = calloc(1, len + sizeof(WCHAR));
-    HANDLE h = open_path(dir, FILE_ADD_FILE | SYNCHRONIZE, OPEN_EXISTING);
+    NTSTATUS status;
 
-    b->type = type == L'c' ? 3 : type == L'b' ? 4 : type == L'p' ? 5 : 6; // BTRFS_FT_CHRDEV, ...
+    // BTRFS_FT_REG_FILE, ...
+    b->type = type == L'f' ? 1 : type == L'd' ? 2 : type == L'c' ? 3 : type == L'b' ? 4 : type == L'p' ? 5 : 6;
     b->rdev = (minor & 0xFF) | (major & 0xFFF) << 8 | (uint64_t)(minor & ~0xFFu) << 12 | (uint64_t)(major & ~0xFFFu) << 32;
     b->namelen = (uint16_t)n;
     memcpy(b->name, name, n);
-    check(ctl(h, FSCTL_BTRFS_MKNOD, b, (ULONG)len, NULL, 0), "FSCTL_BTRFS_MKNOD");
+    status = ctl(dir, FSCTL_BTRFS_MKNOD, b, (ULONG)len, NULL, 0);
+    free(b);
+    return status;
+}
+
+static int cmd_mknod(const wchar_t* dir, const wchar_t* name, wchar_t type, uint32_t major, uint32_t minor) {
+    HANDLE h = open_path(dir, FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY | SYNCHRONIZE, OPEN_EXISTING);
+
+    check(make_node(h, name, type, major, minor), "FSCTL_BTRFS_MKNOD");
     printf("MKNOD_OK\n");
     return 0;
 }
@@ -1851,6 +1871,359 @@ static int cmd_delsubvol(const wchar_t* letter, int rounds) {
     return 0;
 }
 
+// ---- files made by FSCTL_BTRFS_MKNOD, and ACLs set as btrfs receive does it (test B26) ----
+
+#define NODE_THREADS 6
+
+static wchar_t node_dir[32];
+static int node_count;
+static volatile LONG* node_made;
+static volatile LONG node_stop;
+
+// all threads go through the same names, so most of the time several want the same one
+static DWORD WINAPI node_thread(void* p) {
+    bool by_request = (uintptr_t)p % 3 != 0;
+    HANDLE dir = open_path(node_dir, FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY | SYNCHRONIZE, OPEN_EXISTING);
+
+    for (int i = 0; i < node_count; i++) {
+        wchar_t name[16], path[48];
+
+        swprintf(name, 16, L"node%d", i);
+        if (by_request) {
+            NTSTATUS status = make_node(dir, name, i % 10 ? L'f' : L'd', 0, 0);
+
+            if (status >= 0)
+                InterlockedIncrement(&node_made[i]);
+            else if (status != STATUS_OBJECT_NAME_COLLISION) {
+                fprintf(stderr, "FAIL making %ls beside others: %08lx\n", name, (unsigned long)status);
+                exit(2);
+            }
+        } else {
+            HANDLE h;
+
+            swprintf(path, 48, L"%ls\\%ls", node_dir, name);
+            h = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, CREATE_NEW, 0, NULL);
+            if (h != INVALID_HANDLE_VALUE) {
+                InterlockedIncrement(&node_made[i]);
+                CloseHandle(h);
+            } else if (GetLastError() != ERROR_FILE_EXISTS && GetLastError() != ERROR_ACCESS_DENIED) // (denied: a directory)
+                die("creating a file beside the requests");
+        }
+    }
+    CloseHandle(dir);
+    return 0;
+}
+
+static DWORD WINAPI node_flusher(void* letter) {
+    while (!node_stop)
+        commit(letter);
+    return 0;
+}
+
+// how much more nonpaged memory the driver has after files were made, and committed
+static LONG kept_after(const wchar_t* letter, const wchar_t* prefix, bool by_request) {
+    HANDLE dir = open_path(node_dir, FILE_ADD_FILE | SYNCHRONIZE, OPEN_EXISTING);
+    LONG before, more = 0;
+
+    commit(letter);
+    before = nonpaged_pieces();
+    for (int i = 0; i < node_count; i++) {
+        wchar_t name[16], path[48];
+
+        swprintf(name, 16, L"%ls%d", prefix, i);
+        swprintf(path, 48, L"%ls\\%ls", node_dir, name);
+        if (by_request)
+            check(make_node(dir, name, L'f', 0, 0), "making a file");
+        else
+            CloseHandle(open_path(path, GENERIC_WRITE, CREATE_NEW));
+    }
+    for (int i = 0; i < 10; i++) { // until it has let go of them
+        commit(letter);
+        more = nonpaged_pieces() - before;
+        if (more < node_count / 4)
+            break;
+        Sleep(1000);
+    }
+    CloseHandle(dir);
+    return more;
+}
+
+static int cmd_mknods(const wchar_t* letter, int count) {
+    HANDLE threads[NODE_THREADS], flusher, dir;
+    int none = 0, twice = 0, seen = 0;
+    WIN32_FIND_DATAW found;
+    wchar_t path[48];
+    LONG usual, requested;
+    NTSTATUS status;
+    HANDLE find;
+
+    enable_manage_volume();
+    node_count = count;
+    node_made = calloc(count, sizeof(LONG));
+    swprintf(node_dir, 32, L"%lc:\\mknods", letter[0]);
+    if (!node_made || !CreateDirectoryW(node_dir, NULL))
+        die("making the directory");
+
+    flusher = CreateThread(NULL, 0, node_flusher, (void*)letter, 0, NULL);
+    for (uintptr_t i = 0; i < NODE_THREADS; i++)
+        threads[i] = CreateThread(NULL, 0, node_thread, (void*)i, 0, NULL);
+    WaitForMultipleObjects(NODE_THREADS, threads, TRUE, INFINITE);
+    node_stop = 1;
+    WaitForSingleObject(flusher, INFINITE);
+    for (int i = 0; i < count; i++) {
+        none += !node_made[i];
+        twice += node_made[i] > 1;
+    }
+    swprintf(path, 48, L"%ls\\node*", node_dir);
+    find = FindFirstFileW(path, &found);
+    if (find == INVALID_HANDLE_VALUE)
+        die("listing the directory");
+    do
+        seen++;
+    while (FindNextFileW(find, &found));
+    FindClose(find);
+
+    swprintf(path, 48, L"%lc:\\goes", letter[0]);
+    if (!CreateDirectoryW(path, NULL))
+        die("making the directory to delete");
+    dir = open_path(path, FILE_ADD_FILE | SYNCHRONIZE, OPEN_EXISTING);
+    posix_delete(path);
+    status = make_node(dir, L"orphan", L'f', 0, 0);
+    CloseHandle(dir);
+
+    usual = kept_after(letter, L"usual", false);
+    requested = kept_after(letter, L"asked", true);
+    printf("MKNODS names=%d listed=%d nobody's=%d twice=%d deleted=%08lx kept=%ld of the usual, %ld of the requested\n",
+           count, seen, none, twice, (unsigned long)status, usual, requested);
+    if (none || twice || seen != count || status >= 0 || requested > usual + count / 4) {
+        printf("FAIL files made by FSCTL_BTRFS_MKNOD\n");
+        return 1;
+    }
+    printf("MKNODS_OK\n");
+    return 0;
+}
+
+static int cmd_snapvolume(const wchar_t* letter) {
+    wchar_t path[8];
+    HANDLE dir, volume;
+    NTSTATUS status;
+
+    swprintf(path, 8, L"%lc:\\", letter[0]);
+    dir = open_path(path, FILE_ADD_SUBDIRECTORY | SYNCHRONIZE, OPEN_EXISTING);
+    swprintf(path, 8, L"\\\\.\\%lc:", letter[0]);
+    // (opened for its attributes only, the file system wouldn't be asked, and it wouldn't be its handle)
+    volume = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (volume == INVALID_HANDLE_VALUE)
+        die("opening the volume");
+    status = snapshot_by_handle(dir, volume, L"ofvolume");
+    printf("SNAPVOLUME status=%08lx\n", (unsigned long)status);
+    if (status >= 0)
+        return 1;
+    printf("SNAPVOLUME_OK\n");
+    return 0;
+}
+
+static int faults;
+
+static void expect(bool right, const char* what, NTSTATUS status) {
+    if (!right) {
+        printf("FAIL %s: %08lx\n", what, (unsigned long)status);
+        faults++;
+    }
+}
+
+static NTSTATUS set_ea(HANDLE h, const char* name) {
+    struct { ULONG next; UCHAR flags, name_len; USHORT value_len; char text[32]; } ea = { 0 };
+    IO_STATUS_BLOCK iosb;
+
+    ea.name_len = (UCHAR)strlen(name);
+    ea.value_len = 5;
+    strcpy(ea.text, name);
+    memcpy(ea.text + ea.name_len + 1, "value", 5);
+    return NtSetEaFile(h, &iosb, &ea, sizeof(ea));
+}
+
+static NTSTATUS rename_by_handle(const wchar_t* path, const wchar_t* to) {
+    struct { FILE_RENAME_INFORMATION i; wchar_t more[64]; } r = { 0 };
+    HANDLE h = CreateFileW(path, DELETE | SYNCHRONIZE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                           FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    IO_STATUS_BLOCK iosb;
+    NTSTATUS status;
+
+    if (h == INVALID_HANDLE_VALUE)
+        return STATUS_ACCESS_DENIED;
+    r.i.FileNameLength = (ULONG)(wcslen(to) * sizeof(WCHAR));
+    memcpy(r.i.FileName, to, r.i.FileNameLength);
+    status = NtSetInformationFile(h, &iosb, &r, sizeof(r), (FILE_INFORMATION_CLASS)10); // FileRenameInformation
+    CloseHandle(h);
+    return status;
+}
+
+static void put_text(const wchar_t* path, const char* text) {
+    HANDLE h = open_path(path, GENERIC_WRITE, OPEN_ALWAYS);
+    DWORD n;
+
+    if (!WriteFile(h, text, (DWORD)strlen(text), &n, NULL) || !SetEndOfFile(h))
+        die("writing a small file");
+    CloseHandle(h);
+}
+
+static bool text_is(const wchar_t* path, const char* text) {
+    HANDLE h = open_path(path, GENERIC_READ, OPEN_EXISTING);
+    char buf[64] = { 0 };
+    DWORD n;
+    bool same = ReadFile(h, buf, sizeof(buf) - 1, &n, NULL) && !strcmp(buf, text);
+
+    CloseHandle(h);
+    return same;
+}
+
+static void set_read_only(const wchar_t* path, bool on) {
+    if (!SetFileAttributesW(path, FILE_ATTRIBUTE_DIRECTORY | (on ? FILE_ATTRIBUTE_READONLY : 0)))
+        die("changing whether a subvolume is read-only");
+}
+
+static int cmd_oldhandles(const wchar_t* letter) {
+    wchar_t outer[16], inner[24], file[32], other[32], root[8];
+    btrfs_set_inode_info s = { 0 };
+    btrfs_inode_info i;
+    HANDLE h;
+    NTSTATUS status;
+
+    enable_manage_volume();
+    swprintf(root, 8, L"%lc:\\", letter[0]);
+    swprintf(outer, 16, L"%lsouter", root);
+    swprintf(inner, 24, L"%ls\\inner", outer);
+    make_subvol(root, L"outer");
+    make_subvol(outer, L"inner");
+
+    // a read-only subvolume: neither the attributes of its files nor the names in it change
+    swprintf(file, 32, L"%ls\\file", outer);
+    put_text(file, "in the outer one");
+    h = open_path(file, FILE_WRITE_EA | FILE_READ_EA | SYNCHRONIZE, OPEN_EXISTING);
+    status = set_ea(h, "BEFORE");
+    expect(status >= 0, "attributes in a subvolume that can be written to", status);
+    set_read_only(outer, true);
+    status = set_ea(h, "AFTER");
+    expect(status == STATUS_ACCESS_DENIED, "attributes set in a read-only subvolume", status);
+    CloseHandle(h);
+    status = rename_by_handle(inner, L"renamed");
+    expect(status == STATUS_ACCESS_DENIED, "a subvolume in a read-only one renamed", status);
+    h = CreateFileW(inner, DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                    FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    expect(h == INVALID_HANDLE_VALUE, "a subvolume in a read-only one opened to be deleted", 0);
+    if (h != INVALID_HANDLE_VALUE)
+        CloseHandle(h);
+    expect(!RemoveDirectoryW(inner), "a subvolume in a read-only one deleted", 0);
+    if (GetFileAttributesW(inner) != INVALID_FILE_ATTRIBUTES) {
+        swprintf(file, 32, L"%ls\\file", inner); // it isn't read-only itself
+        put_text(file, "in the inner one");
+        expect(text_is(file, "in the inner one"), "a file in the inner subvolume", 0);
+        set_read_only(outer, false);
+        status = rename_by_handle(inner, L"renamed");
+        expect(status >= 0, "the subvolume renamed, now that it may be", status);
+        swprintf(inner, 24, L"%ls\\renamed", outer);
+        expect(DeleteFileW((swprintf(file, 32, L"%ls\\file", inner), file)) && RemoveDirectoryW(inner), "the subvolume deleted, now that it may be",
+               (NTSTATUS)GetLastError());
+    } else
+        set_read_only(outer, false);
+
+    // flags of an inode that nobody knows, or that need more than the flag (0x100000000: fs-verity)
+    swprintf(file, 32, L"%lsflags", root);
+    put_text(file, "flags");
+    h = open_path(file, FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | SYNCHRONIZE, OPEN_EXISTING);
+    check(ctl(h, FSCTL_BTRFS_GET_INODE_INFO, NULL, 0, &i, sizeof(i)), "FSCTL_BTRFS_GET_INODE_INFO");
+    s.flags = i.flags | 0x100100000 | 0x80; // and BTRFS_INODE_NODUMP, which is known
+    s.flags_changed = TRUE;
+    check(ctl(h, FSCTL_BTRFS_SET_INODE_INFO, &s, sizeof(s), NULL, 0), "FSCTL_BTRFS_SET_INODE_INFO");
+    check(ctl(h, FSCTL_BTRFS_GET_INODE_INFO, NULL, 0, &i, sizeof(i)), "FSCTL_BTRFS_GET_INODE_INFO");
+    expect(!(i.flags & 0x100100000) && i.flags & 0x80, "the inode's flags", (NTSTATUS)(i.flags >> 8));
+    CloseHandle(h);
+
+    // the data of a file with two names, one of them open
+    swprintf(file, 32, L"%lsname1", root);
+    swprintf(other, 32, L"%lsname2", root);
+    put_text(file, "data");
+    if (!CreateHardLinkW(other, file, NULL))
+        die("making a second name");
+    h = open_path(other, GENERIC_READ, OPEN_EXISTING);
+    status = rename_by_handle(file, L":stream:$DATA");
+    if (status >= 0)
+        expect(text_is(file, "") && text_is(other, ""), "a file whose data became a stream, by both names", status);
+    else
+        expect(text_is(file, "data") && text_is(other, "data"), "a file whose data didn't become a stream, by both names", status);
+    CloseHandle(h);
+    put_text(other, "new data");
+    expect(text_is(file, "new data"), "what was written through one name, read through the other", 0);
+
+    printf("OLDHANDLES faults=%d, data to a stream: %08lx\n", faults, (unsigned long)status);
+    if (faults)
+        return 1;
+    printf("OLDHANDLES_OK\n");
+    return 0;
+}
+
+static int cmd_usage(const wchar_t* letter) {
+    uint8_t* buf = calloc(1, 1 << 16);
+    btrfs_usage* u = (btrfs_usage*)buf;
+
+    check(ctl(open_root(letter), FSCTL_BTRFS_GET_USAGE, NULL, 0, buf, 1 << 16), "FSCTL_BTRFS_GET_USAGE");
+    printf("USAGE");
+    for (;; u = (btrfs_usage*)((uint8_t*)u + u->next_entry)) {
+        uint64_t sum = 0, copies = u->type & 0x70 ? 2 : 1; // BLOCK_FLAG_RAID1, _DUPLICATE and _RAID10
+
+        for (uint64_t d = 0; d < u->num_devices; d++)
+            sum += u->devices[d].alloc;
+        printf(" type=%llx size=%llu disks=%llu sum=%llu;", (unsigned long long)u->type, (unsigned long long)u->size,
+               (unsigned long long)u->num_devices, (unsigned long long)sum);
+        // (a chunk over three disks may not divide evenly)
+        if (sum > u->size * copies || sum + 65536 * 64 < u->size * copies)
+            faults++;
+        if (!u->next_entry)
+            break;
+    }
+    printf("\n");
+    if (faults)
+        return 1;
+    printf("USAGE_OK\n");
+    return 0;
+}
+
+static NTSTATUS set_acl_xattr(HANDLE h, const void* sd, USHORT len) {
+    static const char name[] = "security.NTACL";
+    const USHORT n = sizeof(name) - 1;
+    btrfs_set_xattr* x = calloc(1, sizeof(*x) + n + len);
+    NTSTATUS status;
+
+    x->namelen = n;
+    x->valuelen = len;
+    memcpy(x->data, name, n);
+    if (len)
+        memcpy(x->data + n, sd, len);
+    status = ctl(h, FSCTL_BTRFS_SET_XATTR, x, (ULONG)(offsetof(btrfs_set_xattr, data) + n + len), NULL, 0);
+    free(x);
+    return status;
+}
+
+static int cmd_aclagain(const wchar_t* path, const wchar_t* sddl) {
+    PSECURITY_DESCRIPTOR sd;
+    ULONG len;
+    HANDLE h;
+
+    enable_manage_volume();
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SDDL_REVISION_1, &sd, &len))
+        die("reading the SDDL");
+    h = open_path(path, FILE_WRITE_ATTRIBUTES | WRITE_DAC | WRITE_OWNER | SYNCHRONIZE, OPEN_EXISTING);
+    check(set_acl_xattr(h, sd, (USHORT)len), "setting the ACL");
+    commit(path);
+    check(set_acl_xattr(h, NULL, 0), "removing the ACL");
+    check(set_acl_xattr(h, sd, (USHORT)len), "setting the ACL again");
+    CloseHandle(h);
+    commit(path);
+    printf("ACLAGAIN_OK\n");
+    return 0;
+}
+
 int wmain(int argc, wchar_t** argv) {
     const wchar_t* c = argc > 2 ? argv[1] : L"";
 
@@ -1904,6 +2277,16 @@ int wmain(int argc, wchar_t** argv) {
         return cmd_stream(argv[2], argv[3], argc >= 5 ? argv[4] : NULL);
     if (argc >= 5 && !wcscmp(c, L"mknod"))
         return cmd_mknod(argv[2], argv[3], argv[4][0], argc >= 7 ? _wtoi(argv[5]) : 0, argc >= 7 ? _wtoi(argv[6]) : 0);
+    if (argc >= 4 && !wcscmp(c, L"mknods"))
+        return cmd_mknods(argv[2], _wtoi(argv[3]));
+    if (!wcscmp(c, L"oldhandles"))
+        return cmd_oldhandles(argv[2]);
+    if (!wcscmp(c, L"usage"))
+        return cmd_usage(argv[2]);
+    if (!wcscmp(c, L"snapvolume"))
+        return cmd_snapvolume(argv[2]);
+    if (argc >= 4 && !wcscmp(c, L"aclagain"))
+        return cmd_aclagain(argv[2], argv[3]);
     if (argc >= 5 && !wcscmp(c, L"send"))
         return cmd_send(argv[2], argv[3], argv[4], argc - 5, argv + 5);
     if (argc >= 4 && !wcscmp(c, L"sendcancel"))
