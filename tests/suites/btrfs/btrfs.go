@@ -138,7 +138,7 @@ func formattedTwice(c *harness.Ctx) {
 	out := c.MustPS(fmt.Sprintf(`$ErrorActionPreference = 'Stop'
 Initialize-Disk %[1]d -PartitionStyle MBR
 foreach ($l in '%[2]s', '%[3]s') { "offset " + (New-Partition -DiskNumber %[1]d -Size 64MB -DriveLetter $l).Offset }
-function Make { $o = mkbtrfs.exe @args | Out-String; if ($LASTEXITCODE) { throw "mkbtrfs $($args): $o" } }
+function Make { $o = cmd /c "mkbtrfs.exe $args 2>&1" | Out-String; if ($LASTEXITCODE) { throw "mkbtrfs $($args): $o" } }
 function Ready($l) { for ($i = 0; $i -lt 30 -and -not (Test-Path "${l}:\"); $i++) { Start-Sleep 1 }; if (-not (Test-Path "${l}:\")) { throw "no volume $l after formatting" } }
 Make '%[2]s:' "B$([char]0xFC)ro"; Make '%[3]s:' two
 Ready '%[2]s'; Ready '%[3]s'

@@ -206,13 +206,14 @@ func unreadableDisk(c *harness.Ctx) {
 		for _, d := range a.disks {
 			d.FailReads(everything()...)
 		}
-		wrong := 0
+		var wrong []string
 		for n, h := range a.read(want) {
 			if h != "ERROR" && h != want[n] {
-				wrong++
+				wrong = append(wrong, n+": "+h)
 			}
 		}
-		c.Expect(wrong == 0, "B16 %s: %d files have other contents while no disk can be read", p.profile, wrong)
+		slices.Sort(wrong)
+		c.Expect(len(wrong) == 0, "B16 %s: %d files have other contents while no disk can be read: %s", p.profile, len(wrong), report.Head(strings.Join(wrong, "; "), 1200))
 		a.works()
 		a.forget()
 		a.expect(want, "after no disk could be read")
