@@ -121,7 +121,7 @@ func JournalCheck(seed uint64, ackText string, got map[string]string, splitRepla
 	}
 
 	var problems []string
-	for name, data := range files {
+	for name, want := range files {
 		if uncertain[name] {
 			continue
 		}
@@ -129,7 +129,7 @@ func JournalCheck(seed uint64, ackText string, got map[string]string, splitRepla
 		switch {
 		case !ok:
 			problems = append(problems, name+": missing (acknowledged as durable)")
-		case h != hexSHA(data):
+		case h != want:
 			problems = append(problems, name+": wrong content (acknowledged as durable)")
 		}
 	}
@@ -148,16 +148,24 @@ func JournalCheck(seed uint64, ackText string, got map[string]string, splitRepla
 	return problems, len(acks), nil
 }
 
-// journalReplay returns the files and the config.dat contents that the acknowledged
-// operations leave.
-func journalReplay(seed uint64, acks []journalOp) (map[string][]byte, []byte) {
-	files := map[string][]byte{}
+// journalReplay returns the SHA-256 of the files, and config.dat's contents, that the acknowledged
+// operations leave. Step k changes no file older than k-10, so only the last few are kept in memory:
+// a run writes gigabytes.
+func journalReplay(seed uint64, acks []journalOp) (map[string]string, []byte) {
+	sums := map[string]string{}
+	files := map[int][]byte{} // those that may still change, by their step
 	var config []byte
 	for _, a := range acks {
 		k := a.k
+		for t, data := range files {
+			if t < k-10 {
+				sums[journalName(t)] = hexSHA(data)
+				delete(files, t)
+			}
+		}
 		switch a.op {
 		case 'F':
-			files[journalName(k)] = Bytes(seed, uint64(1000000+k), journalSize(seed, k))
+			files[k] = Bytes(seed, uint64(1000000+k), journalSize(seed, k))
 		case 'O':
 			t := k - 3
 			tsize := journalSize(seed, t)
@@ -166,19 +174,22 @@ func journalReplay(seed uint64, acks []journalOp) (map[string][]byte, []byte) {
 			if off+ln > tsize {
 				ln = tsize - off
 			}
-			if cur, ok := files[journalName(t)]; ok && off < len(cur) {
+			if cur, ok := files[t]; ok && off < len(cur) {
 				ln = min(ln, len(cur)-off)
 				copy(cur[off:off+ln], Bytes(seed, uint64(3000000+k+900000), ln))
 			}
 		case 'R':
 			config = Bytes(seed, uint64(4000000+k), 100000+k)
 		case 'T':
-			if cur, ok := files[journalName(k-6)]; ok {
-				files[journalName(k-6)] = cur[:len(cur)/2]
+			if cur, ok := files[k-6]; ok {
+				files[k-6] = cur[:len(cur)/2]
 			}
 		case 'D':
-			delete(files, journalName(k-10))
+			delete(files, k-10)
 		}
 	}
-	return files, config
+	for t, data := range files {
+		sums[journalName(t)] = hexSHA(data)
+	}
+	return sums, config
 }

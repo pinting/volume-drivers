@@ -146,7 +146,7 @@ func powerCutFS(c *harness.Ctx) {
 	seed := c.Seed + 4242
 	// at once: a file that's written through while another thread's commit is under way has to wait for that commit
 	journals := []*Journal{StartJournal(c, v, "journal", "j", seed), StartJournal(c, v, "through", "t", seed+1)}
-	time.Sleep(40 * time.Second)
+	time.Sleep(20 * time.Second) // (each of these seconds can write over 100 MB)
 	for _, j := range journals {
 		j.ExpectRunning()
 	}

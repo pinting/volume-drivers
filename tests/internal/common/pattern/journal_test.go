@@ -5,6 +5,7 @@ package pattern
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 )
@@ -31,9 +32,7 @@ func TestJournalCheckSplitReplace(t *testing.T) {
 		t.Fatal("no replace acknowledged before step 9")
 	}
 	got := map[string]string{}
-	for name, data := range files {
-		got[name] = hexSHA(data)
-	}
+	maps.Copy(got, files)
 	got["config.tmp"] = hexSHA(Bytes(seed, 4000000+9, 100000+9))
 
 	check := func(split bool, want int) {
