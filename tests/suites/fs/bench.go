@@ -23,8 +23,8 @@ func init() {
 		Name:  "bench",
 		Run:   bench,
 		Bench: true,
-		Title: "benchmark (fsbench.exe, median of BENCH_RUNS=3): 512 MiB file unbuffered seq/random and buffered I/O, " +
-			"2,000 small files create/enumerate/stat/read/rename/delete on a 3 GiB NVMe disk (BENCH_USB=1: USB); NTFS on " +
+		Title: "benchmark (fsbench.exe, median of BENCH_RUNS=3): 384 MiB file unbuffered seq/random and buffered I/O, " +
+			"2,000 small files create/enumerate/stat/read/rename/delete on a 960 MiB NVMe disk (BENCH_USB=1: USB); NTFS on " +
 			"a plain disk also with BitLocker (XtsAes256); results in <work>/bench_<fs>_<enc>[_usb].json",
 	})
 }
@@ -70,7 +70,7 @@ func bench(c *harness.Ctx) {
 	if !nvme {
 		column += "_usb"
 	}
-	v := c.NewVolume(harness.VolumeSpec{ID: "p1", Size: 3 * GiB, NVMe: nvme, Label: "BENCH", Preallocate: true})
+	v := c.NewVolume(harness.VolumeSpec{ID: "p1", Size: benchDisk, NVMe: nvme, Label: "BENCH", Preallocate: true})
 	benchSave(c, column, benchRun(c, v.Letter+":"))
 	v.Unmount()
 	v.Unplug()
@@ -80,7 +80,7 @@ func bench(c *harness.Ctx) {
 		return
 	}
 	// the same NTFS volume under BitLocker, fully encrypted (not used-space-only)
-	bl := c.NewVolume(harness.VolumeSpec{ID: "p1bl", Size: 3 * GiB, NVMe: true, Label: "BENCHBL", Preallocate: true})
+	bl := c.NewVolume(harness.VolumeSpec{ID: "p1bl", Size: benchDisk, NVMe: true, Label: "BENCHBL", Preallocate: true})
 	c.MustPS(fmt.Sprintf(`
 $ErrorActionPreference = 'Stop'
 $pw = ConvertTo-SecureString 'BenchPass123!' -AsPlainText -Force

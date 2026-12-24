@@ -81,7 +81,7 @@ func (Btrfs) Deploy(m *vm.Machine, repoRoot string) (string, error) {
 	if isCurrent() {
 		return "WinBtrfs: driver is current\n", nil
 	}
-	rc, out, err := g.Run(`cmd /c "C:\winbtrfs\install.bat --uid 1000 <nul 2>&1"`, 10*time.Minute)
+	rc, out, err := g.Run(`cmd /c "C:\winbtrfs\install.bat --uid 1000 --allow-removable <nul 2>&1"`, 10*time.Minute)
 	if err != nil {
 		return "", err
 	}

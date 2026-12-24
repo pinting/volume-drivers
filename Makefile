@@ -29,7 +29,7 @@ ISO ?= $(CURDIR)/windows.iso
 TEST_FLAGS ?=
 TEST_WORK ?= /tmp/volume-drivers
 FUZZ_SECONDS ?= 20
-INSTALL_FLAGS ?= --uid 1000
+INSTALL_FLAGS ?= --uid 1000 --allow-removable
 # Guest RAM and vCPUs. The L2 Argon2id slot at the LUKS2 maximum (4 GiB) is checked only when the
 # guest has more than that. The I/O tests pass with 4 GiB as well.
 VM_MEM ?= 8G
@@ -90,46 +90,18 @@ stop_vm() {
 }
 endef
 
-# WinBtrfs is built as it is, out of its tree: the driver by Clang (see clang-mingw64.cmake), the
-# rest by GCC. The compilers of some distributions lack things it needs, which
-# install/btrfs/compat.h adds.
-BTRFS_FLAGS := -idirafter /usr/x86_64-w64-mingw32/include/ddk -include $(CURDIR)/install/btrfs/compat.h
-BTRFS_CERT := build/btrfs-signing
 DIST := dist
 
 .PHONY: build dist install check test test-loop setup start stop reset clean
 
 build:
-	make -C luks
-	make -C ext4
-	[ -f btrfs/src/zstd/lib/zstd.h ] || { echo "WinBtrfs' sources are missing: git submodule update --init --recursive" >&2; exit 1; }
-	cmake -G Ninja -DCMAKE_TOOLCHAIN_FILE=$(CURDIR)/btrfs/mingw-amd64.cmake -DCMAKE_BUILD_TYPE=Release -DWITH_TEST=ON \
-		-DCMAKE_C_FLAGS="$(BTRFS_FLAGS)" -DCMAKE_CXX_FLAGS="$(BTRFS_FLAGS)" -S btrfs -B build/btrfs >/dev/null
-	cmake --build build/btrfs --target shellbtrfs ubtrfs mkbtrfs test
-	cmake -G Ninja -DCMAKE_TOOLCHAIN_FILE=$(CURDIR)/install/btrfs/clang-mingw64.cmake -DCMAKE_BUILD_TYPE=Release \
-		-DCMAKE_C_FLAGS="$(BTRFS_FLAGS) -fms-extensions -mllvm -trap-unreachable -Xclang -fasync-exceptions" \
-		-DCMAKE_CXX_FLAGS="$(BTRFS_FLAGS)" -S btrfs -B build/btrfs-driver >/dev/null
-	cmake --build build/btrfs-driver --target btrfs
-	cp build/btrfs-driver/btrfs.sys build/btrfs/
-	[ -f $(BTRFS_CERT).key ] || openssl req -x509 -newkey rsa:2048 -nodes -keyout $(BTRFS_CERT).key -out $(BTRFS_CERT).crt \
-		-days 3650 -subj "/CN=WinBtrfs Test Signing" -addext basicConstraints=critical,CA:FALSE \
-		-addext keyUsage=critical,digitalSignature -addext extendedKeyUsage=codeSigning >/dev/null 2>&1
-	mkdir -p $(DIST)/{luks,ext4,btrfs/amd64}
-	for f in btrfs.sys shellbtrfs.dll ubtrfs.dll mkbtrfs.exe; do
-		osslsigncode sign -certs $(BTRFS_CERT).crt -key $(BTRFS_CERT).key -n WinBtrfs -h sha256 -ph \
-			-in build/btrfs/$$f -out build/btrfs/signed.tmp >/dev/null
-		mv -f build/btrfs/signed.tmp $(DIST)/btrfs/amd64/$$f
+	[ -f btrfs/src/zstd/lib/zstd.h ] || { echo "The drivers' sources are missing: git submodule update --init --recursive" >&2; exit 1; }
+	for d in luks ext4 btrfs; do
+		make -C $$d
+		mkdir -p $(DIST)/$$d
+		cp -r $$d/dist/. $$d/LICENSE $(DIST)/$$d/
 	done
-	cp btrfs/src/btrfs.inf btrfs/src/btrfs-vol.inf install/btrfs/install.bat install/btrfs/uninstall.bat $(DIST)/btrfs/
-	cp luks/dist/* $(DIST)/luks/
-	cp ext4/dist/* $(DIST)/ext4/
 	cp install/install.bat install/README.txt LICENSE $(DIST)/
-	cp luks/LICENSE $(DIST)/luks/
-	cp ext4/LICENSE $(DIST)/ext4/
-	cp btrfs/LICENCE $(DIST)/btrfs/LICENSE
-	cp btrfs/README.md install/btrfs/LICENSE.gpl3 $(DIST)/btrfs/
-	cp btrfs/src/zstd/LICENSE $(DIST)/btrfs/LICENSE.zstd
-	cp btrfs/src/zlib/LICENSE $(DIST)/btrfs/LICENSE.zlib
 	cmake -G Ninja -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc -DCMAKE_BUILD_TYPE=Release \
 		-S tests/guest -B build/guest >/dev/null
 	cmake --build build/guest
@@ -239,3 +211,4 @@ clean:
 	rm -rf build $(TEST_WORK)
 	make -C luks clean
 	make -C ext4 clean
+	make -C btrfs clean

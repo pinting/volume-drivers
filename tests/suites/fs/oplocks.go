@@ -31,7 +31,7 @@ var ownResultRE = regexp.MustCompile(`^(.*), (PASS|FAIL)(?: \((.*)\))?$`)
 // directory of the guest's. It returns the results by "group: test" (with a number, for tests of the same
 // name): "" for a pass.
 func WinBtrfsTests(c *harness.Ctx, test, dir string) map[string]string {
-	c.Push(filepath.Join(c.Root, "build", "btrfs", "test.exe")) // (run make build)
+	c.Push(filepath.Join(c.Root, "btrfs", "build", "Release", "tools", "test.exe")) // (run make build)
 	rc, out := c.Run(fmt.Sprintf(`cmd /c "%s %s %s 2>&1"`, c.Tool("test.exe"), test, dir), 40*time.Minute)
 	c.Expect(rc == 0, "WinBtrfs' test program (%s) didn't finish in %s (%d):\n%s", test, dir, rc, report.Tail(out, 2000))
 	res := map[string]string{}

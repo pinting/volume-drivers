@@ -162,8 +162,6 @@ overwrite: Try overwriting directory, changing to file
 rename: Try renaming to invalid name (slash)
 rename_ex: Check file 2 hardlinks
 rename_ex: Check name of file 2
-rename_ex: Overwrite directory 2 using FILE_RENAME_POSIX_SEMANTICS
-rename_ex: Try overwriting non-empty directory using FILE_RENAME_POSIX_SEMANTICS
 rename_ex: Try to clear delete bit on file 2
 security: Check SACL still there
 security: Create file within directory

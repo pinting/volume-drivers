@@ -11,8 +11,10 @@ SPDX-License-Identifier line.
 Not included
 ------------
 
-* The drivers under test are git submodules (luks/: WinLUKS), separate projects under
-  their own licences.
+* The drivers are git submodules, separate projects under their own licences, each in
+  its LICENSE file: btrfs/ is WinBtrfs (LGPL-3.0-or-later), the work of Mark Harmstone;
+  ext4/ is WinExt4 (GPL-2.0-only), a rewrite of Matt Wu's and Bo Branten's Ext4Fsd; luks/ is
+  WinLUKS (LGPL-2.1-or-later).
 
 * QEMU, swtpm, OVMF, cryptsetup, ntfs-3g, exfatprogs, 7-Zip and the other host tools are
   used as external programs. The Windows installation image is the user's own.

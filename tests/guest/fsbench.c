@@ -4,7 +4,7 @@
 // fsbench <dir> [runs [phase]]: a file system benchmark for comparing NTFS, ext4 (WinExt4), WinLUKS and
 // BitLocker volumes. Every workload runs `runs` times (default 3); the median is reported.
 //
-//   large file (512 MiB), unbuffered: sequential 1 MiB QD8 write and read, random 4 KiB QD1 and
+//   large file (384 MiB), unbuffered: sequential 1 MiB QD8 write and read, random 4 KiB QD1 and
 //   QD32 read and write (overlapped I/O on an I/O completion port)
 //   large file, buffered: 1 MiB sequential write (+ FlushFileBuffers) and read
 //   small files (2,000 x 4 KiB in one directory): create + write + close, enumerate
@@ -24,7 +24,7 @@
 #include <string.h>
 #include <wchar.h>
 
-#define LARGE_BYTES (512ull << 20)
+#define LARGE_BYTES (384ull << 20)
 #define SEQ_BLK (1u << 20)
 #define RND_BLK 4096u
 #define SMALL_COUNT 2000

@@ -140,6 +140,11 @@ Remove-Item -Recurse -Force C:\inst -ErrorAction SilentlyContinue`, 2*time.Minut
 		if _, err := c.Env.Deploy(); err != nil {
 			c.Logf("E19: deploying the drivers again: %v", err)
 		}
+		// the other tests' USB disks (the driver reads this when it starts)
+		c.PS(`Set-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\winext4\Parameters AllowRemovable 1 -Type DWord`, time.Minute)
+		if err := c.VM.Reboot(15 * time.Minute); err != nil {
+			c.Logf("E19: rebooting: %v", err)
+		}
 	})
 	c.MustPS(`Add-MpPreference -ExclusionPath C:\inst,C:\opt -ErrorAction SilentlyContinue`, 2*time.Minute)
 
@@ -182,10 +187,14 @@ Remove-Item -Recurse -Force C:\inst -ErrorAction SilentlyContinue`, 2*time.Minut
 		c.Expect(rc == 0, "E19: %s failed with exit code %d:\n%s", path, rc, report.Tail(out, 1500))
 		return out
 	}
-	install := func() { must(`C:\inst\ext4\install.bat`, "--uid", "1234"); must(`C:\inst\luks\install.bat`) }
-	owner := func(when string, want int) {
-		got := c.MustPS(`$p = Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\winext4\Parameters; '{0} {1} {2}' -f $p.DefaultUid, $p.DefaultGid, $p.DefaultUmask`, time.Minute)
-		c.Expect(strings.TrimSpace(got) == fmt.Sprintf("%d %d %d", want, want, 0o022), "E19 %s: new files' uid, gid and umask are %q", when, got)
+	install := func() {
+		must(`C:\inst\ext4\install.bat`, "--uid", "1234", "<nul")
+		must(`C:\inst\luks\install.bat`, "<nul")
+	}
+	settings := func(when string, uid, file, dir, removable int) {
+		got := c.MustPS(`$p = Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\winext4\Parameters; '{0} {1} {2} {3} {4}' -f $p.DefaultUid, $p.DefaultGid, $p.DefaultFileMode, $p.DefaultDirMode, $p.AllowRemovable`, time.Minute)
+		c.Expect(strings.TrimSpace(got) == fmt.Sprintf("%d %d %d %d %d", uid, uid, file, dir, removable),
+			"E19 %s: the uid, gid and permissions of new files and folders, and AllowRemovable, are %q", when, got)
 	}
 	testSigning := func() bool {
 		return strings.Contains(c.MustPS(`(Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control).SystemStartOptions`, time.Minute), "TESTSIGNING")
@@ -199,7 +208,13 @@ Copy-Item C:\inst\ext4\* C:\inst\other
 Add-Content C:\inst\other\winext4.sys 'another'`, 2*time.Minute)
 	rc, out := batch(c, `C:\inst\other\install.bat`, "--uid", "12x")
 	c.Expect(rc != 0 && strings.Contains(out, "not a Linux user id"), "E19: install.bat --uid 12x: exit code %d\n%s", rc, out)
-	must(`C:\inst\other\install.bat`, "--uid", "1234")
+	rc, out = batch(c, `C:\inst\other\install.bat`, "--uid", "1234", "--file-mode", "689")
+	c.Expect(rc != 0 && strings.Contains(out, "not permissions"), "E19: install.bat --file-mode 689: exit code %d\n%s", rc, out)
+	// (as an installation from before the settings for removable disks and permissions)
+	c.MustPS(`$k = 'HKLM:\SYSTEM\CurrentControlSet\Services\winext4\Parameters'
+foreach ($v in 'AllowRemovable','DefaultFileMode','DefaultDirMode') { Remove-ItemProperty $k $v -ErrorAction SilentlyContinue }`, time.Minute)
+	must(`C:\inst\other\install.bat`, "--uid", "1234", "<nul")
+	settings("over an older installation", 1234, 0o644, 0o755, 1)
 	same := c.MustPS(`(Get-FileHash C:\inst\other\winext4.sys).Hash -eq (Get-FileHash "$env:SystemRoot\System32\drivers\winext4.sys").Hash`, 2*time.Minute)
 	c.Expect(strings.TrimSpace(same) == "True", "E19: install.bat over a running driver didn't copy winext4.sys")
 	install()
@@ -210,12 +225,13 @@ Add-Content C:\inst\other\winext4.sys 'another'`, 2*time.Minute)
 	c.MustPS(`New-Item -ItemType File -Force C:\opt\bin\version.dll | Out-Null
 icacls C:\opt\bin\version.dll /setowner `+lockUser+` /Q | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'icacls /setowner failed' }`, time.Minute)
-	rc, out = batch(c, `C:\inst\luks\install.bat`)
+	rc, out = batch(c, `C:\inst\luks\install.bat`, "<nul")
 	c.Expect(rc != 0 && strings.Contains(out, `C:\opt\bin\version.dll`), "E19: install.bat with a file of a standard user in C:\\opt\\bin: exit code %d\n%s", rc, out)
 	c.MustPS(`Remove-Item -Force C:\opt\bin\version.dll`, time.Minute)
-	owner("after install.bat --uid 1234", 1234)
+	must(`C:\inst\ext4\install.bat`, "--uid", "1234", "--file-mode", "0660", "--dir-mode", "070", "--no-removable")
+	settings("after install.bat with all settings", 1234, 0o660, 0o070, 0)
 	must(`C:\inst\ext4\install.bat`, "<nul")
-	owner("after install.bat and Enter, over an installation with 1234", 1234)
+	settings("after install.bat and Enter, over an installation with other settings", 1234, 0o660, 0o070, 0)
 
 	// removal, as the README says: both uninstallers, then a restart
 	must(`C:\opt\bin\uninstall-winluks.bat`)
@@ -238,17 +254,27 @@ if ($LASTEXITCODE -ne 0) { throw 'icacls /setowner failed' }`, time.Minute)
 
 	// a fresh installation: both, then a restart
 	must(`C:\inst\ext4\install.bat`, "<nul")
-	out = must(`C:\inst\luks\install.bat`)
+	settings("after install.bat and Enter", 1000, 0o644, 0o755, 0)
+	must(`C:\inst\ext4\install.bat`, "--file-mode", "640", "--dir-mode", "750", "<nul")
+	settings("after install.bat with other permissions", 1000, 0o640, 0o750, 0)
+	out = must(`C:\inst\luks\install.bat`, "<nul")
 	c.Expect(strings.Contains(out, "Restart Windows"), "E19: install.bat without test signing doesn't ask for a restart:\n%s", out)
 	reboot()
 	c.Expect(testSigning(), "E19: install.bat didn't turn on test signing")
-	owner("after install.bat and Enter", 1000)
 	c.Expect(strings.Contains(c.PS(`C:\winluks\e4diag.exe stats`, time.Minute).Stdout, "self_test_failures=0"), "E19: the freshly installed WinExt4 doesn't run")
 	expect("after a fresh installation", true)
 	expectLocked(c, "E19 after a fresh installation", upw, `C:\opt\bin`, "winext4.sys")
 
 	// an ext4 volume in a LUKS container, by the installed winluks.exe
 	plain := mkfsExt4(c, "e19", "", 128)
+	usbExt4 := func() bool {
+		return wait.Until(20*time.Second, time.Second, func() bool {
+			return strings.Contains(c.PS(`[IO.DriveInfo]::GetDrives() | Where-Object IsReady | ForEach-Object DriveFormat`, time.Minute).Stdout, "ext4")
+		})
+	}
+	c.Attach("e19r", plain.img, harness.DiskOpts{})
+	c.Expect(!usbExt4(), "E19: ext4 on a USB disk is mounted, though removable disks are to be left alone")
+	c.Detach("e19r")
 	ct := c.ContainerWith("e19", luks.Default(), plain.size, plain.img, pw)
 	n := c.Attach("e19", ct.Path, harness.DiskOpts{NVMe: true})
 	rc, opened := installedWinluks(c, pw, fmt.Sprintf("open disk%d", n))
@@ -273,15 +299,17 @@ if ([IO.DriveInfo]::new('%[1]s').DriveFormat -ne 'ext4') { throw 'not ext4: ' + 
 	// containers on USB disks: as chosen at the (last) install
 	usb := c.ContainerWith("e19u", luks.Default(), 16<<20, "", pw)
 	un := c.Attach("e19u", usb.Path, harness.DiskOpts{})
-	for _, allow := range []bool{false, true} {
-		var args []string
-		want := 5
-		if allow {
-			args, want = []string{"--allow-removable"}, 0
-		}
-		must(`C:\inst\luks\install.bat`, args...)
+	for _, x := range []struct {
+		arg  string
+		want int
+	}{{"<nul", 5}, {"--allow-removable", 0}, {"<nul", 0}, {"--no-removable", 5}, {"--allow-removable", 0}} {
+		must(`C:\inst\luks\install.bat`, x.arg)
 		rc, out := installedWinluks(c, pw, fmt.Sprintf("open disk%d --no-letter", un))
-		c.Expect(rc == want, "E19: a container on a USB disk after install.bat %v: exit code %d, expected %d:\n%s", args, rc, want, out)
+		c.Expect(rc == x.want, "E19: a container on a USB disk after install.bat %s: exit code %d, expected %d:\n%s", x.arg, rc, x.want, out)
+		if rc == 0 && x.want == 0 {
+			rc, out = installedWinluks(c, "", fmt.Sprintf("close disk%d", un))
+			c.Expect(rc == 0, "E19: closing the container on the USB disk:\n%s", out)
+		}
 	}
 	got := c.MustPS(fmt.Sprintf(`[IO.File]::ReadAllText('%s:\file.txt')`, letter), 2*time.Minute)
 	c.Expect(strings.TrimSpace(got) == "written by the installed drivers", "E19: the file in the open container reads %q", got)
@@ -293,7 +321,7 @@ if ([IO.DriveInfo]::new('%[1]s').DriveFormat -ne 'ext4') { throw 'not ext4: ' + 
 	dec := c.Decrypt(ct)
 	c.HostCheckFS(dec, "E19: the file system in the container")
 	tree := hostManifest(c, dec, 512)
-	for name, perm := range map[string]uint32{"file.txt": 0o644, "dir": 0o755} {
+	for name, perm := range map[string]uint32{"file.txt": 0o640, "dir": 0o750} {
 		e := tree[name]
 		c.Expect(e != nil && e.UID == 1000 && e.GID == 1000 && e.Perm == perm, "E19: %s is %+v on the host, expected owner 1000:1000 and mode %o", name, e, perm)
 	}

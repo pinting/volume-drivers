@@ -11,12 +11,12 @@
 > Everything is provided as is, with no warranty of any kind!
 > It may corrupt your file system! Use at your own risk!
 
-So far the drivers have been tested for **over 114 hours**.
+So far the drivers have been tested for **over 115 hours**.
 
 * [WinLUKS](https://github.com/pinting/winluks) (`luks`) opens LUKS1 and LUKS2 containers as Windows volumes.
 * [WinExt4](https://github.com/pinting/winext4) (`ext4`) reads and writes ext2, ext3 and ext4. A complete rewrite, based on Ext4Fsd.
-* [WinBtrfs](https://github.com/pinting/winbtrfs) (`btrfs`) reads and writes Btrfs. Based on Mark Harmstone's WinBtrfs,
-  with several parts reworked or rewritten.
+* [WinBtrfs](https://github.com/pinting/winbtrfs) (`btrfs`) reads and writes Btrfs. It is Mark Harmstone's
+  [WinBtrfs](https://github.com/maharmstone/btrfs), without which it could not exist, with several parts reworked or rewritten.
 
 **NTFS vs. LUKS + ext4 on Samsung SSD 970 EVO Plus 1TB NVMe**
 
@@ -64,12 +64,13 @@ None of this would be possible without the work of the people named first in eac
 
 ### WinBtrfs
 
-> **Credits:** Mark Harmstone, who wrote [WinBtrfs](https://github.com/maharmstone/btrfs);
-> Chris Mason and the developers of Btrfs in Linux.
+> **Credits:** Mark Harmstone, who wrote [WinBtrfs](https://github.com/maharmstone/btrfs) from
+> scratch and has maintained it since 2016: without his work this driver could not exist, and most
+> of its code is still his. Pierre Schweitzer and the other contributors to his project. Chris
+> Mason, who created Btrfs, and its developers in Linux.
 
-* Based on WinBtrfs 1.10, but no longer a fork with a few fixes: the write path, flushes, disk
-  removal, RAID with failing disks, send and receive, scrub, and much of the file semantics were
-  reworked or rewritten. The [README](https://github.com/pinting/winbtrfs#what-has-changed)
+* Starts from his version 1.10. The write path, flushes, disk removal, RAID with failing disks,
+  send and receive, scrub, and much of the file semantics have been reworked or rewritten since. The [README](https://github.com/pinting/winbtrfs#what-has-changed)
   tells what changed, and [FIXES.md](https://github.com/pinting/winbtrfs/blob/master/FIXES.md)
   lists the bugs fixed on the way.
 * RAID0, 1, 10, 5 and 6, subvolumes, snapshots, send and receive, reflink copies, compression
@@ -77,11 +78,10 @@ None of this would be possible without the work of the people named first in eac
 * Flushes and write-through writes commit before they return. USB disks set for quick removal
   commit within 100 ms of a change.
 * No code comes from Linux or other GPL sources, so it stays under the LGPL v3.
-* Tested like the other drivers, plus tests of Btrfs' own (`B1` to `B22`). After each test
+* Tested like the other drivers, plus tests of Btrfs' own (`B1` to `B24`). After each test
   `btrfs check` reads the disk on the host.
-* `install.bat` asks for a Linux user id and maps your Windows account and Administrators to it
-  (WinBtrfs' `Mappings` and `GroupMappings`), so the files you create belong to that user, with
-  permissions 644 (directories 755).
+* `install.bat` maps your Windows account and Administrators to a Linux user (WinBtrfs' `Mappings`
+  and `GroupMappings`), so the files you create belong to that user.
 
 ### Tests
 
@@ -99,13 +99,14 @@ All drivers:
 
 * They are test-signed: Secure Boot has to be off and test signing on (`install.bat` turns test
   signing on).
+* Volumes on USB and other removable disks are left alone unless you choose otherwise when
+  installing (`--allow-removable`): what isn't written yet is lost if such a disk is pulled out.
 * Hibernation and Fast Startup have to be off (`powercfg /h off`): while hibernation is on,
   WinLUKS opens nothing and WinExt4 mounts read-only. Nothing overrides this.
 
 WinLUKS:
 
-* Containers on USB and removable disks are refused, unless it was installed with
-  `install.bat --allow-removable`. Close them before unplugging the disk.
+* Close containers on USB disks before unplugging the disk.
 * No shadow copies (Previous Versions, VSS backups), paging files, hibernation files or crash
   dumps on its volumes.
 * Only AES (XTS, CBC). It doesn't create containers or change key slots, and refuses
@@ -131,10 +132,10 @@ WinExt4:
 
 WinBtrfs (see its [README](https://github.com/pinting/winbtrfs#limitations) for all of them):
 
-* Btrfs' log tree is discarded at the mount, not replayed. If Linux crashed or lost power, what
-  was saved with `fsync` since its last commit is lost: mount the volume in Linux once first.
-* If a commit fails (for want of memory, or because the disk refuses writes), the volume is
-  read-only until it is mounted again, as it was at the last commit.
+* Btrfs' log tree isn't replayed: a volume that Linux left with one, after a crash or a power cut,
+  is mounted read-only until Linux has mounted it once.
+* If a commit fails (the disk refuses writes, or Windows is out of memory for more than a moment),
+  the volume is read-only until it is mounted again, as it was at the last commit.
 * Locking or dismounting the volume can fail while files are open, for example while an
   antivirus scans them.
 * Quotas aren't kept up to date, and there is no defragmentation. RAID on removable media isn't
@@ -155,16 +156,24 @@ Back up your disks first.
    manage-bde -protectors -disable C:
    ```
 
-3. Run `install.bat` and restart. It turns on test signing, installs all three drivers and asks
-   for a Linux user id (1000 by default).
+3. Run `install.bat` and restart. It turns on test signing and installs all three drivers.
 
    ```
-   install.bat [luks] [ext4] [btrfs] [--uid N] [--allow-removable]
+   install.bat [luks] [ext4] [btrfs] [--uid N] [--file-mode MODE] [--dir-mode MODE]
+               [--allow-removable | --no-removable]
    ```
 
-   Each driver's folder has an `install.bat` of its own, too. `--allow-removable` is for
-   containers on USB disks. If Defender quarantines the files, exclude them:
-   `Add-MpPreference -ExclusionPath C:\opt,C:\Windows\System32\drivers`
+   It asks for what the flags don't give. Enter takes the default, or keeps what is set already:
+
+   | Question | Flag | Default |
+   |---|---|---|
+   | The Linux user that owns the files you create on ext4 and Btrfs, and their group | `--uid N` | 1000 |
+   | The permissions of new files, as `chmod` takes them | `--file-mode MODE` | 644 |
+   | The permissions of new folders | `--dir-mode MODE` | 755 |
+   | Whether to use USB and other removable disks, too | `--allow-removable`, `--no-removable` | no |
+
+   Each driver's folder has an `install.bat` of its own, too. If Defender quarantines the files,
+   exclude them: `Add-MpPreference -ExclusionPath C:\opt,C:\Windows\System32\drivers`
 
    Only administrators may change `C:\opt\bin` and `C:\opt\winbtrfs` (programs that run as
    administrator start from them), nor rename `C:\opt`. The installers set that, and stop if they
@@ -178,8 +187,6 @@ Back up your disks first.
    winluks close E:
    ```
 
-New files on ext4 and Btrfs belong to that Linux user and the group with the same number. Files
-get mode 644, directories 755; on Btrfs that is what they inherit from a directory with 755.
 
 To uninstall, run `C:\opt\bin\uninstall-winluks.bat`, `C:\opt\bin\uninstall-winext4.bat` and
 `C:\opt\winbtrfs\uninstall.bat` and restart, then `bcdedit /set testsigning off`.
@@ -211,4 +218,7 @@ The VM has 8 GiB of RAM and 6 CPUs (`VM_MEM`, `VM_CPUS`). Its administrator is `
 ## Licence
 
 LGPL-2.1-or-later, see [LICENSE](LICENSE). The drivers are separate programs with their own
-licences: WinLUKS LGPL-2.1-or-later, WinExt4 GPL-2.0-only, WinBtrfs LGPL-3.0-or-later.
+licences, whose files also hold those of the code they include:
+WinLUKS LGPL-2.1-or-later ([LICENSE](https://github.com/pinting/winluks/blob/master/LICENSE)),
+WinExt4 GPL-2.0-only ([LICENSE](https://github.com/pinting/winext4/blob/master/LICENSE)), WinBtrfs,
+by Mark Harmstone, LGPL-3.0-or-later ([LICENSE](https://github.com/pinting/winbtrfs/blob/master/LICENSE)).

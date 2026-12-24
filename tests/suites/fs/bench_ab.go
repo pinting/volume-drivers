@@ -24,10 +24,13 @@ func init() {
 		Run:   benchAB,
 		Bench: true,
 		Title: "benchmark against plain NTFS in the same VM state: fsbench alternating between this volume and plain NTFS " +
-			"on an identical 3 GiB NVMe disk (AB_ROUNDS=6 rounds, order swapped every round); medians and ratios in " +
+			"on an identical 960 MiB NVMe disk (AB_ROUNDS=6 rounds, order swapped every round); medians and ratios in " +
 			"<work>/bench_ab_<fs>_<enc>.json",
 	})
 }
+
+// benchDisk is the size of the benchmarks' disks, which take all of it in memory: a file of 384 MiB is written over.
+const benchDisk = 960 * MiB
 
 // slowest is the part of plain NTFS' speed below which benchAB takes something for broken.
 const slowest = 0.1
@@ -41,9 +44,9 @@ func benchAB(c *harness.Ctx) {
 		return
 	}
 	rounds := harness.EnvInt("AB_ROUNDS", 6)
-	v := c.NewVolume(harness.VolumeSpec{ID: "p2v", Size: 3 * GiB, NVMe: true, Label: "BENCH", Preallocate: true})
+	v := c.NewVolume(harness.VolumeSpec{ID: "p2v", Size: benchDisk, NVMe: true, Label: "BENCH", Preallocate: true})
 	img := c.Path("p2p.img")
-	c.Must(image.Sparse(img, 3*GiB), "plain image")
+	c.Must(image.Sparse(img, benchDisk), "plain image")
 	c.Must(image.Preallocate(img), "preallocating the plain image")
 	disk := c.Attach("p2p", img, harness.DiskOpts{NVMe: true, NoDiscard: true})
 	pl := c.Letter()

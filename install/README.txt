@@ -19,7 +19,9 @@ Installing
 ----------
 
 Turn off Secure Boot, hibernation and BitLocker, then run install.bat and restart. It turns on
-Windows' test signing mode. See README.md in the source code for the details.
+Windows' test signing mode, and asks which Linux user the files you create belong to, their
+permissions, and whether USB and other removable disks are to be used, too. "install.bat /?" shows
+the flags for the answers. See README.md in the source code for the details.
 
 
 Licences
@@ -29,12 +31,14 @@ These are separate programs, each under its own licence:
 
   luks\    WinLUKS    LGPL-2.1-or-later   luks\LICENSE
   ext4\    WinExt4    GPL-2.0-only        ext4\LICENSE
-  btrfs\   WinBtrfs   LGPL-3.0-or-later   btrfs\LICENSE, btrfs\LICENSE.gpl3; what it contains
-                                          of others: btrfs\README.md, LICENSE.zlib, LICENSE.zstd
+  btrfs\   WinBtrfs   LGPL-3.0-or-later   btrfs\LICENSE
   the rest            LGPL-2.1-or-later   LICENSE
 
-WinBtrfs is by Mark Harmstone (https://github.com/maharmstone/btrfs). This is an unofficial
-build of a fork with a few fixes (not stable yet): please don't report its problems upstream.
+Each LICENSE also holds the licences of the code that its driver includes.
+
+WinBtrfs is the work of Mark Harmstone (https://github.com/maharmstone/btrfs), without which it
+could not exist. This is a changed version of it, not an official one: please don't report its
+problems to him.
 
 The complete source code of exactly these drivers is in the ZIP file whose name ends in
 "-source", next to the one you downloaded.
