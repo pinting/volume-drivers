@@ -11,11 +11,12 @@
 > Everything is provided as is, with no warranty of any kind!
 > It may corrupt your file system! Use at your own risk!
 
-So far the drivers have been tested for **over 113 hours**.
+So far the drivers have been tested for **over 114 hours**.
 
 * [WinLUKS](https://github.com/pinting/winluks) (`luks`) opens LUKS1 and LUKS2 containers as Windows volumes.
 * [WinExt4](https://github.com/pinting/winext4) (`ext4`) reads and writes ext2, ext3 and ext4. A complete rewrite, based on Ext4Fsd.
-* [WinBtrfs](https://github.com/pinting/winbtrfs) (`btrfs`) reads and writes Btrfs. A fork of Mark Harmstone's WinBtrfs.
+* [WinBtrfs](https://github.com/pinting/winbtrfs) (`btrfs`) reads and writes Btrfs. Based on Mark Harmstone's WinBtrfs,
+  with large parts reworked or rewritten.
 
 **NTFS vs. LUKS + ext4 on Samsung SSD 970 EVO Plus 1TB NVMe**
 
@@ -66,15 +67,18 @@ None of this would be possible without the work of the people named first in eac
 > **Credits:** Mark Harmstone, who wrote [WinBtrfs](https://github.com/maharmstone/btrfs);
 > Chris Mason and the developers of Btrfs in Linux.
 
-* Built from a downstream [fork](https://github.com/pinting/winbtrfs) of WinBtrfs 1.10 in which
-  many bugs were fixed, many of them seen when a disk went away, memory ran short or the power was
-  cut. [FIXES.md](https://github.com/pinting/winbtrfs/blob/master/FIXES.md) lists them with their
-  causes, one commit each, and what is known and not fixed.
-* The fixes are WinBtrfs' own code, written fresh: nothing comes from Linux or other GPL
-  sources, so the fork stays under the LGPL v3.
-* Tested like the other drivers, on plain disks and inside WinLUKS volumes, under Driver
-  Verifier, plus Btrfs' own tests (`B1`–`B11`). After each test `btrfs check` reads the disk on
-  the host, and the test named in FIXES.md for each bug fails if the bug comes back.
+* Based on WinBtrfs 1.10, but no longer a fork with a few fixes: the write path, flushes, disk
+  removal, RAID with failing disks, send and receive, scrub, and much of the file semantics were
+  reworked or rewritten. The [README](https://github.com/pinting/winbtrfs#what-has-changed)
+  tells what changed, and [FIXES.md](https://github.com/pinting/winbtrfs/blob/master/FIXES.md)
+  lists the bugs fixed on the way.
+* RAID0, 1, 10, 5 and 6, subvolumes, snapshots, send and receive, reflink copies, compression
+  (zlib, LZO, Zstd), scrub, balance, ACLs and alternate data streams.
+* Flushes and write-through writes commit before they return. USB disks set for quick removal
+  commit within 100 ms of a change.
+* No code comes from Linux or other GPL sources, so it stays under the LGPL v3.
+* Tested like the other drivers, plus tests of Btrfs' own (`B1` to `B22`). After each test
+  `btrfs check` reads the disk on the host.
 * `install.bat` asks for a Linux user id and maps your Windows account and Administrators to it
   (WinBtrfs' `Mappings` and `GroupMappings`), so the files you create belong to that user, with
   permissions 644 (directories 755).
@@ -91,9 +95,10 @@ None of this would be possible without the work of the people named first in eac
 
 What is undecided, unexplained or not finished yet is in [OPEN-QUESTIONS.md](OPEN-QUESTIONS.md).
 
-Both drivers:
+All drivers:
 
-* They are test-signed: Secure Boot has to be off and test signing on (`install.bat` does that).
+* They are test-signed: Secure Boot has to be off and test signing on (`install.bat` turns test
+  signing on).
 * Hibernation and Fast Startup have to be off (`powercfg /h off`): while hibernation is on,
   WinLUKS opens nothing and WinExt4 mounts read-only. Nothing overrides this.
 
@@ -124,13 +129,16 @@ WinExt4:
 * `compression`, `dirdata` and online resize aren't supported; external journals only when clean.
 * Replacing or uninstalling the driver takes a restart.
 
-WinBtrfs (see [FIXES.md](https://github.com/pinting/winbtrfs/blob/master/FIXES.md) for the
-details):
+WinBtrfs (see its [README](https://github.com/pinting/winbtrfs#limitations) for all of them):
 
+* Btrfs' log tree is discarded at the mount, not replayed. If Linux crashed or lost power, what
+  was saved with `fsync` since its last commit is lost: mount the volume in Linux once first.
 * If a commit fails (for want of memory, or because the disk refuses writes), the volume is
   read-only until it is mounted again, as it was at the last commit.
 * Locking or dismounting the volume can fail while files are open, for example while an
   antivirus scans them.
+* Quotas aren't kept up to date, and there is no defragmentation. RAID on removable media isn't
+  supported.
 * Installing the driver takes a restart.
 
 ## Installing
