@@ -1,6 +1,6 @@
 [submodule "btrfs"]
 	path = btrfs
-	url = https://github.com/pinting/winbtrfs.git
+	url = git@github.com:pinting/winbtrfsfork.git
 [submodule "ext4"]
 	path = ext4
 	url = https://github.com/pinting/winext4.git

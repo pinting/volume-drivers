@@ -1,35 +1,31 @@
 # Code similarity audit
 
 `audit/` checks whether code in `WinLUKS` or `WinExt4` was copied from projects with a stronger or
-incompatible licence. It is written in Go and uses Dick Grune's similarity tester `sim_c`
-(`audit/bin/sim_c`, BSD-3-Clause, upstream source in `audit/sim/`) to compare them with `WinBtrfs`,
-the Linux kernel (including `dm-crypt`) and `cryptsetup`. Findings and their reviews are kept in
-`similarities.csv`.
+incompatible licence. It compares them with `WinBtrfsFork` (listed as `WinBtrfs`), the Linux kernel and
+`cryptsetup`. The comparison is done by Dick Grune's similarity tester `sim_c` (BSD-3-Clause, source in
+`audit/sim/`). Findings and their reviews are kept in `similarities.csv`.
 
-## Reference repositories (`3rd_party/`)
+## Reference repositories
 
-The pipeline clones these into `audit/3rd_party/`, where `3rd_party/.gitignore` keeps them out of git:
+The pipeline makes shallow clones of these in `audit/3rd_party/`, which git ignores:
 
-- `3rd_party/linux`: the upstream Linux kernel (`GPL-2.0-only`, shallow clone), with `dm-crypt`
-  (`drivers/md/dm-crypt.c`), `fs/ext4/`, `fs/jbd2/`, `fs/btrfs/`, `crypto/`, `lib/` and all other
-  kernel sources.
-- `3rd_party/cryptsetup`: upstream `cryptsetup` (`GPL-2.0-or-later`, shallow clone).
+- `3rd_party/linux`: the Linux kernel (`GPL-2.0-only`)
+- `3rd_party/cryptsetup`: `cryptsetup` (`GPL-2.0-or-later`)
 
-## Findings (`similarities.csv`)
+## Findings
 
-The key of a row in `audit/similarities.csv` is made of three hashes:
+Three hashes identify a row in `similarities.csv`:
 
-1. `similarity_hash`: SHA-256 (hex) of the matched project names, relative file paths, line ranges and
-   normalized excerpts of the target's and the reference's source.
-2. `target_commit`: the full hash of the target repository's `HEAD` commit.
-3. `ref_commit`: the full hash of the reference repository's `HEAD` commit.
+1. `similarity_hash`: SHA-256 of the project names, file paths, line ranges and normalized source
+   excerpts
+2. `target_commit`: `HEAD` of the target repository
+3. `ref_commit`: `HEAD` of the reference repository
 
-If a finding's `(similarity_hash, target_commit, ref_commit)` is in the file already, its row stays as
-it is, including the `review` and `okay` columns. New similarities and known ones at a new commit of
-the target or the reference are appended with both columns empty.
+Rows that exist already stay as they are. New findings and known ones at a new commit are appended with
+empty `review` and `okay` columns.
 
-A reviewer writes the reasons into `review` and sets `okay` to `true` if the similarity is only
-boilerplate or can't be copyrighted, `false` if code was copied.
+A reviewer writes the reasons into `review` and sets `okay` to `false` if code was copied. `true` means
+the similarity is only boilerplate or can't be copyrighted.
 
 ## Usage
 
@@ -51,5 +47,5 @@ make distclean      # clean + removes cloned 3rd_party/ repositories
 - `--no-csv`: don't read or write `similarities.csv`
 - `--list-unreviewed`: print all unreviewed rows in `--csv` and exit
 - `--fail-on-unreviewed`: exit with status 1 if there are unreviewed rows
-- `--jobs N`: how many `sim_c` run at once at most (default: `4`)
-- `--target NAME:LIC:PATH` / `--ref NAME:LIC:PATH`: use other projects than the default ones
+- `--jobs N`: how many `sim_c` processes run at once (default: `4`)
+- `--target NAME:LIC:PATH` / `--ref NAME:LIC:PATH`: compare other projects
