@@ -36,7 +36,7 @@ var soakResult = regexp.MustCompile(`SOAK (\w+) rounds=(\d+) errors=(\d+)`)
 // of the other tests, with every job checking what it wrote.
 func soak(c *harness.Ctx) {
 	minutes := harness.EnvInt("SOAK_MINUTES", 20)
-	v := c.NewVolume(harness.VolumeSpec{ID: "s1", Size: 3 * GiB, NVMe: true, Label: "SOAK"})
+	v := c.NewVolume(harness.VolumeSpec{ID: "s1", Size: 1536 * MiB, NVMe: true, Label: "SOAK"})
 	r := c.PS(fmt.Sprintf("$V = '%s:'; $Minutes = %d\n%s", v.Letter, minutes, soakScript), time.Duration(minutes+30)*time.Minute)
 	out := r.Stdout + r.Stderr
 	c.Logf("soak output:\n%s", report.Tail(out, 4000))

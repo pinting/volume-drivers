@@ -379,9 +379,8 @@ func stress(c *harness.Ctx) {
 	l := v.Letter
 
 	// writers and snapshots (btrtest checks every file and snapshot against its model), deleted again while the
-	// files are written (B8 too). No balance: one during the writes corrupts the
-	// extent tree (B8), and afterwards the chunks fill the 1 GiB, so it ends in "disk full" - as on Linux (B4
-	// balances).
+	// files are written (B8 too). No balance: B8 has one during writes, and afterwards the chunks fill the 1 GiB,
+	// so it ends in "disk full" - as on Linux (B4 balances).
 	btrtest(c, "subvol", l+`:\ work`)
 	c.MustPS(fmt.Sprintf(`New-Item -ItemType Directory %s:\snaps | Out-Null`, l), time.Minute)
 	out := btrtest(c, "stress", fmt.Sprintf(`%[1]s:\work %[1]s:\snaps 150 wutrdcvfs`, l))
