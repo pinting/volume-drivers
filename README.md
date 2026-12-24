@@ -16,7 +16,7 @@ So far the drivers have been tested for **over 114 hours**.
 * [WinLUKS](https://github.com/pinting/winluks) (`luks`) opens LUKS1 and LUKS2 containers as Windows volumes.
 * [WinExt4](https://github.com/pinting/winext4) (`ext4`) reads and writes ext2, ext3 and ext4. A complete rewrite, based on Ext4Fsd.
 * [WinBtrfs](https://github.com/pinting/winbtrfs) (`btrfs`) reads and writes Btrfs. Based on Mark Harmstone's WinBtrfs,
-  with large parts reworked or rewritten.
+  with several parts reworked or rewritten.
 
 **NTFS vs. LUKS + ext4 on Samsung SSD 970 EVO Plus 1TB NVMe**
 
