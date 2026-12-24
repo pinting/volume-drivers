@@ -229,3 +229,25 @@ func TestFailReads(t *testing.T) {
 		t.Error("reads still fail")
 	}
 }
+
+func TestFailWrites(t *testing.T) {
+	_, s := setup(t)
+	sock := s.Socket
+	qemuIO(t, sock, "writeback", "write -P 1 0 64k")
+	s.FailWrites(Range{16384, 32768})
+	write := func(at string) bool {
+		out, _ := exec.Command("qemu-io", "-f", "raw", "-c", "write -P 2 "+at, "nbd+unix:///?socket="+sock).CombinedOutput()
+		return strings.Contains(string(out), "wrote")
+	}
+	if !write("12k 4k") || write("12k 8k") || write("16k 4k") || write("28k 4k") || !write("32k 4k") {
+		t.Error("writes to other parts fail than those asked for")
+	}
+	qemuIO(t, sock, "writeback", "read -P 1 16k 16k")
+	if s.Stats().FailedWrites != 3 {
+		t.Errorf("%d failed writes counted, not 3", s.Stats().FailedWrites)
+	}
+	s.FailWrites()
+	if !write("16k 4k") {
+		t.Error("writes still fail")
+	}
+}

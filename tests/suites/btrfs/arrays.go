@@ -109,25 +109,28 @@ func everything() []nbdcache.Range {
 	return []nbdcache.Range{{Start: partOf + mib, End: partOf + 64*mib}, {Start: partOf + 65*mib, End: partOf + arrayDisk}}
 }
 
-// copies returns, for a file system with two copies of everything on one disk, where the first ones and the second ones are.
-func copies(c *harness.Ctx, img string) (sides [2][]nbdcache.Range) {
+// copies returns, for a file system on one disk with one or two copies of everything, where on the disk the first
+// ones and the second ones are: those of the chunks whose type (METADATA|DUP, say) contains kind.
+func copies(c *harness.Ctx, img, kind string) (sides [2][]nbdcache.Range) {
 	fs := c.Path("copies.img")
 	defer os.Remove(fs)
 	c.Must(image.CopyRegion(img, partOf, fs, 0, arrayDisk, true), "copying the file system")
 	r, err := hostexec.Run(nil, 0, "btrfs", "inspect-internal", "dump-tree", "-t", "chunk", fs)
 	c.Must(err, "reading the chunk tree")
 	var length int64
+	chosen := false
 	for _, l := range strings.Split(r.Output(), "\n") {
 		var stripe, dev int
 		var off int64
 		if _, err := fmt.Sscanf(strings.TrimSpace(l), "length %d", &length); err == nil {
+			chosen = strings.Contains(l[strings.LastIndexByte(l, ' '):], kind)
 			continue
 		}
-		if _, err := fmt.Sscanf(strings.TrimSpace(l), "stripe %d devid %d offset %d", &stripe, &dev, &off); err == nil && stripe < 2 {
+		if _, err := fmt.Sscanf(strings.TrimSpace(l), "stripe %d devid %d offset %d", &stripe, &dev, &off); err == nil && stripe < 2 && chosen {
 			sides[stripe] = append(sides[stripe], nbdcache.Range{Start: partOf + off, End: partOf + off + length})
 		}
 	}
-	c.Expect(len(sides[0]) >= 3 && len(sides[0]) == len(sides[1]), "the chunk tree:\n%s", report.Tail(r.Output(), 3000))
+	c.Expect(len(sides[0]) > 0 && (len(sides[1]) == 0 || len(sides[1]) == len(sides[0])), "the chunk tree:\n%s", report.Tail(r.Output(), 3000))
 	return
 }
 
@@ -160,7 +163,7 @@ func unreadableDisk(c *harness.Ctx) {
 
 		var faults []func()
 		if p.profile == "dup" {
-			sides := copies(c, a.images[0])
+			sides := copies(c, a.images[0], "")
 			for _, side := range sides {
 				faults = append(faults, func() { a.disks[0].FailReads(side...) })
 			}

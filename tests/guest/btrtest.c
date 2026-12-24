@@ -17,6 +17,7 @@
 //   busy <letter> <device ID>            the device can't be removed while a scrub is running, and a dismount ends a balance,
 //                                        also when a file is still open
 //   resize <letter> <device ID> <size>   grows or shrinks one, 0: as far as the disk goes; "RESIZE status=N"
+//   flush <letter>                       FlushFileBuffers of the whole volume; "FLUSH error=N"
 //   fill <file>                          writes until the volume is full; "FILL bytes=N error=N"
 //   stress <subvolume> <dir> <seconds> [ops]  writers against a model, snapshots of the subvolume (into dir) checked
 //                                        against it, a balance on the way (test B10); "STRESS ops=N ..."; ops (to
@@ -393,6 +394,19 @@ static int cmd_busy(const wchar_t* letter, uint64_t id) {
         return 1;
     }
     printf("BUSY query=%08lx\nBUSY_OK\n", (unsigned long)status);
+    return 0;
+}
+
+static int cmd_flush(const wchar_t* letter) {
+    wchar_t path[8];
+    HANDLE v;
+
+    swprintf(path, 8, L"\\\\.\\%lc:", letter[0]);
+    v = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (v == INVALID_HANDLE_VALUE)
+        die("opening the volume");
+    printf("FLUSH error=%lu\nFLUSH_OK\n", FlushFileBuffers(v) ? 0 : GetLastError());
+    CloseHandle(v);
     return 0;
 }
 
@@ -1868,6 +1882,8 @@ int wmain(int argc, wchar_t** argv) {
         return cmd_busy(argv[2], _wcstoui64(argv[3], NULL, 10));
     if (argc >= 5 && !wcscmp(c, L"resize"))
         return cmd_resize(argv[2], _wcstoui64(argv[3], NULL, 10), _wcstoui64(argv[4], NULL, 10));
+    if (!wcscmp(c, L"flush"))
+        return cmd_flush(argv[2]);
     if (!wcscmp(c, L"fill"))
         return cmd_fill(argv[2]);
     if (argc >= 5 && !wcscmp(c, L"stress"))

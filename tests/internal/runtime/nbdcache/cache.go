@@ -51,6 +51,10 @@ func (s *Server) unreadable(off, n int64) bool {
 	return false
 }
 
+func (s *Server) unwritable(off, n int64) bool {
+	return slices.ContainsFunc(s.badW, func(r Range) bool { return off < r.End && off+n > r.Start })
+}
+
 func (s *Server) read(off, n int64) ([]byte, error) {
 	out, err := s.durable(off, n)
 	if err != nil || len(s.pending) == 0 {

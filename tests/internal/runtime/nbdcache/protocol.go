@@ -192,6 +192,9 @@ func (s *Server) serve(c net.Conn) {
 			if typ == cmdWrite {
 				errno = eNoSpc
 			}
+		case (typ == cmdWrite || typ == cmdWriteZeroes) && s.unwritable(off, ln):
+			errno = eInval // (as below)
+			s.stats.FailedWrites++
 		case typ == cmdRead && s.unreadable(off, ln):
 			errno = eInval // (QEMU makes an aborted command of eIO, which Windows tries again for 30 seconds)
 			s.stats.FailedReads++

@@ -38,6 +38,7 @@ type Stats struct {
 	Crashes        int `json:"crashes"`
 	Refused        int `json:"refused"`
 	FailedReads    int `json:"failed_reads"`
+	FailedWrites   int `json:"failed_writes"`
 	FailedWhileOff int
 	PendingAtoms   int `json:"pending_atoms"`
 	Clients        int
@@ -66,6 +67,7 @@ type Server struct {
 	off     bool               // powered off by a crash
 	refuse  bool               // see RefuseWrites
 	bad     []Range            // see FailReads
+	badW    []Range            // see FailWrites
 	healed  map[int64]bool     // the atoms of bad that have been written since
 	armed   *armedCrash
 	stats   Stats
@@ -174,6 +176,14 @@ type Range struct{ Start, End int64 }
 func (s *Server) FailReads(bad ...Range) {
 	s.mu.Lock()
 	s.bad, s.healed = bad, map[int64]bool{}
+	s.mu.Unlock()
+}
+
+// FailWrites has every write that touches one of these parts of the disk fail from now on, and change nothing (of no
+// part: all writes work again).
+func (s *Server) FailWrites(bad ...Range) {
+	s.mu.Lock()
+	s.badW = bad
 	s.mu.Unlock()
 }
 
