@@ -374,6 +374,88 @@ static void what_is_written_stays(int threads, DWORD milliseconds, LPTHREAD_STAR
     DeleteFileW(path);
 }
 
+/* ---- a file is asked for its name (virus scanners do that all the time) while others rename, overwrite and delete it ---- */
+
+static wchar_t called[2][MAX_PATH];
+static volatile LONG asked;
+
+static DWORD WINAPI ask_for_name(void* arg) {
+    taker* t = arg;
+    struct { FILE_NAME_INFO i; wchar_t rest[MAX_PATH]; } name;
+    DWORD n;
+
+    while (!done && failures < 20) {
+        if (t->nr == 0) {
+            wchar_t stream[MAX_PATH + 4];
+            HANDLE h;
+
+            _snwprintf(stream, MAX_PATH + 4, L"%ls:s", called[0]);
+            h = CreateFileW(stream, GENERIC_WRITE, ALL, NULL, OPEN_ALWAYS, 0, NULL);
+            if (h != INVALID_HANDLE_VALUE) {
+                WriteFile(h, "race", 4, &n, NULL);
+                CloseHandle(h);
+            }
+            h = CreateFileW(called[0], GENERIC_WRITE, ALL, NULL, CREATE_ALWAYS, 0, NULL); /* (the stream goes) */
+            if (h != INVALID_HANDLE_VALUE)
+                CloseHandle(h);
+            continue;
+        }
+        if (t->nr == 1) {
+            MoveFileExW(called[0], called[1], MOVEFILE_REPLACE_EXISTING);
+            MoveFileExW(called[1], called[0], MOVEFILE_REPLACE_EXISTING);
+            continue;
+        }
+        if (t->nr == 2) {
+            DeleteFileW(called[asked & 1]);
+            Sleep(0);
+            continue;
+        }
+        HANDLE h = CreateFileW(called[t->nr & 1], GENERIC_READ, ALL, NULL, OPEN_EXISTING, 0, NULL);
+        if (h == INVALID_HANDLE_VALUE)
+            continue;
+        for (int i = 0; i < 50; i++) {
+            size_t length;
+
+            memset(&name, 0, sizeof(name));
+            if (!GetFileInformationByHandleEx(h, FileNameInfo, &name, sizeof(name) - sizeof(wchar_t)))
+                break; /* (it's deleted) */
+            InterlockedIncrement(&asked);
+            length = name.i.FileNameLength / sizeof(wchar_t);
+            if (!wcsncmp(name.i.FileName, L"\\$Extend\\$Deleted\\", 18))
+                break; /* (NTFS' name for it then) */
+            /* (without the drive's letter and colon) */
+            if ((length != wcslen(called[0] + 2) || memcmp(name.i.FileName, called[0] + 2, name.i.FileNameLength)) &&
+                (length != wcslen(called[1] + 2) || memcmp(name.i.FileName, called[1] + 2, name.i.FileNameLength))) {
+                printf("FAIL a file's name, while it's renamed: \"%ls\" (%lu bytes)\n", name.i.FileName, name.i.FileNameLength);
+                InterlockedIncrement(&failures);
+                break;
+            }
+        }
+        CloseHandle(h);
+    }
+    return 0;
+}
+
+static void names_while_renamed(const wchar_t* directory, int threads, DWORD milliseconds) {
+    HANDLE thread[MAX_THREADS];
+
+    _snwprintf(called[0], MAX_PATH, L"%ls\\n.tmp", directory);
+    _snwprintf(called[1], MAX_PATH, L"%ls\\%0150d.tmp", directory, 0);
+    done = false;
+    for (int i = 0; i < threads; i++)
+        thread[i] = CreateThread(NULL, 0, ask_for_name, &taken[i], 0, NULL);
+    Sleep(milliseconds);
+    done = true;
+    WaitForMultipleObjects(threads, thread, TRUE, INFINITE);
+    DeleteFileW(called[0]);
+    DeleteFileW(called[1]);
+    printf("asked for its name: %ld times\n", asked);
+    if (threads > 3 && asked < 1000) {
+        printf("FAIL hardly any name was given\n");
+        failures++;
+    }
+}
+
 /* ---- a file that's mapped for a moment, as virus scanners do it, can be cut short and emptied all the same ---- */
 
 static HANDLE is_mapped;
@@ -503,6 +585,7 @@ int wmain(int argc, wchar_t** argv) {
     what_is_written_stays(threads, ms / 8, own_page);
     what_is_written_stays(threads, ms / 8, cut_short);
     printf("written and closed: %ld times; cut short: %ld times\n", written, cut);
+    names_while_renamed(argv[1], threads, ms / 8);
     is_mapped = CreateEventW(NULL, FALSE, FALSE, NULL);
     if (wcscmp(system, L"NTFS")) /* (which refuses it at once) */
         mapped_for(30, true);
