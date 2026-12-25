@@ -52,31 +52,21 @@ func (e Ext4) Mkfs(img string, size int64, label string, sector int, files image
 	// zeros (it leaves the inode tables and the journal unwritten and marks the tables
 	// zeroed), which isn't so once the image is encrypted sparsely (see luks.Container), nor
 	// on a real dm-crypt device
-	args := []string{"-F", "-q", "-L", label, "-E", "root_owner=0:0,nodiscard"}
+	args := []string{"mkfs.ext4", "-F", "-q", "-L", label, "-E", "root_owner=0:0,nodiscard"}
 	if sector > 1024 {
 		args = append(args, "-b", strconv.Itoa(max(sector, 4096)))
 	}
 	args = append(args, e.opts...)
 	if len(files) > 0 {
-		src, err := os.MkdirTemp(filepath.Dir(img), "ext4src-")
+		src, err := files.WriteTemp(filepath.Dir(img))
 		if err != nil {
 			return err
 		}
 		defer os.RemoveAll(src)
-		if err := files.Write(src); err != nil {
-			return err
-		}
 		args = append(args, "-d", src)
 	}
-	args = append(args, img)
-	r, err := hostexec.Run(nil, 0, append([]string{"mkfs.ext4"}, args...)...)
-	if err != nil {
-		return err
-	}
-	if r.Code != 0 {
-		return fmt.Errorf("mkfs.ext4 %s: %s", strings.Join(args, " "), report.Tail(r.Output(), 1500))
-	}
-	return nil
+	_, err := hostexec.Must(nil, append(args, img)...)
+	return err
 }
 
 // Check runs e2fsck -fn (forced, read-only): exit code 0 is a clean file system.

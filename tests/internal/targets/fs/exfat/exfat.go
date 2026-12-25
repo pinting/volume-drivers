@@ -4,9 +4,8 @@
 package exfat
 
 import (
-	"crypto/sha256"
 	"encoding/binary"
-	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -55,18 +54,18 @@ func (ExFAT) Read(img, work string) (image.Tree, error) {
 	}
 	defer r.f.Close()
 	t := image.Tree{}
-	err = r.walk(0, 0, false, "", func(path string, first uint32, vlen, dlen uint64, nofat bool) error {
+	err = r.walk(nil, "", func(path string, e exfatEntry) error {
 		// folders Windows manages itself (the shell makes a Recycle Bin on drives it mounts),
 		// as the NTFS reader skips them
 		if strings.HasPrefix(path, "System Volume Information") || strings.HasPrefix(path, "$RECYCLE.BIN") {
 			return nil
 		}
-		data, err := r.chain(first, dlen, nofat)
+		data, err := r.chain(e)
 		if err != nil {
 			return fmt.Errorf("%s: %w", path, err)
 		}
-		h := sha256.Sum256(data[:vlen])
-		t[path] = hex.EncodeToString(h[:])
+		clear(data[e.valid:]) // (never written: Windows reads zeros there)
+		t[path] = image.BytesSHA256(data)
 		return nil
 	})
 	return t, err
@@ -134,94 +133,117 @@ func (r *exfatReader) cluster(c uint32) ([]byte, error) {
 	return b, err
 }
 
-// chain reads length bytes of a cluster chain (contiguous if nofat).
-func (r *exfatReader) chain(first uint32, length uint64, nofat bool) ([]byte, error) {
-	if first == 0 || length == 0 {
+// chain reads what a file or directory has in its clusters.
+func (r *exfatReader) chain(e exfatEntry) ([]byte, error) {
+	if e.first == 0 || e.size == 0 {
 		return []byte{}, nil
 	}
-	out := make([]byte, 0, length)
-	c := first
-	for n := (int64(length) + r.csize - 1) / r.csize; n > 0; n-- {
+	out := make([]byte, 0, e.size)
+	c := e.first
+	for n := (int64(e.size) + r.csize - 1) / r.csize; n > 0; n-- {
 		b, err := r.cluster(c)
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, b...)
-		if nofat {
+		if e.contiguous {
 			c++
 		} else if c, err = r.fat(c); err != nil {
 			return nil, err
 		}
 	}
-	return out[:length], nil
+	return out[:e.size], nil
 }
 
-type exfatVisit func(path string, first uint32, vlen, dlen uint64, nofat bool) error
-
-func (r *exfatReader) walk(first uint32, length uint64, nofat bool, prefix string, visit exfatVisit) error {
-	var data []byte
-	if first == 0 { // the root directory: follow the FAT to its end
-		for c := r.root; c >= 2 && c < r.clusters+2; {
-			b, err := r.cluster(c)
-			if err != nil {
-				return err
-			}
-			data = append(data, b...)
-			if c, err = r.fat(c); err != nil {
-				return err
-			}
+// rootDir reads the root directory, which has no entry that tells its size: it goes on to the FAT's end mark.
+func (r *exfatReader) rootDir() (data []byte, err error) {
+	for c := r.root; c >= 2 && c < r.clusters+2; {
+		b, err := r.cluster(c)
+		if err != nil {
+			return nil, err
 		}
-	} else {
-		var err error
-		if data, err = r.chain(first, length, nofat); err != nil {
-			return err
+		data = append(data, b...)
+		if c, err = r.fat(c); err != nil {
+			return nil, err
 		}
 	}
+	return data, nil
+}
+
+// exfatEntry is a file or directory, as its set of directory entries describes it.
+type exfatEntry struct {
+	name        string
+	dir         bool
+	first       uint32 // cluster
+	valid, size uint64
+	contiguous  bool // its clusters follow each other; the FAT has nothing of them
+}
+
+const (
+	exfatFile   = 0x85 // the types of directory entries
+	exfatStream = 0xC0
+	exfatName   = 0xC1
+)
+
+// parseEntrySet reads the set of 32-byte entries that starts with the file entry at the start of data; n is its length.
+func parseEntrySet(data []byte) (e exfatEntry, n int, err error) {
 	le := binary.LittleEndian
-	for i := 0; i+32 <= len(data); {
-		t := data[i]
-		if t == 0 {
-			return nil
+	n = 32 * (int(data[1]) + 1)
+	if n < 64 || n > len(data) {
+		return e, 0, errors.New("truncated directory entry set")
+	}
+	e.dir = le.Uint16(data[4:])&0x10 != 0
+	stream := data[32:64]
+	if stream[0] != exfatStream {
+		return e, 0, errors.New("missing stream extension")
+	}
+	e.contiguous = stream[1]&2 != 0
+	e.valid, e.first, e.size = le.Uint64(stream[8:]), le.Uint32(stream[20:]), le.Uint64(stream[24:])
+	var units []uint16
+	for at := 64; at < n; at += 32 {
+		if data[at] != exfatName {
+			return e, 0, errors.New("missing file name entry")
 		}
-		if t != 0x85 {
+		for j := at + 2; j < at+32; j += 2 {
+			units = append(units, le.Uint16(data[j:]))
+		}
+	}
+	e.name = string(utf16.Decode(units[:min(int(stream[3]), len(units))]))
+	if e.valid > e.size {
+		err = fmt.Errorf("%s: %d valid bytes of %d", e.name, e.valid, e.size)
+	}
+	return e, n, err
+}
+
+// walk visits the files below a directory (nil: the root).
+func (r *exfatReader) walk(dir *exfatEntry, prefix string, visit func(path string, e exfatEntry) error) (err error) {
+	var data []byte
+	if dir == nil {
+		data, err = r.rootDir()
+	} else {
+		data, err = r.chain(*dir)
+	}
+	if err != nil {
+		return err
+	}
+	for i := 0; i+32 <= len(data) && data[i] != 0; {
+		if data[i] != exfatFile {
 			i += 32
 			continue
 		}
-		sec := int(data[i+1])
-		attrs := le.Uint16(data[i+4:])
-		if i+32*(sec+1) > len(data) {
-			return fmt.Errorf("truncated directory entry set")
+		e, n, err := parseEntrySet(data[i:])
+		if err != nil {
+			return fmt.Errorf("directory /%s: %w", prefix, err)
 		}
-		se := data[i+32 : i+64]
-		if se[0] != 0xC0 {
-			return fmt.Errorf("missing stream extension")
-		}
-		nf := se[1]&2 != 0
-		namelen := int(se[3])
-		vlen := le.Uint64(se[8:])
-		cl := le.Uint32(se[20:])
-		dlen := le.Uint64(se[24:])
-		var units []uint16
-		for k := 2; k <= sec; k++ {
-			ne := data[i+32*k : i+32*k+32]
-			if ne[0] != 0xC1 {
-				return fmt.Errorf("missing file name entry")
-			}
-			for j := 2; j < 32; j += 2 {
-				units = append(units, le.Uint16(ne[j:]))
-			}
-		}
-		name := string(utf16.Decode(units[:min(namelen, len(units))]))
-		var err error
-		if attrs&0x10 != 0 {
-			err = r.walk(cl, dlen, nf, prefix+name+"/", visit)
+		if e.dir {
+			err = r.walk(&e, prefix+e.name+"/", visit)
 		} else {
-			err = visit(prefix+name, cl, vlen, dlen, nf)
+			err = visit(prefix+e.name, e)
 		}
 		if err != nil {
 			return err
 		}
-		i += 32 * (sec + 1)
+		i += n
 	}
 	return nil
 }

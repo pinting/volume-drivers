@@ -64,6 +64,19 @@ func (f Files) Write(dir string) error {
 	return nil
 }
 
+// WriteTemp puts the files into a new directory under parent, which the caller deletes.
+func (f Files) WriteTemp(parent string) (string, error) {
+	dir, err := os.MkdirTemp(parent, "files-")
+	if err != nil {
+		return "", err
+	}
+	if err := f.Write(dir); err != nil {
+		os.RemoveAll(dir)
+		return "", err
+	}
+	return dir, nil
+}
+
 // ReadTree hashes the files under root on the host. Symlinks appear as "symlink:" + their target
 // instead of a hash; top-level directories in skip (any case) are left out.
 func ReadTree(root string, skip ...string) (Tree, error) {
@@ -154,17 +167,8 @@ func Compare(expected, got Tree, ignore ...string) []string {
 		}
 	}
 	for k := range got {
-		if _, ok := expected[k]; ok {
-			continue
-		}
-		ignored := false
-		for _, i := range ignore {
-			if strings.HasPrefix(k, i) {
-				ignored = true
-				break
-			}
-		}
-		if !ignored {
+		_, ok := expected[k]
+		if !ok && !slices.ContainsFunc(ignore, func(prefix string) bool { return strings.HasPrefix(k, prefix) }) {
 			problems = append(problems, "unexpected: "+k)
 		}
 	}

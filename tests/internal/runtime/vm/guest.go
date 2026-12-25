@@ -308,21 +308,26 @@ func (g *Guest) WaitDiskGone(serial string, timeout time.Duration) error {
 // removal"). This sets the "better performance" policy for the disk and restarts it, so
 // writes really sit in the (volatile-cache) disk's cache until flushed.
 func (g *Guest) EnableWriteCache(serial string) error {
-	r, err := g.PS(fmt.Sprintf("$d = Get-PnpDevice -Class DiskDrive -PresentOnly | Where-Object { $_.InstanceId -like '*%s*' } | Select-Object -First 1\n", serial)+
-		"if (-not $d) { throw 'disk not found' }\n"+
-		"$k = 'HKLM:\\SYSTEM\\CurrentControlSet\\Enum\\' + $d.InstanceId + '\\Device Parameters\\Disk'\n"+
-		"New-Item -Path $k -Force | Out-Null\n"+
-		"Set-ItemProperty -Path $k -Name UserWriteCacheSetting -Value 1 -Type DWord\n"+
-		"Set-ItemProperty -Path $k -Name CacheIsPowerProtected -Value 0 -Type DWord\n"+
-		"pnputil /restart-device \"$($d.InstanceId)\" | Out-Null\n"+
-		"Start-Sleep 3\n"+
-		fmt.Sprintf("Get-PhysicalDisk | Where-Object SerialNumber -like '*%s*' | Get-StorageAdvancedProperty | ", serial)+
-		"ForEach-Object { 'CACHE=' + $_.IsDeviceCacheEnabled }", 2*time.Minute)
-	if err != nil {
-		return err
+	out, err := g.MustPS(fmt.Sprintf(`
+$ErrorActionPreference = 'Stop'
+$d = Get-PnpDevice -Class DiskDrive -PresentOnly | Where-Object InstanceId -like '*%[1]s*' | Select-Object -First 1
+if (-not $d) { throw 'disk not found' }
+$k = "HKLM:\SYSTEM\CurrentControlSet\Enum\$($d.InstanceId)\Device Parameters\Disk"
+New-Item -Path $k -Force | Out-Null
+Set-ItemProperty -Path $k -Name UserWriteCacheSetting -Value 1 -Type DWord
+Set-ItemProperty -Path $k -Name CacheIsPowerProtected -Value 0 -Type DWord
+pnputil /restart-device $d.InstanceId | Out-Null
+$ErrorActionPreference = 'Continue'
+for ($i = 0; $i -lt 60; $i++) {   # (the disk is away for a moment)
+    Start-Sleep -Milliseconds 500
+    $p = Get-PhysicalDisk | Where-Object SerialNumber -like '*%[1]s*' | Get-StorageAdvancedProperty 2>$null
+    if ($p.IsDeviceCacheEnabled) { 'CACHE=True'; break }
+}`, serial), 2*time.Minute)
+	if err == nil && !strings.Contains(out, "CACHE=True") {
+		err = errors.New("it stays off")
 	}
-	if !strings.Contains(r.Stdout, "CACHE=True") {
-		return fmt.Errorf("couldn't enable the write cache on %s: %s %s", serial, r.Stdout, r.Stderr)
+	if err != nil {
+		return fmt.Errorf("enabling the write cache of %s: %w", serial, err)
 	}
 	return nil
 }

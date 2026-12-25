@@ -4,6 +4,7 @@
 package enc
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -30,29 +31,33 @@ func (None) Cleanup(*vm.Guest) Left             { return Left{} }
 func (None) CheckIntegrity(*PreparedDisk) error { return nil }
 
 func (None) PrepareDisk(req DiskRequest) (*PreparedDisk, error) {
-	sector := req.DiskSector
-	imgPath := filepath.Join(req.WorkDir, req.Name+"_plain.img")
-	totalSize := req.Size + 2*plainPartitionStart
-
-	if req.HostMade && req.FS != nil {
-		partPath := filepath.Join(req.WorkDir, req.Name+"_part.img")
-		defer os.Remove(partPath)
-		if err := req.FS.Mkfs(partPath, req.Size, req.Label, sector, req.HostFiles); err != nil {
-			return nil, fmt.Errorf("making %s on host: %w", req.FS.Windows(), err)
-		}
-		partType := req.FS.Caps().PartType
-		if partType == 0 {
-			partType = 0x07
-		}
-		if _, err := image.MBRDisk(imgPath, []image.Part{{Source: partPath, Size: req.Size, MBR: partType}}, totalSize, sector); err != nil {
-			return nil, fmt.Errorf("wrapping %s in MBR disk: %w", req.FS.Windows(), err)
-		}
-	} else {
-		if err := image.Sparse(imgPath, totalSize); err != nil {
+	disk := &PreparedDisk{Image: filepath.Join(req.WorkDir, req.Name+"_plain.img"), DiskSector: req.DiskSector}
+	size := req.Size + 2*plainPartitionStart
+	if !req.HostMade || req.FS == nil {
+		if err := image.Sparse(disk.Image, size); err != nil {
 			return nil, fmt.Errorf("creating sparse plain disk: %w", err)
 		}
+		return disk, nil
 	}
-	return &PreparedDisk{Image: imgPath, DiskSector: sector}, nil
+	part := filepath.Join(req.WorkDir, req.Name+"_part.img")
+	defer os.Remove(part)
+	if err := req.FS.Mkfs(part, req.Size, req.Label, req.DiskSector, req.HostFiles); err != nil {
+		return nil, fmt.Errorf("making %s on host: %w", req.FS.Windows(), err)
+	}
+	partType := cmp.Or(req.FS.Caps().PartType, 0x07)
+	if _, err := image.MBRDisk(disk.Image, []image.Part{{Source: part, Size: req.Size, MBR: partType}}, size, req.DiskSector); err != nil {
+		return nil, fmt.Errorf("wrapping %s in MBR disk: %w", req.FS.Windows(), err)
+	}
+	return disk, nil
+}
+
+// ownVolumes returns the driver that makes a file system's volumes and gives them drive letters itself, or nil.
+func ownVolumes(f fs.FileSystem) fs.Driver {
+	if f == nil || !f.Caps().OwnVolumes {
+		return nil
+	}
+	d, _ := f.(fs.Driver)
+	return d
 }
 
 func (None) Mount(g *vm.Guest, target MountTarget) (*MountResult, error) {
@@ -71,13 +76,11 @@ Get-Disk -Number %d | Initialize-Disk -PartitionStyle MBR -PassThru |
 		return &MountResult{}, nil
 	}
 
-	if target.FS != nil && target.FS.Caps().OwnVolumes {
-		if drv, ok := target.FS.(fs.Driver); ok {
-			if err := drv.MountOwnVolume(g, target.DiskNumber, 1, target.Letter); err != nil {
-				return nil, err
-			}
-			return &MountResult{}, nil
+	if drv := ownVolumes(target.FS); drv != nil {
+		if err := drv.MountOwnVolume(g, target.DiskNumber, 1, target.Letter); err != nil {
+			return nil, err
 		}
+		return &MountResult{}, nil
 	}
 
 	script := fmt.Sprintf(`
@@ -102,10 +105,8 @@ if ($part.DriveLetter -ne '%[2]s') {
 const exfatTimer = 7 * time.Second
 
 func (None) Unmount(g *vm.Guest, target MountTarget) error {
-	if target.FS != nil && target.FS.Caps().OwnVolumes {
-		if drv, ok := target.FS.(fs.Driver); ok {
-			return drv.UnmountOwnVolume(g, target.DiskNumber, target.Letter)
-		}
+	if drv := ownVolumes(target.FS); drv != nil {
+		return drv.UnmountOwnVolume(g, target.DiskNumber, target.Letter)
 	}
 	if target.FS != nil && target.FS.Name() == "exfat" && target.Letter != "" {
 		// Windows' exFAT driver sets a timer when it writes, to mark the volume clean a few seconds later, and doesn't

@@ -7,13 +7,11 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 )
 
 // part is a line of tests/queue.txt.
@@ -160,107 +158,4 @@ func (q queue) hours() float64 {
 		return nil
 	})
 	return float64(sum) / 3600
-}
-
-func head(s string, n int) string {
-	if r := []rune(s); len(r) > n {
-		return string(r[:n]) + "..."
-	}
-	return s
-}
-
-// writeState writes STATE.txt.
-func (q queue) writeState() error {
-	parts, err := q.plan()
-	if err != nil {
-		return err
-	}
-	b, _ := os.ReadFile(q.path("current"))
-	current := string(b)
-	now := time.Now().UTC()
-	running := q.pid() != 0
-
-	var o strings.Builder
-	p := func(format string, args ...any) { fmt.Fprintf(&o, format+"\n", args...) }
-	p("STATE.txt: how the tests are progressing. Written by build/wlqueue every 30 seconds; don't edit.")
-	p("Updated: %s. If that is more than 2 minutes ago, it has stopped: build/wlqueue start.", now.Format("2006-01-02 15:04:05 UTC"))
-
-	// what whoever continues must know first: the goal, the rules, what's next
-	if text, err := os.ReadFile(q.path("handover.txt")); err == nil {
-		p("\n%s", strings.TrimSpace(string(text)))
-	}
-
-	var rows, failed, again []string
-	left := 0
-	for _, pt := range parts {
-		results := q.results(pt.name)
-		pass, fail, seconds := 0, 0, 0
-		for _, r := range results {
-			seconds += r.seconds
-			if r.status == "PASS" {
-				pass++
-				if r.failedAt != "" {
-					again = append(again, fmt.Sprintf("  %s: %s: failed at %s, passed at %s", pt.name, r.test, r.failedAt, r.at))
-				}
-				continue
-			}
-			fail++
-			failed = append(failed, fmt.Sprintf("  %s: %s: %s at %s   (grep -A30 '%s.*: %s' build/logs/%s.log)",
-				pt.name, r.test, r.status, r.at, strings.NewReplacer("[", `\[`, "]", `\]`).Replace(r.test), r.status, pt.name))
-		}
-		status := "waiting"
-		switch {
-		case q.passed(pt):
-			status = "PASSED"
-		case running && pt.name == current:
-			status = "RUNNING"
-		case fail > 0:
-			status = "FAILED"
-		case len(results) > 0:
-			status = "STOPPED HALFWAY"
-		}
-		if status != "PASSED" && status != "FAILED" {
-			left += max(pt.minutes-seconds/60, 5)
-		}
-		rows = append(rows, fmt.Sprintf("  %-16s %-20s %3d passed %2d failed  ~%2d min  %s", status, pt.name, pass, fail, pt.minutes, pt.what))
-	}
-
-	p("\nNOW")
-	switch log, _ := os.ReadFile(q.path(current + ".log")); {
-	case !running:
-		p("  No test is running.")
-	case current == "":
-		p("  Between two parts.")
-	default:
-		if m := startRE.FindAllStringSubmatch(string(log), -1); m != nil {
-			last := m[len(m)-1]
-			p("  Part %s, test %s, since %s UTC:\n    %s", current, last[2], last[1], head(last[3], 150))
-		}
-		lines := strings.Split(strings.TrimSpace(string(log)), "\n")
-		p("    Last log line: %s", head(lines[len(lines)-1], 150))
-		p("  About %d h %02d min of this round left, until about %s (a rough guess). The next round follows.", left/60, left%60,
-			now.Add(time.Duration(left)*time.Minute).Format("15:04 UTC"))
-	}
-	p("\nPARTS (tests/queue.txt; in this order)\n%s", strings.Join(rows, "\n"))
-	if failed == nil {
-		failed = []string{"  Nothing."}
-	}
-	p("\nFAILED\n%s", strings.Join(failed, "\n"))
-	if again != nil {
-		p("\nFAILED, THEN PASSED (a bug that shows now and then, unless the test or a driver was corrected in between)\n%s", strings.Join(again, "\n"))
-	}
-	if notes, err := os.ReadFile(q.path("notes.txt")); err == nil {
-		p("\nNOTES (build/logs/notes.txt)\n  %s", strings.ReplaceAll(strings.TrimSpace(string(notes)), "\n", "\n  "))
-	}
-	p("\nVERSIONS UNDER TEST (a part runs again when a driver of it changed)")
-	for _, d := range []string{".", "luks", "ext4", "btrfs"} {
-		out, _ := exec.Command("git", "-C", filepath.Join(q.root, d), "log", "-1", "--format=%h %s").Output()
-		p("  %-6s %s", strings.Replace(d, ".", "root", 1), strings.TrimSpace(string(out)))
-	}
-
-	tmp := filepath.Join(q.root, ".STATE.tmp")
-	if err := os.WriteFile(tmp, []byte(o.String()), 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, filepath.Join(q.root, "STATE.txt"))
 }

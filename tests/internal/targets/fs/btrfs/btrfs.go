@@ -9,11 +9,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"volume-drivers.test/internal/common/hostexec"
 	"volume-drivers.test/internal/common/image"
-	"volume-drivers.test/internal/common/report"
 	"volume-drivers.test/internal/targets/fs"
 )
 
@@ -49,31 +47,21 @@ func (b Btrfs) Mkfs(img string, size int64, label string, sector int, files imag
 		return err
 	}
 	// -K: no TRIM, which would punch holes (see ext4.Mkfs)
-	args := []string{"-q", "-K", "-L", label}
+	args := []string{"mkfs.btrfs", "-q", "-K", "-L", label}
 	if size < 110<<20 {
 		args = append(args, "-m", "single") // (the default, two copies, takes more)
 	}
 	args = append(args, b.opts...)
 	if len(files) > 0 {
-		src, err := os.MkdirTemp(filepath.Dir(img), "btrfssrc-")
+		src, err := files.WriteTemp(filepath.Dir(img))
 		if err != nil {
 			return err
 		}
 		defer os.RemoveAll(src)
-		if err := files.Write(src); err != nil {
-			return err
-		}
 		args = append(args, "--rootdir", src)
 	}
-	args = append(args, img)
-	r, err := hostexec.Run(nil, 0, append([]string{"mkfs.btrfs"}, args...)...)
-	if err != nil {
-		return err
-	}
-	if r.Code != 0 {
-		return fmt.Errorf("mkfs.btrfs %s: %s", strings.Join(args, " "), report.Tail(r.Output(), 1500))
-	}
-	return nil
+	_, err := hostexec.Must(nil, append(args, img)...)
+	return err
 }
 
 // MkfsArray makes one file system on several images; profile is that of the data and the metadata.
@@ -83,10 +71,7 @@ func MkfsArray(imgs []string, size int64, label, profile string) error {
 			return err
 		}
 	}
-	r, err := hostexec.Run(nil, 0, append([]string{"mkfs.btrfs", "-q", "-K", "-L", label, "-d", profile, "-m", profile}, imgs...)...)
-	if err == nil && r.Code != 0 {
-		err = fmt.Errorf("mkfs.btrfs (%s): %s", profile, report.Tail(r.Output(), 1500))
-	}
+	_, err := hostexec.Must(nil, append([]string{"mkfs.btrfs", "-q", "-K", "-L", label, "-d", profile, "-m", profile}, imgs...)...)
 	return err
 }
 
@@ -102,18 +87,11 @@ func (Btrfs) Check(img string) (bool, string, error) {
 // Read extracts every file with btrfs restore. Symlinks appear as "symlink:" + their target;
 // the directories Windows manages itself are left out.
 func (Btrfs) Read(img, work string) (image.Tree, error) {
-	out, err := os.MkdirTemp(work, "btrfsx-")
+	out, err := Restore(img, work)
 	if err != nil {
 		return nil, err
 	}
 	defer os.RemoveAll(out)
-	r, err := hostexec.Run(nil, 0, "btrfs", "restore", "-S", "-s", img, out) // (-s: snapshots too)
-	if err != nil {
-		return nil, err
-	}
-	if r.Code != 0 {
-		return nil, fmt.Errorf("btrfs restore of %s: %s", img, report.Tail(r.Output(), 1500))
-	}
 	return image.ReadTree(out, image.WindowsDirs...)
 }
 

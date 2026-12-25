@@ -11,8 +11,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"volume-drivers.test/internal/common/hostexec"
@@ -199,144 +201,184 @@ func luksImages(dir string) (err error) {
 	}()
 	check(os.MkdirAll(dir, 0o755))
 	g := &gen{dir: dir}
-	args := func(a ...[]string) []string {
-		var out []string
-		for _, x := range a {
-			out = append(out, x...)
-		}
-		return out
-	}
-	l2 := []string{"--type", "luks2"}
-	l1 := []string{"--type", "luks1"}
+	g.luks2Formats()
+	g.keySlots()
+	g.priorities()
+	g.unknownToken()
+	g.luks1Formats()
+	g.unsupported()
+	g.badMetadata()
+	g.ivTweak()
+	g.damagedHeaders()
 
-	// LUKS2 with each KDF, cipher and sector size
-	g.ok("l2_argon2id_xts512_4k.img", pass, args(l2, []string{"--cipher", "aes-xts-plain64", "--key-size", "512", "--sector-size", "4096"}, argon2id), okOpts{})
-	g.ok("l2_argon2i_xts256_512.img", pass, args(l2, []string{"--cipher", "aes-xts-plain64", "--key-size", "256", "--sector-size", "512", "--pbkdf", "argon2i"}, fastArgon), okOpts{})
-	g.ok("l2_pbkdf2_sha256_cbcessiv.img", pass, args(l2, []string{"--cipher", "aes-cbc-essiv:sha256", "--key-size", "256", "--sector-size", "512", "--hash", "sha256"}, pbkdf2), okOpts{})
-	g.ok("l2_pbkdf2_sha512_cbcplain64_4k.img", pass, args(l2, []string{"--cipher", "aes-cbc-plain64", "--key-size", "128", "--sector-size", "4096", "--hash", "sha512"}, pbkdf2), okOpts{})
-	g.ok("l2_pbkdf2_sha1_xts.img", pass, args(l2, []string{"--cipher", "aes-xts-plain64", "--key-size", "512", "--sector-size", "2048", "--hash", "sha1"}, pbkdf2), okOpts{})
-	g.ok("l2_xts512_1k.img", pass, args(l2, []string{"--cipher", "aes-xts-plain64", "--key-size", "512", "--sector-size", "1024"}, argon2id), okOpts{})
-	g.ok("l2_bigmeta.img", pass, args(l2, []string{"--luks2-metadata-size", "256k", "--luks2-keyslots-size", "4m", "--label", "BigMeta"}, argon2id),
-		okOpts{extra: kv{"label=BigMeta"}})
-	g.ok("l2_offset.img", pass, args(l2, []string{"--offset", "65536"}, pbkdf2), okOpts{})
-	g.ok("l2_unicode_pass.img", []byte("pässwörd ✓"), args(l2, pbkdf2), okOpts{})
-	g.ok("l2_empty_label_long_pass.img", bytes.Repeat([]byte("x"), 512), args(l2, pbkdf2), okOpts{})
-
-	// several key slots: the other passphrases open too, wrong ones don't
-	_, key, _ := g.ok("l2_multikey.img", pass, args(l2, argon2id), okOpts{extraPW: [][]byte{[]byte("second"), []byte("third")},
-		extraArgs: [][]string{pbkdf2, fastArgon}})
-	k := "key=" + hex.EncodeToString(key)
-	g.add("l2_multikey.img", "ok", []byte("second"), kv{k, "slot_used=1", "version=2"})
-	g.add("l2_multikey.img", "ok", []byte("third"), kv{k, "slot_used=2", "version=2"})
-	g.add("l2_multikey.img", "ok", []byte("third"), kv{k, "slot=2", "slot_used=2", "version=2"})
-	g.add("l2_multikey.img", "nokey", []byte("third"), kv{"slot=0"})
-	g.add("l2_multikey.img", "nokey", []byte("wrong"), nil)
-	g.add("l2_multikey.img", "nokey", append(append([]byte{}, pass...), '\n'), nil) // the newline is part of the passphrase
-	g.add("l2_multikey.img", "nokey", []byte{}, nil)
-
-	// priority 0 ("ignore") slots are skipped unless chosen; priority 2 slots go first
-	p, key, in := g.ok("l2_priority.img", pass, args(l2, pbkdf2), okOpts{extraPW: [][]byte{[]byte("second")}, extraArgs: [][]string{pbkdf2}})
-	check(luks.RewriteJSON(p, func(md map[string]any) {
-		luks.Obj(md, "keyslots", "0")["priority"] = 0
-		luks.Obj(md, "keyslots", "1")["priority"] = 2
-	}))
-	g.manifest = g.manifest[:len(g.manifest)-1]
-	k = "key=" + hex.EncodeToString(key)
-	g.add("l2_priority.img", "nokey", pass, nil)
-	g.add("l2_priority.img", "ok", pass, append(kv{"slot=0", k, "slot_used=0"}, in.kv(true)...))
-	g.add("l2_priority.img", "ok", []byte("second"), kv{k, "slot_used=1", "version=2"})
-
-	// tokens of unknown types (systemd-tpm2) are ignored
-	p, _, _ = g.ok("l2_token.img", pass, args(l2, pbkdf2), okOpts{})
-	tok := g.path("token.json")
-	check(os.WriteFile(tok, []byte(`{"type":"systemd-tpm2","keyslots":["0"],"tpm2-blob":"AAAA","tpm2-pcrs":[7],`+
-		`"tpm2-policy-hash":"00","tpm2_pcrlock":false,"x":1.5e3}`), 0o644))
-	_, err = run(nil, "cryptsetup", "token", "import", "--json-file", tok, p)
-	check(err)
-	os.Remove(tok)
-
-	// LUKS1
-	g.ok("l1_xts_sha256.img", pass, args(l1, []string{"--cipher", "aes-xts-plain64", "--key-size", "512", "--hash", "sha256"}, fastPBKDF2), okOpts{})
-	g.ok("l1_cbcessiv_sha1.img", pass, args(l1, []string{"--cipher", "aes-cbc-essiv:sha256", "--key-size", "256", "--hash", "sha1"}, fastPBKDF2), okOpts{})
-	g.ok("l1_cbcplain64_sha512.img", pass, args(l1, []string{"--cipher", "aes-cbc-plain64", "--key-size", "192", "--hash", "sha512"}, fastPBKDF2), okOpts{})
-	g.ok("l1_xtsplain.img", pass, args(l1, []string{"--cipher", "aes-xts-plain", "--key-size", "256", "--hash", "sha256"}, fastPBKDF2), okOpts{})
-	_, key, _ = g.ok("l1_multikey.img", pass, args(l1, []string{"--hash", "sha256"}, fastPBKDF2), okOpts{extraPW: [][]byte{[]byte("second")},
-		extraArgs: [][]string{fastPBKDF2}})
-	g.add("l1_multikey.img", "ok", []byte("second"), kv{"key=" + hex.EncodeToString(key), "slot_used=1", "version=1"})
-	g.add("l1_multikey.img", "nokey", []byte("wrong"), nil)
-
-	// unsupported ciphers and features (the host kernel may lack serpent and twofish, so
-	// these are AES headers edited)
-	g.synth("l2_serpent.img", "unsupported", luks.Rewriting{Edit: set([]string{"segments", "0"}, "encryption", "serpent-xts-plain64")}, nil)
-	luks1Edit := func(name string, fmtArgs []string, off int64, data []byte, expect string) {
-		p := g.format(name, pass, args(l1, fmtArgs, fastPBKDF2)...)
-		check(image.WriteAt(p, off, data))
-		g.add(name, expect, pass, nil)
-	}
-	pad := func(s string) []byte { b := make([]byte, 32); copy(b, s); return b }
-	luks1Edit("l1_twofish.img", []string{"--cipher", "aes-cbc-essiv:sha256", "--key-size", "256"}, 8, pad("twofish"), "unsupported")
-	luks1Edit("l1_ripemd.img", []string{"--hash", "sha256"}, 72, pad("ripemd160"), "unsupported")
-	luks1Edit("l1_bad_slot_state.img", []string{"--hash", "sha256"}, 208+48, []byte{0x12, 0x34, 0x56, 0x78}, "format")
-
-	g.synth("l2_reencrypt_req.img", "unsupported", luks.Rewriting{Edit: set([]string{"config"}, "requirements",
-		map[string]any{"mandatory": []any{"online-reencrypt-v2"}})}, nil)
-	integrity := func(t string) map[string]any {
-		return map[string]any{"type": t, "journal_encryption": "none", "journal_integrity": "none"}
-	}
-	g.synth("l2_integrity.img", "unsupported", luks.Rewriting{Edit: set([]string{"segments", "0"}, "integrity", integrity("hmac(sha256)"))}, nil)
-	g.synth("l2_integrity_none.img", "ok", luks.Rewriting{Edit: set([]string{"segments", "0"}, "integrity", integrity("none"))}, kv{"version=2"})
-	g.synth("l2_two_segments.img", "unsupported", luks.Rewriting{Edit: func(md map[string]any) {
-		s0 := luks.Obj(md, "segments", "0")
-		s1 := map[string]any{}
-		for k, v := range s0 {
-			s1[k] = v
-		}
-		s0["size"] = "1048576"
-		s1["offset"] = fmt.Sprint(num(s1["offset"]) + 1048576)
-		luks.Obj(md, "segments")["1"] = s1
-	}}, nil)
-	g.synth("l2_unknown_kdf.img", "nokey", luks.Rewriting{Edit: set([]string{"keyslots", "0", "kdf"}, "type", "scrypt")}, nil)
-	g.synth("l2_bad_iv_tweak.img", "format", luks.Rewriting{Edit: func(md map[string]any) {
-		s := luks.Obj(md, "segments", "0")
-		s["sector_size"], s["iv_tweak"] = 4096, "1"
-	}}, nil)
-	g.synth("l2_bad_offset.img", "format", luks.Rewriting{Edit: set([]string{"segments", "0"}, "offset", "4096")}, nil)
-	g.synth("l2_area_oob.img", "format", luks.Rewriting{Edit: set([]string{"keyslots", "0", "area"}, "offset", "999999999999")}, nil)
-	g.synth("l2_json_dupkey.img", "format", luks.Rewriting{Raw: []byte(`{"config":{"json_size":"12288","json_size":"12288"}}`)}, nil)
-	g.synth("l2_json_garbage.img", "format", luks.Rewriting{Raw: []byte(`{"config":`)}, nil)
-	g.synth("l2_json_deep.img", "format", luks.Rewriting{Raw: []byte(strings.Repeat("[", 40) + strings.Repeat("]", 40))}, nil)
-
-	// iv_tweak is honoured (in 512-byte units, also with 4K sectors)
-	p = g.format("l2_iv_tweak.img", pass, args(l2, []string{"--sector-size", "4096"}, pbkdf2)...)
-	key = volumeKey(p, pass)
-	check(luks.RewriteJSON(p, set([]string{"segments", "0"}, "iv_tweak", "2048")))
-	in = payloadInfo(p)
-	in.ptSHA = writePayload(p, in, key, "tweak")
-	g.add("l2_iv_tweak.img", "ok", pass, append(kv{"key=" + hex.EncodeToString(key)}, in.kv(true)...))
-
-	// header redundancy
-	p, _, _ = g.ok("l2_primary_corrupt.img", pass, args(l2, pbkdf2), okOpts{})
-	check(luks.Corrupt(p, 4096+10, 16)) // the primary's JSON: its checksum fails, the secondary is used
-	p, _, _ = g.ok("l2_primary_magic_gone.img", pass, args(l2, pbkdf2), okOpts{})
-	check(luks.Corrupt(p, 0, 6))
-	p, _, _ = g.ok("l2_secondary_corrupt.img", pass, args(l2, pbkdf2), okOpts{})
-	check(luks.Corrupt(p, 16384+4096+10, 16))
-	p = g.format("l2_both_corrupt.img", pass, args(l2, pbkdf2)...)
-	check(luks.Corrupt(p, 4096+10, 16))
-	check(luks.Corrupt(p, 16384+4096+10, 16))
-	g.add("l2_both_corrupt.img", "format", pass, nil)
-
-	// a newer secondary (an interrupted update) wins
-	p, _, _ = g.ok("l2_newer_secondary.img", pass, args(l2, []string{"--label", "old"}, pbkdf2), okOpts{})
-	label := "new"
-	check(luks.Rewrite(p, luks.Rewriting{Secondary: true, SeqBump: 5, Label: &label}))
-	g.manifest[len(g.manifest)-1] += " label=new"
-
-	// not LUKS at all
-	check(image.Sparse(g.path("zero.img"), 1<<20))
+	check(image.Sparse(g.path("zero.img"), 1<<20)) // not LUKS at all
 	g.add("zero.img", "format", pass, nil)
 
 	check(os.WriteFile(g.path("manifest.txt"), []byte(strings.Join(g.manifest, "\n")+"\n"), 0o644))
 	fmt.Printf("%d test cases written to %s\n", len(g.manifest), g.path("manifest.txt"))
 	return nil
+}
+
+// l1 and l2 are luksFormat's arguments for the two versions.
+func l1(args ...string) []string {
+	return slices.Concat([]string{"--type", "luks1"}, args, fastPBKDF2)
+}
+
+func l2(kdf []string, args ...string) []string {
+	return slices.Concat([]string{"--type", "luks2"}, args, kdf)
+}
+
+// aesOf names a cipher, its key size and, for LUKS2, the sector size.
+func aesOf(mode, keyBits, sector string) []string {
+	a := []string{"--cipher", "aes-" + mode, "--key-size", keyBits}
+	if sector != "" {
+		a = append(a, "--sector-size", sector)
+	}
+	return a
+}
+
+// luks2Formats makes a LUKS2 image with each KDF, cipher and sector size.
+func (g *gen) luks2Formats() {
+	argon2i := append([]string{"--pbkdf", "argon2i"}, fastArgon...)
+	hash := func(name string, args []string) []string { return append(args, "--hash", name) }
+	g.ok("l2_argon2id_xts512_4k.img", pass, l2(argon2id, aesOf("xts-plain64", "512", "4096")...), okOpts{})
+	g.ok("l2_argon2i_xts256_512.img", pass, l2(argon2i, aesOf("xts-plain64", "256", "512")...), okOpts{})
+	g.ok("l2_pbkdf2_sha256_cbcessiv.img", pass, l2(pbkdf2, hash("sha256", aesOf("cbc-essiv:sha256", "256", "512"))...), okOpts{})
+	g.ok("l2_pbkdf2_sha512_cbcplain64_4k.img", pass, l2(pbkdf2, hash("sha512", aesOf("cbc-plain64", "128", "4096"))...), okOpts{})
+	g.ok("l2_pbkdf2_sha1_xts.img", pass, l2(pbkdf2, hash("sha1", aesOf("xts-plain64", "512", "2048"))...), okOpts{})
+	g.ok("l2_xts512_1k.img", pass, l2(argon2id, aesOf("xts-plain64", "512", "1024")...), okOpts{})
+	g.ok("l2_bigmeta.img", pass, l2(argon2id, "--luks2-metadata-size", "256k", "--luks2-keyslots-size", "4m", "--label", "BigMeta"),
+		okOpts{extra: kv{"label=BigMeta"}})
+	g.ok("l2_offset.img", pass, l2(pbkdf2, "--offset", "65536"), okOpts{})
+	g.ok("l2_unicode_pass.img", []byte("pässwörd ✓"), l2(pbkdf2), okOpts{})
+	g.ok("l2_empty_label_long_pass.img", bytes.Repeat([]byte("x"), 512), l2(pbkdf2), okOpts{})
+}
+
+func (g *gen) luks1Formats() {
+	g.ok("l1_xts_sha256.img", pass, l1(append(aesOf("xts-plain64", "512", ""), "--hash", "sha256")...), okOpts{})
+	g.ok("l1_cbcessiv_sha1.img", pass, l1(append(aesOf("cbc-essiv:sha256", "256", ""), "--hash", "sha1")...), okOpts{})
+	g.ok("l1_cbcplain64_sha512.img", pass, l1(append(aesOf("cbc-plain64", "192", ""), "--hash", "sha512")...), okOpts{})
+	g.ok("l1_xtsplain.img", pass, l1(append(aesOf("xts-plain", "256", ""), "--hash", "sha256")...), okOpts{})
+	const multi = "l1_multikey.img"
+	_, key, _ := g.ok(multi, pass, l1("--hash", "sha256"), okOpts{extraPW: [][]byte{second}, extraArgs: [][]string{fastPBKDF2}})
+	g.add(multi, "ok", second, kv{keyIs(key), "slot_used=1", "version=1"})
+	g.add(multi, "nokey", []byte("wrong"), nil)
+}
+
+var second, third = []byte("second"), []byte("third")
+
+func keyIs(key []byte) string { return "key=" + hex.EncodeToString(key) }
+
+// keySlots: the other passphrases open too, wrong ones don't.
+func (g *gen) keySlots() {
+	const img = "l2_multikey.img"
+	_, key, _ := g.ok(img, pass, l2(argon2id), okOpts{extraPW: [][]byte{second, third}, extraArgs: [][]string{pbkdf2, fastArgon}})
+	g.add(img, "ok", second, kv{keyIs(key), "slot_used=1", "version=2"})
+	g.add(img, "ok", third, kv{keyIs(key), "slot_used=2", "version=2"})
+	g.add(img, "ok", third, kv{keyIs(key), "slot=2", "slot_used=2", "version=2"})
+	g.add(img, "nokey", third, kv{"slot=0"})
+	g.add(img, "nokey", []byte("wrong"), nil)
+	g.add(img, "nokey", append(slices.Clone(pass), '\n'), nil) // the newline is part of the passphrase
+	g.add(img, "nokey", []byte{}, nil)
+}
+
+// priorities: slots of priority 0 ("ignore") are skipped unless chosen; those of priority 2 go first.
+func (g *gen) priorities() {
+	const img = "l2_priority.img"
+	p, key, in := g.ok(img, pass, l2(pbkdf2), okOpts{extraPW: [][]byte{second}, extraArgs: [][]string{pbkdf2}})
+	check(luks.RewriteJSON(p, func(md map[string]any) {
+		luks.Obj(md, "keyslots", "0")["priority"] = 0
+		luks.Obj(md, "keyslots", "1")["priority"] = 2
+	}))
+	g.manifest = g.manifest[:len(g.manifest)-1] // (the first passphrase alone doesn't open it any more)
+	g.add(img, "nokey", pass, nil)
+	g.add(img, "ok", pass, append(kv{"slot=0", keyIs(key), "slot_used=0"}, in.kv(true)...))
+	g.add(img, "ok", second, kv{keyIs(key), "slot_used=1", "version=2"})
+}
+
+// unknownToken: tokens of unknown types (systemd-tpm2) are ignored.
+func (g *gen) unknownToken() {
+	p, _, _ := g.ok("l2_token.img", pass, l2(pbkdf2), okOpts{})
+	_, err := run([]byte(`{"type":"systemd-tpm2","keyslots":["0"],"tpm2-blob":"AAAA","tpm2-pcrs":[7],`+
+		`"tpm2-policy-hash":"00","tpm2_pcrlock":false,"x":1.5e3}`), "cryptsetup", "token", "import", p)
+	check(err)
+}
+
+// luks1Edit makes a LUKS1 image and then writes data over its header at off.
+func (g *gen) luks1Edit(name, expect string, args []string, off int64, data []byte) {
+	check(image.WriteAt(g.format(name, pass, args...), off, data))
+	g.add(name, expect, pass, nil)
+}
+
+var segment = []string{"segments", "0"}
+
+// unsupported makes images with ciphers and features that WinLUKS lacks. (The host kernel may lack serpent and twofish,
+// too: these are AES headers edited.)
+func (g *gen) unsupported() {
+	name := func(s string) []byte { return append([]byte(s), make([]byte, 32-len(s))...) } // (as in the header)
+	g.synth("l2_serpent.img", "unsupported", luks.Rewriting{Edit: set(segment, "encryption", "serpent-xts-plain64")}, nil)
+	g.luks1Edit("l1_twofish.img", "unsupported", l1(aesOf("cbc-essiv:sha256", "256", "")...), 8, name("twofish"))
+	g.luks1Edit("l1_ripemd.img", "unsupported", l1("--hash", "sha256"), 72, name("ripemd160"))
+	g.synth("l2_reencrypt_req.img", "unsupported", luks.Rewriting{Edit: set([]string{"config"}, "requirements",
+		map[string]any{"mandatory": []any{"online-reencrypt-v2"}})}, nil)
+	integrity := func(t string) luks.Rewriting {
+		return luks.Rewriting{Edit: set(segment, "integrity", map[string]any{"type": t, "journal_encryption": "none", "journal_integrity": "none"})}
+	}
+	g.synth("l2_integrity.img", "unsupported", integrity("hmac(sha256)"), nil)
+	g.synth("l2_integrity_none.img", "ok", integrity("none"), kv{"version=2"})
+	g.synth("l2_two_segments.img", "unsupported", luks.Rewriting{Edit: func(md map[string]any) {
+		s0 := luks.Obj(md, segment...)
+		s1 := maps.Clone(s0)
+		s0["size"] = "1048576"
+		s1["offset"] = fmt.Sprint(num(s1["offset"]) + 1048576)
+		luks.Obj(md, "segments")["1"] = s1
+	}}, nil)
+	g.synth("l2_unknown_kdf.img", "nokey", luks.Rewriting{Edit: set([]string{"keyslots", "0", "kdf"}, "type", "scrypt")}, nil)
+}
+
+// badMetadata makes headers with a valid checksum that say what can't be.
+func (g *gen) badMetadata() {
+	g.luks1Edit("l1_bad_slot_state.img", "format", l1("--hash", "sha256"), 208+48, []byte{0x12, 0x34, 0x56, 0x78})
+	g.synth("l2_bad_iv_tweak.img", "format", luks.Rewriting{Edit: func(md map[string]any) {
+		s := luks.Obj(md, segment...)
+		s["sector_size"], s["iv_tweak"] = 4096, "1"
+	}}, nil)
+	g.synth("l2_bad_offset.img", "format", luks.Rewriting{Edit: set(segment, "offset", "4096")}, nil)
+	g.synth("l2_area_oob.img", "format", luks.Rewriting{Edit: set([]string{"keyslots", "0", "area"}, "offset", "999999999999")}, nil)
+	text := func(json string) luks.Rewriting { return luks.Rewriting{Raw: []byte(json)} }
+	g.synth("l2_json_dupkey.img", "format", text(`{"config":{"json_size":"12288","json_size":"12288"}}`), nil)
+	g.synth("l2_json_garbage.img", "format", text(`{"config":`), nil)
+	g.synth("l2_json_deep.img", "format", text(strings.Repeat("[", 40)+strings.Repeat("]", 40)), nil)
+}
+
+// ivTweak: it is honoured (in 512-byte units, also with 4K sectors).
+func (g *gen) ivTweak() {
+	const img = "l2_iv_tweak.img"
+	p := g.format(img, pass, l2(pbkdf2, "--sector-size", "4096")...)
+	key := volumeKey(p, pass)
+	check(luks.RewriteJSON(p, set(segment, "iv_tweak", "2048")))
+	in := payloadInfo(p)
+	in.ptSHA = writePayload(p, in, key, "tweak")
+	g.add(img, "ok", pass, append(kv{keyIs(key)}, in.kv(true)...))
+}
+
+// damagedHeaders: LUKS2 has its header twice, and the newer of the good ones counts.
+func (g *gen) damagedHeaders() {
+	const primaryJSON, secondaryJSON = 4096 + 10, 16384 + 4096 + 10 // (damaged there, a header's checksum fails)
+	p, _, _ := g.ok("l2_primary_corrupt.img", pass, l2(pbkdf2), okOpts{})
+	check(luks.Corrupt(p, primaryJSON, 16))
+	p, _, _ = g.ok("l2_primary_magic_gone.img", pass, l2(pbkdf2), okOpts{})
+	check(luks.Corrupt(p, 0, 6))
+	p, _, _ = g.ok("l2_secondary_corrupt.img", pass, l2(pbkdf2), okOpts{})
+	check(luks.Corrupt(p, secondaryJSON, 16))
+	p = g.format("l2_both_corrupt.img", pass, l2(pbkdf2)...)
+	check(luks.Corrupt(p, primaryJSON, 16))
+	check(luks.Corrupt(p, secondaryJSON, 16))
+	g.add("l2_both_corrupt.img", "format", pass, nil)
+
+	// a newer secondary is what an interrupted update leaves
+	p, _, _ = g.ok("l2_newer_secondary.img", pass, l2(pbkdf2, "--label", "old"), okOpts{})
+	label := "new"
+	check(luks.Rewrite(p, luks.Rewriting{Secondary: true, SeqBump: 5, Label: &label}))
+	g.manifest[len(g.manifest)-1] += " label=new"
 }

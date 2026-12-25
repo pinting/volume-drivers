@@ -7,6 +7,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -64,100 +66,105 @@ func hexSHA(b []byte) string {
 	return hex.EncodeToString(h[:])
 }
 
+// journalAcks reads an ack log. (A line without its terminator wasn't completely written.)
+func journalAcks(text string) (acks []journalOp) {
+	lines := strings.Split(text, "\r\n")
+	for _, l := range lines[:len(lines)-1] {
+		p := strings.Fields(l)
+		if len(p) != 2 || len(p[0]) != 1 || !strings.Contains("FORTD", p[0]) {
+			continue
+		}
+		if k, err := strconv.Atoi(p[1]); err == nil {
+			acks = append(acks, journalOp{p[0][0], k})
+		}
+	}
+	return acks
+}
+
+// journalNext returns the operation that follows the acknowledged ones, which must be as scheduled.
+func journalNext(acks []journalOp) (journalOp, error) {
+	i := 0
+	for k := 0; ; k++ {
+		for _, op := range journalSchedule(k) {
+			if i == len(acks) {
+				return op, nil
+			}
+			if acks[i] != op {
+				return op, fmt.Errorf("the ack log doesn't follow the schedule at entry %d (%c %d)", i, acks[i].op, acks[i].k)
+			}
+			i++
+		}
+	}
+}
+
+// target is the file an operation changes.
+func (o journalOp) target() string {
+	switch o.op {
+	case 'O':
+		return journalName(o.k - 3)
+	case 'T':
+		return journalName(o.k - 6)
+	case 'D':
+		return journalName(o.k - 10)
+	case 'R':
+		return "config.dat"
+	}
+	return journalName(o.k)
+}
+
 // JournalCheck replays the acknowledged operations of a journal run (ackText: the ack log,
-// CRLF line ends; a line without its terminator wasn't completely written) and compares the
-// directory's files (got: name -> sha256). splitReplace: the file system may leave a replace
+// CRLF line ends) and compares the directory's files (got: name -> sha256). Only the operation
+// after them may have been done, or half done. splitReplace: the file system may leave a replace
 // that a power cut interrupted halfway (config.dat gone, config.tmp complete). It returns the
 // problems and the number of acknowledged operations.
 func JournalCheck(seed uint64, ackText string, got map[string]string, splitReplace bool) ([]string, int, error) {
-	lines := strings.Split(ackText, "\r\n")
-	lines = lines[:len(lines)-1]
-	var acks []journalOp
-	for _, l := range lines {
-		p := strings.Fields(l)
-		if len(p) == 2 && len(p[0]) == 1 && strings.Contains("FORTD", p[0]) {
-			k, err := strconv.Atoi(p[1])
-			if err == nil {
-				acks = append(acks, journalOp{p[0][0], k})
-			}
-		}
+	acks := journalAcks(ackText)
+	next, err := journalNext(acks)
+	if err != nil {
+		return nil, 0, err
 	}
-	last := 0
-	if len(acks) > 0 {
-		last = acks[len(acks)-1].k + 2
-	} else {
-		last = 1
-	}
-	var expected []journalOp
-	for k := 0; k < last; k++ {
-		expected = append(expected, journalSchedule(k)...)
-	}
-	for i, a := range acks {
-		if i >= len(expected) || expected[i] != a {
-			return nil, 0, fmt.Errorf("the ack log doesn't follow the schedule at entry %d (%c %d)", i, a.op, a.k)
-		}
-	}
-	var next *journalOp
-	if len(acks) < len(expected) {
-		next = &expected[len(acks)]
-	}
-
 	files, config := journalReplay(seed, acks)
 
-	uncertain := map[string]bool{"config.tmp": true} // a leftover temporary file is fine
-	configAllowed := map[string]bool{}
-	if config != nil {
-		configAllowed[hexSHA(config)] = true
-	} else {
-		configAllowed[""] = true // may be missing
-	}
-	if next != nil {
-		k := next.k
-		switch next.op {
-		case 'F':
-			uncertain[journalName(k)] = true
-		case 'O':
-			uncertain[journalName(k-3)] = true
-		case 'T':
-			uncertain[journalName(k-6)] = true
-		case 'D':
-			uncertain[journalName(k-10)] = true
-		case 'R':
-			uncertain["config.dat"] = true
-			pending := hexSHA(journalConfig(seed, k))
-			configAllowed[pending] = true
-			if splitReplace && got["config.tmp"] == pending {
-				configAllowed[""] = true // the new version is whole, under its temporary name
-			}
-		}
-	}
-
 	var problems []string
-	for name, want := range files {
-		if uncertain[name] {
-			continue
-		}
+	for _, name := range slices.Sorted(maps.Keys(files)) {
 		h, ok := got[name]
 		switch {
+		case name == next.target():
 		case !ok:
 			problems = append(problems, name+": missing (acknowledged as durable)")
-		case h != want:
+		case h != files[name]:
 			problems = append(problems, name+": wrong content (acknowledged as durable)")
 		}
 	}
-	if !configAllowed[got["config.dat"]] {
+	if !journalConfigAllowed(seed, config, next, got, splitReplace) {
 		what := "torn or stale"
-		if _, ok := got["config.dat"]; !ok {
+		if got["config.dat"] == "" {
 			what = "missing"
 		}
 		problems = append(problems, "config.dat is neither the last acknowledged version nor the one being written ("+what+")")
 	}
-	for name := range got {
-		if _, ok := files[name]; !ok && !uncertain[name] && name != "config.dat" {
+	for _, name := range slices.Sorted(maps.Keys(got)) {
+		// (a leftover temporary file is fine)
+		if files[name] == "" && name != next.target() && name != "config.dat" && name != "config.tmp" {
 			problems = append(problems, name+": exists but shouldn't (deleted, or never acknowledged)")
 		}
 	}
 	return problems, len(acks), nil
+}
+
+// journalConfigAllowed says whether config.dat is as the last acknowledged replace left it (last; nil: there was none),
+// or as the one that comes next may.
+func journalConfigAllowed(seed uint64, last []byte, next journalOp, got map[string]string, splitReplace bool) bool {
+	is := got["config.dat"] // ("": it's missing)
+	if last == nil && is == "" || last != nil && is == hexSHA(last) {
+		return true
+	}
+	if next.op != 'R' {
+		return false
+	}
+	pending := hexSHA(journalConfig(seed, next.k))
+	// (or the new version is whole, under its temporary name)
+	return is == pending || is == "" && splitReplace && got["config.tmp"] == pending
 }
 
 // journalReplay returns the SHA-256 of the files, and config.dat's contents, that the acknowledged

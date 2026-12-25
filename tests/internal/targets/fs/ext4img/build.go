@@ -4,10 +4,14 @@
 package ext4img
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -27,16 +31,15 @@ func Build(p Profile, src, img string) error {
 	if err := image.Sparse(img, int64(p.SizeMB)<<20); err != nil {
 		return err
 	}
-	args := append([]string{"-F", "-q", "-L", "e4test"}, p.Mkfs...)
-	args = append(args, "-d", src, img)
-	if _, err := run(append([]string{"mkfs.ext4"}, args...)...); err != nil {
+	if _, err := run(slices.Concat([]string{"mkfs.ext4", "-F", "-q", "-L", "e4test"}, p.Mkfs, []string{"-d", src, img})...); err != nil {
 		return err
 	}
+	// (e2fsck's exit code says that it corrected something; the last one tells whether all is well)
 	if p.Fix {
 		exec.Command("e2fsck", "-fy", img).Run()
 	}
 	if p.Tune != nil {
-		if _, err := run(append([]string{"tune2fs"}, append(p.Tune, img)...)...); err != nil {
+		if _, err := run(slices.Concat([]string{"tune2fs"}, p.Tune, []string{img})...); err != nil {
 			return err
 		}
 	}
@@ -52,6 +55,8 @@ func Build(p Profile, src, img string) error {
 	return err
 }
 
+var blockSizeRE = regexp.MustCompile(`(?m)^Block size: *(\d+)$`)
+
 // DirtyJournal logs a transaction with debugfs that replaces a.txt's data block with
 // "J"s, leaving the journal to be recovered (needs_recovery).
 func DirtyJournal(img string) error {
@@ -59,33 +64,36 @@ func DirtyJournal(img string) error {
 	if err != nil {
 		return err
 	}
-	i := strings.Index(stat, "(0):")
-	if i < 0 {
+	_, extent, ok := strings.Cut(stat, "(0):")
+	if !ok {
 		return fmt.Errorf("no extent in\n%s", stat)
 	}
-	blk := strings.Fields(stat[i+4:])[0]
-	bs, err := run("sh", "-c", "dumpe2fs -h "+img+" 2>/dev/null | sed -n 's/^Block size: *//p'")
+	super, err := run("dumpe2fs", "-h", img)
 	if err != nil {
 		return err
 	}
-	n, _ := strconv.Atoi(strings.TrimSpace(bs))
-	dataFile := img + ".blk"
-	defer os.Remove(dataFile)
-	if err := os.WriteFile(dataFile, []byte(strings.Repeat("J", n)), 0o644); err != nil {
+	m := blockSizeRE.FindStringSubmatch(super)
+	if m == nil {
+		return fmt.Errorf("no block size in\n%s", super)
+	}
+	size, _ := strconv.Atoi(m[1])
+	block := img + ".blk"
+	defer os.Remove(block)
+	if err := os.WriteFile(block, bytes.Repeat([]byte("J"), size), 0o644); err != nil {
 		return err
 	}
 	if _, err := run("debugfs", "-w", "-R", "jo", img); err != nil {
 		return err
 	}
-	if _, err := run("sh", "-c", fmt.Sprintf("printf 'jo\\njw -b %s %s\\njc\\n' | debugfs -w -f - %s", blk, dataFile, img)); err != nil {
+	script := fmt.Sprintf("jo\njw -b %s %s\njc\n", strings.Fields(extent)[0], block)
+	if _, err := hostexec.Must([]byte(script), "debugfs", "-w", "-f", "-", img); err != nil {
 		return err
 	}
-	out, err := run("dumpe2fs", "-h", img)
-	if err != nil {
+	if super, err = run("dumpe2fs", "-h", img); err != nil {
 		return err
 	}
-	if !strings.Contains(out, "needs_recovery") {
-		return fmt.Errorf("debugfs didn't leave a journal to recover")
+	if !strings.Contains(super, "needs_recovery") {
+		return errors.New("debugfs didn't leave a journal to recover")
 	}
 	return nil
 }

@@ -24,9 +24,7 @@ type LUKS struct{}
 
 func init() { register(LUKS{}) }
 
-var (
-	luksLogProblems = regexp.MustCompile(`self-test FAILED|differs from software|leak`)
-)
+var luksLogProblems = regexp.MustCompile(`self-test FAILED|differs from software|leak`)
 
 func (LUKS) Name() string       { return "luks" }
 func (LUKS) DriverName() string { return "winluks.sys" }

@@ -9,6 +9,7 @@
 package ext4img
 
 import (
+	"errors"
 	"fmt"
 	"hash/crc32"
 	"io"
@@ -71,109 +72,141 @@ func SourceRoot() (dir string, err error) {
 	return "", fmt.Errorf("no file system for files with large xattrs: %w", err)
 }
 
-type srcErr struct{ err error }
+// source is a tree in the making. After the first failure nothing more is made.
+type source struct {
+	root string
+	err  error
+}
+
+func (s *source) path(p string) string { return filepath.Join(s.root, p) }
+
+func (s *source) try(do func() error) {
+	if s.err == nil {
+		s.err = do()
+	}
+}
+
+func (s *source) mkdir(p string) { s.try(func() error { return os.MkdirAll(s.path(p), 0o755) }) }
+
+func (s *source) write(p string, data []byte) {
+	s.mkdir(filepath.Dir(p))
+	s.try(func() error { return os.WriteFile(s.path(p), data, 0o644) })
+}
+
+func (s *source) chmod(p string, mode os.FileMode) {
+	s.try(func() error { return os.Chmod(s.path(p), mode) })
+}
+
+func (s *source) symlink(target, p string) {
+	s.try(func() error { return os.Symlink(target, s.path(p)) })
+}
+
+func (s *source) xattr(p, name string, value []byte) {
+	s.try(func() error { return syscall.Setxattr(s.path(p), name, value, 0) })
+}
+
+// piece is some of a file's data.
+type piece struct {
+	at   int64
+	data []byte
+}
+
+// sparse makes a file with holes between the pieces.
+func (s *source) sparse(p string, pieces ...piece) {
+	s.try(func() error {
+		f, err := os.Create(s.path(p))
+		if err != nil {
+			return err
+		}
+		for _, x := range pieces {
+			_, werr := f.WriteAt(x.data, x.at)
+			err = errors.Join(err, werr)
+		}
+		return errors.Join(err, f.Close())
+	})
+}
 
 // MakeSource writes the tree mkfs.ext4 -d copies.
-func MakeSource(root string, o Opts) (err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			if e, ok := r.(srcErr); ok {
-				err = e.err
-				return
-			}
-			panic(r)
-		}
-	}()
-	must := func(err error) {
-		if err != nil {
-			panic(srcErr{err})
-		}
+func MakeSource(root string, o Opts) error {
+	s := &source{root: root}
+	s.sizes()
+	s.holes()
+	s.links()
+	s.names(o)
+	if !o.NoXattr {
+		s.xattrs(o.BigXattr)
 	}
-	write := func(p string, data []byte) {
-		full := filepath.Join(root, p)
-		must(os.MkdirAll(filepath.Dir(full), 0o755))
-		must(os.WriteFile(full, data, 0o644))
-	}
-	must(os.MkdirAll(root, 0o755))
-	write("a.txt", []byte("hello\n"))
-	write("empty", nil)
-	write("tiny", []byte("x"))
-	write("fifty", Pattern(1, 50))   // fits inline (60 bytes)
-	write("seventy", Pattern(2, 70)) // doesn't
+	return s.err
+}
+
+func (s *source) sizes() {
+	s.write("a.txt", []byte("hello\n"))
+	s.write("empty", nil)
+	s.write("tiny", []byte("x"))
+	s.write("fifty", Pattern(1, 50))   // fits inline (60 bytes)
+	s.write("seventy", Pattern(2, 70)) // doesn't
 	for i, n := range []int{511, 512, 513, 1023, 1024, 1025, 4095, 4096, 4097, 65535, 65536, 65537} {
-		write(fmt.Sprintf("sizes/s%d", n), Pattern(10+i, n))
+		s.write(fmt.Sprintf("sizes/s%d", n), Pattern(10+i, n))
 	}
-	write("dir/sub/deep/file.bin", Pattern(3, 300000))
-	write("big5m", Pattern(4, 5<<20))
-	must(os.MkdirAll(filepath.Join(root, "emptydir"), 0o755))
-	// holes
-	sp := filepath.Join(root, "sparse")
-	f, err := os.Create(sp)
-	must(err)
-	_, err = f.WriteAt([]byte("start"), 0)
-	must(err)
-	_, err = f.WriteAt([]byte("middle"), 3<<20)
-	must(err)
-	_, err = f.WriteAt([]byte("end"), 10<<20)
-	must(err)
-	must(f.Close())
+	s.write("dir/sub/deep/file.bin", Pattern(3, 300000))
+	s.write("big5m", Pattern(4, 5<<20))
+	s.mkdir("emptydir")
+}
+
+func (s *source) holes() {
+	s.sparse("sparse", piece{0, []byte("start")}, piece{3 << 20, []byte("middle")}, piece{10 << 20, []byte("end")})
 	// fragmented: data in every other 4 KiB block (many extents: a deeper extent tree)
-	f, err = os.Create(filepath.Join(root, "frag"))
-	must(err)
-	for i := 0; i < 1200; i++ {
-		_, err = f.WriteAt(Pattern(100+i, 4096), int64(i)*8192)
-		must(err)
+	var every []piece
+	for i := range 1200 {
+		every = append(every, piece{int64(i) * 8192, Pattern(100+i, 4096)})
 	}
-	must(f.Close())
+	s.sparse("frag", every...)
 	// over 4 GiB, mostly a hole (triple indirect blocks with 1 KiB blocks)
-	f, err = os.Create(filepath.Join(root, "huge"))
-	must(err)
-	_, err = f.WriteAt([]byte("head"), 0)
-	must(err)
-	_, err = f.WriteAt([]byte("tail"), 5<<30)
-	must(err)
-	must(f.Close())
-	// links
-	must(os.Symlink("a.txt", filepath.Join(root, "short")))
-	must(os.Symlink(strings.Repeat("x", 100)+"/long/target/path", filepath.Join(root, "longlink")))
-	must(os.Symlink(strings.Repeat("y", 1000), filepath.Join(root, "verylonglink")))
-	must(os.Link(filepath.Join(root, "dir/sub/deep/file.bin"), filepath.Join(root, "hard")))
-	must(syscall.Mkfifo(filepath.Join(root, "fifo"), 0o640))
-	// names
-	write("ünïcødé ✓ 日本語 🎉", []byte("u"))
-	write(strings.Repeat("n", 255), []byte("255"))
-	write("UPPER", []byte("upper"))
-	write("upper", []byte("lower"))
-	write("with space.and.dots...", []byte("d"))
-	write("perm/ro", []byte("ro"))
-	must(os.Chmod(filepath.Join(root, "perm/ro"), 0o444))
-	write("perm/exec", []byte("#!/bin/sh\n"))
-	must(os.Chmod(filepath.Join(root, "perm/exec"), 0o755))
-	for i := 0; i < o.SmallFiles; i++ {
-		write(fmt.Sprintf("big/file_%d", i), []byte(strconv.Itoa(i)))
+	s.sparse("huge", piece{0, []byte("head")}, piece{5 << 30, []byte("tail")})
+}
+
+func (s *source) links() {
+	s.symlink("a.txt", "short")
+	s.symlink(strings.Repeat("x", 100)+"/long/target/path", "longlink")
+	s.symlink(strings.Repeat("y", 1000), "verylonglink")
+	s.try(func() error { return os.Link(s.path("dir/sub/deep/file.bin"), s.path("hard")) })
+	s.try(func() error { return syscall.Mkfifo(s.path("fifo"), 0o640) })
+}
+
+func (s *source) names(o Opts) {
+	s.write("ünïcødé ✓ 日本語 🎉", []byte("u"))
+	s.write(strings.Repeat("n", 255), []byte("255"))
+	s.write("UPPER", []byte("upper"))
+	s.write("upper", []byte("lower"))
+	s.write("with space.and.dots...", []byte("d"))
+	s.write("perm/ro", []byte("ro"))
+	s.chmod("perm/ro", 0o444)
+	s.write("perm/exec", []byte("#!/bin/sh\n"))
+	s.chmod("perm/exec", 0o755)
+	for i := range o.SmallFiles {
+		s.write(fmt.Sprintf("big/file_%d", i), []byte(strconv.Itoa(i)))
 	}
-	for i := 0; i < o.LongNames; i++ {
-		write(fmt.Sprintf("long/%0200d", i), nil)
+	for i := range o.LongNames {
+		s.write(fmt.Sprintf("long/%0200d", i), nil)
 	}
 	if o.Casefold {
-		write("cf/Hello.txt", []byte("hi"))
-		write("cf/STRASSE", []byte("s"))
-		write("cf/ÉCOLE", []byte("e"))
-		for i := 0; i < 400; i++ {
-			write(fmt.Sprintf("cf/Mixed_Case_%d", i), nil)
+		s.write("cf/Hello.txt", []byte("hi"))
+		s.write("cf/STRASSE", []byte("s"))
+		s.write("cf/ÉCOLE", []byte("e"))
+		for i := range 400 {
+			s.write(fmt.Sprintf("cf/Mixed_Case_%d", i), nil)
 		}
 	}
-	if !o.NoXattr {
-		x := filepath.Join(root, "xattrs")
-		must(os.WriteFile(x, []byte("x"), 0o644))
-		must(syscall.Setxattr(x, "user.small", []byte("v"), 0))
-		must(syscall.Setxattr(x, "user.medium", Pattern(5, 200), 0))
-		must(syscall.Setxattr(x, "user.empty", nil, 0))
-		if o.BigXattr {
-			must(syscall.Setxattr(x, "user.big", Pattern(6, 8000), 0))
-		}
-		must(os.MkdirAll(filepath.Join(root, "xdir"), 0o755))
-		must(syscall.Setxattr(filepath.Join(root, "xdir"), "user.d", []byte("dir"), 0))
+}
+
+func (s *source) xattrs(big bool) {
+	s.write("xattrs", []byte("x"))
+	s.xattr("xattrs", "user.small", []byte("v"))
+	s.xattr("xattrs", "user.medium", Pattern(5, 200))
+	s.xattr("xattrs", "user.empty", nil)
+	if big {
+		s.xattr("xattrs", "user.big", Pattern(6, 8000))
 	}
-	return nil
+	s.mkdir("xdir")
+	s.xattr("xdir", "user.d", []byte("dir"))
 }

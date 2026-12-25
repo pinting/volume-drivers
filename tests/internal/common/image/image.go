@@ -50,13 +50,12 @@ func Preallocate(path string) error {
 	if err != nil {
 		return err
 	}
-	// The VM's copy-on-write overlay usually lives on the same tmpfs: filled up, QEMU stops
-	// the guest ("io-error") in the middle of whatever it was doing
+	// (a full file system fails the writes of every other disk on it, in the middle of whatever a test is doing)
 	var fs syscall.Statfs_t
 	if sys, ok := st.Sys().(*syscall.Stat_t); ok && syscall.Fstatfs(int(f.Fd()), &fs) == nil {
 		need := st.Size() - sys.Blocks*512
 		if free := int64(fs.Bavail) * int64(fs.Bsize); free-need < PreallocReserve {
-			return fmt.Errorf("%d MiB more for %s would leave %d MiB free, less than the %d MiB kept for the VM's overlay",
+			return fmt.Errorf("%d MiB more for %s would leave %d MiB free, less than the %d MiB kept for other disks",
 				need/MiB, path, (free-need)/MiB, PreallocReserve/MiB)
 		}
 	}

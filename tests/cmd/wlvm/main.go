@@ -50,138 +50,179 @@ func main() {
 	}
 	exe, _ := os.Executable()
 	root := filepath.Join(filepath.Dir(exe), "..")
-	code, err := run(vm.New(root, *ram, os.TempDir()), root, flag.Arg(0), flag.Args()[1:])
-	if err != nil {
+	err := run(vm.New(root, *ram, os.TempDir()), root, flag.Arg(0), flag.Args()[1:])
+	var script exitCode
+	var misuse usageError
+	switch {
+	case errors.As(err, &script):
+		os.Exit(int(script))
+	case err != nil:
 		fmt.Fprintln(os.Stderr, "wlvm:", err)
-		code = max(code, 1)
+		if errors.As(err, &misuse) {
+			os.Exit(2)
+		}
+		os.Exit(1)
 	}
-	os.Exit(code)
 }
 
-func run(m *vm.Machine, root, cmd string, args []string) (int, error) {
-	switch cmd { // those that don't talk to a VM that runs
-	case "image":
-		if len(args) != 1 {
-			return 2, errors.New("image needs the DVD image")
-		}
-		iso, err := filepath.Abs(args[0])
-		if err != nil {
-			return 1, err
-		}
-		if err := m.Lock(); err != nil {
-			return 1, err
-		}
-		return 0, m.BuildBase(iso, filepath.Join(root, "build", "guest", "wlagent.exe"))
-	case "start":
-		fs := flag.NewFlagSet("start", flag.ContinueOnError)
-		fs.IntVar(&m.Memory, "mem", m.Memory, "MiB of memory")
-		if err := fs.Parse(args); err != nil {
-			return 2, err
-		}
-		if err := m.Lock(); err != nil {
-			return 1, err
-		}
-		return 0, m.Use()
-	case "stop":
-		if err := m.Lock(); err != nil {
-			return 1, err
-		}
-		return 0, m.Stop()
-	case "audit":
-		failures := kvmaudit.Audit(os.Stdout)
-		for _, f := range failures {
-			fmt.Fprintln(os.Stderr, "FAILED:", f)
-		}
-		return min(len(failures), 1), nil
-	}
+// usageError is a command line that makes no sense.
+type usageError string
 
-	if err := m.Connect(); err != nil {
-		return 1, err
-	}
-	switch cmd {
-	case "status":
+func (e usageError) Error() string { return string(e) }
+
+// exitCode is that of a script that ran in the guest.
+type exitCode int
+
+func (e exitCode) Error() string { return fmt.Sprintf("exit code %d", int(e)) }
+
+// command is one of wlvm's.
+type command struct {
+	min, max int    // how many arguments it takes (max -1: any number)
+	needs    string // what they are
+	run      func(m *vm.Machine, args []string) error
+}
+
+// commands talk to the VM that runs.
+var commands = map[string]command{
+	"status": {0, 0, "nothing more", func(m *vm.Machine, _ []string) error {
 		fmt.Printf("QEMU: %s\nagent: %s\n", m.Status(), m.AgentStatus())
-		return 0, nil
-	case "ps":
-		return ps(m.Guest, args)
-	case "push":
-		if len(args) < 2 {
-			return 2, errors.New("push needs a guest directory and files")
-		}
-		return 0, m.Guest.Push(args[0], args[1:]...)
-	case "fetch":
-		if len(args) != 1 {
-			return 2, errors.New("fetch needs a guest file")
-		}
+		return nil
+	}},
+	"ps": {1, -1, "a script", ps},
+	"push": {2, -1, "a guest directory and files", func(m *vm.Machine, args []string) error {
+		return m.Guest.Push(args[0], args[1:]...)
+	}},
+	"fetch": {1, 1, "a guest file", func(m *vm.Machine, args []string) error {
 		b, err := m.Guest.Fetch(args[0])
 		_, _ = os.Stdout.Write(b)
-		return 0, err
-	case "attach":
-		fs := flag.NewFlagSet("attach", flag.ContinueOnError)
-		nvme := fs.Bool("nvme", false, "an NVMe disk instead of USB storage")
-		removable := fs.Bool("removable", false, "USB: the removable-media bit")
-		sector := fs.Int("sector", 512, "logical sector size")
-		ro := fs.Bool("ro", false, "write-protected")
-		if err := fs.Parse(args); err != nil || fs.NArg() != 2 {
-			return 2, errors.New("attach needs an id and an image")
-		}
-		img, err := filepath.Abs(fs.Arg(1))
-		if err != nil {
-			return 1, err
-		}
-		return 0, m.Attach(fs.Arg(0), img, vm.DiskOpts{NVMe: *nvme, Removable: *removable, Sector: *sector, ReadOnly: *ro})
-	case "detach":
-		if len(args) != 1 {
-			return 2, errors.New("detach needs an id")
-		}
-		return 0, m.Detach(args[0])
-	case "screen":
-		if len(args) != 1 {
-			return 2, errors.New("screen needs a file name")
-		}
+		return err
+	}},
+	"attach": {2, -1, "an id and an image", attach},
+	"detach": {1, 1, "an id", func(m *vm.Machine, args []string) error { return m.Detach(args[0]) }},
+	"screen": {1, 1, "a file name", func(m *vm.Machine, args []string) error {
 		file, err := filepath.Abs(args[0])
 		if err != nil {
-			return 1, err
+			return err
 		}
-		return 0, m.QMP("screendump", qmp.Args{"filename": file, "format": "png"}, nil)
-	case "key":
-		return 0, press(m, args...)
-	case "type":
-		if len(args) != 1 {
-			return 2, errors.New("type needs one argument")
-		}
-		return 0, typeText(m, args[0])
-	case "qmp":
-		if len(args) < 1 || len(args) > 2 {
-			return 2, errors.New("qmp needs a command and optionally its arguments as JSON")
-		}
-		var a qmp.Args
-		if len(args) == 2 {
-			if err := json.Unmarshal([]byte(args[1]), &a); err != nil {
-				return 2, fmt.Errorf("arguments: %w", err)
-			}
-		}
-		var out any
-		if err := m.QMP(args[0], a, &out); err != nil {
-			return 1, err
-		}
-		b, err := json.MarshalIndent(out, "", "  ")
-		fmt.Println(string(b))
-		return 0, err
-	}
-	return 2, fmt.Errorf("unknown command %q (wlvm --help)", cmd)
+		return m.QMP("screendump", qmp.Args{"filename": file, "format": "png"}, nil)
+	}},
+	"key":  {1, -1, "keys", func(m *vm.Machine, args []string) error { return press(m, args...) }},
+	"type": {1, 1, "a text", func(m *vm.Machine, args []string) error { return typeText(m, args[0]) }},
+	"qmp":  {1, 2, "a command and optionally its arguments as JSON", rawQMP},
 }
 
-func ps(g *vm.Guest, args []string) (int, error) {
+// ownerCommands start, end or make a VM, or need none.
+func ownerCommands(root string) map[string]command {
+	return map[string]command{
+		"image": {1, 1, "the DVD image", func(m *vm.Machine, args []string) error {
+			iso, err := filepath.Abs(args[0])
+			if err != nil {
+				return err
+			}
+			if err := m.Lock(); err != nil {
+				return err
+			}
+			return m.BuildBase(iso, filepath.Join(root, "build", "guest", "wlagent.exe"))
+		}},
+		"start": {0, -1, "nothing more", start},
+		"stop": {0, 0, "nothing more", func(m *vm.Machine, _ []string) error {
+			if err := m.Lock(); err != nil {
+				return err
+			}
+			return m.Stop()
+		}},
+		"audit": {0, 0, "nothing more", func(*vm.Machine, []string) error {
+			if failures := kvmaudit.Audit(os.Stdout); len(failures) > 0 {
+				return errors.New("FAILED: " + strings.Join(failures, "\nFAILED: "))
+			}
+			return nil
+		}},
+	}
+}
+
+func run(m *vm.Machine, root, name string, args []string) error {
+	cmd, owner := ownerCommands(root)[name]
+	if !owner {
+		var ok bool
+		if cmd, ok = commands[name]; !ok {
+			return usageError(fmt.Sprintf("unknown command %q (wlvm --help)", name))
+		}
+	}
+	if len(args) < cmd.min || cmd.max >= 0 && len(args) > cmd.max {
+		return usageError(name + " needs " + cmd.needs)
+	}
+	if !owner {
+		if err := m.Connect(); err != nil {
+			return err
+		}
+	}
+	return cmd.run(m, args)
+}
+
+// parse reads a command's own flags, after which there must be n arguments.
+func parse(fs *flag.FlagSet, args []string, n int) error {
+	if err := fs.Parse(args); err != nil {
+		return usageError(err.Error())
+	}
+	if fs.NArg() != n {
+		return usageError(fmt.Sprintf("%s: %d arguments, not %d", fs.Name(), fs.NArg(), n))
+	}
+	return nil
+}
+
+func start(m *vm.Machine, args []string) error {
+	fs := flag.NewFlagSet("start", flag.ContinueOnError)
+	fs.IntVar(&m.Memory, "mem", m.Memory, "MiB of memory")
+	if err := parse(fs, args, 0); err != nil {
+		return err
+	}
+	if err := m.Lock(); err != nil {
+		return err
+	}
+	return m.Use()
+}
+
+func attach(m *vm.Machine, args []string) error {
+	var o vm.DiskOpts
+	fs := flag.NewFlagSet("attach", flag.ContinueOnError)
+	fs.BoolVar(&o.NVMe, "nvme", false, "an NVMe disk instead of USB storage")
+	fs.BoolVar(&o.Removable, "removable", false, "USB: the removable-media bit")
+	fs.IntVar(&o.Sector, "sector", 512, "logical sector size")
+	fs.BoolVar(&o.ReadOnly, "ro", false, "write-protected")
+	if err := parse(fs, args, 2); err != nil {
+		return err
+	}
+	img, err := filepath.Abs(fs.Arg(1))
+	if err != nil {
+		return err
+	}
+	return m.Attach(fs.Arg(0), img, o)
+}
+
+func rawQMP(m *vm.Machine, args []string) error {
+	var a qmp.Args
+	if len(args) == 2 {
+		if err := json.Unmarshal([]byte(args[1]), &a); err != nil {
+			return usageError("arguments: " + err.Error())
+		}
+	}
+	var out any
+	if err := m.QMP(args[0], a, &out); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(out, "", "  ")
+	fmt.Println(string(b))
+	return err
+}
+
+func ps(m *vm.Machine, args []string) error {
 	fs := flag.NewFlagSet("ps", flag.ContinueOnError)
 	timeout := fs.Duration("timeout", 30*time.Minute, "how long the script may run")
 	as := fs.String("as", "", "another user than the administrator (USER:PASSWORD)")
-	if err := fs.Parse(args); err != nil {
-		return 2, err
+	if err := parse(fs, args, 1); err != nil {
+		return err
 	}
-	if fs.NArg() != 1 {
-		return 2, errors.New("ps needs a script")
-	}
+	g := m.Guest
 	if user, password, ok := strings.Cut(*as, ":"); ok {
 		g = g.As(user, password)
 	}
@@ -189,14 +230,17 @@ func ps(g *vm.Guest, args []string) (int, error) {
 	if script == "-" {
 		b, err := io.ReadAll(os.Stdin)
 		if err != nil {
-			return 1, err
+			return err
 		}
 		script = string(b)
 	}
 	res, err := g.PS(script, *timeout)
 	os.Stdout.WriteString(res.Stdout)
 	os.Stderr.WriteString(res.Stderr)
-	return res.Code, err
+	if err == nil && res.Code != 0 {
+		err = exitCode(res.Code)
+	}
+	return err
 }
 
 // press presses keys together.

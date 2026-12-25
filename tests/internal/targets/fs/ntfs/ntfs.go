@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"math/bits"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -65,55 +66,51 @@ func (NTFS) Check(img string) (bool, string, error) {
 
 // as512 gives 7-Zip, which only reads NTFS with 512-byte sectors, a copy of a large-sector
 // image whose boot sector describes the same layout in 512-byte units (everything else in
-// NTFS is addressed in clusters or bytes, and fixups always use a 512-byte stride).
-func as512(img string) (string, bool, error) {
-	bs, err := image.ReadAt(img, 0, 512)
+// NTFS is addressed in clusters or bytes, and fixups always use a 512-byte stride). An image that has
+// such sectors is returned as it is.
+func as512(img string) (string, error) {
+	boot, err := image.ReadAt(img, 0, 512)
 	if err != nil {
-		return "", false, err
+		return "", err
 	}
-	if string(bs[3:11]) != "NTFS    " {
-		return "", false, fmt.Errorf("%s: no NTFS boot sector", img)
+	if string(boot[3:11]) != "NTFS    " {
+		return "", fmt.Errorf("%s: no NTFS boot sector", img)
 	}
-	bps := int(binary.LittleEndian.Uint16(bs[11:]))
-	if bps == 512 {
-		return img, false, nil
+	le := binary.LittleEndian
+	k := int(le.Uint16(boot[11:])) / 512
+	if k == 1 {
+		return img, nil
 	}
-	k := bps / 512
-	spc := int(bs[13])
-	if spc > 0x80 {
-		spc = 1 << (256 - spc)
+	perCluster := int(boot[13])
+	if perCluster > 0x80 {
+		perCluster = 1 << (256 - perCluster)
 	}
-	nspc := spc * k
-	binary.LittleEndian.PutUint16(bs[11:], 512)
-	if nspc <= 0x80 {
-		bs[13] = byte(nspc)
+	perCluster *= k
+	le.PutUint16(boot[11:], 512)
+	if perCluster <= 0x80 {
+		boot[13] = byte(perCluster)
 	} else {
-		bits := 0
-		for 1<<bits < nspc {
-			bits++
-		}
-		bs[13] = byte(256 - bits)
+		boot[13] = byte(256 - bits.TrailingZeros(uint(perCluster)))
 	}
-	binary.LittleEndian.PutUint64(bs[40:], binary.LittleEndian.Uint64(bs[40:])*uint64(k))
+	le.PutUint64(boot[40:], le.Uint64(boot[40:])*uint64(k))
 	tmp := img + ".512"
 	if _, err := hostexec.Must(nil, "cp", "--reflink=auto", "--sparse=always", img, tmp); err != nil {
-		return "", false, err
+		return "", err
 	}
-	return tmp, true, image.WriteAt(tmp, 0, bs)
+	return tmp, image.WriteAt(tmp, 0, boot)
 }
 
 func (NTFS) Read(img, work string) (image.Tree, error) {
-	out := filepath.Join(work, filepath.Base(img)+"_x")
-	_ = os.RemoveAll(out)
-	if err := os.MkdirAll(out, 0o755); err != nil {
-		return nil, err
-	}
-	defer os.RemoveAll(out)
-	src, tmp, err := as512(img)
+	out, err := os.MkdirTemp(work, "ntfsx-")
 	if err != nil {
 		return nil, err
 	}
-	if tmp {
+	defer os.RemoveAll(out)
+	src, err := as512(img)
+	if err != nil {
+		return nil, err
+	}
+	if src != img {
 		defer os.Remove(src)
 	}
 	r, err := hostexec.Run(nil, 0, "7z", "x", "-y", "-snl", "-o"+out, src)

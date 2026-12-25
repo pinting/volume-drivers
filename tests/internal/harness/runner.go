@@ -192,10 +192,8 @@ func (e *Env) ready(t *Test) error {
 	return nil
 }
 
-func (e *Env) runOne(inst Instance, label string) Result {
-	name := inst.Name() + label
-	report.Logf("===== %s: %s", name, inst.Test.Title)
-
+// newCtx makes what a test gets, with an empty directory for its files.
+func (e *Env) newCtx(inst Instance, name string) *Ctx {
 	seed := e.Seed + uint64(idNum(inst.Test.ID))*7919
 	if !inst.Test.RawBlock {
 		seed += 1000003
@@ -214,6 +212,13 @@ func (e *Env) runOne(inst Instance, label string) Result {
 	if err := os.MkdirAll(c.Work, 0o755); err != nil {
 		report.Logf("creating %s: %v", c.Work, err)
 	}
+	return c
+}
+
+func (e *Env) runOne(inst Instance, label string) Result {
+	name := inst.Name() + label
+	report.Logf("===== %s: %s", name, inst.Test.Title)
+	c := e.newCtx(inst, name)
 	t0, before := time.Now(), written()
 	status, msg := "ERROR", ""
 	peakUsage := e.watchUsage(c.Work)
