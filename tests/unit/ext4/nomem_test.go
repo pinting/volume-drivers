@@ -13,82 +13,44 @@ package ext4unit
 
 import (
 	"fmt"
+	"maps"
 	"math/rand"
 	"os"
 	"path/filepath"
-	"strconv"
+	"slices"
 	"strings"
 	"testing"
-
-	"volume-drivers.test/internal/targets/fs/ext4img"
 )
 
 func TestNoMem(t *testing.T) {
-	walker := e4walk(t)
-	names := map[string]bool{"default": true, "1k": true, "ext3": true, "bigalloc": true, "inline_data": true,
-		"htree-4k": true, "ea_inode": true, "quota": true}
-	rounds := 16
-	if v, err := strconv.Atoi(os.Getenv("NOMEM_TEST_ROUNDS")); err == nil && v > 0 {
-		rounds = v
-	}
-	srcRoot := sources(t)
 	needsMemory(t)
-	srcs := map[string]string{}
-	var profiles []ext4img.Profile
-	for _, p := range ext4img.Profiles() {
-		if !names[p.Name] {
-			continue
-		}
-		profiles = append(profiles, p)
-		if _, ok := srcs[p.SourceKey()]; !ok {
-			dir := filepath.Join(srcRoot, p.SourceKey())
-			if err := ext4img.MakeSource(dir, p.O); err != nil {
-				t.Fatal(err)
-			}
-			srcs[p.SourceKey()] = dir
-		}
-	}
-	empty := filepath.Join(srcRoot, "empty.txt")
-	os.WriteFile(empty, nil, 0644)
-	for i, p := range profiles {
-		i, p := i, p
+	pt := newProfileTests(t)
+	names := []string{"default", "1k", "ext3", "bigalloc", "inline_data", "htree-4k", "ea_inode", "quota"}
+	for i, p := range profilesNamed(t, names) {
 		t.Run(p.Name, func(t *testing.T) {
 			t.Parallel()
-			work := t.TempDir()
-			if keep := os.Getenv("WRITE_TEST_KEEP"); keep != "" {
-				work = filepath.Join(keep, "nomem-"+p.Name)
-				os.RemoveAll(work)
-				os.MkdirAll(work, 0755)
-			}
-			base := filepath.Join(work, "base.img")
-			if err := ext4img.Build(p, srcs[p.SourceKey()], base); err != nil {
-				t.Fatal(err)
-			}
-			orig := walkImage(t, walker, 0, base)
-			seed := int64(7000 + i)
-			if v, err := strconv.ParseInt(os.Getenv("WRITE_TEST_SEED"), 10, 64); err == nil {
-				seed += v * 7919
-			}
-			m := initModelForImage(p, base, orig, seed)
-			m.root.children["w"] = newDir(0755)
-			sfile := filepath.Join(work, "mkdir.txt")
-			os.WriteFile(sfile, []byte("mkdir w 755\n"), 0644)
-			if _, se, code := walkerRun(walker, nil, "-w", base, "run", sfile); code != 0 {
-				t.Fatalf("mkdir w: exit %d\n%s", code, tail(se))
-			}
-			for round := 0; round < rounds; round++ {
-				runNoMemRound(t, walker, work, base, empty, m, seed, round)
+			n := &noMemTest{walker: pt.walker, work: workDir(t, "nomem-"+p.Name), seed: seedFrom(7000 + i)}
+			n.base = filepath.Join(n.work, "base.img")
+			n.model = initModelForImage(p, n.base, pt.image(t, p, n.base), n.seed)
+			n.model.root.children["w"] = newDir(0755)
+			runEntries(t, n.walker, n.base, "mkdir w 755")
+			for round := range envInt("NOMEM_TEST_ROUNDS", 16) {
+				n.round(t, round)
 			}
 		})
 	}
 }
 
-func runNoMemRound(t *testing.T, walker, work, base, empty string, m *model, seed int64, round int) {
-	r := rand.New(rand.NewSource(seed*1000 + int64(round)))
-	rm := m.clone(r)
-	every := []int{8, 16, 32, 64}[r.Intn(4)]
-	pull := r.Intn(4) != 0
-	sc := []string{fmt.Sprintf("nomem %d %d", every, r.Uint32())}
+// noMemTest is an image, which each round copies, and the model of what is on it.
+type noMemTest struct {
+	walker, work, base string
+	model              *model
+	seed               int64
+}
+
+// script makes one of random operations, any of which may fail.
+func (n *noMemTest) script(rm *model, every int, pull bool) []string {
+	sc := []string{fmt.Sprintf("nomem %d %d", every, rm.r.Uint32())}
 	var tries []tryOp
 	for len(sc) < 300 {
 		before := len(sc)
@@ -108,18 +70,23 @@ func runNoMemRound(t *testing.T, walker, work, base, empty string, m *model, see
 	}
 	if pull {
 		// the last commit, as the driver's timer or a flush makes one, then the disk is gone
-		sc = append(sc, "try commit", "crash")
-	} else {
-		for path := range rm.held {
-			sc = append(sc, "try release "+path)
-		}
+		return append(sc, "try commit", "crash")
 	}
-	sfile := filepath.Join(work, fmt.Sprintf("nomem%d.txt", round))
-	os.WriteFile(sfile, []byte(strings.Join(sc, "\n")+"\n"), 0644)
-	img := filepath.Join(work, fmt.Sprintf("nomem%d.img", round))
-	copyFile(base, img)
+	for _, path := range slices.Sorted(maps.Keys(rm.held)) {
+		sc = append(sc, "try release "+path)
+	}
+	return sc
+}
+
+func (n *noMemTest) round(t *testing.T, round int) {
+	r := rand.New(rand.NewSource(n.seed*1000 + int64(round)))
+	every := []int{8, 16, 32, 64}[r.Intn(4)]
+	pull := r.Intn(4) != 0
+	sfile := writeScript(t, filepath.Join(n.work, fmt.Sprintf("nomem%d.txt", round)), n.script(n.model.clone(r), every, pull)...)
+	img := filepath.Join(n.work, fmt.Sprintf("nomem%d.img", round))
+	copyFile(t, n.base, img)
 	what := fmt.Sprintf("round %d (one allocation in %d fails, pulled %v; %s)", round, every, pull, sfile)
-	out, se, code := walkerRun(walker, []string{"E4_TRACE_LINES=1"}, "-q", "-w", img, "run", sfile)
+	out, se, code := walkerRun(n.walker, []string{"E4_TRACE_LINES=1"}, "-q", "-w", img, "run", sfile)
 	if code != 0 && !(code == 1 && !pull && strings.Contains(se, "unmount:")) {
 		t.Fatalf("%s: exit %d\n%s", what, code, tail(se))
 	}
@@ -130,11 +97,12 @@ func runNoMemRound(t *testing.T, walker, work, base, empty string, m *model, see
 		roAt = fmt.Sprintf("after %d lines", strings.Count(out[:ro], "try ")-1)
 	}
 	t.Logf("%s: %d of %d lines failed; read-only %s", what, tried-strings.Count(out, " OK\n"), tried, roAt)
-	if _, se, code := walkerRun(walker, nil, "-w", img, "run", empty); code != 0 {
+	nothing := writeScript(t, filepath.Join(n.work, "nothing.txt"))
+	if _, se, code := walkerRun(n.walker, nil, "-w", img, "run", nothing); code != 0 {
 		t.Fatalf("%s: the read-write mount afterwards: exit %d\n%s", what, code, tail(se))
 	}
 	fsck(t, img, what+", mounted read-write again by the core")
-	if os.Getenv("WRITE_TEST_KEEP") == "" {
+	if !keepWork() {
 		os.Remove(img)
 		os.Remove(sfile)
 	}

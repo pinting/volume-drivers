@@ -32,7 +32,7 @@ func TestOneHash(t *testing.T) {
 	for _, e := range ends {
 		sc = append(sc, "create "+stem+e+" 644")
 	}
-	runScript(t, walker, img, strings.Join(sc, "\n")+"\n")
+	runEntries(t, walker, img, sc...)
 	fsck(t, img, "with the names in")
 	// (the walker lists each directory twice, at once and an entry per call: both must agree)
 	n := 0
@@ -56,7 +56,7 @@ func TestOneHash(t *testing.T) {
 			sc = append(sc, "unlink "+stem+ends[j])
 		}
 	}
-	runScript(t, walker, img, strings.Join(append(sc, "unlink d"), "\n")+"\n")
+	runEntries(t, walker, img, append(sc, "unlink d")...)
 	fsck(t, img, "with the names out")
 }
 
@@ -85,7 +85,7 @@ func TestListingWhileGrowing(t *testing.T) {
 				sc = append(sc, fmt.Sprintf("create d/new%d 644", i))
 			}
 			seen := map[string]int{}
-			for _, l := range strings.Split(runScript(t, walker, img, strings.Join(append(sc, "list d 0"), "\n")+"\n"), "\n") {
+			for _, l := range strings.Split(runEntries(t, walker, img, append(sc, "list d 0")...), "\n") {
 				if n, ok := strings.CutPrefix(l, "listed "); ok {
 					seen[n]++
 				}
@@ -134,10 +134,7 @@ func TestDamagedNotEmpty(t *testing.T) {
 				t.Fatal(err)
 			}
 			f.Close()
-			script := img + ".script"
-			if err := os.WriteFile(script, []byte("try unlink d\ntry unlink e\n"), 0o644); err != nil {
-				t.Fatal(err)
-			}
+			script := writeScript(t, img+".script", "try unlink d", "try unlink e")
 			// (its exit code tells of the damage, too)
 			out, _, _ := walkerRun(walker, nil, "-w", img, "run", script)
 			if !strings.Contains(out, "try 1 CORRUPT") || !strings.Contains(out, "try 2 OK") {
@@ -171,15 +168,7 @@ func TestFullInlineDirs(t *testing.T) {
 	}
 	runScript(t, walker, img, "create fill 644\ncreate block 644\nwrite block 0 4096 9\ncommit\n")
 	// everything that is free goes to one file, in pieces of falling sizes
-	var sc []string
-	at := 0
-	for n := 8 << 20; n >= 4096; n /= 2 {
-		for k := 0; k < 3; k++ {
-			sc = append(sc, fmt.Sprintf("try falloc fill %d %d 0", at, n))
-			at += 8 << 20
-		}
-	}
-	runScript(t, walker, img, strings.Join(sc, "\n")+"\n")
+	runEntries(t, walker, img, fill(8<<20, 4096)...)
 	full := runScript(t, walker, img, "try rename i0/x i1/moved\n")
 	if !strings.Contains(full, "NOSPC") {
 		t.Fatalf("the volume isn't full:\n%s", full)
@@ -213,14 +202,8 @@ func TestFreedSpace(t *testing.T) {
 	for _, c := range []string{"a", "b", "c"} { // d's block is full then
 		sc = append(sc, "create "+long(c)+" 644")
 	}
-	at := 0
-	for n := 8 << 20; n >= 1024; n /= 2 {
-		for k := 0; k < 3; k++ {
-			sc = append(sc, fmt.Sprintf("try falloc fill %d %d 0", at, n))
-			at += 8 << 20
-		}
-	}
-	runScript(t, walker, base, strings.Join(sc, "\n")+"\n")
+	sc = append(sc, fill(8<<20, 1024)...)
+	runEntries(t, walker, base, sc...)
 	for name, op := range map[string]string{
 		"create":           "create " + long("n") + " 644",
 		"rename":           "rename x " + long("n"),
@@ -231,7 +214,7 @@ func TestFreedSpace(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			img := filepath.Join(t.TempDir(), "fs.img")
-			copyFile(base, img)
+			copyFile(t, base, img)
 			if out := runScript(t, walker, img, "try "+op+"\n"); !strings.Contains(out, "NOSPC") {
 				t.Fatalf("the volume isn't full:\n%s", out)
 			}
@@ -255,23 +238,17 @@ func TestWritesIntoOwnBlocks(t *testing.T) {
 			run(t, "mkfs.ext4", "-q", "-F", "-b", fmt.Sprint(bs), "-m", "0", img, "64M")
 			const blocks = 3000
 			sc := []string{"create own 644", fmt.Sprintf("falloc own 0 %d 0", blocks*bs), "create fill 644"}
-			at := 0
-			for n := 32 << 20; n >= bs; n /= 2 {
-				for k := 0; k < 3; k++ {
-					sc = append(sc, fmt.Sprintf("try falloc fill %d %d 0", at, n))
-					at += 32 << 20
-				}
-			}
+			sc = append(sc, fill(32<<20, bs)...)
 			// (small files and directories take what file data may not)
 			for i := 0; i < 200; i++ {
 				sc = append(sc, fmt.Sprintf("try mkdir dir%d 755", i), fmt.Sprintf("try create s%d 644", i), fmt.Sprintf("try write s%d 0 %d 1", i, bs))
 			}
-			runScript(t, walker, img, strings.Join(append(sc, "commit"), "\n")+"\n")
+			runEntries(t, walker, img, append(sc, "commit")...)
 			sc = nil
 			for i := 0; i < blocks; i += 2 {
 				sc = append(sc, fmt.Sprintf("try write own %d %d 5", i*bs, bs))
 			}
-			out := runScript(t, walker, img, strings.Join(sc, "\n")+"\n")
+			out := runEntries(t, walker, img, sc...)
 			if n := strings.Count(out, "NOSPC"); n > 0 {
 				t.Errorf("%d of %d writes into the file's own blocks failed", n, len(sc))
 			}

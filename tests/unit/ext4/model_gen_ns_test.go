@@ -5,6 +5,8 @@ package ext4unit
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -72,13 +74,10 @@ func (m *model) gen(sc *[]string, tries *[]tryOp, base string) {
 	case k < 92: // attributes
 		m.genAttr(add, addTry)
 	case k < 95: // release a held file
-		for p, n := range m.held {
+		if held := slices.Sorted(maps.Keys(m.held)); len(held) > 0 {
+			p := held[m.r.Intn(len(held))]
 			add("release " + p)
-			delete(m.held, p)
-			if n.names == 0 && !m.isHeld(n) {
-				m.used -= int64(len(n.data))
-			}
-			break
+			m.release(p)
 		}
 	case k < 97:
 		add("commit")
@@ -249,6 +248,15 @@ func (m *model) genExpectedError(add func(string), base string) {
 	}
 }
 
+// lineNumbers gives the last line of each entry of a script, both counted from 1.
+func lineNumbers(sc []string) []int {
+	lineOf := []int{0}
+	for _, s := range sc {
+		lineOf = append(lineOf, lineOf[len(lineOf)-1]+strings.Count(s, "\n")+1)
+	}
+	return lineOf
+}
+
 // settle applies try outcomes from a run's output to the model.
 func settle(t *testing.T, sc []string, tries []tryOp, out string) {
 	t.Helper()
@@ -260,12 +268,7 @@ func settle(t *testing.T, sc []string, tries []tryOp, out string) {
 			results[n] = f[2] == "OK"
 		}
 	}
-	lineOf := map[int]int{}
-	ln := 0
-	for k, s := range sc {
-		ln += strings.Count(s, "\n") + 1
-		lineOf[k+1] = ln
-	}
+	lineOf := lineNumbers(sc)
 	for _, tr := range tries {
 		ok, seen := results[lineOf[tr.line]]
 		if !seen {

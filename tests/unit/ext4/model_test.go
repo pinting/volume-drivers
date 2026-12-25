@@ -5,7 +5,9 @@ package ext4unit
 
 import (
 	"fmt"
+	"maps"
 	"math/rand"
+	"slices"
 	"sort"
 	"strings"
 
@@ -143,6 +145,24 @@ func (m *model) isHeld(n *mnode) bool {
 		}
 	}
 	return false
+}
+
+// release lets go of a held file, whose data is gone if it has no name left.
+func (m *model) release(p string) {
+	n := m.held[p]
+	delete(m.held, p)
+	if n.names == 0 && !m.isHeld(n) {
+		m.used -= int64(len(n.data))
+	}
+}
+
+// releaseAll appends the release of all held files to a script (in the same order each time, as a seed is to give the
+// same script).
+func (m *model) releaseAll(sc *[]string) {
+	for _, p := range slices.Sorted(maps.Keys(m.held)) {
+		*sc = append(*sc, "release "+p)
+		m.release(p)
+	}
 }
 
 // clone copies the model, keeping hard links shared.

@@ -12,7 +12,6 @@ package ext4unit
 import (
 	"fmt"
 	"math/rand"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -22,11 +21,6 @@ import (
 
 	"volume-drivers.test/internal/targets/fs/ext4img"
 )
-
-type writeProfile struct {
-	ext4img.Profile
-	batches, ops int
-}
 
 func initModelForImage(p ext4img.Profile, img string, orig ext4img.Tree, seed int64) *model {
 	bs := 4096
@@ -64,96 +58,47 @@ func initModelForImage(p ext4img.Profile, img string, orig ext4img.Tree, seed in
 }
 
 func TestWrites(t *testing.T) {
-	walker := e4walk(t)
-	srcRoot := sources(t)
-	srcs := map[string]string{}
-	var profiles []writeProfile
-	for _, p := range ext4img.Profiles() {
-		wp := writeProfile{p, 4, 250}
-		switch p.Name {
-		case "mmp":
-			wp.batches = 2 // every read-write mount waits for the MMP interval
-		case "64k":
-			wp.ops = 150
-		}
-		profiles = append(profiles, wp)
-	}
-	for _, p := range profiles {
-		if _, ok := srcs[p.SourceKey()]; !ok {
-			dir := filepath.Join(srcRoot, p.SourceKey())
-			if err := ext4img.MakeSource(dir, p.O); err != nil {
-				t.Fatal(err)
-			}
-			srcs[p.SourceKey()] = dir
-		}
-	}
-	for i, p := range profiles {
-		i, p := i, p
+	pt := newProfileTests(t)
+	for i, p := range ext4img.Profiles() {
 		t.Run(p.Name, func(t *testing.T) {
 			t.Parallel()
-			work := t.TempDir()
-			if keep := os.Getenv("WRITE_TEST_KEEP"); keep != "" {
-				work = filepath.Join(keep, p.Name)
-				os.RemoveAll(work)
-				os.MkdirAll(work, 0755)
+			batches, ops := 4, 250
+			switch p.Name {
+			case "mmp":
+				batches = 2 // every read-write mount waits for the MMP interval
+			case "64k":
+				ops = 150
 			}
+			batches *= envInt("WRITE_TEST_SCALE", 1)
+			work := workDir(t, p.Name)
 			img := filepath.Join(work, "fs.img")
-			if err := ext4img.Build(p.Profile, srcs[p.SourceKey()], img); err != nil {
-				t.Fatal(err)
-			}
-			orig := walkImage(t, walker, p.Sector, img)
-			seed := int64(1000 + i)
-			if v, err := strconv.ParseInt(os.Getenv("WRITE_TEST_SEED"), 10, 64); err == nil {
-				seed += v * 7919
-			}
-			if v, err := strconv.Atoi(os.Getenv("WRITE_TEST_SCALE")); err == nil && v > 0 {
-				p.batches *= v
-			}
-			m := initModelForImage(p.Profile, img, orig, seed)
-			base := "w"
-			m.root.children[base] = newDir(0755)
-			script0 := []string{"mkdir w 755"}
-			for b := 0; b < p.batches; b++ {
-				sc := script0
-				script0 = nil
+			orig := pt.image(t, p, img)
+			m := initModelForImage(p, img, orig, seedFrom(1000+i))
+			m.root.children["w"] = newDir(0755)
+			sc := []string{"mkdir w 755"}
+			for b := range batches {
 				var tries []tryOp
-				for len(sc) < p.ops {
-					m.gen(&sc, &tries, base)
+				for len(sc) < ops {
+					m.gen(&sc, &tries, "w")
 				}
-				for path := range m.held {
-					sc = append(sc, "release "+path)
+				m.releaseAll(&sc)
+				if keepWork() {
+					copyFile(t, img, filepath.Join(work, fmt.Sprintf("before%d.img", b)))
 				}
-				for path, n := range m.held {
-					delete(m.held, path)
-					if n.names == 0 && !m.isHeld(n) {
-						m.used -= int64(len(n.data))
-					}
+				sfile := writeScript(t, filepath.Join(work, fmt.Sprintf("batch%d.txt", b)), sc...)
+				out, se, code := walkerRun(pt.walker, nil, "-s", strconv.Itoa(max(p.Sector, 512)), "-w", img, "run", sfile)
+				if code != 0 {
+					t.Fatalf("batch %d: exit %d\n%s\nscript: %s", b, code, tail(se), sfile)
 				}
-				sfile := filepath.Join(work, fmt.Sprintf("batch%d.txt", b))
-				if os.Getenv("WRITE_TEST_KEEP") != "" {
-					copyFile(img, filepath.Join(work, fmt.Sprintf("before%d.img", b)))
-				}
-				os.WriteFile(sfile, []byte(strings.Join(sc, "\n")+"\n"), 0644)
-				args := []string{"-w", img, "run", sfile}
-				if p.Sector != 0 {
-					args = append([]string{"-s", strconv.Itoa(p.Sector)}, args...)
-				}
-				out, err := exec.Command(walker, args...).Output()
-				if err != nil {
-					msg := ""
-					if ee, ok := err.(*exec.ExitError); ok {
-						msg = string(ee.Stderr)
-					}
-					t.Fatalf("batch %d: %v\n%s\nscript: %s", b, err, tail(msg), sfile)
-				}
-				settle(t, sc, tries, string(out))
+				settle(t, sc, tries, out)
 				fsck(t, img, fmt.Sprintf("batch %d (%s)", b, sfile))
-				checkTree(t, walkImage(t, walker, p.Sector, img), orig, m.manifest())
+				checkTree(t, walkImage(t, pt.walker, p.Sector, img), orig, m.manifest())
 				if t.Failed() {
 					t.Fatalf("after batch %d (%s)", b, sfile)
 				}
+				sc = nil
 			}
-			checkLinux(t, img, base, m)
+			checkLinux(t, img, "w", m)
 		})
 	}
 }

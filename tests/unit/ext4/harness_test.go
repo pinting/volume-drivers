@@ -7,12 +7,12 @@
 package ext4unit
 
 import (
-	"bufio"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -58,15 +58,114 @@ func e4walk(t *testing.T) string {
 	return toolPath
 }
 
-// sources is a directory for source trees.
-func sources(t *testing.T) string {
+// profileTests makes images of profiles for a test, whose source trees they share.
+type profileTests struct {
+	walker string
+	root   string
+	mu     sync.Mutex
+	trees  map[string]string // by Profile.SourceKey
+}
+
+func newProfileTests(t *testing.T) *profileTests {
 	t.Helper()
+	walker := e4walk(t)
 	dir, err := ext4img.SourceRoot()
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
+	return &profileTests{walker: walker, root: dir, trees: map[string]string{}}
+}
+
+// source makes (once) the source tree of a profile.
+func (pt *profileTests) source(t *testing.T, p ext4img.Profile) string {
+	t.Helper()
+	pt.mu.Lock()
+	defer pt.mu.Unlock()
+	dir, ok := pt.trees[p.SourceKey()]
+	if !ok {
+		dir = filepath.Join(pt.root, p.SourceKey())
+		if err := ext4img.MakeSource(dir, p.O); err != nil {
+			t.Fatal(err)
+		}
+		pt.trees[p.SourceKey()] = dir
+	}
 	return dir
+}
+
+// image makes the profile's image, img, and returns what the core sees in it.
+func (pt *profileTests) image(t *testing.T, p ext4img.Profile, img string) ext4img.Tree {
+	t.Helper()
+	if err := ext4img.Build(p, pt.source(t, p), img); err != nil {
+		t.Fatal(err)
+	}
+	return walkImage(t, pt.walker, p.Sector, img)
+}
+
+// profilesNamed returns the profiles of these names.
+func profilesNamed(t *testing.T, names []string) (profiles []ext4img.Profile) {
+	t.Helper()
+	for _, p := range ext4img.Profiles() {
+		if slices.Contains(names, p.Name) {
+			profiles = append(profiles, p)
+		}
+	}
+	if len(profiles) != len(names) {
+		t.Fatalf("%d of the %d profiles %v exist", len(profiles), len(names), names)
+	}
+	return
+}
+
+// keepWork says whether scripts and images are to be left for a look (WRITE_TEST_KEEP is the directory for them).
+func keepWork() bool { return os.Getenv("WRITE_TEST_KEEP") != "" }
+
+// workDir is a temporary directory, or one that stays.
+func workDir(t *testing.T, name string) string {
+	t.Helper()
+	if !keepWork() {
+		return t.TempDir()
+	}
+	work := filepath.Join(os.Getenv("WRITE_TEST_KEEP"), name)
+	os.RemoveAll(work)
+	if err := os.MkdirAll(work, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return work
+}
+
+// seedFrom moves a test's own seed by WRITE_TEST_SEED, for other runs than the usual one.
+func seedFrom(own int) int64 {
+	v, _ := strconv.ParseInt(os.Getenv("WRITE_TEST_SEED"), 10, 64)
+	return int64(own) + v*7919
+}
+
+// envInt is a positive number from the environment, or usual.
+func envInt(name string, usual int) int {
+	if v, err := strconv.Atoi(os.Getenv(name)); err == nil && v > 0 {
+		return v
+	}
+	return usual
+}
+
+func write(t *testing.T, path string, data []byte) {
+	t.Helper()
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func read(t *testing.T, path string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func copyFile(t *testing.T, src, dst string) {
+	t.Helper()
+	run(t, "cp", "--sparse=always", src, dst)
 }
 
 // needsMemory skips a test that writes tens of gigabytes of images, unless they are in memory (the host's, or the
@@ -94,27 +193,12 @@ func tail(s string) string {
 	return s
 }
 
-type entry struct {
-	typ     byte // f d l c b p s
-	perm    uint32
-	uid     uint32
-	gid     uint32
-	size    int64
-	content string // crc32c, or ->target, or major,minor
-	xattrs  string // user.* only, sorted
-	mtime   int64
-	nsec    int64 // -1: don't compare
-	ino     uint64
-}
-
-type tree map[string]*entry
-
 func crcOf(b []byte) string { return ext4img.CrcOf(b) }
 
 // expect reads the source tree as the core should see it.
-func expect(t *testing.T, root string) tree {
+func expect(t *testing.T, root string) ext4img.Tree {
 	t.Helper()
-	out := tree{}
+	out := ext4img.Tree{}
 	err := filepath.Walk(root, func(p string, fi os.FileInfo, err error) error {
 		if err != nil {
 			return err
@@ -124,27 +208,27 @@ func expect(t *testing.T, root string) tree {
 			return nil
 		}
 		st := fi.Sys().(*syscall.Stat_t)
-		e := &entry{perm: uint32(st.Mode & 0o7777), uid: st.Uid, gid: st.Gid, size: st.Size,
-			mtime: st.Mtim.Sec, nsec: -1, ino: st.Ino, content: "-", xattrs: "-"}
+		e := &ext4img.Entry{Perm: uint32(st.Mode & 0o7777), UID: st.Uid, GID: st.Gid, Size: st.Size,
+			Mtime: st.Mtim.Sec, Nsec: -1, Ino: st.Ino, Content: "-", Xattrs: "-"}
 		switch st.Mode & syscall.S_IFMT {
 		case syscall.S_IFREG:
-			e.typ = 'f'
-			if e.content, err = ext4img.CrcOfFile(p); err != nil {
+			e.Typ = 'f'
+			if e.Content, err = ext4img.CrcOfFile(p); err != nil {
 				return err
 			}
 		case syscall.S_IFDIR:
-			e.typ = 'd'
-			e.size = -1 // directory sizes differ
+			e.Typ = 'd'
+			e.Size = -1 // directory sizes differ
 		case syscall.S_IFLNK:
-			e.typ = 'l'
+			e.Typ = 'l'
 			target, _ := os.Readlink(p)
-			e.content = "->" + target
+			e.Content = "->" + target
 		case syscall.S_IFIFO:
-			e.typ = 'p'
-			e.size = 0
+			e.Typ = 'p'
+			e.Size = 0
 		}
-		if e.typ != 'l' {
-			e.xattrs = ext4img.UserXattrs(p)
+		if e.Typ != 'l' {
+			e.Xattrs = ext4img.UserXattrs(p)
 		}
 		out[filepath.ToSlash(rel)] = e
 		return nil
@@ -155,33 +239,7 @@ func expect(t *testing.T, root string) tree {
 	return out
 }
 
-// parse reads e4walk's manifest.
-func parse(t *testing.T, out string) tree {
-	t.Helper()
-	tr := tree{}
-	sc := bufio.NewScanner(strings.NewReader(out))
-	sc.Buffer(make([]byte, 1<<20), 1<<20)
-	for sc.Scan() {
-		f := strings.Split(sc.Text(), "\t")
-		if len(f) != 11 {
-			t.Fatalf("bad manifest line %q", sc.Text())
-		}
-		perm, _ := strconv.ParseUint(f[2], 8, 32)
-		uid, _ := strconv.ParseUint(f[3], 10, 32)
-		gid, _ := strconv.ParseUint(f[4], 10, 32)
-		ino, _ := strconv.ParseUint(f[5], 10, 64)
-		size, _ := strconv.ParseInt(f[6], 10, 64)
-		sec, nsec, _ := strings.Cut(f[9], ".")
-		s, _ := strconv.ParseInt(sec, 10, 64)
-		ns, _ := strconv.ParseInt(nsec, 10, 64)
-		e := &entry{typ: f[1][0], perm: uint32(perm), uid: uint32(uid), gid: uint32(gid), ino: ino, size: size,
-			content: f[7], xattrs: ext4img.UserOnly(f[8]), mtime: s, nsec: ns}
-		tr[f[0]] = e
-	}
-	return tr
-}
-
-func compare(t *testing.T, want, got tree) {
+func compare(t *testing.T, want, got ext4img.Tree) {
 	t.Helper()
 	var problems []string
 	for p, w := range want {
@@ -193,27 +251,27 @@ func compare(t *testing.T, want, got tree) {
 		diff := func(what string, a, b any) {
 			problems = append(problems, fmt.Sprintf("%s: %s %v, want %v", p, what, b, a))
 		}
-		if w.typ != g.typ {
-			diff("type", string(w.typ), string(g.typ))
+		if w.Typ != g.Typ {
+			diff("type", string(w.Typ), string(g.Typ))
 			continue
 		}
-		if w.perm != g.perm {
-			diff("permissions", fmt.Sprintf("%o", w.perm), fmt.Sprintf("%o", g.perm))
+		if w.Perm != g.Perm {
+			diff("permissions", fmt.Sprintf("%o", w.Perm), fmt.Sprintf("%o", g.Perm))
 		}
-		if w.uid != g.uid || w.gid != g.gid {
-			diff("owner", fmt.Sprintf("%d:%d", w.uid, w.gid), fmt.Sprintf("%d:%d", g.uid, g.gid))
+		if w.UID != g.UID || w.GID != g.GID {
+			diff("owner", fmt.Sprintf("%d:%d", w.UID, w.GID), fmt.Sprintf("%d:%d", g.UID, g.GID))
 		}
-		if w.size >= 0 && w.size != g.size {
-			diff("size", w.size, g.size)
+		if w.Size >= 0 && w.Size != g.Size {
+			diff("size", w.Size, g.Size)
 		}
-		if w.content != g.content {
-			diff("content", w.content, g.content)
+		if w.Content != g.Content {
+			diff("content", w.Content, g.Content)
 		}
-		if w.xattrs != g.xattrs {
-			diff("xattrs", w.xattrs, g.xattrs)
+		if w.Xattrs != g.Xattrs {
+			diff("xattrs", w.Xattrs, g.Xattrs)
 		}
-		if w.mtime != g.mtime || (w.nsec >= 0 && w.nsec != g.nsec) {
-			diff("mtime", fmt.Sprintf("%d.%d", w.mtime, w.nsec), fmt.Sprintf("%d.%d", g.mtime, g.nsec))
+		if w.Mtime != g.Mtime || (w.Nsec >= 0 && w.Nsec != g.Nsec) {
+			diff("mtime", fmt.Sprintf("%d.%d", w.Mtime, w.Nsec), fmt.Sprintf("%d.%d", g.Mtime, g.Nsec))
 		}
 	}
 	for p := range got {
@@ -224,8 +282,8 @@ func compare(t *testing.T, want, got tree) {
 	// hard links: paths sharing an inode in the source share one in the image
 	groups := map[uint64][]string{}
 	for p, w := range want {
-		if w.typ != 'd' && w.ino != 0 {
-			groups[w.ino] = append(groups[w.ino], p)
+		if w.Typ != 'd' && w.Ino != 0 {
+			groups[w.Ino] = append(groups[w.Ino], p)
 		}
 	}
 	for _, g := range groups {
@@ -236,8 +294,8 @@ func compare(t *testing.T, want, got tree) {
 		for i, p := range g {
 			if e, ok := got[p]; ok {
 				if i == 0 {
-					ino = e.ino
-				} else if e.ino != ino {
+					ino = e.Ino
+				} else if e.Ino != ino {
 					problems = append(problems, fmt.Sprintf("hard links %v aren't one inode", g))
 				}
 			}

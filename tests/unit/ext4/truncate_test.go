@@ -78,7 +78,7 @@ func TestEmptyPointerBlocks(t *testing.T) {
 			for i := 0; i < 40; i++ {
 				sc = append(sc, fmt.Sprintf("try write a %d %d 5", 12*bs+i*400000, bs))
 			}
-			out := runScript(t, walker, img, strings.Join(append(sc, "commit"), "\n")+"\n")
+			out := runEntries(t, walker, img, append(sc, "commit")...)
 			if !strings.Contains(out, "NOSPC") {
 				t.Fatalf("the volume didn't get full:\n%s", tail(out))
 			}

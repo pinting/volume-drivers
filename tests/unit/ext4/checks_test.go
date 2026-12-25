@@ -13,14 +13,14 @@ import (
 )
 
 // per-profile expectation adjustments and extra checks
-var adjusts = map[string]func(t *testing.T, img string, want tree){
-	"timestamps-devices": func(t *testing.T, img string, want tree) {
-		want["a.txt"].mtime, want["a.txt"].nsec = 1<<31, 1                              // epoch bits 01, nsec 1
-		want["tiny"].mtime, want["tiny"].nsec = -1, 0                                   // 1969
-		want["empty"].mtime, want["empty"].nsec = 0x7fffffff+3<<32, 999999999           // 2446, max nsec
-		want["null"] = &entry{typ: 'c', content: "1,3", xattrs: "-", size: 0, nsec: -1} // perms etc. from debugfs
-		want["sda"] = &entry{typ: 'b', content: "8,0", xattrs: "-", size: 0, nsec: -1}
-		want["bigdev"] = &entry{typ: 'c', content: "300,1000", xattrs: "-", size: 0, nsec: -1}
+var adjusts = map[string]func(t *testing.T, img string, want ext4img.Tree){
+	"timestamps-devices": func(t *testing.T, img string, want ext4img.Tree) {
+		want["a.txt"].Mtime, want["a.txt"].Nsec = 1<<31, 1                             // epoch bits 01, nsec 1
+		want["tiny"].Mtime, want["tiny"].Nsec = -1, 0                                  // 1969
+		want["empty"].Mtime, want["empty"].Nsec = 0x7fffffff+3<<32, 999999999          // 2446, max nsec
+		want["null"] = &ext4img.Entry{Typ: 'c', Content: "1,3", Xattrs: "-", Nsec: -1} // perms etc. from debugfs
+		want["sda"] = &ext4img.Entry{Typ: 'b', Content: "8,0", Xattrs: "-", Nsec: -1}
+		want["bigdev"] = &ext4img.Entry{Typ: 'c', Content: "300,1000", Xattrs: "-", Nsec: -1}
 	},
 }
 
@@ -90,7 +90,7 @@ func checkJournalReplay(t *testing.T, walker, img string) {
 		t.Errorf("a.txt after replay into memory: %q", got)
 	}
 	cp := img + ".fsck"
-	run(t, "cp", "--sparse=always", img, cp)
+	copyFile(t, img, cp)
 	exec.Command("e2fsck", "-fy", cp).Run()
 	if got := run(t, "debugfs", "-R", "cat /a.txt", cp); !strings.Contains(got, "JJJJJJ") {
 		t.Errorf("e2fsck's replay gives %q", got)

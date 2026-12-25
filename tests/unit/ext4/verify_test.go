@@ -30,21 +30,42 @@ func walkerRun(walker string, env []string, args ...string) (stdout, stderr stri
 	return so.String(), se.String(), code
 }
 
+// writeScript puts the entries of a script into a file, and returns its path.
+func writeScript(t *testing.T, path string, entries ...string) string {
+	t.Helper()
+	write(t, path, []byte(strings.Join(entries, "\n")+"\n"))
+	return path
+}
+
+// runEntries has the core run a script on an image, where nothing may fail.
+func runEntries(t *testing.T, walker, img string, entries ...string) string {
+	t.Helper()
+	return runScript(t, walker, img, strings.Join(entries, "\n")+"\n")
+}
+
+// fill gives the entries that allocate all of a volume to a file, in pieces of falling sizes.
+func fill(largest, smallest int) (sc []string) {
+	at := 0
+	for n := largest; n >= smallest; n /= 2 {
+		for range 3 {
+			sc = append(sc, fmt.Sprintf("try falloc fill %d %d 0", at, n))
+			at += largest
+		}
+	}
+	return
+}
+
 func walkImage(t *testing.T, walker string, sector int, img string) ext4img.Tree {
 	t.Helper()
 	args := []string{img, "walk"}
 	if sector != 0 {
 		args = []string{"-s", strconv.Itoa(sector), img, "walk"}
 	}
-	out, err := exec.Command(walker, args...).Output()
-	if err != nil {
-		msg := ""
-		if ee, ok := err.(*exec.ExitError); ok {
-			msg = string(ee.Stderr)
-		}
-		t.Fatalf("e4walk walk: %v\n%s", err, tail(msg))
+	out, se, code := walkerRun(walker, nil, args...)
+	if code != 0 {
+		t.Fatalf("e4walk walk: exit %d\n%s", code, tail(se))
 	}
-	tr, err := ext4img.Parse(string(out))
+	tr, err := ext4img.Parse(out)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,8 +219,4 @@ func checkLinux(t *testing.T, img, base string, m *model) {
 		}
 	}
 	walk(start, root, base)
-}
-
-func copyFile(src, dst string) {
-	exec.Command("cp", "--sparse=always", src, dst).Run()
 }
