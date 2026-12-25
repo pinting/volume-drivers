@@ -15,6 +15,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
+. tests/thirdparty/pinned.sh
 OUT=build/ifstest
 KIT="$OUT/kit"
 BASE="https://download.microsoft.com/download/037e2449-e232-48fa-8d14-2c0929d6134e/KIT_BUNDLE_HLK_MEDIACREATION/Installers"
@@ -35,17 +36,11 @@ if [ -f "$KIT/ifstest.exe" ] && [ -f "$KIT/ntlog.dll" ]; then
     exit 0
 fi
 
-command -v msiextract >/dev/null || { echo "fetch-ifstest: needs msiextract (apt-get install msitools)" >&2; exit 1; }
+command -v msiextract >/dev/null || die "needs msiextract (apt-get install msitools)"
 
 mkdir -p "$OUT/pkg"
 for f in "${!SHA[@]}"; do
-    p="$OUT/pkg/$f"
-    if [ ! -f "$p" ] || ! echo "${SHA[$f]}  $p" | sha256sum -c --quiet - 2>/dev/null; then
-        echo "downloading $f"
-        curl -fsSL -o "$p.part" "$BASE/${f// /%20}"
-        mv "$p.part" "$p"
-    fi
-    echo "${SHA[$f]}  $p" | sha256sum -c --quiet - || { echo "fetch-ifstest: $f doesn't match its pinned hash" >&2; exit 1; }
+    fetch "$BASE/${f// /%20}" "$OUT/pkg/$f" "${SHA[$f]}"
 done
 
 rm -rf "$OUT/x"
@@ -53,17 +48,17 @@ mkdir -p "$OUT/x"
 (cd "$OUT/x" && msiextract "../pkg/$MSI" >/dev/null)
 
 src=$(find "$OUT/x" -ipath '*/amd64/nttest/basetest/core_file_services/ifs_test_kit' -type d | head -1)
-[ -n "$src" ] && [ -f "$src/ifstest.exe" ] || { echo "fetch-ifstest: no amd64 ifs_test_kit in the package" >&2; exit 1; }
+[ -n "$src" ] && [ -f "$src/ifstest.exe" ] || die "no amd64 ifs_test_kit in the package"
 
 rm -rf "$KIT"
 cp -r "$src" "$KIT"
 fbs=$(find "$OUT/x" -ipath '*/amd64/nttest/basetest/core_file_services/shared_libs/fbslog/fbslog.dll' | head -1)
-[ -n "$fbs" ] || { echo "fetch-ifstest: no amd64 FbsLog.dll in the package" >&2; exit 1; }
+[ -n "$fbs" ] || die "no amd64 FbsLog.dll in the package"
 cp "$fbs" "$KIT/FbsLog.dll"
 rm -rf "$OUT/x"
 mkdir -p "$OUT/x"
 7z e -o"$OUT/x" "$OUT/pkg/2278e61b5b39be0734a1502f61c9c5d9.cab" "$NTLOG_KEY" >/dev/null
-echo "$NTLOG_SHA  $OUT/x/$NTLOG_KEY" | sha256sum -c --quiet - || { echo "fetch-ifstest: ntlog.dll doesn't match its pinned hash" >&2; exit 1; }
+is_pinned "$OUT/x/$NTLOG_KEY" "$NTLOG_SHA" || die "ntlog.dll doesn't match its pinned hash"
 cp "$OUT/x/$NTLOG_KEY" "$KIT/ntlog.dll"
 rm -rf "$OUT/x"
 echo "IFS test kit in $KIT"

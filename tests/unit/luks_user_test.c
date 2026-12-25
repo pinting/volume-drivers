@@ -306,6 +306,107 @@ static void check_payload(file_ctx* fc, const luks_header* hdr, const uint8_t* k
     free(buf);
 }
 
+// what the header says, as far as the manifest's line has it
+static void check_fields(const luks_header* hdr, const char* line, const char* name) {
+    char val[1024];
+
+    if (kv(line, "version", val, sizeof(val)))
+        CHECK(hdr->version == atoi(val), "%s: version %d", name, hdr->version);
+
+    if (kv(line, "cipher", val, sizeof(val)))
+        CHECK(!strcmp(hdr->cipher_spec, val), "%s: cipher %s, expected %s", name, hdr->cipher_spec, val);
+
+    if (kv(line, "sector", val, sizeof(val)))
+        CHECK(hdr->sector_size == (uint32_t)atoi(val), "%s: sector size %u", name, hdr->sector_size);
+
+    if (kv(line, "offset", val, sizeof(val)))
+        CHECK(hdr->payload_offset == strtoull(val, NULL, 10), "%s: payload offset %" PRIu64, name, hdr->payload_offset);
+
+    if (kv(line, "ivtweak", val, sizeof(val)))
+        CHECK(hdr->iv_tweak == strtoull(val, NULL, 10), "%s: iv tweak %" PRIu64, name, hdr->iv_tweak);
+
+    if (kv(line, "label", val, sizeof(val)))
+        CHECK(!strcmp(hdr->label, val), "%s: label '%s', expected '%s'", name, hdr->label, val);
+}
+
+// the volume key, the slot that gave it and the data it decrypts
+static void check_unlocked(file_ctx* fc, const luks_header* hdr, const uint8_t* key, uint32_t key_len, int slot_used,
+                           const char* line, const char* name) {
+    char val[1024], lenv[32];
+
+    if (kv(line, "key", val, sizeof(val))) {
+        uint8_t expkey[LUKS_MAX_KEY];
+        size_t kl = unhex(val, expkey, sizeof(expkey));
+
+        CHECK(kl == key_len && !memcmp(key, expkey, kl), "%s: volume key mismatch", name);
+        CHECK(luks_verify_key(hdr, key, key_len) == LUKS_OK, "%s: verify_key", name);
+
+        expkey[0] ^= 1;
+        CHECK(luks_verify_key(hdr, expkey, key_len) == LUKS_ERR_NOKEY, "%s: verify_key accepted wrong key", name);
+    }
+
+    if (kv(line, "slot_used", val, sizeof(val)))
+        CHECK(slot_used == atoi(val), "%s: opened with slot %d, expected %s", name, slot_used, val);
+
+    if (kv(line, "ptsha", val, sizeof(val)))
+        check_payload(fc, hdr, key, key_len, val, kv(line, "ptlen", lenv, sizeof(lenv)) ? strtoul(lenv, NULL, 10) : 65536, name);
+}
+
+// opens the image as its line of the manifest says, and expects what that says
+static void check_image(file_ctx* fc, luks_header* hdr, const char* line, const char* expect, const char* name) {
+    char passhex[2048], val[1024], err[256];
+    uint8_t pass[1024], key[LUKS_MAX_KEY];
+    size_t passlen;
+    uint32_t key_len = 0;
+    int slot = -1, slot_used = -1, ret;
+
+    if (!kv(line, "pass", passhex, sizeof(passhex)))
+        passhex[0] = 0;
+
+    passlen = unhex(passhex, pass, sizeof(pass));
+
+    if (kv(line, "slot", val, sizeof(val)))
+        slot = atoi(val);
+
+    ret = luks_read_header(file_read, fc, fc->size, hdr, err, sizeof(err));
+
+    if (!strcmp(expect, "format")) {
+        CHECK(ret == LUKS_ERR_FORMAT, "%s: expected format error, got %d (%s)", name, ret, err);
+        return;
+    }
+
+    CHECK(ret == LUKS_OK, "%s: luks_read_header returned %d (%s)", name, ret, err);
+    if (ret != LUKS_OK)
+        return;
+
+    if (!strcmp(expect, "unsupported")) {
+        CHECK(hdr->unsupported[0] != 0, "%s: expected unsupported", name);
+        ret = luks_unlock(hdr, file_read, fc, pass, passlen, slot, key, &key_len, &slot_used);
+        CHECK(ret == LUKS_ERR_UNSUPPORTED, "%s: unlock of unsupported volume returned %d", name, ret);
+        if (hdr->unsupported[0])
+            printf("  %-36s unsupported: %s\n", name, hdr->unsupported);
+        return;
+    }
+
+    CHECK(hdr->unsupported[0] == 0, "%s: unexpectedly unsupported: %s", name, hdr->unsupported);
+    check_fields(hdr, line, name);
+
+    ret = luks_unlock(hdr, file_read, fc, pass, passlen, slot, key, &key_len, &slot_used);
+
+    if (!strcmp(expect, "nokey")) {
+        CHECK(ret == LUKS_ERR_NOKEY, "%s: expected wrong-passphrase failure, got %d", name, ret);
+        return;
+    }
+
+    CHECK(ret == LUKS_OK, "%s: unlock returned %d (%s)", name, ret, luks_strerror(ret));
+    if (ret != LUKS_OK)
+        return;
+
+    check_unlocked(fc, hdr, key, key_len, slot_used, line, name);
+    printf("  %-36s ok (LUKS%d %s, %u-bit key, %u-byte sectors, slot %d)\n", name, hdr->version, hdr->cipher_spec,
+           key_len * 8, hdr->sector_size, slot_used);
+}
+
 static int run_manifest(const char* path) {
     FILE* m = fopen(path, "r");
     char line[8192];
@@ -317,25 +418,12 @@ static int run_manifest(const char* path) {
     }
 
     while (fgets(line, sizeof(line), m)) {
-        char file[1024], expect[32], passhex[2048], val[1024];
-        uint8_t pass[1024], key[LUKS_MAX_KEY], expkey[LUKS_MAX_KEY];
-        size_t passlen;
-        uint32_t key_len = 0;
-        int slot = -1, slot_used = -1, ret;
+        char file[1024], expect[32];
         file_ctx fc;
         luks_header* hdr;
-        char err[256];
 
         if (!kv(line, "file", file, sizeof(file)) || !kv(line, "expect", expect, sizeof(expect)))
             continue;
-
-        if (!kv(line, "pass", passhex, sizeof(passhex)))
-            passhex[0] = 0;
-
-        passlen = unhex(passhex, pass, sizeof(pass));
-
-        if (kv(line, "slot", val, sizeof(val)))
-            slot = atoi(val);
 
         fc.f = fopen(file, "rb");
         CHECK(fc.f != NULL, "can't open %s", file);
@@ -344,85 +432,8 @@ static int run_manifest(const char* path) {
 
         fseeko(fc.f, 0, SEEK_END);
         fc.size = (uint64_t)ftello(fc.f);
-
         hdr = calloc(1, sizeof(luks_header));
-
-        const char* name = strrchr(file, '/') ? strrchr(file, '/') + 1 : file;
-
-        ret = luks_read_header(file_read, &fc, fc.size, hdr, err, sizeof(err));
-
-        if (!strcmp(expect, "format")) {
-            CHECK(ret == LUKS_ERR_FORMAT, "%s: expected format error, got %d (%s)", name, ret, err);
-            goto next;
-        }
-
-        CHECK(ret == LUKS_OK, "%s: luks_read_header returned %d (%s)", name, ret, err);
-        if (ret != LUKS_OK)
-            goto next;
-
-        if (!strcmp(expect, "unsupported")) {
-            CHECK(hdr->unsupported[0] != 0, "%s: expected unsupported", name);
-            ret = luks_unlock(hdr, file_read, &fc, pass, passlen, slot, key, &key_len, &slot_used);
-            CHECK(ret == LUKS_ERR_UNSUPPORTED, "%s: unlock of unsupported volume returned %d", name, ret);
-            if (hdr->unsupported[0])
-                printf("  %-36s unsupported: %s\n", name, hdr->unsupported);
-            goto next;
-        }
-
-        CHECK(hdr->unsupported[0] == 0, "%s: unexpectedly unsupported: %s", name, hdr->unsupported);
-
-        if (kv(line, "version", val, sizeof(val)))
-            CHECK(hdr->version == atoi(val), "%s: version %d", name, hdr->version);
-
-        if (kv(line, "cipher", val, sizeof(val)))
-            CHECK(!strcmp(hdr->cipher_spec, val), "%s: cipher %s, expected %s", name, hdr->cipher_spec, val);
-
-        if (kv(line, "sector", val, sizeof(val)))
-            CHECK(hdr->sector_size == (uint32_t)atoi(val), "%s: sector size %u", name, hdr->sector_size);
-
-        if (kv(line, "offset", val, sizeof(val)))
-            CHECK(hdr->payload_offset == strtoull(val, NULL, 10), "%s: payload offset %" PRIu64, name, hdr->payload_offset);
-
-        if (kv(line, "ivtweak", val, sizeof(val)))
-            CHECK(hdr->iv_tweak == strtoull(val, NULL, 10), "%s: iv tweak %" PRIu64, name, hdr->iv_tweak);
-
-        if (kv(line, "label", val, sizeof(val)))
-            CHECK(!strcmp(hdr->label, val), "%s: label '%s', expected '%s'", name, hdr->label, val);
-
-        ret = luks_unlock(hdr, file_read, &fc, pass, passlen, slot, key, &key_len, &slot_used);
-
-        if (!strcmp(expect, "nokey")) {
-            CHECK(ret == LUKS_ERR_NOKEY, "%s: expected wrong-passphrase failure, got %d", name, ret);
-            goto next;
-        }
-
-        CHECK(ret == LUKS_OK, "%s: unlock returned %d (%s)", name, ret, luks_strerror(ret));
-        if (ret != LUKS_OK)
-            goto next;
-
-        if (kv(line, "key", val, sizeof(val))) {
-            size_t kl = unhex(val, expkey, sizeof(expkey));
-
-            CHECK(kl == key_len && !memcmp(key, expkey, kl), "%s: volume key mismatch", name);
-            CHECK(luks_verify_key(hdr, key, key_len) == LUKS_OK, "%s: verify_key", name);
-
-            expkey[0] ^= 1;
-            CHECK(luks_verify_key(hdr, expkey, key_len) == LUKS_ERR_NOKEY, "%s: verify_key accepted wrong key", name);
-        }
-
-        if (kv(line, "slot_used", val, sizeof(val)))
-            CHECK(slot_used == atoi(val), "%s: opened with slot %d, expected %s", name, slot_used, val);
-
-        if (kv(line, "ptsha", val, sizeof(val))) {
-            char lenv[32];
-
-            check_payload(&fc, hdr, key, key_len, val, kv(line, "ptlen", lenv, sizeof(lenv)) ? strtoul(lenv, NULL, 10) : 65536, name);
-        }
-
-        printf("  %-36s ok (LUKS%d %s, %u-bit key, %u-byte sectors, slot %d)\n", name, hdr->version, hdr->cipher_spec,
-               key_len * 8, hdr->sector_size, slot_used);
-
-next:
+        check_image(&fc, hdr, line, expect, strrchr(file, '/') ? strrchr(file, '/') + 1 : file);
         free(hdr);
         fclose(fc.f);
         count++;

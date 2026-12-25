@@ -13,6 +13,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
+. tests/thirdparty/pinned.sh
 OUT=build/hlk-storage
 BASE="https://download.microsoft.com/download/037e2449-e232-48fa-8d14-2c0929d6134e/KIT_BUNDLE_HLK_MEDIACREATION/Installers"
 STOR="HLK Device.Storage Content-x86_en-us.msi"
@@ -36,7 +37,7 @@ declare -A FILES=(
 
 have_all() {
     for f in "${!FILES[@]}"; do
-        echo "${FILES[$f]}  $OUT/bin/$f" | sha256sum -c --quiet - >/dev/null 2>&1 || return 1
+        is_pinned "$OUT/bin/$f" "${FILES[$f]}" || return 1
     done
 }
 
@@ -45,7 +46,7 @@ if have_all; then
     exit 0
 fi
 
-command -v msiextract >/dev/null || { echo "fetch-hlk-storage: needs msiextract (apt-get install msitools)" >&2; exit 1; }
+command -v msiextract >/dev/null || die "needs msiextract (apt-get install msitools)"
 
 # the IFS kit's download may already have this cabinet
 mkdir -p "$OUT/pkg"
@@ -53,13 +54,7 @@ mkdir -p "$OUT/pkg"
     cp build/ifstest/pkg/2278e61b5b39be0734a1502f61c9c5d9.cab "$OUT/pkg/"
 
 for f in "${!PKG[@]}"; do
-    p="$OUT/pkg/$f"
-    if [ ! -f "$p" ] || ! echo "${PKG[$f]}  $p" | sha256sum -c --quiet - 2>/dev/null; then
-        echo "downloading $f"
-        curl -fsSL -o "$p.part" "$BASE/${f// /%20}"
-        mv "$p.part" "$p"
-    fi
-    echo "${PKG[$f]}  $p" | sha256sum -c --quiet - || { echo "fetch-hlk-storage: $f doesn't match its pinned hash" >&2; exit 1; }
+    fetch "$BASE/${f// /%20}" "$OUT/pkg/$f" "${PKG[$f]}"
 done
 
 rm -rf "$OUT/x" "$OUT/bin"
@@ -74,7 +69,7 @@ done < <(find "$OUT/x" -type f \( -iname '*.exe' -o -iname '*.dll' \) -print0 | 
 
 for f in "${!FILES[@]}"; do
     src="${BYHASH[${FILES[$f]}]:-}"
-    [ -n "$src" ] || { echo "fetch-hlk-storage: $f (${FILES[$f]}) isn't in the packages" >&2; exit 1; }
+    [ -n "$src" ] || die "$f (${FILES[$f]}) isn't in the packages"
     cp "$src" "$OUT/bin/$f"
 done
 rm -rf "$OUT/x"

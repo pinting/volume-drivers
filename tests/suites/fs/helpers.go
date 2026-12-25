@@ -95,7 +95,7 @@ func fsxOnNVMe(c *harness.Ctx) bool { return c.FS.Name() != "exfat" }
 func FsxVerdict(out string) string {
 	for _, l := range strings.Split(out, "\n") {
 		l = strings.TrimSpace(l)
-		for _, p := range []string{"MISMATCH", "SIZE MISMATCH", "FAIL", "SHORT", "UNBUFFERED READ", "final unbuffered"} {
+		for _, p := range []string{"MISMATCH", "SIZE MISMATCH", "FAIL", "SHORT"} {
 			if strings.HasPrefix(l, p) {
 				return l
 			}

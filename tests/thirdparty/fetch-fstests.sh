@@ -17,29 +17,20 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
+. tests/thirdparty/pinned.sh
 OUT=build/fstests
 DL="$OUT/dl"
 mkdir -p "$DL"
-
-fetch() {   # url file sha256
-    local p="$DL/$2"
-    if [ ! -f "$p" ] || ! echo "$3  $p" | sha256sum -c --quiet - 2>/dev/null; then
-        echo "downloading $2"
-        curl -fsSL -o "$p.part" "$1"
-        mv "$p.part" "$p"
-    fi
-    echo "$3  $p" | sha256sum -c --quiet - || { echo "fetch-fstests: $2 doesn't match its pinned hash" >&2; exit 1; }
-}
 
 WINFSP=https://github.com/winfsp/winfsp/releases/download/v2.2
 SECFS_COMMIT=edf5eb4a108bfb41073f765aef0cdd32bb3ee1ed
 PYV=3.13.9
 
-fetch "$WINFSP/winfsp-tests-2.2.26323.zip" winfsp-tests.zip 17bdae984b2683f9a6e37d3b2d394c7fbd71cb9295c4b450370641648a8a0276
-fetch "$WINFSP/winfsp-2.2.26323.msi" winfsp.msi 36ce01f9eedbbe6842b7fb4bedc79d7d4f71983e8aceb6877b46a07b331c7e19
-fetch "https://codeload.github.com/billziss-gh/secfs.test/tar.gz/$SECFS_COMMIT" secfs.tar.gz \
+fetch "$WINFSP/winfsp-tests-2.2.26323.zip" "$DL/winfsp-tests.zip" 17bdae984b2683f9a6e37d3b2d394c7fbd71cb9295c4b450370641648a8a0276
+fetch "$WINFSP/winfsp-2.2.26323.msi" "$DL/winfsp.msi" 36ce01f9eedbbe6842b7fb4bedc79d7d4f71983e8aceb6877b46a07b331c7e19
+fetch "https://codeload.github.com/billziss-gh/secfs.test/tar.gz/$SECFS_COMMIT" "$DL/secfs.tar.gz" \
     b733bf40549631cfe568083f5ed2e3ab83362c2f4f53e07549ad34c674f20c9c
-fetch "https://www.python.org/ftp/python/$PYV/python-$PYV-embed-amd64.zip" python-embed.zip \
+fetch "https://www.python.org/ftp/python/$PYV/python-$PYV-embed-amd64.zip" "$DL/python-embed.zip" \
     91d828c2da3a029b41699e918674a0cb379c02cf20dab9c501306885f837402a
 
 # winfsp-tests

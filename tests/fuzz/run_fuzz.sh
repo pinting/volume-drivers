@@ -40,6 +40,8 @@ clang $CFLAGS -I"$E4CORE" -I"$E4HOST" -o "$BIN/fuzz_ext4" "$HERE/fuzz_ext4.c" "$
 RWCORE="$BIN/core_nocsum"
 rm -rf "$RWCORE"; cp -r "$E4CORE" "$RWCORE"
 perl -0pi -e 's/if \(!fs->csum[^\n]*\)\n        return true;/return true;/g; s/fs->csum && (h->h_checksum|m->mmp_checksum|t->ob_checksum) !=/0 \&\& $1 !=/g; s/\(fs->csum \|\| fs->gdt_csum\) && gd->bg_checksum/0 \&\& gd->bg_checksum/g' "$RWCORE"/{csum,xattr,mmp,orphan,super}.c
+off=$(diff -r "$E4CORE" "$RWCORE" | grep -c '^>' || true)
+[[ $off == 8 ]] || { echo "run_fuzz: $off of the 8 checks of checksums in WinExt4 are off: the pattern above no longer fits its source" >&2; exit 1; }
 clang $CFLAGS -w -I"$RWCORE" -I"$E4HOST" -o "$BIN/fuzz_ext4rw" "$HERE/fuzz_ext4rw.c" "$E4HOST/os_host.c" "$RWCORE"/*.c -pthread
 clang $CFLAGS -fno-sanitize=alignment -I"$ROOT/btrfs/src" -o "$BIN/fuzz_btrfs" "$HERE/fuzz_btrfs.c" "$ROOT/btrfs/src/checkitem.c"
 clang -O1 -w -I"$E4CORE" -I"$E4HOST" -o "$BIN/e4walk" "$E4HOST"/*.c "$E4CORE"/*.c -pthread
