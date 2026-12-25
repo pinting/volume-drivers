@@ -20,10 +20,10 @@ type tryOp struct {
 	apply func(ok bool)
 }
 
-func (m *model) dirOf(base string) (string, *mnode) {
-	p := m.pick(dirs)
+func (m *model) pickFolder(base string) (string, *node) {
+	p := m.pickPath(isFolder)
 
-	if p == "" || m.r.Intn(4) == 0 {
+	if p == "" || m.random.Intn(4) == 0 {
 		p = base
 	}
 
@@ -36,153 +36,167 @@ func (m *model) dirOf(base string) (string, *mnode) {
 	return p, d
 }
 
-// gen appends one random operation to the script, updating the model when its outcome is
+// generate appends one random operation to the script, updating the model when its outcome is
 // certain (try lines are settled in settle).
-func (m *model) gen(sc *[]string, tries *[]tryOp, base string) {
-	add := func(s string) { *sc = append(*sc, s) }
-	addTry := func(s string, f func(bool)) {
-		*sc = append(*sc, "try "+s)
-		*tries = append(*tries, tryOp{len(*sc), f})
+func (m *model) generate(script *[]string, tries *[]tryOp, base string) {
+	add := func(entry string) {
+		*script = append(*script, entry)
 	}
 
-	switch k := m.r.Intn(100); {
-	case k < 10: // mkdir
-		p, d := m.dirOf(base)
-		name := m.newName(d)
+	addTry := func(entry string, apply func(bool)) {
+		*script = append(*script, "try "+entry)
+		*tries = append(*tries, tryOp{line: len(*script), apply: apply})
+	}
 
-		add(fmt.Sprintf("mkdir %s 755", join(p, name)))
-
-		d.children[name] = newDir(0755)
-	case k < 22: // create
-		p, d := m.dirOf(base)
-		name := m.newName(d)
-
-		add(fmt.Sprintf("create %s 644", join(p, name)))
-
-		d.children[name] = &mnode{typ: 'f', perm: 0644, uid: 1000, gid: 1000, xattrs: map[string][]byte{}, names: 1}
-	case k < 40: // write
-		m.genWrite(add)
-	case k < 46: // truncate
-		m.genTruncate(add)
-	case k < 50: // fallocate
-		m.genFallocate(add)
-	case k < 54: // symlink
-		m.genSymlink(add, base, false)
-	case k < 55: // an empty file becomes a symlink (Windows' mklink)
-		m.genSymlink(add, base, true)
-	case k < 56: // device nodes
-		m.genDevice(add, base)
-	case k < 61: // link
-		m.genLink(add, base)
-	case k < 69: // unlink
-		m.genUnlink(add, base)
-	case k < 78: // rename
-		m.genRename(add, base)
-	case k < 86: // xattrs
-		m.genXattr(addTry)
-	case k < 92: // attributes
-		m.genAttr(add, addTry)
-	case k < 95: // release a held file
-		if held := slices.Sorted(maps.Keys(m.held)); len(held) > 0 {
-			p := held[m.r.Intn(len(held))]
-
-			add("release " + p)
-			m.release(p)
-		}
+	switch k := m.random.Intn(100); {
+	case k < 10:
+		m.addFolder(add, base)
+	case k < 22:
+		m.addFile(add, base)
+	case k < 40:
+		m.addWrite(add)
+	case k < 46:
+		m.addTruncate(add)
+	case k < 50:
+		m.addFallocate(add)
+	case k < 55:
+		m.addSymlink(add, base, k == 54)
+	case k < 56:
+		m.addDevice(add, base)
+	case k < 61:
+		m.addLink(add, base)
+	case k < 69:
+		m.addUnlink(add, base)
+	case k < 78:
+		m.addRename(add, base)
+	case k < 86:
+		m.addXattr(addTry)
+	case k < 92:
+		m.addAttributes(add, addTry)
+	case k < 95:
+		m.addRelease(add)
 	case k < 97:
 		add("commit")
 	default: // errors the model knows
-		m.genExpectedError(add, base)
+		m.addExpectedError(add, base)
 	}
 }
 
-func (m *model) genSymlink(add func(string), base string, viaCreate bool) {
-	p, d := m.dirOf(base)
-	name := m.newName(d)
-	tl := 1 + m.r.Intn(80)
+func (m *model) addFolder(add func(string), base string) {
+	path, folder := m.pickFolder(base)
+	name := m.findName(folder)
 
-	if m.r.Intn(4) == 0 {
-		tl = 1 + m.r.Intn(m.slowLnk)
+	add(fmt.Sprintf("mkdir %s 755", joinPath(path, name)))
+
+	folder.children[name] = newFolder(0o755)
+}
+
+func (m *model) addFile(add func(string), base string) {
+	path, folder := m.pickFolder(base)
+	name := m.findName(folder)
+
+	add(fmt.Sprintf("create %s 644", joinPath(path, name)))
+
+	folder.children[name] = newNode('f')
+}
+
+func (m *model) addRelease(add func(string)) {
+	held := slices.Sorted(maps.Keys(m.held))
+
+	if len(held) == 0 {
+		return
 	}
 
-	b := make([]byte, tl)
-	alpha := "abcdefghij/._"
+	path := held[m.random.Intn(len(held))]
 
-	if viaCreate {
-		alpha = "klmnop/._"
+	add("release " + path)
+	m.release(path)
+}
+
+// addSymlink makes a symlink, or (viaFile, as Windows' mklink) an empty file that becomes one.
+func (m *model) addSymlink(add func(string), base string, viaFile bool) {
+	path, folder := m.pickFolder(base)
+	name := m.findName(folder)
+	path = joinPath(path, name)
+	length := 1 + m.random.Intn(80)
+
+	if m.random.Intn(4) == 0 {
+		length = 1 + m.random.Intn(m.targetMax)
 	}
 
-	for i := range b {
-		b[i] = alpha[m.r.Intn(len(alpha))]
-	}
+	link := newNode('l')
+	link.perm = 0o777
 
-	if viaCreate {
-		add(fmt.Sprintf("create %s 644", join(p, name)))
+	if viaFile {
+		link.target = m.createText("klmnop/._", length)
 
-		if m.r.Intn(3) == 0 && m.extents {
-			add(fmt.Sprintf("falloc %s 0 %d 1", join(p, name), 1+m.r.Intn(5*m.bs)))
+		add(fmt.Sprintf("create %s 644", path))
+
+		if m.random.Intn(3) == 0 && m.extents {
+			add(fmt.Sprintf("falloc %s 0 %d 1", path, 1+m.random.Intn(5*m.blockSize)))
 		}
 
-		add(fmt.Sprintf("mksym %s %s", join(p, name), b))
+		add(fmt.Sprintf("mksym %s %s", path, link.target))
 	} else {
-		add(fmt.Sprintf("symlink %s %s", join(p, name), b))
+		link.target = m.createText("abcdefghij/._", length)
+
+		add(fmt.Sprintf("symlink %s %s", path, link.target))
 	}
 
-	d.children[name] = &mnode{typ: 'l', perm: 0777, uid: 1000, gid: 1000, target: string(b), xattrs: map[string][]byte{}, names: 1}
+	folder.children[name] = link
 }
 
-func (m *model) genDevice(add func(string), base string) {
+func (m *model) addDevice(add func(string), base string) {
 	if !m.devices {
 		return
 	}
 
-	p, d := m.dirOf(base)
-	name := m.newName(d)
-	t := "cbps"[m.r.Intn(4)]
-	maj, min := m.r.Intn(4096), m.r.Intn(1<<20)
+	path, folder := m.pickFolder(base)
+	name := m.findName(folder)
+	device := newNode("cbps"[m.random.Intn(4)])
+	device.major, device.minor = m.random.Intn(4096), m.random.Intn(1<<20)
 
-	if t == 'p' || t == 's' {
-		maj, min = 0, 0
+	if device.typ == 'p' || device.typ == 's' {
+		device.major, device.minor = 0, 0
 	}
 
-	add(fmt.Sprintf("mknod %s %c %d %d", join(p, name), t, maj, min))
+	add(fmt.Sprintf("mknod %s %c %d %d", joinPath(path, name), device.typ, device.major, device.minor))
 
-	d.children[name] = &mnode{typ: t, perm: 0644, uid: 1000, gid: 1000, major: maj, minor: min, xattrs: map[string][]byte{}, names: 1}
+	folder.children[name] = device
 }
 
-func (m *model) genLink(add func(string), base string) {
-	src := m.pick(func(n *mnode) bool { return n.typ != 'd' })
+func (m *model) addLink(add func(string), base string) {
+	source := m.pickPath(func(n *node) bool { return n.typ != 'd' })
 
-	if src == "" {
+	if source == "" {
 		return
 	}
 
-	_, n, _ := m.lookup(src)
-	p, d := m.dirOf(base)
-	name := m.newName(d)
+	_, n, _ := m.lookup(source)
+	path, folder := m.pickFolder(base)
+	name := m.findName(folder)
+	victim := m.pickVictim(folder, n)
 
-	if victim := m.victim(d, n); victim != "" && m.r.Intn(3) == 0 {
-		add(fmt.Sprintf("link %s %s replace", src, join(p, victim)))
+	if victim == "" || m.random.Intn(3) != 0 {
+		add(fmt.Sprintf("link %s %s", source, joinPath(path, name)))
+	} else {
+		add(fmt.Sprintf("link %s %s replace", source, joinPath(path, victim)))
 
-		old := d.children[victim]
-
-		if old == n {
+		if folder.children[victim] == n {
 			return // two names of one inode: nothing happens
 		}
 
-		m.dropName(old)
+		m.dropName(folder.children[victim])
 
 		name = victim
-	} else {
-		add(fmt.Sprintf("link %s %s", src, join(p, name)))
 	}
 
-	d.children[name] = n
+	folder.children[name] = n
 	n.names++
 }
 
-// victim picks a name in d that n may replace ("": there's none).
-func (m *model) victim(d, n *mnode) string {
+// pickVictim picks a name in d that n may replace ("": there's none).
+func (m *model) pickVictim(d, n *node) string {
 	var cands []string
 
 	for name, c := range d.children {
@@ -199,11 +213,11 @@ func (m *model) victim(d, n *mnode) string {
 
 	sort.Strings(cands)
 
-	return cands[m.r.Intn(len(cands))]
+	return cands[m.random.Intn(len(cands))]
 }
 
 // dropName takes one name from n.
-func (m *model) dropName(n *mnode) {
+func (m *model) dropName(n *node) {
 	n.names--
 
 	if n.names == 0 && !m.isHeld(n) {
@@ -211,8 +225,8 @@ func (m *model) dropName(n *mnode) {
 	}
 }
 
-func (m *model) genUnlink(add func(string), base string) {
-	p := m.pick(func(n *mnode) bool { return n.typ != 'd' || len(n.children) == 0 })
+func (m *model) addUnlink(add func(string), base string) {
+	p := m.pickPath(func(n *node) bool { return n.typ != 'd' || len(n.children) == 0 })
 
 	if p == "" || p == base {
 		return
@@ -224,7 +238,7 @@ func (m *model) genUnlink(add func(string), base string) {
 		return
 	}
 
-	if n.typ == 'f' && m.r.Intn(4) == 0 && len(m.held) < 32 {
+	if n.typ == 'f' && m.random.Intn(4) == 0 && len(m.held) < 32 {
 		add("hold " + p)
 
 		m.held[p] = n
@@ -238,27 +252,27 @@ func (m *model) genUnlink(add func(string), base string) {
 	}
 }
 
-func (m *model) genRename(add func(string), base string) {
-	src := m.pick(func(n *mnode) bool { return !n.foreign })
+func (m *model) addRename(add func(string), base string) {
+	src := m.pickPath(func(n *node) bool { return !n.foreign })
 
 	if src == "" || src == base {
 		return
 	}
 
 	sdir, sn, sname := m.lookup(src)
-	p, d := m.dirOf(base)
+	p, d := m.pickFolder(base)
 
-	if sn.typ == 'd' && isBelow(m, src, p) {
-		add(fmt.Sprintf("expect INVAL\nrename %s %s", src, join(p, "x")))
+	if sn.typ == 'd' && isBelow(src, p) {
+		add(fmt.Sprintf("expect INVAL\nrename %s %s", src, joinPath(p, "x")))
 
 		return
 	}
 
-	name := m.newName(d)
-	var victim *mnode
+	name := m.findName(d)
+	var victim *node
 
-	if m.r.Intn(3) == 0 {
-		if v := m.victim(d, sn); v != "" {
+	if m.random.Intn(3) == 0 {
+		if v := m.pickVictim(d, sn); v != "" {
 			name, victim = v, d.children[v]
 		}
 	}
@@ -267,7 +281,7 @@ func (m *model) genRename(add func(string), base string) {
 		return
 	}
 
-	add(fmt.Sprintf("rename %s %s", src, join(p, name)))
+	add(fmt.Sprintf("rename %s %s", src, joinPath(p, name)))
 
 	if victim != nil && victim == sn {
 		return // two names of one inode: nothing happens
@@ -282,18 +296,18 @@ func (m *model) genRename(add func(string), base string) {
 	d.children[name] = sn
 }
 
-func (m *model) genExpectedError(add func(string), base string) {
-	p := m.pick(anyNode)
+func (m *model) addExpectedError(add func(string), base string) {
+	p := m.pickPath(isAny)
 
 	if p == "" {
 		return
 	}
 
-	switch m.r.Intn(4) {
+	switch m.random.Intn(4) {
 	case 0:
 		add("expect EXIST\nmkdir " + p + " 755")
 	case 1:
-		add("expect NOENT\nunlink " + join(base, "no-such-name"))
+		add("expect NOENT\nunlink " + joinPath(base, "no-such-name"))
 	case 2:
 		_, n, _ := m.lookup(p)
 
@@ -301,14 +315,14 @@ func (m *model) genExpectedError(add func(string), base string) {
 			add("expect NOTEMPTY\nunlink " + p)
 		}
 	default:
-		dp, _ := m.dirOf(base)
+		dp, _ := m.pickFolder(base)
 
-		add("expect NAMETOOLONG\ncreate " + join(dp, strings.Repeat("z", 256)) + " 644")
+		add("expect NAMETOOLONG\ncreate " + joinPath(dp, strings.Repeat("z", 256)) + " 644")
 	}
 }
 
-// lineNumbers gives the last line of each entry of a script, both counted from 1.
-func lineNumbers(sc []string) []int {
+// countLines gives the last line of each entry of a script, both counted from 1.
+func countLines(sc []string) []int {
 	lineOf := []int{0}
 
 	for _, s := range sc {
@@ -318,8 +332,8 @@ func lineNumbers(sc []string) []int {
 	return lineOf
 }
 
-// settle applies try outcomes from a run's output to the model.
-func settle(t *testing.T, sc []string, tries []tryOp, out string) {
+// settleTries applies try outcomes from a run's output to the model.
+func settleTries(t *testing.T, sc []string, tries []tryOp, out string) {
 	t.Helper()
 
 	results := map[int]bool{}
@@ -333,7 +347,7 @@ func settle(t *testing.T, sc []string, tries []tryOp, out string) {
 		}
 	}
 
-	lineOf := lineNumbers(sc)
+	lineOf := countLines(sc)
 
 	for _, tr := range tries {
 		ok, seen := results[lineOf[tr.line]]

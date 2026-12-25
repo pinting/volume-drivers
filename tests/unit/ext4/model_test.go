@@ -4,24 +4,34 @@
 package ext4unit
 
 import (
+	"bytes"
 	"fmt"
 	"maps"
 	"math/rand"
+	"os/exec"
+	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"volume-drivers.test/internal/targets/fs/ext4img"
 )
 
-// pat is e4walk's write pattern: byte o of a write with seed s.
-func pat(seed uint32, o uint64) byte {
-	v := uint32(o>>2)*2654435761 ^ seed*40503
+// createPattern returns what a write of e4walk with a seed puts at an offset of a file.
+func createPattern(seed uint32, offset int64, length int) []byte {
+	pattern := make([]byte, length)
 
-	return byte(v >> (8 * (o & 3)))
+	for i := range pattern {
+		at := uint64(offset) + uint64(i)
+		word := uint32(at>>2)*2654435761 ^ seed*40503
+		pattern[i] = byte(word >> (8 * (at & 3)))
+	}
+
+	return pattern
 }
 
-type mnode struct {
+type node struct {
 	typ          byte // f d l c b p s
 	perm         uint32
 	uid, gid     uint32
@@ -29,62 +39,125 @@ type mnode struct {
 	target       string
 	major, minor int
 	xattrs       map[string][]byte
-	children     map[string]*mnode
+	children     map[string]*node
 	mtime        int64 // set by utime (0: not compared)
-	mnsec        int64
+	mtimeNsec    int64
 	names        int  // non-directories: their names
 	foreign      bool // a directory of the original image: only our entries are modelled
 }
 
 type model struct {
-	root    *mnode
-	r       *rand.Rand
-	bs      int
-	maxData int64
-	used    int64
-	held    map[string]*mnode
-	nameMax int
-	xattrs  bool
-	slowLnk int // longest symlink target
-	devices bool
-	extents bool
-	nsec    bool // inodes keep nanoseconds (more than 128 bytes)
-	project bool
+	root      *node
+	random    *rand.Rand
+	blockSize int
+	maxData   int64
+	used      int64
+	held      map[string]*node
+	nameMax   int
+	xattrs    bool
+	targetMax int // longest symlink target
+	devices   bool
+	extents   bool
+	nsec      bool // inodes keep nanoseconds (more than 128 bytes)
+	project   bool
 }
 
-func newDir(perm uint32) *mnode {
-	return &mnode{typ: 'd', perm: perm, uid: 1000, gid: 1000, children: map[string]*mnode{}, xattrs: map[string][]byte{}}
-}
+// newModel returns the model of an image with nothing but its folders in it, near the root, to be written to.
+func newModel(p ext4img.Profile, img string, original ext4img.Tree, seed int64) *model {
+	features, _ := exec.Command("dumpe2fs", "-h", img).CombinedOutput()
+	blockSize := 4096
 
-// paths returns the model's paths matching filter, sorted for determinism.
-func (m *model) paths(filter func(*mnode) bool) []string {
-	var out []string
-	var walk func(n *mnode, p string)
-	walk = func(n *mnode, p string) {
-		for name, c := range n.children {
-			cp := name
+	if i := slices.Index(p.Mkfs, "-b"); i >= 0 {
+		blockSize, _ = strconv.Atoi(p.Mkfs[i+1])
+	}
 
-			if p != "" {
-				cp = p + "/" + name
-			}
+	m := &model{
+		root:      newFolder(0o755),
+		random:    rand.New(rand.NewSource(seed)),
+		blockSize: blockSize,
+		maxData:   int64(p.SizeMB) << 20 / 4,
+		held:      map[string]*node{},
+		nameMax:   255,
+		xattrs:    true,
+		targetMax: min(blockSize-1, 3000),
+		devices:   true,
+		extents:   bytes.Contains(features, []byte(" extent")),
+		nsec:      !regexp.MustCompile(`Inode size:\s+128\n`).Match(features),
+		project:   bytes.Contains(features, []byte(" project")),
+	}
 
-			if filter(c) {
-				out = append(out, cp)
-			}
+	m.root.foreign = true
 
-			if c.typ == 'd' {
-				walk(c, cp)
-			}
+	for path, entry := range original {
+		if entry.Typ == 'd' && strings.Count(path, "/") <= 1 {
+			m.addForeign(path, entry.Perm)
 		}
 	}
 
-	walk(m.root, "")
-	sort.Strings(out)
-
-	return out
+	return m
 }
 
-func (m *model) lookup(p string) (*mnode, *mnode, string) {
+// addForeign adds a folder of the original image, and those above it.
+func (m *model) addForeign(path string, perm uint32) {
+	folder := m.root
+
+	for _, name := range strings.Split(path, "/") {
+		child := folder.children[name]
+
+		if child == nil {
+			child = newFolder(perm)
+			child.foreign = true
+			folder.children[name] = child
+		}
+
+		folder = child
+	}
+}
+
+func newFolder(perm uint32) *node {
+	folder := newNode('d')
+	folder.perm = perm
+	folder.children = map[string]*node{}
+
+	return folder
+}
+
+// newNode returns what the core makes for user 1000, with one name.
+func newNode(typ byte) *node {
+	return &node{
+		typ:    typ,
+		perm:   0o644,
+		uid:    1000,
+		gid:    1000,
+		xattrs: map[string][]byte{},
+		names:  1,
+	}
+}
+
+// listPaths returns the model's listPaths matching filter, sorted for determinism.
+func (m *model) listPaths(filter func(*node) bool) []string {
+	var paths []string
+
+	m.root.walk("", func(path string, n *node) {
+		if filter(n) {
+			paths = append(paths, path)
+		}
+	})
+
+	sort.Strings(paths)
+
+	return paths
+}
+
+// walk visits all that is in a folder, at a path ("": the root's), in no order.
+func (n *node) walk(path string, visit func(path string, n *node)) {
+	for name, child := range n.children {
+		visit(joinPath(path, name), child)
+		child.walk(joinPath(path, name), visit)
+	}
+}
+
+func (m *model) lookup(p string) (*node, *node, string) {
 	dir := m.root
 	parts := strings.Split(p, "/")
 
@@ -103,48 +176,50 @@ func (m *model) lookup(p string) (*mnode, *mnode, string) {
 	return dir, dir.children[last], last
 }
 
-func (m *model) pick(filter func(*mnode) bool) string {
-	ps := m.paths(filter)
+func (m *model) pickPath(filter func(*node) bool) string {
+	ps := m.listPaths(filter)
 
 	if len(ps) == 0 {
 		return ""
 	}
 
-	return ps[m.r.Intn(len(ps))]
+	return ps[m.random.Intn(len(ps))]
 }
 
-var nameAlphabet = "abcdefghijklmnopqrstuvwxyz0123456789-_.~ "
+func (m *model) findName(folder *node) string {
+	const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789-_.~" // (no spaces: scripts split on them)
 
-func (m *model) newName(dir *mnode) string {
 	for {
-		var n int
+		var length int
 
-		switch k := m.r.Intn(20); {
+		switch k := m.random.Intn(20); {
 		case k == 0:
-			n = m.nameMax // the longest name
+			length = m.nameMax // the longest name
 		case k < 3:
-			n = 100 + m.r.Intn(m.nameMax-100)
+			length = 100 + m.random.Intn(m.nameMax-100)
 		default:
-			n = 1 + m.r.Intn(12)
+			length = 1 + m.random.Intn(12)
 		}
 
-		b := make([]byte, n)
+		name := m.createText(alphabet, length)
 
-		for i := range b {
-			b[i] = nameAlphabet[m.r.Intn(len(nameAlphabet)-1)] // no spaces: scripts split on them
+		if name != "." && name != ".." && folder.children[name] == nil {
+			return name
 		}
-
-		name := string(b)
-
-		if name == "." || name == ".." || dir.children[name] != nil {
-			continue
-		}
-
-		return name
 	}
 }
 
-func join(dir, name string) string {
+func (m *model) createText(alphabet string, length int) string {
+	text := make([]byte, length)
+
+	for i := range text {
+		text[i] = alphabet[m.random.Intn(len(alphabet))]
+	}
+
+	return string(text)
+}
+
+func joinPath(dir, name string) string {
 	if dir == "" {
 		return name
 	}
@@ -152,21 +227,23 @@ func join(dir, name string) string {
 	return dir + "/" + name
 }
 
-func dirs(n *mnode) bool {
+func isFolder(n *node) bool {
 	return n.typ == 'd'
 }
-func files(n *mnode) bool {
+
+func isFile(n *node) bool {
 	return n.typ == 'f'
 }
-func anyNode(n *mnode) bool {
+
+func isAny(n *node) bool {
 	return true
 }
 
-func isBelow(m *model, anc, p string) bool {
-	return p == anc || strings.HasPrefix(p, anc+"/")
+func isBelow(folder, path string) bool {
+	return path == folder || strings.HasPrefix(path, folder+"/")
 }
 
-func (m *model) isHeld(n *mnode) bool {
+func (m *model) isHeld(n *node) bool {
 	for _, h := range m.held {
 		if h == n {
 			return true
@@ -199,9 +276,9 @@ func (m *model) releaseAll(sc *[]string) {
 
 // clone copies the model, keeping hard links shared.
 func (m *model) clone(r *rand.Rand) *model {
-	seen := map[*mnode]*mnode{}
-	var cp func(n *mnode) *mnode
-	cp = func(n *mnode) *mnode {
+	seen := map[*node]*node{}
+	var cp func(n *node) *node
+	cp = func(n *node) *node {
 		if c, ok := seen[n]; ok {
 			return c
 		}
@@ -216,7 +293,7 @@ func (m *model) clone(r *rand.Rand) *model {
 		}
 
 		if n.children != nil {
-			c.children = map[string]*mnode{}
+			c.children = map[string]*node{}
 
 			for k, v := range n.children {
 				c.children[k] = cp(v)
@@ -228,8 +305,8 @@ func (m *model) clone(r *rand.Rand) *model {
 
 	nm := *m
 	nm.root = cp(m.root)
-	nm.r = r
-	nm.held = map[string]*mnode{}
+	nm.random = r
+	nm.held = map[string]*node{}
 
 	for k, v := range m.held {
 		nm.held[k] = cp(v)
@@ -238,79 +315,79 @@ func (m *model) clone(r *rand.Rand) *model {
 	return &nm
 }
 
-// manifest converts the model to manifest entries (directories: no size).
-func (m *model) manifest() map[string]*ext4img.Entry {
-	out := map[string]*ext4img.Entry{}
-	var walk func(n *mnode, p string)
-	walk = func(n *mnode, p string) {
-		for name, c := range n.children {
-			cp := join(p, name)
-			e := &ext4img.Entry{Typ: c.typ, Perm: c.perm, UID: c.uid, GID: c.gid, Mtime: c.mtime, Nsec: c.mnsec}
+// createManifest converts the model to manifest entries; nil for those of the original image.
+func (m *model) createManifest() map[string]*ext4img.Entry {
+	entries := map[string]*ext4img.Entry{}
 
-			switch c.typ {
-			case 'f':
-				e.Size = int64(len(c.data))
-				e.Content = crcOf(c.data)
-				e.Links = uint32(c.names)
-			case 'l':
-				e.Size = int64(len(c.target))
-				e.Content = "->" + c.target
-				e.Links = uint32(c.names)
-			case 'c', 'b':
-				e.Content = fmt.Sprintf("%d,%d", c.major, c.minor)
-				e.Links = uint32(c.names)
-			case 'd':
-				sub := 0
+	m.root.walk("", func(path string, n *node) {
+		entries[path] = n.createEntry()
+	})
 
-				for _, cc := range c.children {
-					if cc.typ == 'd' {
-						sub++
-					}
-				}
+	return entries
+}
 
-				e.Links = uint32(2 + sub)
-				e.Size = -1
-			default:
-				e.Content = "-"
-				e.Links = uint32(c.names)
-			}
+func (n *node) createEntry() *ext4img.Entry {
+	if n.foreign {
+		return nil
+	}
 
-			var xs []string
+	entry := &ext4img.Entry{
+		Typ:     n.typ,
+		Perm:    n.perm,
+		UID:     n.uid,
+		GID:     n.gid,
+		Links:   uint32(n.names),
+		Mtime:   n.mtime,
+		Nsec:    n.mtimeNsec,
+		Content: "-",
+		Xattrs:  n.describeXattrs(),
+	}
 
-			for k, v := range c.xattrs {
-				if strings.HasPrefix(k, "user.") {
-					xs = append(xs, fmt.Sprintf("%s=%d:%s", k, len(v), crcOf(v)))
-				}
-			}
+	switch n.typ {
+	case 'f':
+		entry.Size = int64(len(n.data))
+		entry.Content = crcOf(n.data)
+	case 'l':
+		entry.Size = int64(len(n.target))
+		entry.Content = "->" + n.target
+	case 'c', 'b':
+		entry.Content = fmt.Sprintf("%d,%d", n.major, n.minor)
+	case 'd':
+		entry.Size = -1
+		entry.Links = 2 // (its own two names, and one in each folder below it)
 
-			sort.Strings(xs)
-
-			e.Xattrs = "-"
-
-			if len(xs) > 0 {
-				e.Xattrs = strings.Join(xs, ";")
-			}
-
-			if c.foreign {
-				e = nil
-			}
-
-			out[cp] = e
-
-			if c.typ == 'd' {
-				walk(c, cp)
+		for _, child := range n.children {
+			if child.typ == 'd' {
+				entry.Links++
 			}
 		}
 	}
 
-	walk(m.root, "")
-
-	return out
+	return entry
 }
 
-// metaOf is what a power cut must keep exactly: everything but file contents, times and
+// describeXattrs gives the user's ones as the walker prints them.
+func (n *node) describeXattrs() string {
+	var list []string
+
+	for name, value := range n.xattrs {
+		if strings.HasPrefix(name, "user.") {
+			list = append(list, fmt.Sprintf("%s=%d:%s", name, len(value), crcOf(value)))
+		}
+	}
+
+	if len(list) == 0 {
+		return "-"
+	}
+
+	sort.Strings(list)
+
+	return strings.Join(list, ";")
+}
+
+// describeMeta is what a power cut must keep exactly: everything but file contents, times and
 // xattrs (xattr outcomes are settled after a run).
-func metaOf(e *ext4img.Entry) string {
+func describeMeta(e *ext4img.Entry) string {
 	switch e.Typ {
 	case 'd':
 		return fmt.Sprintf("d %o %d:%d %d", e.Perm, e.UID, e.GID, e.Links)
@@ -321,19 +398,19 @@ func metaOf(e *ext4img.Entry) string {
 	return fmt.Sprintf("%c %o %d:%d %d %s", e.Typ, e.Perm, e.UID, e.GID, e.Links, e.Content)
 }
 
-func (m *model) metaSnapshot() map[string]string {
+func (m *model) describeAll() map[string]string {
 	out := map[string]string{}
 
-	for p, e := range m.manifest() {
+	for p, e := range m.createManifest() {
 		if e != nil {
-			out[p] = metaOf(e)
+			out[p] = describeMeta(e)
 		}
 	}
 
 	return out
 }
 
-func diffMeta(want, got map[string]string) []string {
+func compareMeta(want, got map[string]string) []string {
 	var d []string
 
 	for p, w := range want {

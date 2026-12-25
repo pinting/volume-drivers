@@ -3,14 +3,6 @@
 
 package ext4unit
 
-// Allocation failures: the model's random scripts run as "try" lines while one allocation in
-// 8 to 64 fails, as the driver's do under Driver Verifier's low-resources simulation, and the
-// disk is pulled at the end (a commit, then nothing more). An operation that fails may fail
-// anywhere inside its transaction, and what it changed before the failure is committed with
-// the rest: so it must leave nothing a crash could turn into damage. The core's read-write
-// mount (journal replayed, orphans finished) must leave an image e2fsck -fn finds clean, and
-// so must a clean unmount when the disk isn't pulled.
-
 import (
 	"fmt"
 	"maps"
@@ -22,25 +14,33 @@ import (
 	"testing"
 )
 
+// Allocation failures: the model's random scripts run as "try" lines while one allocation in
+// 8 to 64 fails, as the driver's do under Driver Verifier's low-resources simulation, and the
+// disk is pulled at the end (a commit, then nothing more). An operation that fails may fail
+// anywhere inside its transaction, and what it changed before the failure is committed with
+// the rest: so it must leave nothing a crash could turn into damage. The core's read-write
+// mount (journal replayed, orphans finished) must leave an image e2fsck -fn finds clean, and
+// so must a clean unmount when the disk isn't pulled.
+
 func TestNoMem(t *testing.T) {
-	needsMemory(t)
+	requireMemory(t)
 
 	pt := newProfileTests(t)
 	names := []string{"default", "1k", "ext3", "bigalloc", "inline_data", "htree-4k", "ea_inode", "quota"}
 
-	for i, p := range profilesNamed(t, names) {
+	for i, p := range findProfiles(t, names) {
 		t.Run(p.Name, func(t *testing.T) {
 			t.Parallel()
 
-			n := &noMemTest{walker: pt.walker, work: workDir(t, "nomem-"+p.Name), seed: seedFrom(7000 + i)}
+			n := &noMemTest{walker: pt.walker, work: createWorkDir(t, "nomem-"+p.Name), seed: getSeed(7000 + i)}
 			n.base = filepath.Join(n.work, "base.img")
-			n.model = initModelForImage(p, n.base, pt.image(t, p, n.base), n.seed)
-			n.model.root.children["w"] = newDir(0755)
+			n.model = newModel(p, n.base, pt.createImage(t, p, n.base), n.seed)
+			n.model.root.children["w"] = newFolder(0755)
 
 			runEntries(t, n.walker, n.base, "mkdir w 755")
 
-			for round := range envInt("NOMEM_TEST_ROUNDS", 16) {
-				n.round(t, round)
+			for round := range getEnvInt("NOMEM_TEST_ROUNDS", 16) {
+				n.checkRound(t, round)
 			}
 		})
 	}
@@ -53,15 +53,15 @@ type noMemTest struct {
 	seed               int64
 }
 
-// script makes one of random operations, any of which may fail.
-func (n *noMemTest) script(rm *model, every int, pull bool) []string {
-	sc := []string{fmt.Sprintf("nomem %d %d", every, rm.r.Uint32())}
+// createScript makes one of random operations, any of which may fail.
+func (n *noMemTest) createScript(rm *model, every int, pull bool) []string {
+	sc := []string{fmt.Sprintf("nomem %d %d", every, rm.random.Uint32())}
 	var tries []tryOp
 
 	for len(sc) < 300 {
 		before := len(sc)
 
-		rm.gen(&sc, &tries, "w")
+		rm.generate(&sc, &tries, "w")
 
 		// every line may fail: the errors the model expects become try lines too
 		kept := sc[:before]
@@ -93,42 +93,52 @@ func (n *noMemTest) script(rm *model, every int, pull bool) []string {
 	return sc
 }
 
-func (n *noMemTest) round(t *testing.T, round int) {
-	r := rand.New(rand.NewSource(n.seed*1000 + int64(round)))
-	every := []int{8, 16, 32, 64}[r.Intn(4)]
-	pull := r.Intn(4) != 0
-	sfile := writeScript(t, filepath.Join(n.work, fmt.Sprintf("nomem%d.txt", round)), n.script(n.model.clone(r), every, pull)...)
-	img := filepath.Join(n.work, fmt.Sprintf("nomem%d.img", round))
+func (n *noMemTest) checkRound(t *testing.T, round int) {
+	random := rand.New(rand.NewSource(n.seed*1000 + int64(round)))
+	every := []int{8, 16, 32, 64}[random.Intn(4)]
+	pull := random.Intn(4) != 0
+	name := filepath.Join(n.work, fmt.Sprintf("nomem%d", round))
+	script := writeScript(t, name+".txt", n.createScript(n.model.clone(random), every, pull)...)
+	img := name + ".img"
 
 	copyFile(t, n.base, img)
 
-	what := fmt.Sprintf("round %d (one allocation in %d fails, pulled %v; %s)", round, every, pull, sfile)
-	out, se, code := walkerRun(n.walker, []string{"E4_TRACE_LINES=1"}, "-q", "-w", img, "run", sfile)
+	what := fmt.Sprintf("round %d (one allocation in %d fails, pulled %v; %s)", round, every, pull, script)
+	stdout, stderr, code := runWalker(n.walker, []string{"E4_TRACE_LINES=1"}, "-q", "-w", img, "run", script)
 
-	if code != 0 && !(code == 1 && !pull && strings.Contains(se, "unmount:")) {
-		t.Fatalf("%s: exit %d\n%s", what, code, tail(se))
+	if code != 0 && !(code == 1 && !pull && strings.Contains(stderr, "unmount:")) {
+		t.Fatalf("%s: exit %d\n%s", what, code, getTail(stderr))
 	}
 
-	tried := strings.Count(out, "try ")
-	ro := strings.Index(out, " ROFS\n")
-	roAt := "never"
-
-	if ro >= 0 {
-		roAt = fmt.Sprintf("after %d lines", strings.Count(out[:ro], "try ")-1)
-	}
-
-	t.Logf("%s: %d of %d lines failed; read-only %s", what, tried-strings.Count(out, " OK\n"), tried, roAt)
+	logFailures(t, what, stdout)
 
 	nothing := writeScript(t, filepath.Join(n.work, "nothing.txt"))
+	_, stderr, code = runWalker(n.walker, nil, "-w", img, "run", nothing)
 
-	if _, se, code := walkerRun(n.walker, nil, "-w", img, "run", nothing); code != 0 {
-		t.Fatalf("%s: the read-write mount afterwards: exit %d\n%s", what, code, tail(se))
+	if code != 0 {
+		t.Fatalf("%s: the read-write mount afterwards: exit %d\n%s", what, code, getTail(stderr))
 	}
 
-	fsck(t, img, what+", mounted read-write again by the core")
+	checkImage(t, img, what+", mounted read-write again by the core")
 
-	if !keepWork() {
+	if !keepsWork() {
 		os.Remove(img)
-		os.Remove(sfile)
+		os.Remove(script)
 	}
+}
+
+// logFailures says how many lines of a script failed, and when the volume turned read-only.
+func logFailures(t *testing.T, what, out string) {
+	t.Helper()
+
+	tried := strings.Count(out, "try ")
+	failed := tried - strings.Count(out, " OK\n")
+	readOnly := "never"
+	before, _, found := strings.Cut(out, " ROFS\n")
+
+	if found {
+		readOnly = fmt.Sprintf("after %d lines", strings.Count(before, "try ")-1)
+	}
+
+	t.Logf("%s: %d of %d lines failed; read-only %s", what, failed, tried, readOnly)
 }

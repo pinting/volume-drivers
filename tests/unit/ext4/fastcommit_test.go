@@ -3,15 +3,10 @@
 
 package ext4unit
 
-// Fast commits are Linux's alone to replay: a journal that holds fast commits of the
-// transaction running at the crash (changes acknowledged to fsync after the last full
-// commit) is recovered in memory only and the volume mounted read-only, leaving the disk
-// for Linux or e2fsck; stale fast commits, of an older transaction, are ignored as Linux
-// ignores them.
-
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"hash/crc32"
 	"os"
 	"os/exec"
@@ -22,21 +17,24 @@ import (
 	"testing"
 )
 
+// Fast commits are Linux's alone to replay: a journal that holds fast commits of the
+// transaction running at the crash (changes acknowledged to fsync after the last full
+// commit) is recovered in memory only and the volume mounted read-only, leaving the disk
+// for Linux or e2fsck; stale fast commits, of an older transaction, are ignored as Linux
+// ignores them.
+
 var (
-	commitRe   = regexp.MustCompile(`Found expected sequence (\d+), type 2 \(commit block\)`)
-	jblocksRe  = regexp.MustCompile(`Total journal blocks:\s+(\d+)`)
-	fcLenRe    = regexp.MustCompile(`Fast commit length:\s+(\d+)`)
-	bmapNumber = regexp.MustCompile(`^\s*(\d+)\s*$`)
+	commitRE           = regexp.MustCompile(`Found expected sequence (\d+), type 2 \(commit block\)`)
+	journalBlocksRE    = regexp.MustCompile(`Total journal blocks:\s+(\d+)`)
+	fastCommitLengthRE = regexp.MustCompile(`Fast commit length:\s+(\d+)`)
+	lastNumberRE       = regexp.MustCompile(`(\d+)$`)
 )
 
 func TestFastCommitPending(t *testing.T) {
-	walker := e4walk(t)
-	dir := t.TempDir()
-	base := filepath.Join(dir, "base.img")
+	walker := buildWalker(t)
+	base := filepath.Join(t.TempDir(), "base.img")
 
-	if err := os.WriteFile(base, nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writeFile(t, base, nil)
 
 	if err := os.Truncate(base, 64<<20); err != nil {
 		t.Fatal(err)
@@ -46,85 +44,113 @@ func TestFastCommitPending(t *testing.T) {
 		t.Skipf("mkfs.ext4 without fast_commit: %v\n%s", err, out)
 	}
 
-	script := filepath.Join(dir, "s.txt")
+	runEntries(t, walker, base, "create /a 644", "write /a 0 65536 1", "commit", "crash")
 
-	os.WriteFile(script, []byte("create /a 644\nwrite /a 0 65536 1\ncommit\ncrash\n"), 0o644)
+	last := findLastCommit(t, base)
 
-	if _, se, code := walkerRun(walker, nil, "-w", base, "run", script); code != 0 {
-		t.Fatalf("making a journal to recover: exit %d\n%s", code, tail(se))
+	for _, tc := range []struct {
+		name     string
+		tid      uint32
+		readOnly bool
+	}{
+		{name: "running transaction", tid: last + 1, readOnly: true},
+		{name: "stale", tid: last},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			content := readFile(t, base)
+			start, area := findFastCommits(t, base)
+
+			plantFastCommit(content, start, area, tc.tid)
+			checkFastCommit(t, walker, content, tc.readOnly)
+		})
 	}
+}
 
-	m := commitRe.FindAllStringSubmatch(run(t, "debugfs", "-R", "logdump", base), -1)
+// findLastCommit returns the number of the last transaction in the journal.
+func findLastCommit(t *testing.T, img string) uint32 {
+	t.Helper()
 
-	if m == nil {
+	commits := commitRE.FindAllStringSubmatch(runCommand(t, "debugfs", "-R", "logdump", img), -1)
+
+	if commits == nil {
 		t.Fatal("no committed transaction in the journal")
 	}
 
-	last, _ := strconv.Atoi(m[len(m)-1][1])
-	hdr := run(t, "dumpe2fs", "-h", base)
-	jm, fm := jblocksRe.FindStringSubmatch(hdr), fcLenRe.FindStringSubmatch(hdr)
+	last, _ := strconv.Atoi(commits[len(commits)-1][1])
 
-	if jm == nil || fm == nil {
-		t.Fatalf("no journal geometry in dumpe2fs -h:\n%s", tail(hdr))
+	return uint32(last)
+}
+
+// findFastCommits returns the offsets of the journal's superblock and of its area for fast commits.
+func findFastCommits(t *testing.T, img string) (int64, int64) {
+	t.Helper()
+
+	header := runCommand(t, "dumpe2fs", "-h", img)
+	blocks, length := journalBlocksRE.FindStringSubmatch(header), fastCommitLengthRE.FindStringSubmatch(header)
+
+	if blocks == nil || length == nil {
+		t.Fatalf("no journal geometry in dumpe2fs -h:\n%s", getTail(header))
 	}
 
-	jblocks, _ := strconv.Atoi(jm[1])
-	fcLen, _ := strconv.Atoi(fm[1])
-	bmap := func(lblk int) int64 {
-		out := strings.TrimSpace(run(t, "debugfs", "-R", "bmap <8> "+strconv.Itoa(lblk), base))
-		lines := strings.Split(out, "\n")
-		bm := bmapNumber.FindStringSubmatch(lines[len(lines)-1])
+	blockCount, _ := strconv.Atoi(blocks[1])
+	areaLength, _ := strconv.Atoi(length[1])
 
-		if bm == nil {
-			t.Fatalf("debugfs bmap <8> %d: %s", lblk, out)
-		}
+	return findJournalBlock(t, img, 0), findJournalBlock(t, img, blockCount-areaLength)
+}
 
-		n, _ := strconv.ParseInt(bm[1], 10, 64)
+// findJournalBlock returns the offset of a block of the journal.
+func findJournalBlock(t *testing.T, img string, number int) int64 {
+	t.Helper()
 
-		return n
+	out := strings.TrimSpace(runCommand(t, "debugfs", "-R", fmt.Sprintf("bmap <8> %d", number), img))
+	found := lastNumberRE.FindStringSubmatch(out)
+
+	if found == nil {
+		t.Fatalf("debugfs bmap <8> %d: %s", number, out)
 	}
 
-	jsb, fc := bmap(0)*4096, bmap(jblocks-fcLen)*4096
+	block, _ := strconv.ParseInt(found[1], 10, 64)
 
-	for _, tc := range []struct {
-		name string
-		tid  uint32
-		ro   bool
-	}{
-		{"running transaction", uint32(last + 1), true},
-		{"stale", uint32(last), false},
-	} {
-		img := filepath.Join(dir, "fc.img")
-		data, err := os.ReadFile(base)
+	return block * 4096
+}
 
-		if err != nil {
-			t.Fatal(err)
+// checkFastCommit mounts an image: with a pending fast commit it has to be read-only and stay as it is, else its
+// journal is recovered on the disk.
+func checkFastCommit(t *testing.T, walker string, content []byte, readOnly bool) {
+	t.Helper()
+
+	img := filepath.Join(t.TempDir(), "fc.img")
+
+	writeFile(t, img, content)
+
+	_, stderr, code := runWalker(walker, nil, "-v", "-w", img, "walk")
+
+	if code != 0 {
+		t.Fatalf("e4walk exit %d\n%s", code, getTail(stderr))
+	}
+
+	written := !bytes.Equal(readFile(t, img), content)
+
+	if got := strings.Contains(stderr, "mounted read-only"); got != readOnly {
+		t.Fatalf("read-only %v, want %v\n%s", got, readOnly, getTail(stderr))
+	}
+
+	if !readOnly {
+		if !written {
+			t.Error("the journal wasn't recovered on the disk")
 		}
 
-		plantFastCommit(data, jsb, fc, tc.tid)
-		os.WriteFile(img, data, 0o644)
+		checkImage(t, img, "the recovery")
 
-		_, se, code := walkerRun(walker, nil, "-v", "-w", img, "walk")
+		return
+	}
 
-		if code != 0 {
-			t.Fatalf("%s: e4walk exit %d\n%s", tc.name, code, tail(se))
-		}
+	if written {
+		t.Error("the image was written")
+	}
 
-		after, _ := os.ReadFile(img)
-		ro := strings.Contains(se, "mounted read-only")
-
-		switch {
-		case ro != tc.ro:
-			t.Errorf("%s: read-only %v, want %v\n%s", tc.name, ro, tc.ro, tail(se))
-		case tc.ro && !bytes.Equal(after, data):
-			t.Errorf("%s: the image was written", tc.name)
-		case tc.ro && !strings.Contains(se, "fast commits"):
-			t.Errorf("%s: the reason doesn't name the fast commits\n%s", tc.name, tail(se))
-		case !tc.ro && bytes.Equal(after, data):
-			t.Errorf("%s: the journal wasn't recovered on the disk", tc.name)
-		case !tc.ro:
-			run(t, "e2fsck", "-fn", img)
-		}
+	if !strings.Contains(stderr, "fast commits") {
+		t.Errorf("the reason doesn't name the fast commits\n%s", getTail(stderr))
 	}
 }
 
@@ -140,9 +166,7 @@ func plantFastCommit(img []byte, jsb, fc int64, tid uint32) {
 
 	b := img[fc : fc+4096]
 
-	for i := range b {
-		b[i] = 0
-	}
+	clear(b)
 
 	le := binary.LittleEndian
 

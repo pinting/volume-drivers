@@ -12,8 +12,8 @@ import (
 	"volume-drivers.test/internal/targets/fs/ext4img"
 )
 
-// per-profile expectation adjustments and extra checks
-var adjusts = map[string]func(t *testing.T, img string, want ext4img.Tree){
+// adjustments are what the source tree of a profile cannot say of its image.
+var adjustments = map[string]func(t *testing.T, img string, want ext4img.Tree){
 	"timestamps-devices": func(t *testing.T, img string, want ext4img.Tree) {
 		want["a.txt"].Mtime, want["a.txt"].Nsec = 1<<31, 1                             // epoch bits 01, nsec 1
 		want["tiny"].Mtime, want["tiny"].Nsec = -1, 0                                  // 1969
@@ -52,11 +52,11 @@ func checkNotData(t *testing.T, walker, img string) {
 
 func checkHtreeDepth(dir string, levels int) func(t *testing.T, walker, img string) {
 	return func(t *testing.T, walker, img string) {
-		out := run(t, "debugfs", "-R", "htree "+dir, img)
+		out := runCommand(t, "debugfs", "-R", "htree "+dir, img)
 		want := fmt.Sprintf("Indirect levels: %d", levels)
 
 		if !strings.Contains(out, want) {
-			t.Errorf("%s isn't an htree with %d index levels:\n%s", dir, levels, tail(out[:min(len(out), 600)]))
+			t.Errorf("%s isn't an htree with %d index levels:\n%s", dir, levels, getTail(out[:min(len(out), 600)]))
 		}
 	}
 }
@@ -69,8 +69,8 @@ func checkCasefold(t *testing.T, walker, img string) {
 		{"/cf/école", "ÉCOLE"},
 		{"/cf/mixed_case_123", "Mixed_Case_123"},
 	} {
-		got := strings.TrimSpace(run(t, walker, img, "lookup", q.path))
-		exact := strings.TrimSpace(run(t, walker, img, "lookup", "/cf/"+q.want))
+		got := strings.TrimSpace(runCommand(t, walker, img, "lookup", q.path))
+		exact := strings.TrimSpace(runCommand(t, walker, img, "lookup", "/cf/"+q.want))
 
 		if got == "ENOENT" || got != exact {
 			t.Errorf("casefolded lookup %s: %s, want %s (%s)", q.path, got, exact, q.want)
@@ -78,7 +78,7 @@ func checkCasefold(t *testing.T, walker, img string) {
 	}
 
 	// outside the casefolded directory lookups stay exact
-	if got := strings.TrimSpace(run(t, walker, img, "lookup", "/A.TXT")); got != "ENOENT" {
+	if got := strings.TrimSpace(runCommand(t, walker, img, "lookup", "/A.TXT")); got != "ENOENT" {
 		t.Errorf("lookup /A.TXT outside the casefolded directory: %s", got)
 	}
 }
@@ -91,7 +91,7 @@ func checkJournalReplay(t *testing.T, walker, img string) {
 		t.Fatal(err)
 	}
 
-	got := run(t, walker, img, "cat", "/a.txt")
+	got := runCommand(t, walker, img, "cat", "/a.txt")
 
 	if got != "JJJJJJ" { // a.txt is 6 bytes
 		t.Errorf("a.txt after replay into memory: %q", got)
@@ -102,12 +102,12 @@ func checkJournalReplay(t *testing.T, walker, img string) {
 	copyFile(t, img, cp)
 	exec.Command("e2fsck", "-fy", cp).Run()
 
-	if got := run(t, "debugfs", "-R", "cat /a.txt", cp); !strings.Contains(got, "JJJJJJ") {
+	if got := runCommand(t, "debugfs", "-R", "cat /a.txt", cp); !strings.Contains(got, "JJJJJJ") {
 		t.Errorf("e2fsck's replay gives %q", got)
 	}
 
 	// the image wasn't written: still needs recovery
-	if !strings.Contains(run(t, "dumpe2fs", "-h", img), "needs_recovery") {
+	if !strings.Contains(runCommand(t, "dumpe2fs", "-h", img), "needs_recovery") {
 		t.Error("the read-only mount wrote the image")
 	}
 }

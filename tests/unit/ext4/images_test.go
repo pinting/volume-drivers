@@ -20,10 +20,10 @@ func TestImages(t *testing.T) {
 	for _, p := range ext4img.ListProfiles() {
 		t.Run(p.Name, func(t *testing.T) {
 			img := filepath.Join(t.TempDir(), "fs.img")
-			got := pt.image(t, p, img)
-			want := expect(t, pt.source(t, p))
+			got := pt.createImage(t, p, img)
+			want := readSourceTree(t, pt.createSource(t, p))
 
-			if adjust := adjusts[p.Name]; adjust != nil {
+			if adjust := adjustments[p.Name]; adjust != nil {
 				adjust(t, img, want)
 			}
 
@@ -34,7 +34,7 @@ func TestImages(t *testing.T) {
 				}
 			}
 
-			compare(t, want, got)
+			compareSource(t, want, got)
 
 			if check := checks[p.Name]; check != nil {
 				check(t, pt.walker, img)
@@ -47,56 +47,64 @@ func TestImages(t *testing.T) {
 // report errors but must not crash or trip the sanitizers.
 func TestCorrupted(t *testing.T) {
 	pt := newProfileTests(t)
-	walker, src := pt.walker, pt.source(t, ext4img.Profile{Source: ext4img.Opts{SmallFiles: 300}})
-	rounds := envInt("E4_FUZZ_ROUNDS", 60)
+	source := pt.createSource(t, ext4img.Profile{Source: ext4img.Opts{SmallFiles: 300}})
+	rounds := getEnvInt("E4_FUZZ_ROUNDS", 60)
 
-	for _, mk := range [][]string{nil, {"-O", "inline_data"}, {"-t", "ext2", "-b", "1024"}, {"-b", "1024", "-O", "^metadata_csum"}} {
-		img := filepath.Join(t.TempDir(), "base.img")
-		args := append([]string{"-F", "-q"}, mk...)
+	for _, options := range [][]string{
+		nil,
+		{"-O", "inline_data"},
+		{"-t", "ext2", "-b", "1024"},
+		{"-b", "1024", "-O", "^metadata_csum"},
+	} {
+		img := createImage(t, "64M", append(options, "-d", source)...)
 
-		run(t, "mkfs.ext4", append(args, "-d", src, img, "64M")...)
 		exec.Command("e2fsck", "-fyD", img).Run()
 
-		base := read(t, img)
-		// metadata lives in the first few MiB and around the group starts; corrupt there
-		r := rand.New(rand.NewSource(int64(len(mk))))
+		content := readFile(t, img)
+		random := rand.New(rand.NewSource(int64(len(options))))
 
-		for i := 0; i < rounds; i++ {
-			undo := map[int]byte{}
-
-			for k := 0; k < 1+r.Intn(20); k++ {
-				off := r.Intn(4 << 20)
-
-				if r.Intn(3) == 0 {
-					off = r.Intn(len(base))
-				}
-
-				if _, ok := undo[off]; !ok {
-					undo[off] = base[off]
-				}
-
-				base[off] ^= byte(1 + r.Intn(255))
-			}
-
+		for round := range rounds {
+			undo := damage(random, content)
 			bad := filepath.Join(t.TempDir(), "bad.img")
 
-			write(t, bad, base)
+			writeFile(t, bad, content)
+			undo()
 
-			for off, b := range undo {
-				base[off] = b
-			}
-
-			cmd := exec.Command(walker, bad, "fuzz")
-			out, err := cmd.CombinedOutput()
+			out, err := exec.Command(pt.walker, bad, "fuzz").CombinedOutput()
 
 			if err != nil {
-				keep := filepath.Join(os.TempDir(), fmt.Sprintf("e4fuzz-%d-%d.img", len(mk), i))
+				kept := filepath.Join(os.TempDir(), fmt.Sprintf("e4fuzz-%d-%d.img", len(options), round))
 
-				os.Rename(bad, keep)
-				t.Fatalf("%v round %d (image kept as %s): %v\n%s", mk, i, keep, err, tail(string(out)))
+				os.Rename(bad, kept)
+				t.Fatalf("%v round %d (image kept as %s): %v\n%s", options, round, kept, err, getTail(string(out)))
 			}
 
 			os.Remove(bad)
+		}
+	}
+}
+
+// damage changes up to 20 bytes, most of them in the first few MiB, where the metadata is. It returns what undoes that.
+func damage(random *rand.Rand, content []byte) func() {
+	before := map[int]byte{}
+
+	for range 1 + random.Intn(20) {
+		at := random.Intn(4 << 20)
+
+		if random.Intn(3) == 0 {
+			at = random.Intn(len(content))
+		}
+
+		if _, changed := before[at]; !changed {
+			before[at] = content[at]
+		}
+
+		content[at] ^= byte(1 + random.Intn(255))
+	}
+
+	return func() {
+		for at, value := range before {
+			content[at] = value
 		}
 	}
 }
