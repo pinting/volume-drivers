@@ -18,7 +18,7 @@ type DiskOpts = vm.DiskOpts
 
 // Attach hot-plugs img into the VM as test disk id and returns its Windows disk number.
 func (c *Ctx) Attach(id, img string, o DiskOpts) int {
-	o.Serial = vm.SerialOf(id)
+	o.Serial = vm.GetSerial(id)
 
 	c.Must(c.VM.Attach(id, img, o), "attaching %s", id)
 
@@ -51,7 +51,7 @@ func (c *Ctx) DetachAll() {
 
 // DiskNumber waits for test disk id (e.g. after a reboot) and returns its Windows disk number.
 func (c *Ctx) DiskNumber(id string) int {
-	n, err := c.Guest.WaitDisk(vm.SerialOf(id), time.Minute)
+	n, err := c.Guest.WaitDisk(vm.GetSerial(id), time.Minute)
 
 	c.Must(err, "finding disk %s", id)
 
@@ -72,7 +72,7 @@ func (c *Ctx) CacheDisk(id, img string, atom int) *nbdcache.Server {
 // Eject asks for the safe removal of a test disk, as the tray icon does; returns ejector.exe's
 // output: EJECT_OK, or EJECT_VETOED and by whom.
 func (c *Ctx) Eject(id string) string {
-	return c.RunPS(c.Tool("ejector.exe")+" "+vm.SerialOf(id), 0).Stdout
+	return c.RunPS(c.Tool("ejector.exe")+" "+vm.GetSerial(id), 0).Stdout
 }
 
 // EjectIdle safely removes a disk that nothing uses. Explorer, Defender or the indexer may look at

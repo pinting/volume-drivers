@@ -133,7 +133,7 @@ func (a *array) medium(i int) string {
 
 	defer os.Remove(disk)
 
-	a.c.Must(a.disks[i].Medium(disk), "copying disk %d", i)
+	a.c.Must(a.disks[i].CopyMedium(disk), "copying disk %d", i)
 	a.c.Must(image.CopyRegion(disk, partOf, fs, 0, arrayDisk, true), "copying the file system")
 
 	return fs

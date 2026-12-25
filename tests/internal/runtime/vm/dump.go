@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+// Copyright (C) 2026 Dénes Tornyi
+
+package vm
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+)
+
+const (
+	debugger = `C:\wl\dbg\cdb.exe`
+	symbols  = `srv*C:\wl\sym*https://msdl.microsoft.com/download/symbols`
+	dumpFile = `C:\Windows\MEMORY.DMP`
+)
+
+// Handles is the command that lists open handles (Sysinternals), without its arguments.
+const Handles = `& C:\wl\dbg\handle64.exe -accepteula -nobanner`
+
+// CrashDump is Machine.CrashDump.
+func (g *Guest) CrashDump(commands ...string) (string, error) {
+	return g.m.CrashDump(commands...)
+}
+
+// MarkStuck notes that a request in the guest doesn't end, as a test has found out: Responds says so from now on, and whoever
+// asks takes a dump, to see who holds what.
+func (g *Guest) MarkStuck() {
+	g.m.stuck.Store(true)
+}
+
+// AnalyzeDump runs the debugger's !analyze, and more commands, on the dump of the last crash.
+func (g *Guest) AnalyzeDump(commands ...string) (string, error) {
+	// (Windows makes MEMORY.DMP of what the crash has written during the next start, some of it after the logon)
+	r, err := g.RunPS(fmt.Sprintf(`
+for ($i = 0; $i -lt 120; $i++) {
+    try { [IO.File]::Open('%[1]s', 'Open', 'Read', 'None').Close(); break } catch { Start-Sleep 1 }
+}
+if ($i -eq 120) { throw "Windows wrote no dump" }
+& '%[2]s' -z '%[1]s' -y '%[3]s' -c '%[4]s; q' 2>&1 | Out-String -Width 200`,
+		dumpFile, debugger, symbols, strings.ReplaceAll(strings.Join(append([]string{"!analyze -v"}, commands...), "; "), "'", "''")), 15*time.Minute)
+
+	if err == nil && r.Code != 0 && r.Stdout == "" {
+		err = errors.New(r.Stderr)
+	}
+
+	if _, analysis, ok := strings.Cut(r.Stdout, "Bugcheck Analysis"); ok {
+		r.Stdout = analysis
+	}
+
+	lines := strings.Split(r.Stdout, "\n")
+	lines = slices.DeleteFunc(lines, func(l string) bool { return strings.HasPrefix(l, "NatVis script") })
+
+	return nameFunctions(strings.Join(lines, "\n"), g.m.Dist), err
+}

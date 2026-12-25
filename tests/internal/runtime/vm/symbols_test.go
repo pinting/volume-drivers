@@ -13,12 +13,12 @@ func TestSymbolName(t *testing.T) {
 	if f := os.Getenv("SYMBOLIZE"); f != "" {
 		b, _ := os.ReadFile(f)
 
-		t.Log(nameOurs(string(b), os.Getenv("DIST")))
+		t.Log(nameFunctions(string(b), os.Getenv("DIST")))
 	}
 
 	dist := filepath.Join(t.TempDir(), "none")
 
-	if got := nameOurs("btrfs+0x35f27 nt!x+0x12", dist); got != "btrfs+0x35f27 nt!x+0x12" {
+	if got := nameFunctions("btrfs+0x35f27 nt!x+0x12", dist); got != "btrfs+0x35f27 nt!x+0x12" {
 		t.Errorf("without a driver: %s", got)
 	}
 }

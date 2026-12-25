@@ -95,7 +95,7 @@ type command struct {
 // commands talk to the VM that runs.
 var commands = map[string]command{
 	"status": {0, 0, "nothing more", func(m *vm.Machine, _ []string) error {
-		fmt.Printf("QEMU: %s\nagent: %s\n", m.Status(), m.AgentStatus())
+		fmt.Printf("QEMU: %s\nagent: %s\n", m.Status(), m.DescribeAgent())
 
 		return nil
 	}},

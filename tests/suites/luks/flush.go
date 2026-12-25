@@ -28,7 +28,7 @@ func flush(c *harness.Ctx) {
 	vol := c.Open(fmt.Sprintf("disk%d", n), pw, "--no-letter").Volume
 	s0 := cd.Stats()
 
-	runBlk(c, "blktest", guesttools.BlkRun{Device: guesttools.VolumeDevice(vol), Seed: c.Seed, Epochs: 5, IOs: 100, Threads: 4,
+	runBlk(c, "blktest", guesttools.BlkRun{Device: guesttools.GetVolumeDevice(vol), Seed: c.Seed, Epochs: 5, IOs: 100, Threads: 4,
 		MaxSectors: 64, Flags: []string{"--fresh"}})
 
 	s1 := cd.Stats()

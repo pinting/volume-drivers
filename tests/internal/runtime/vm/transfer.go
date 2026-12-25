@@ -5,8 +5,11 @@ package vm
 
 import (
 	"bytes"
+	"encoding/base64"
+	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 	"unicode/utf16"
 )
 
@@ -62,4 +65,65 @@ func decodeText(b []byte) string {
 	}
 
 	return strings.ToValidUTF8(string(b), "�")
+}
+
+// HashFile hashes a guest file (opened sharing everything, so files in use can be hashed).
+func (g *Guest) HashFile(path string) (string, error) {
+	r, err := g.RunPS(fmt.Sprintf("$f = [IO.File]::Open(%s, 'Open', 'Read', 'ReadWrite, Delete')\n", Quote(path))+
+		"try { $h = [Security.Cryptography.SHA256]::Create().ComputeHash($f); -join ($h | ForEach-Object { $_.ToString('x2') }) }"+
+		" finally { $f.Close() }", 10*time.Minute)
+
+	if err != nil {
+		return "", err
+	}
+
+	if r.Code != 0 {
+		return "", fmt.Errorf("hashing %s failed: %s", path, r.Stderr)
+	}
+
+	return strings.TrimSpace(r.Stdout), nil
+}
+
+const hashTreeScript = `$root = (Resolve-Path -LiteralPath %s).ProviderPath.TrimEnd('\')
+Get-ChildItem -LiteralPath $root -Recurse -File -Force |
+    Where-Object { $_.FullName -notlike '*System Volume Information*' -and $_.FullName -notlike '*$RECYCLE.BIN*' } |
+    ForEach-Object {
+        $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
+        $path = $_.FullName.Substring($root.Length + 1).Replace('\', '/')
+        "H $hash " + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($path))
+    }`
+
+// HashTree hashes every file under a guest directory: relative slash path -> sha256.
+func (g *Guest) HashTree(root string) (map[string]string, error) {
+	r, err := g.RunPS(fmt.Sprintf(hashTreeScript, Quote(root)), time.Hour)
+
+	if err != nil {
+		return nil, err
+	}
+
+	hashes := parseHashes(r.Stdout)
+
+	if r.Code != 0 {
+		return hashes, fmt.Errorf("hashing %s failed: %s", root, r.Stderr)
+	}
+
+	return hashes, nil
+}
+
+func parseHashes(out string) map[string]string {
+	hashes := map[string]string{}
+
+	for _, line := range strings.Split(out, "\n") {
+		fields := strings.Fields(line)
+
+		if len(fields) != 3 || fields[0] != "H" {
+			continue
+		}
+
+		if path, err := base64.StdEncoding.DecodeString(fields[2]); err == nil {
+			hashes[string(path)] = strings.ToLower(fields[1])
+		}
+	}
+
+	return hashes
 }

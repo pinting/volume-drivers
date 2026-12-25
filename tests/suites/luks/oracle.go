@@ -93,10 +93,10 @@ func rawOracle(c *harness.Ctx) {
 
 		mapFile := c.Tool("l3_map.txt")
 
-		runBlk(c, cfg.name, guesttools.BlkRun{Device: guesttools.VolumeDevice(vol), Seed: seed, Epochs: epochs, IOs: ios,
+		runBlk(c, cfg.name, guesttools.BlkRun{Device: guesttools.GetVolumeDevice(vol), Seed: seed, Epochs: epochs, IOs: ios,
 			Threads: cfg.threads, MaxSectors: cfg.maxSectors, MapOut: mapFile, Flags: guesttools.DefaultVerify})
 
-		eout := blktest(c, guesttools.Edge(guesttools.VolumeDevice(vol)), 10*time.Minute)
+		eout := blktest(c, guesttools.EdgeArgs(guesttools.GetVolumeDevice(vol)), 10*time.Minute)
 
 		c.Expect(strings.Contains(eout, "BLKTEST_OK"), "%s: bounds/alignment checks failed:\n%s", cfg.name, eout)
 

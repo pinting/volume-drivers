@@ -123,7 +123,7 @@ func verifyAutomountLayout(c *harness.Ctx, id string, layout diskLayout) {
 	if layout.verifyReplug {
 		// MountMgr should remember assigned drive letters via the ext4 volume UUID.
 		c.Detach(id)
-		c.Must(c.Guest.WaitDiskGone(vm.SerialOf(id), time.Minute), "unplugging")
+		c.Must(c.Guest.WaitDiskGone(vm.GetSerial(id), time.Minute), "unplugging")
 
 		diskNum = c.Attach(id, disk, layout.opts)
 		replugged := waitExt4Volumes(c, diskNum, len(layout.expected), layout.name+" after replug")

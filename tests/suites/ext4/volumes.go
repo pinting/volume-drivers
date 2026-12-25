@@ -70,7 +70,7 @@ func e4test(c *harness.Ctx, ok, args string, timeout time.Duration) string {
 func ejectAndDetach(c *harness.Ctx, id string) {
 	c.EjectIdle(id)
 	c.Detach(id)
-	c.Must(c.Guest.WaitDiskGone(vm.SerialOf(id), time.Minute), "unplugging")
+	c.Must(c.Guest.WaitDiskGone(vm.GetSerial(id), time.Minute), "unplugging")
 }
 
 // dismountAndDetach locks, dismounts, offlines, and detaches a single-partition ext4 disk.

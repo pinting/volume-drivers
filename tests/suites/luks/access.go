@@ -43,13 +43,13 @@ func access(c *harness.Ctx) {
 	c.Must(err, "winluks as a standard user")
 	c.Expect(rc != 0 && strings.Contains(c.ReadStatus(), "active"), "a standard user could close volumes: %s", out)
 
-	for _, p := range []string{`\\.\` + letter + ":", guesttools.VolumeDevice(o.Volume)} {
+	for _, p := range []string{`\\.\` + letter + ":", guesttools.GetVolumeDevice(o.Volume)} {
 		out = c.TryOpen(u, p, "Read")
 
 		c.Expect(strings.Contains(out, "DENIED"), "a standard user read the decrypted volume raw through %s: %s", p, out)
 	}
 
-	out = c.TryOpen(c.Guest, guesttools.VolumeDevice(o.Volume), "Read")
+	out = c.TryOpen(c.Guest, guesttools.GetVolumeDevice(o.Volume), "Read")
 
 	c.Expect(strings.Contains(out, "OPENED"), "an administrator can't read the decrypted volume: %s", out)
 

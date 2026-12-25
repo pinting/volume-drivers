@@ -36,8 +36,8 @@ func bench(c *harness.Ctx, dev string) [][2]int {
 	var res [][2]int
 
 	for _, b := range benches {
-		out := blktest(c, guesttools.Bench(dev, b.mib, b.blockKiB, b.depth, b.random), 30*time.Minute)
-		w, r, ok := guesttools.BenchResult(out)
+		out := blktest(c, guesttools.BenchArgs(dev, b.mib, b.blockKiB, b.depth, b.random), 30*time.Minute)
+		w, r, ok := guesttools.ParseBench(out)
 
 		c.Expect(ok, "benchmark %s on %s failed:\n%s", b.name, dev, report.Tail(out, 1500))
 
@@ -64,7 +64,7 @@ func perf(c *harness.Ctx) {
 
 	n = c.Attach("l12", ct.Path, harness.DiskOpts{NVMe: true})
 	vol := c.Open(fmt.Sprintf("disk%d", n), pw, "--no-letter").Volume
-	enc := bench(c, guesttools.VolumeDevice(vol))
+	enc := bench(c, guesttools.GetVolumeDevice(vol))
 
 	c.Close(fmt.Sprint(vol))
 

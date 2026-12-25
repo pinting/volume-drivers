@@ -65,7 +65,7 @@ func throughFS(c *harness.Ctx) {
 		copies[i] = c.Path("f33_" + change + ".img")
 
 		run(change, v)
-		c.Must(v.Cache.Medium(copies[i]), "copying the disk")
+		c.Must(v.Cache.CopyMedium(copies[i]), "copying the disk")
 	}
 
 	v.Eject()

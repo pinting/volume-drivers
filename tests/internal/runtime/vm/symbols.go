@@ -4,10 +4,12 @@
 package vm
 
 import (
+	"cmp"
 	"debug/pe"
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -21,52 +23,65 @@ type function struct {
 	name string
 }
 
-// functions reads the symbol table that MinGW leaves in a driver; nothing if there's none.
-func functions(file string) (found []function) {
-	f, err := pe.Open(file)
+// readFunctions reads the symbol table that MinGW leaves in a driver; nothing if there's none.
+func readFunctions(path string) []function {
+	file, err := pe.Open(path)
 
 	if err != nil {
 		return nil
 	}
 
-	defer f.Close()
+	defer file.Close()
 
-	for _, s := range f.Symbols {
-		if s.SectionNumber < 1 || int(s.SectionNumber) > len(f.Sections) || strings.HasPrefix(s.Name, ".") {
+	var functions []function
+
+	for _, symbol := range file.Symbols {
+		if symbol.SectionNumber < 1 || int(symbol.SectionNumber) > len(file.Sections) || strings.HasPrefix(symbol.Name, ".") {
 			continue
 		}
 
-		if sec := f.Sections[s.SectionNumber-1]; sec.Name == ".text" || sec.Name == "PAGE" || sec.Name == "INIT" {
-			found = append(found, function{at: sec.VirtualAddress + s.Value, name: s.Name})
+		section := file.Sections[symbol.SectionNumber-1]
+
+		if slices.Contains([]string{".text", "PAGE", "INIT"}, section.Name) {
+			functions = append(functions, function{at: section.VirtualAddress + symbol.Value, name: symbol.Name})
 		}
 	}
 
-	sort.SliceStable(found, func(i, j int) bool { return found[i].at < found[j].at })
+	slices.SortStableFunc(functions, func(a, b function) int { return cmp.Compare(a.at, b.at) })
 
-	return found
+	return functions
 }
 
-// nameOurs puts the functions' names where the debugger, which can't read our drivers' symbols, has written an offset in
-// one of them: "btrfs+0x35f27" becomes "btrfs!set_information+0x17".
-func nameOurs(analysis, dist string) string {
-	files := map[string]string{"btrfs": "btrfs/btrfs.sys", "winext4": "ext4/winext4.sys", "winluks": "luks/winluks.sys"}
-	known := map[string][]function{}
+// driverFiles are where the drivers are in dist, by the names that the debugger has for them.
+var driverFiles = map[string]string{
+	"btrfs":   "btrfs/btrfs.sys",
+	"winext4": "ext4/winext4.sys",
+	"winluks": "luks/winluks.sys",
+}
 
-	return ourAddress.ReplaceAllStringFunc(analysis, func(s string) string {
-		m := ourAddress.FindStringSubmatch(s)
+// nameFunctions puts the functions' names where the debugger, which can't read our drivers' symbols, has written an
+// offset in one of them: "btrfs+0x35f27" becomes "btrfs!set_information+0x17".
+func nameFunctions(analysis, dist string) string {
+	functions := map[string][]function{}
 
-		if _, ok := known[m[1]]; !ok {
-			known[m[1]] = functions(filepath.Join(dist, files[m[1]]))
+	for _, address := range ourAddress.FindAllStringSubmatch(analysis, -1) {
+		if driver := address[1]; functions[driver] == nil {
+			functions[driver] = readFunctions(filepath.Join(dist, driverFiles[driver]))
+		}
+	}
+
+	return ourAddress.ReplaceAllStringFunc(analysis, func(text string) string {
+		address := ourAddress.FindStringSubmatch(text)
+		offset, _ := strconv.ParseUint(address[2], 16, 32)
+		known := functions[address[1]]
+		next := sort.Search(len(known), func(i int) bool { return uint64(known[i].at) > offset })
+
+		if next == 0 {
+			return text
 		}
 
-		at, _ := strconv.ParseUint(m[2], 16, 32)
-		fs := known[m[1]]
-		i := sort.Search(len(fs), func(i int) bool { return uint64(fs[i].at) > at })
+		found := known[next-1]
 
-		if i == 0 {
-			return s
-		}
-
-		return fmt.Sprintf("%s!%s+0x%x", m[1], fs[i-1].name, at-uint64(fs[i-1].at))
+		return fmt.Sprintf("%s!%s+0x%x", address[1], found.name, offset-uint64(found.at))
 	})
 }

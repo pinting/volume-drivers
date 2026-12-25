@@ -93,7 +93,7 @@ icacls '{{l}}:\kept' /inheritance:r /grant 'Administrators:(OI)(CI)F' 'SYSTEM:(O
 		}
 
 		if strings.Contains(out, "STUCK") || time.Now().After(deadline) {
-			c.Guest.Stuck()
+			c.Guest.MarkStuck()
 
 			break
 		}

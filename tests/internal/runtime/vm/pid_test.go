@@ -39,7 +39,7 @@ func init() {
 func TestAlive(t *testing.T) {
 	dir := t.TempDir()
 
-	if _, ok := alive(dir); ok {
+	if _, ok := findQEMU(dir); ok {
 		t.Error("a QEMU without a pid file is alive")
 	}
 
@@ -66,11 +66,11 @@ func TestAlive(t *testing.T) {
 		t.Fatal("the first thread doesn't end")
 	}
 
-	if _, ok := alive(dir); !ok {
+	if _, ok := findQEMU(dir); !ok {
 		t.Error("its other threads run, but it counts as ended")
 	}
 
-	if !wait.Until(5*time.Second, time.Millisecond, func() bool { _, ok := alive(dir); return !ok }) {
+	if !wait.Until(5*time.Second, time.Millisecond, func() bool { _, ok := findQEMU(dir); return !ok }) {
 		t.Error("it has ended, but counts as alive") // (a zombie: nobody has waited for it yet)
 	}
 

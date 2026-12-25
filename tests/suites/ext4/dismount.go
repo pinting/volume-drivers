@@ -50,7 +50,7 @@ func testDismountWithOpenUnlinkedFile(c *harness.Ctx, opt string) {
 	c.Expect(rc == 0, "%s: fsutil volume dismount: %s", what, out)
 	// the disk goes before anything mounts the volume again and tidies up
 	c.Detach("e17")
-	c.Must(c.Guest.WaitDiskGone(vm.SerialOf("e17"), time.Minute), "unplugging")
+	c.Must(c.Guest.WaitDiskGone(vm.GetSerial("e17"), time.Minute), "unplugging")
 	c.Guest.Kill(holder)
 	verifyAllClean(c, disk, what, false)
 }
@@ -68,7 +68,7 @@ func testRawWriteToLockedVolume(c *harness.Ctx, how string) {
 	c.RunPS(fmt.Sprintf(`1..200 | %% { [IO.File]::WriteAllText("%s:\f$_.txt", "x" * 5000) }`, letter), time.Minute)
 	e4test(c, "RAW_OK", fmt.Sprintf(`rawwrite %s: %s`, letter, how), 2*time.Minute)
 	c.Detach("e17raw")
-	c.Must(c.Guest.WaitDiskGone(vm.SerialOf("e17raw"), time.Minute), "unplugging")
+	c.Must(c.Guest.WaitDiskGone(vm.GetSerial("e17raw"), time.Minute), "unplugging")
 
 	f, err := os.Open(disk)
 

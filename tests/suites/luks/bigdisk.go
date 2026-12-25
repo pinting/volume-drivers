@@ -107,7 +107,7 @@ func bigDiskConfig(c *harness.Ctx, cfg BigConfig, seed uint64) {
 
 	c.Expect(strings.Contains(st, fmt.Sprintf("(%d bytes", int64(bigPayload))), "%s: the volume should be %d bytes:\n%s", cfg.Name, int64(bigPayload), st)
 
-	dev := guesttools.VolumeDevice(o.Volume)
+	dev := guesttools.GetVolumeDevice(o.Volume)
 
 	region(c, cfg.Name+": data the host encrypted", dev, seed+1, 0, "check", hostOff, hostLen)
 
@@ -117,7 +117,7 @@ func bigDiskConfig(c *harness.Ctx, cfg BigConfig, seed uint64) {
 		}
 	}
 
-	out := blktest(c, guesttools.Edge(dev), 10*time.Minute)
+	out := blktest(c, guesttools.EdgeArgs(dev), 10*time.Minute)
 
 	c.Expect(strings.Contains(out, "BLKTEST_OK"), "%s: bounds checks on the 3 TiB volume failed:\n%s", cfg.Name, out)
 	c.Close(fmt.Sprint(o.Volume))

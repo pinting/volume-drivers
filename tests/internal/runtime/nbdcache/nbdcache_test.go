@@ -173,9 +173,9 @@ func TestImageFailure(t *testing.T) {
 	}
 
 	s.mu.Lock()
-	s.f.Close()
+	s.file.Close()
 
-	s.f = ro
+	s.file = ro
 
 	s.mu.Unlock()
 
@@ -204,7 +204,7 @@ func TestCutCopy(t *testing.T) {
 	cut := func(p float64) []byte {
 		dst := img + ".cut"
 
-		if _, err := s.CutCopy(dst, 7, p); err != nil {
+		if _, err := s.CopyAfterCut(dst, 7, p); err != nil {
 			t.Fatal(err)
 		}
 

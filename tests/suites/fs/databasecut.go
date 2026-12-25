@@ -68,7 +68,7 @@ func databaseCut(c *harness.Ctx) {
 		}
 
 		copies[i] = c.Path(fmt.Sprintf("f40_cut%d.img", i))
-		res, err := v.Cache.CutCopy(copies[i], r.Uint64(), []float64{0, 0.5, 0.9}[i%3])
+		res, err := v.Cache.CopyAfterCut(copies[i], r.Uint64(), []float64{0, 0.5, 0.9}[i%3])
 
 		c.Must(err, "copying the disk")
 		c.Logf("F40: cut %d: %v, told %v", i, res, least[i])

@@ -46,14 +46,14 @@ func blktest(c *harness.Ctx, args string, timeout time.Duration) string {
 func runBlk(c *harness.Ctx, what string, b guesttools.BlkRun) string {
 	out := blktest(c, b.PSArgs(), time.Hour)
 
-	c.Expect(b.OK(out), "%s: blktest failed:\n%s", what, report.Tail(out, 3000))
+	c.Expect(b.Passed(out), "%s: blktest failed:\n%s", what, report.Tail(out, 3000))
 
 	return out
 }
 
 // region has blktest write or check a part of a device, and fails unless it goes well.
 func region(c *harness.Ctx, what, dev string, seed uint64, gen int, verb string, off, n int64) {
-	out := blktest(c, guesttools.Region(dev, seed, gen, verb, off, n), 10*time.Minute)
+	out := blktest(c, guesttools.RegionArgs(dev, seed, gen, verb, off, n), 10*time.Minute)
 
 	c.Expect(strings.Contains(out, "BLKTEST_OK"), "%s: %s of %d bytes at %d failed:\n%s", what, verb, n, off, report.Tail(out, 1500))
 }
@@ -61,7 +61,7 @@ func region(c *harness.Ctx, what, dev string, seed uint64, gen int, verb string,
 // checkPattern checks that a volume reads blktest's generation-0 pattern at a few places:
 // the right key decrypts it, and the payload starts where it should.
 func checkPattern(c *harness.Ctx, what string, vol int, seed uint64, size int64) {
-	dev := guesttools.VolumeDevice(vol)
+	dev := guesttools.GetVolumeDevice(vol)
 
 	for _, r := range [][2]int64{{0, 64 << 10}, {size / 2, 64 << 10}, {size - 64<<10, 64 << 10}} {
 		region(c, what+": the container's data", dev, seed, 0, "check", r[0], r[1])
@@ -134,7 +134,7 @@ func startAckWriter(c *harness.Ctx, id string, vol int, seed uint64, payload int
 
 	c.Remove(w.ack)
 
-	b := guesttools.BlkRun{Device: guesttools.VolumeDevice(vol), Seed: seed, Epochs: 100000, IOs: ios, Threads: 8, MaxSectors: maxSectors, AckLog: w.ack}
+	b := guesttools.BlkRun{Device: guesttools.GetVolumeDevice(vol), Seed: seed, Epochs: 100000, IOs: ios, Threads: 8, MaxSectors: maxSectors, AckLog: w.ack}
 	w.pid = c.Spawn(c.Tool("blktest.exe")+" "+b.Args(), w.out)
 
 	return w
@@ -148,7 +148,7 @@ func (w *ackWriter) runFor(d time.Duration) {
 
 // verify checks that the decrypted payload holds every acknowledged epoch, and returns how many there were.
 func (w *ackWriter) verify(what, img string) (acked int) {
-	acked = guesttools.LastAck(w.c.ReadText(w.ack))
+	acked = guesttools.ParseLastAck(w.c.ReadText(w.ack))
 
 	w.c.Expect(acked > 0, "%s: no epoch was acknowledged before it", what)
 

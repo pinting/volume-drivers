@@ -123,7 +123,7 @@ func testTrimPropagation(c *harness.Ctx, v *harness.Volume, sums image.Tree) {
 // trimmedByDelete writes 64 MiB, deletes them and waits for the TRIM: how many unmaps reached the disk, how many
 // blocks were zero before the delete, and how many requests WinLUKS passed down.
 func trimmedByDelete(c *harness.Ctx, v *harness.Volume, allow bool) (unmaps, zerosBefore int64, trims int) {
-	before, err := c.VM.BlockStats("f9")
+	before, err := c.VM.ReadBlockStats("f9")
 
 	c.Must(err, "block stats")
 	c.MustRunPS(harness.RenderPS(`
@@ -155,7 +155,7 @@ $f.Close()
 		trims = luks.TrimCount(c.ReadStatus())
 	}
 
-	after, err := c.VM.BlockStats("f9")
+	after, err := c.VM.ReadBlockStats("f9")
 
 	c.Must(err, "block stats")
 

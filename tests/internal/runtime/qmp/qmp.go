@@ -55,37 +55,28 @@ type message struct {
 
 // Conn is one QMP session. Its methods may be called from several goroutines.
 type Conn struct {
-	c       net.Conn
-	cmd     sync.Mutex // one command at a time
+	conn    net.Conn
+	command sync.Mutex // one command at a time
 	replies chan message
 	closed  chan struct{}
 }
 
 // Dial connects; events go to onEvent (may be nil), one after the other.
 func Dial(path string, onEvent func(Event)) (*Conn, error) {
-	c, err := net.DialTimeout("unix", path, 10*time.Second)
+	conn, err := net.DialTimeout("unix", path, 10*time.Second)
 
 	if err != nil {
 		return nil, err
 	}
 
-	q := &Conn{c: c, replies: make(chan message, 1), closed: make(chan struct{})}
-	greeted := make(chan struct{})
-
-	go q.read(onEvent, greeted)
-
-	select {
-	case <-greeted:
-	case <-q.closed:
-		return nil, ErrClosed
-	case <-time.After(30 * time.Second): // (hung, or serving another client)
-		c.Close()
-
-		return nil, ErrHung
+	q := &Conn{
+		conn:    conn,
+		replies: make(chan message, 1),
+		closed:  make(chan struct{}),
 	}
 
-	if _, err := q.Cmd("qmp_capabilities", nil); err != nil {
-		c.Close()
+	if err := q.start(onEvent); err != nil {
+		conn.Close()
 
 		return nil, err
 	}
@@ -93,10 +84,28 @@ func Dial(path string, onEvent func(Event)) (*Conn, error) {
 	return q, nil
 }
 
+func (q *Conn) start(onEvent func(Event)) error {
+	greeted := make(chan struct{})
+
+	go q.read(onEvent, greeted)
+
+	select {
+	case <-greeted:
+	case <-q.closed:
+		return ErrClosed
+	case <-time.After(30 * time.Second): // (hung, or serving another client)
+		return ErrHung
+	}
+
+	_, err := q.Cmd("qmp_capabilities", nil)
+
+	return err
+}
+
 func (q *Conn) read(onEvent func(Event), greeted chan struct{}) {
 	defer close(q.closed)
 
-	r := bufio.NewReaderSize(q.c, 64<<10)
+	r := bufio.NewReaderSize(q.conn, 64<<10)
 
 	for {
 		line, err := r.ReadBytes('\n')
@@ -126,7 +135,7 @@ func (q *Conn) read(onEvent func(Event), greeted chan struct{}) {
 
 // Close ends the session.
 func (q *Conn) Close() error {
-	return q.c.Close()
+	return q.conn.Close()
 }
 
 // Closed is closed when the session has ended.
@@ -136,16 +145,16 @@ func (q *Conn) Closed() <-chan struct{} {
 
 // Cmd runs one command and returns its "return" value (raw JSON).
 func (q *Conn) Cmd(name string, args Args) (json.RawMessage, error) {
-	q.cmd.Lock()
-	defer q.cmd.Unlock()
+	q.command.Lock()
+	defer q.command.Unlock()
 
-	msg := map[string]any{"execute": name}
+	request := map[string]any{"execute": name}
 
 	if args != nil {
-		msg["arguments"] = args
+		request["arguments"] = args
 	}
 
-	b, err := json.Marshal(msg)
+	data, err := json.Marshal(request)
 
 	if err != nil {
 		return nil, err
@@ -157,23 +166,27 @@ func (q *Conn) Cmd(name string, args Args) (json.RawMessage, error) {
 		limit = 15 * time.Minute
 	}
 
-	_ = q.c.SetWriteDeadline(time.Now().Add(limit))
+	_ = q.conn.SetWriteDeadline(time.Now().Add(limit))
 
-	if _, err := q.c.Write(append(b, '\n')); err != nil {
+	if _, err := q.conn.Write(append(data, '\n')); err != nil {
 		return nil, fmt.Errorf("QMP %s: %w", name, ErrClosed)
 	}
 
+	return q.waitReply(name, limit)
+}
+
+func (q *Conn) waitReply(name string, limit time.Duration) (json.RawMessage, error) {
 	select {
-	case m := <-q.replies:
-		if m.Error != nil {
-			return nil, &Error{Command: name, Class: m.Error.Class, Desc: m.Error.Desc}
+	case reply := <-q.replies:
+		if reply.Error != nil {
+			return nil, &Error{Command: name, Class: reply.Error.Class, Desc: reply.Error.Desc}
 		}
 
-		return m.Return, nil
+		return reply.Return, nil
 	case <-q.closed:
 		return nil, fmt.Errorf("QMP %s: %w", name, ErrClosed)
 	case <-time.After(limit):
-		q.c.Close() // a late answer would be taken for the next command's
+		q.conn.Close() // a late answer would be taken for the next command's
 
 		return nil, fmt.Errorf("QMP %s: %w", name, ErrHung)
 	}

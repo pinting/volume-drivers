@@ -155,7 +155,7 @@ func explorerOn(c *harness.Ctx, letter, folder string) int {
 }
 
 func explorerHandles(c *harness.Ctx, letter string) int {
-	return guesttools.Handles(c.RunPS(fmt.Sprintf("& %s handles explorer.exe %s:", c.Tool("fsx.exe"), letter), 2*time.Minute).Stdout)
+	return guesttools.ParseHandles(c.RunPS(fmt.Sprintf("& %s handles explorer.exe %s:", c.Tool("fsx.exe"), letter), 2*time.Minute).Stdout)
 }
 
 // putFiles copies files (plain ASCII names) onto a mounted volume through the guest.

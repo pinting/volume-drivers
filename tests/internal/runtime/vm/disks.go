@@ -4,6 +4,7 @@
 package vm
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -37,12 +38,14 @@ type Disk struct {
 
 var hotplugPorts = []string{"rp1", "rp2"}
 
-// blockNode are the arguments of blockdev-add for test disk id's medium.
-func blockNode(id, image string, o DiskOpts) qmp.Args {
+// createBlockNode returns the arguments of blockdev-add for test disk id's medium. A flush of the guest's needn't reach
+// the host's disk: only the host's crash would lose it.
+func createBlockNode(id, image string, o DiskOpts) qmp.Args {
 	file := map[string]any{"driver": "file", "filename": image, "aio": "threads"}
 
 	if o.Cache != nil {
-		file = map[string]any{"driver": "nbd", "server": map[string]any{"type": "unix", "path": o.Cache.Socket}, "export": "disk"}
+		server := map[string]any{"type": "unix", "path": o.Cache.Socket}
+		file = map[string]any{"driver": "nbd", "server": server, "export": "disk"}
 	}
 
 	discard := "unmap"
@@ -51,10 +54,14 @@ func blockNode(id, image string, o DiskOpts) qmp.Args {
 		discard = "ignore"
 	}
 
-	return qmp.Args{"driver": "raw", "node-name": "n" + id, "read-only": o.ReadOnly,
-		"discard": discard, "file": file,
-		// (a flush of the guest's needn't reach the host's disk: only the host's crash would lose it)
-		"cache": map[string]any{"direct": false, "no-flush": true}}
+	return qmp.Args{
+		"driver":    "raw",
+		"node-name": "n" + id,
+		"read-only": o.ReadOnly,
+		"discard":   discard,
+		"file":      file,
+		"cache":     map[string]any{"direct": false, "no-flush": true},
+	}
 }
 
 // device is the QOM path of the device that does test disk id's I/O.
@@ -68,11 +75,17 @@ func (d *Disk) device(id string) string {
 	return dev
 }
 
-// freePort returns a PCIe hotplug port without a disk, or "".
-func (m *Machine) freePort() string {
-	for _, p := range hotplugPorts {
-		if !slices.ContainsFunc(slices.Collect(maps.Values(m.disks)), func(d *Disk) bool { return d.port == p }) {
-			return p
+// findFreePort returns a PCIe hotplug port without a disk, or "".
+func (m *Machine) findFreePort() string {
+	var used []string
+
+	for _, disk := range m.disks {
+		used = append(used, disk.port)
+	}
+
+	for _, port := range hotplugPorts {
+		if !slices.Contains(used, port) {
+			return port
 		}
 	}
 
@@ -81,53 +94,64 @@ func (m *Machine) freePort() string {
 
 // Attach hot-plugs image as test disk id: USB storage, or NVMe.
 func (m *Machine) Attach(id, image string, o DiskOpts) error {
-	if o.Sector == 0 {
-		o.Sector = 512
-	}
-
-	if o.Phys == 0 {
-		o.Phys = o.Sector
-	}
-
-	if o.Serial == "" {
-		o.Serial = SerialOf(id)
-	}
-
 	if m.disks[id] != nil {
 		return fmt.Errorf("there's a disk %s already", id)
 	}
 
-	d := &Disk{Image: image, Opts: o}
-	args := qmp.Args{"id": "d" + id, "drive": "n" + id, "serial": o.Serial, "logical_block_size": o.Sector,
-		"physical_block_size": o.Phys}
+	o.Sector = cmp.Or(o.Sector, 512)
+	o.Phys = cmp.Or(o.Phys, o.Sector)
+	o.Serial = cmp.Or(o.Serial, GetSerial(id))
+	disk := &Disk{Image: image, Opts: o}
 
 	if o.NVMe {
-		if d.port = m.freePort(); d.port == "" {
+		disk.port = m.findFreePort()
+
+		if disk.port == "" {
 			return fmt.Errorf("no free PCIe hotplug port for %s", id)
-		}
-
-		args["driver"], args["bus"] = "nvme", d.port
-	} else {
-		args["driver"], args["bus"], args["removable"] = "usb-storage", "xhci.0", o.Removable
-
-		if o.Cache != nil {
-			args["write-cache"] = "on"
 		}
 	}
 
-	if err := m.QMP("blockdev-add", blockNode(id, image, o), nil); err != nil {
+	if err := m.QMP("blockdev-add", createBlockNode(id, image, o), nil); err != nil {
 		return err
 	}
 
-	if err := m.QMP("device_add", args, nil); err != nil {
+	if err := m.QMP("device_add", disk.createDevice(id), nil); err != nil {
 		_ = m.QMP("blockdev-del", qmp.Args{"node-name": "n" + id}, nil)
 
 		return err
 	}
 
-	m.disks[id] = d
+	m.disks[id] = disk
 
 	return nil
+}
+
+// createDevice returns the arguments of device_add for test disk id.
+func (d *Disk) createDevice(id string) qmp.Args {
+	args := qmp.Args{
+		"id":                  "d" + id,
+		"drive":               "n" + id,
+		"serial":              d.Opts.Serial,
+		"logical_block_size":  d.Opts.Sector,
+		"physical_block_size": d.Opts.Phys,
+	}
+
+	if d.Opts.NVMe {
+		args["driver"] = "nvme"
+		args["bus"] = d.port
+
+		return args
+	}
+
+	args["driver"] = "usb-storage"
+	args["bus"] = "xhci.0"
+	args["removable"] = d.Opts.Removable
+
+	if d.Opts.Cache != nil {
+		args["write-cache"] = "on"
+	}
+
+	return args
 }
 
 // ChangeMedium swaps the medium of test disk id (attached with Removable) for image, as
@@ -148,7 +172,7 @@ func (m *Machine) ChangeMedium(id, image string) error {
 		{"blockdev-open-tray", qmp.Args{"id": dev, "force": true}},
 		{"blockdev-remove-medium", qmp.Args{"id": dev}},
 		{"blockdev-del", qmp.Args{"node-name": node}},
-		{"blockdev-add", blockNode(id, image, DiskOpts{})},
+		{"blockdev-add", createBlockNode(id, image, DiskOpts{})},
 		{"blockdev-insert-medium", qmp.Args{"id": dev, "node-name": node}},
 		{"blockdev-close-tray", qmp.Args{"id": dev}},
 	} {
@@ -178,8 +202,8 @@ func (m *Machine) SlowWrites(id string, bytesPerSecond int64) error {
 		"bps": 0, "bps_rd": 0, "bps_wr": bytesPerSecond, "iops": 0, "iops_rd": 0, "iops_wr": 0}, nil)
 }
 
-// SerialOf is the serial number a test disk gets by default.
-func SerialOf(id string) string {
+// GetSerial is the serial number a test disk gets by default.
+func GetSerial(id string) string {
 	s := "WL" + strings.ToUpper(id)
 
 	if len(s) > 20 {
@@ -197,47 +221,52 @@ func (m *Machine) Detach(id string) error {
 }
 
 func (m *Machine) unplug(id string) error {
-	var qe *qmp.Error
-	refused := func(err error, why string) bool { return errors.As(err, &qe) && strings.Contains(qe.Desc, why) }
-
-	if err := m.QMP("device_del", qmp.Args{"id": "d" + id}, nil); err != nil && !refused(err, "not found") {
+	if err := m.QMP("device_del", qmp.Args{"id": "d" + id}, nil); err != nil && !isRefused(err, "not found") {
 		return err
 	}
 
-	// an NVMe disk goes when the guest has let go of it
-	var err error
-
-	if !wait.Until(30*time.Second, 50*time.Millisecond, func() bool {
-		var devs []struct {
-			Name string `json:"name"`
-		}
-
-		if err = m.QMP("qom-list", qmp.Args{"path": "/machine/peripheral"}, &devs); err != nil {
-			return true
-		}
-
-		return !slices.ContainsFunc(devs, func(d struct {
-			Name string `json:"name"`
-		}) bool {
-			return d.Name == "d"+id
-		})
-	}) {
-		return fmt.Errorf("the guest doesn't let go of the disk %s", id)
-	}
-
-	if err != nil {
+	if err := m.waitUnplugged(id); err != nil {
 		return err
 	}
 
 	return wait.Tries(40, 250*time.Millisecond, func() error {
 		err := m.QMP("blockdev-del", qmp.Args{"node-name": "n" + id}, nil)
 
-		if refused(err, "Failed to find node") {
+		if isRefused(err, "Failed to find node") {
 			return nil
 		}
 
 		return err
 	})
+}
+
+// waitUnplugged waits until the guest has let go of an NVMe disk. Others go at once.
+func (m *Machine) waitUnplugged(id string) error {
+	var err error
+
+	gone := wait.Until(30*time.Second, 50*time.Millisecond, func() bool {
+		var devices []deviceName
+
+		err = m.QMP("qom-list", qmp.Args{"path": "/machine/peripheral"}, &devices)
+
+		return err != nil || !slices.Contains(devices, deviceName{Name: "d" + id})
+	})
+
+	if !gone {
+		return fmt.Errorf("the guest doesn't let go of the disk %s", id)
+	}
+
+	return err
+}
+
+type deviceName struct {
+	Name string `json:"name"`
+}
+
+func isRefused(err error, why string) bool {
+	var refusal *qmp.Error
+
+	return errors.As(err, &refusal) && strings.Contains(refusal.Desc, why)
 }
 
 // DetachAll unplugs every test disk.
@@ -269,34 +298,40 @@ type BlockStats struct {
 	WrOperations    int64 `json:"wr_operations"`
 }
 
-// BlockStats returns the I/O counters of test disk id.
-func (m *Machine) BlockStats(id string) (BlockStats, error) {
-	var all []struct {
-		Device   string     `json:"device"`
-		QDev     string     `json:"qdev"`
-		NodeName string     `json:"node-name"`
-		Stats    BlockStats `json:"stats"`
-	}
+// ReadBlockStats returns the I/O counters of test disk id.
+func (m *Machine) ReadBlockStats(id string) (BlockStats, error) {
+	var devices, nodes []blockStatsEntry
 
-	if err := m.QMP("query-blockstats", nil, &all); err != nil {
+	if err := m.QMP("query-blockstats", nil, &devices); err != nil {
 		return BlockStats{}, err
 	}
 
-	for _, d := range all {
-		if strings.Contains(d.QDev, "/d"+id+"/") || strings.HasSuffix(d.QDev, "/d"+id) || d.QDev == "d"+id || d.Device == "n"+id {
-			return d.Stats, nil
+	for _, entry := range devices {
+		if entry.isDisk(id) {
+			return entry.Stats, nil
 		}
 	}
 
-	if err := m.QMP("query-blockstats", qmp.Args{"query-nodes": true}, &all); err != nil {
+	if err := m.QMP("query-blockstats", qmp.Args{"query-nodes": true}, &nodes); err != nil {
 		return BlockStats{}, err
 	}
 
-	for _, d := range all {
-		if d.NodeName == "n"+id {
-			return d.Stats, nil
+	for _, entry := range nodes {
+		if entry.NodeName == "n"+id {
+			return entry.Stats, nil
 		}
 	}
 
 	return BlockStats{}, fmt.Errorf("no block stats for %s", id)
+}
+
+type blockStatsEntry struct {
+	Device   string     `json:"device"`
+	QDev     string     `json:"qdev"`
+	NodeName string     `json:"node-name"`
+	Stats    BlockStats `json:"stats"`
+}
+
+func (e blockStatsEntry) isDisk(id string) bool {
+	return strings.Contains(e.QDev, "/d"+id+"/") || strings.HasSuffix(e.QDev, "/d"+id) || e.QDev == "d"+id || e.Device == "n"+id
 }

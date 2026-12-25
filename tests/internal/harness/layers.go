@@ -285,7 +285,7 @@ func (e *Env) Use(p Profile) error {
 	e.current = p
 	e.dirty = ""
 
-	e.VM.Log()
+	e.VM.LogSetup()
 
 	return nil
 }

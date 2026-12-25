@@ -13,6 +13,7 @@ import (
 func ptr[T any](p *T) unsafe.Pointer {
 	return unsafe.Pointer(p)
 }
+
 func sizeof[T any](v T) uintptr {
 	return unsafe.Sizeof(v)
 }

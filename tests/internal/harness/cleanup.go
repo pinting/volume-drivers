@@ -28,7 +28,7 @@ func (c *Ctx) settle() []string {
 
 	problems := c.cleanup()
 
-	if crashes := c.VM.Crashes(); len(crashes) > 0 {
+	if crashes := c.VM.TakeCrashes(); len(crashes) > 0 {
 		problems = append(problems, "Windows crashed during the test: "+strings.Join(crashes, "; "))
 	}
 
@@ -40,7 +40,7 @@ func (c *Ctx) settle() []string {
 func (c *Ctx) examineDeadWindows() []string {
 	var problems []string
 
-	if len(c.VM.Crashes()) == 0 && c.VM.Up() == nil {
+	if len(c.VM.TakeCrashes()) == 0 && c.VM.Up() == nil {
 		problems = append(problems, c.VM.Diagnose("hang"))
 	}
 
@@ -60,8 +60,8 @@ func (c *Ctx) examineDeadWindows() []string {
 
 func (c *Ctx) analyzeDeadWindows() (string, error) {
 	switch {
-	case len(c.VM.Crashes()) > 0:
-		return c.VM.Autopsy()
+	case len(c.VM.TakeCrashes()) > 0:
+		return c.VM.AnalyzeCrash()
 	case c.VM.Up() == nil: // (it hangs)
 		return c.VM.CrashDump("!locks", "!stacks 2")
 	default:

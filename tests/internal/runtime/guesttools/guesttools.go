@@ -6,14 +6,16 @@
 package guesttools
 
 import (
+	"cmp"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
 
-// VolumeDevice is the device path of WinLUKS volume n (for raw I/O).
-func VolumeDevice(n int) string {
+// GetVolumeDevice is the device path of WinLUKS volume n (for raw I/O).
+func GetVolumeDevice(n int) string {
 	return fmt.Sprintf(`\\?\GLOBALROOT\Device\WinLuksVolume%d`, n)
 }
 
@@ -36,18 +38,11 @@ type BlkRun struct {
 // DefaultVerify checks the device against generation 0 first and the model at the end.
 var DefaultVerify = []string{"--verify-start", "--verify-end"}
 
-func dash(s string) string {
-	if s == "" {
-		return "-"
-	}
-
-	return s
-}
-
 // Args are the tool's arguments (after the executable).
 func (b BlkRun) Args() string {
-	return fmt.Sprintf("run %s %d %d %d %d %d %d %s %s %s", b.Device, b.Seed, b.Epochs, b.IOs, b.Threads, b.MaxSectors, b.Trims,
-		dash(b.AckLog), dash(b.MapOut), strings.Join(b.Flags, " "))
+	return fmt.Sprintf("run %s %d %d %d %d %d %d %s %s %s",
+		b.Device, b.Seed, b.Epochs, b.IOs, b.Threads, b.MaxSectors, b.Trims,
+		cmp.Or(b.AckLog, "-"), cmp.Or(b.MapOut, "-"), strings.Join(b.Flags, " "))
 }
 
 // PSArgs quotes the device for PowerShell's call operator.
@@ -55,40 +50,31 @@ func (b BlkRun) PSArgs() string {
 	return strings.Replace(b.Args(), b.Device, "'"+b.Device+"'", 1)
 }
 
-// OK reports whether a blktest run finished cleanly (with the verifications it asked for).
-func (b BlkRun) OK(out string) bool {
+// Passed reports whether a blktest run finished cleanly (with the verifications it asked for).
+func (b BlkRun) Passed(out string) bool {
 	if !strings.Contains(out, "BLKTEST_OK") {
 		return false
 	}
 
-	for _, f := range b.Flags {
-		switch f {
-		case "--verify-start":
-			if !strings.Contains(out, "VERIFY start: ok") {
-				return false
-			}
-		case "--verify-end":
-			if !strings.Contains(out, "VERIFY end: ok") {
-				return false
-			}
-		}
+	if slices.Contains(b.Flags, "--verify-start") && !strings.Contains(out, "VERIFY start: ok") {
+		return false
 	}
 
-	return true
+	return !slices.Contains(b.Flags, "--verify-end") || strings.Contains(out, "VERIFY end: ok")
 }
 
-// Region is "blktest region": write or check one byte range at a generation.
-func Region(dev string, seed uint64, gen int, verb string, off, length int64) string {
+// RegionArgs is "blktest region": write or check one byte range at a generation.
+func RegionArgs(dev string, seed uint64, gen int, verb string, off, length int64) string {
 	return fmt.Sprintf("region '%s' %d %d %s %d %d", dev, seed, gen, verb, off, length)
 }
 
-// Edge is "blktest edge": bounds, alignment, odd buffers, big transfers.
-func Edge(dev string) string {
+// EdgeArgs is "blktest edge": bounds, alignment, odd buffers, big transfers.
+func EdgeArgs(dev string) string {
 	return fmt.Sprintf("edge '%s'", dev)
 }
 
-// Bench is "blktest bench".
-func Bench(dev string, mib, blockKiB, depth int, random bool) string {
+// BenchArgs is "blktest bench".
+func BenchArgs(dev string, mib, blockKiB, depth int, random bool) string {
 	s := fmt.Sprintf("bench '%s' %d %d %d", dev, mib, blockKiB, depth)
 
 	if random {
@@ -100,31 +86,33 @@ func Bench(dev string, mib, blockKiB, depth int, random bool) string {
 
 var benchRE = regexp.MustCompile(`write (\d+) MB/s, read (\d+) MB/s`)
 
-// BenchResult parses a bench's write and read speed (MB/s).
-func BenchResult(out string) (w, r int, ok bool) {
-	m := benchRE.FindStringSubmatch(out)
+// ParseBench parses a bench's write and read speed (MB/s).
+func ParseBench(out string) (int, int, bool) {
+	found := benchRE.FindStringSubmatch(out)
 
-	if m == nil {
+	if found == nil {
 		return 0, 0, false
 	}
 
-	w, _ = strconv.Atoi(m[1])
-	r, _ = strconv.Atoi(m[2])
+	write, _ := strconv.Atoi(found[1])
+	read, _ := strconv.Atoi(found[2])
 
-	return w, r, true
+	return write, read, true
 }
 
-// LastAck returns the last epoch an acknowledgement log ("E <n>" lines) acknowledged.
-func LastAck(text string) int {
+// ParseLastAck returns the last epoch an acknowledgement log ("E <n>" lines) acknowledged.
+func ParseLastAck(text string) int {
 	last := 0
 
-	for _, l := range strings.Split(text, "\n") {
-		p := strings.Fields(l)
+	for _, line := range strings.Split(text, "\n") {
+		fields := strings.Fields(line)
 
-		if len(p) == 2 && p[0] == "E" {
-			if n, err := strconv.Atoi(p[1]); err == nil {
-				last = n
-			}
+		if len(fields) != 2 || fields[0] != "E" {
+			continue
+		}
+
+		if epoch, err := strconv.Atoi(fields[1]); err == nil {
+			last = epoch
 		}
 	}
 
@@ -133,8 +121,8 @@ func LastAck(text string) int {
 
 var handlesRE = regexp.MustCompile(`HANDLES (\d+)`)
 
-// Handles parses "fsx handles" (-1 if it printed no count).
-func Handles(out string) int {
+// ParseHandles parses "fsx handles" (-1 if it printed no count).
+func ParseHandles(out string) int {
 	m := handlesRE.FindStringSubmatch(out)
 
 	if m == nil {

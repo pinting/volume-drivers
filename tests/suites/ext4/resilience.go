@@ -256,7 +256,7 @@ func testRemoval(c *harness.Ctx) {
 		map[string]string{"l": letter}))
 
 	c.Detach("e15")
-	c.Must(c.Guest.WaitDiskGone(vm.SerialOf("e15"), time.Minute), "unplugging")
+	c.Must(c.Guest.WaitDiskGone(vm.GetSerial("e15"), time.Minute), "unplugging")
 	c.RunPS(fmt.Sprintf("Get-ChildItem %s:\\ -ErrorAction SilentlyContinue | Out-Null; Get-Content %s:\\a.txt -ErrorAction SilentlyContinue | Out-Null", letter, letter), time.Minute)
 	c.Guest.Kill(pid)
 	verifyAllClean(c, disk, "E15 after surprise removal", false)
@@ -297,7 +297,7 @@ for ($i = 0; $i -lt {{n}}; $i++) { [IO.File]::WriteAllText("$v\copy\f$i.txt", "f
 Start-Sleep 1`, map[string]string{"l": letter, "n": fmt.Sprint(files)}), 2*time.Minute)
 
 	c.Detach("e15q")
-	c.Must(c.Guest.WaitDiskGone(vm.SerialOf("e15q"), time.Minute), "unplugging")
+	c.Must(c.Guest.WaitDiskGone(vm.GetSerial("e15q"), time.Minute), "unplugging")
 
 	img := singlePartition(c, disk, "E15")
 

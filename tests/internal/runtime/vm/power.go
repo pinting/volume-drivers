@@ -75,50 +75,55 @@ func (m *Machine) Suspend(asleep time.Duration) error {
 // through a FIFO at path to scan, which must read it to the end: an 8 GiB guest's memory
 // needn't be in a file (the work directory is in the host's RAM).
 func (m *Machine) ScanRAM(path string, scan func(io.Reader) error) error {
-	_ = os.Remove(path)
-	abs, _ := filepath.Abs(path)
+	pipe, err := filepath.Abs(path)
 
-	if err := syscall.Mkfifo(abs, 0o600); err != nil {
+	if err != nil {
 		return err
 	}
 
-	defer os.Remove(abs)
+	_ = os.Remove(pipe)
 
-	done := make(chan error, 1)
-
-	go func() {
-		f, err := os.Open(abs) // (waits for QEMU to open it)
-
-		if err != nil {
-			done <- err
-
-			return
-		}
-
-		defer f.Close()
-
-		err = scan(f)
-		_, _ = io.Copy(io.Discard, f) // (QEMU mustn't block on a full pipe)
-
-		done <- err
-	}()
-
-	qerr := m.QMP("dump-guest-memory", qmp.Args{"paging": false, "protocol": "file:" + abs}, nil)
-
-	if qerr != nil {
-		// QEMU may not have opened it: let the reader go (EOF)
-		if w, err := os.OpenFile(abs, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
-			w.Close()
-		}
+	if err := syscall.Mkfifo(pipe, 0o600); err != nil {
+		return err
 	}
 
-	serr := <-done
+	defer os.Remove(pipe)
 
-	if qerr != nil {
-		return qerr
+	scanned := make(chan error, 1)
+
+	go func() { scanned <- scanPipe(pipe, scan) }()
+
+	if err := m.QMP("dump-guest-memory", qmp.Args{"paging": false, "protocol": "file:" + pipe}, nil); err != nil {
+		releaseReader(pipe)
+
+		<-scanned
+
+		return err
 	}
 
-	return serr
+	return <-scanned
+}
+
+func scanPipe(pipe string, scan func(io.Reader) error) error {
+	file, err := os.Open(pipe) // (waits for QEMU to open it)
+
+	if err != nil {
+		return err
+	}
+
+	defer file.Close()
+
+	err = scan(file)
+	_, _ = io.Copy(io.Discard, file) // (QEMU mustn't block on a full pipe)
+
+	return err
+}
+
+// releaseReader ends a read of the pipe if QEMU has never opened it.
+func releaseReader(pipe string) {
+	if file, err := os.OpenFile(pipe, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
+		file.Close()
+	}
 }
 
 // Hibernation describes one S4 cycle.

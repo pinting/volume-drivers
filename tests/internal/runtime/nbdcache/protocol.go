@@ -35,19 +35,23 @@ var be = binary.BigEndian
 
 func (s *Server) accept() {
 	for {
-		c, err := s.ln.Accept()
+		conn, err := s.listener.Accept()
 
 		if err != nil {
 			return
 		}
 
-		s.mu.Lock()
+		s.countClient(1)
 
-		s.clients++
-
-		s.mu.Unlock()
-		go s.serve(c)
+		go s.serve(conn)
 	}
+}
+
+func (s *Server) countClient(n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.clients += n
 }
 
 func readFull(c net.Conn, n int) ([]byte, error) {
@@ -55,107 +59,6 @@ func readFull(c net.Conn, n int) ([]byte, error) {
 	_, err := io.ReadFull(c, b)
 
 	return b, err
-}
-
-// option is what a client asks for before the disk's I/O starts.
-type option struct{ id, length uint32 }
-
-func readOption(c net.Conn) (o option, err error) {
-	h, err := readFull(c, 16)
-
-	if err != nil {
-		return o, err
-	}
-
-	if be.Uint64(h) != ihaveopt {
-		return o, errors.New("bad option magic")
-	}
-
-	o = option{id: be.Uint32(h[8:]), length: be.Uint32(h[12:])}
-	_, err = io.CopyN(io.Discard, c, int64(o.length)) // (the name of the export: there is one only)
-
-	return o, err
-}
-
-// reply answers an option.
-func (o option) reply(c net.Conn, typ uint32, data []byte) error {
-	h := make([]byte, 20, 20+len(data))
-
-	be.PutUint64(h[0:], optReplyMagic)
-	be.PutUint32(h[8:], o.id)
-	be.PutUint32(h[12:], typ)
-	be.PutUint32(h[16:], uint32(len(data)))
-
-	_, err := c.Write(append(h, data...))
-
-	return err
-}
-
-// handshake greets a client and answers its options, until it wants to start with the disk's I/O.
-func (s *Server) handshake(c net.Conn) error {
-	hello := make([]byte, 18)
-
-	be.PutUint64(hello[0:], nbdMagic)
-	be.PutUint64(hello[8:], ihaveopt)
-	be.PutUint16(hello[16:], 1|2) // FIXED_NEWSTYLE, NO_ZEROES
-
-	if _, err := c.Write(hello); err != nil {
-		return err
-	}
-
-	flags, err := readFull(c, 4)
-
-	if err != nil {
-		return err
-	}
-
-	noZeroes := be.Uint32(flags)&2 != 0
-	export := be.AppendUint16(be.AppendUint64(nil, uint64(s.size)), transmissionFlags)
-
-	for {
-		o, err := readOption(c)
-
-		if err != nil {
-			return err
-		}
-
-		switch o.id {
-		case optExportName:
-			if !noZeroes {
-				export = append(export, make([]byte, 124)...)
-			}
-
-			_, err := c.Write(export)
-
-			return err
-		case optGo, optInfo:
-			blocks := be.AppendUint16(nil, infoBlockSize)
-
-			for _, size := range []uint32{1, 4096, 32 << 20} { // the smallest, the best, the biggest
-				blocks = be.AppendUint32(blocks, size)
-			}
-
-			err = errors.Join(o.reply(c, repInfo, append(be.AppendUint16(nil, infoExport), export...)),
-				o.reply(c, repInfo, blocks), o.reply(c, repAck, nil))
-
-			if err != nil || o.id == optGo {
-				return err
-			}
-		case optAbort:
-			_ = o.reply(c, repAck, nil)
-
-			return errors.New("client aborted")
-		case optList:
-			const name = "disk"
-			err = errors.Join(o.reply(c, repServer, append(be.AppendUint32(nil, uint32(len(name))), name...)), o.reply(c, repAck, nil))
-		default:
-			err = o.reply(c, repErrUnsup, nil)
-		}
-
-		if err != nil {
-			return err
-		}
-	}
 }
 
 // request is one of the disk's I/O.
@@ -167,140 +70,102 @@ type request struct {
 	payload []byte // of a write
 }
 
-func readRequest(c net.Conn) (r request, err error) {
-	h, err := readFull(c, 28)
+func readRequest(conn net.Conn) (request, error) {
+	header, err := readFull(conn, 28)
 
 	if err != nil {
-		return r, err
+		return request{}, err
 	}
 
-	if be.Uint32(h) != reqMagic {
-		return r, errors.New("bad request magic")
+	if be.Uint32(header) != reqMagic {
+		return request{}, errors.New("bad request magic")
 	}
 
-	r = request{fua: be.Uint16(h[4:])&cmdFlagFUA != 0, typ: be.Uint16(h[6:]), handle: be.Uint64(h[8:]),
-		off: int64(be.Uint64(h[16:])), n: int64(be.Uint32(h[24:]))}
+	r := request{
+		fua:    be.Uint16(header[4:])&cmdFlagFUA != 0,
+		typ:    be.Uint16(header[6:]),
+		handle: be.Uint64(header[8:]),
+		off:    int64(be.Uint64(header[16:])),
+		n:      int64(be.Uint32(header[24:])),
+	}
 
 	if r.typ == cmdWrite {
-		r.payload, err = readFull(c, int(r.n))
+		r.payload, err = readFull(conn, int(r.n))
 	}
 
 	return r, err
 }
 
-func (r request) writes() bool {
+func (r request) isWrite() bool {
 	return r.typ == cmdWrite || r.typ == cmdWriteZeroes || r.typ == cmdTrim
 }
 
-func (s *Server) serve(c net.Conn) {
-	defer func() {
-		c.Close()
-		s.mu.Lock()
+func (s *Server) serve(conn net.Conn) {
+	defer s.countClient(-1)
+	defer conn.Close()
 
-		s.clients--
-
-		s.mu.Unlock()
-	}()
-
-	if s.handshake(c) != nil {
+	if s.handshake(conn) != nil {
 		return
 	}
 
 	for {
-		r, err := readRequest(c)
+		r, err := readRequest(conn)
 
 		if err != nil || r.typ == cmdDisc {
 			return
 		}
 
-		data, errno, ok := s.perform(r)
+		data, errno, err := s.perform(r)
 
-		if !ok {
+		if err != nil {
 			return
 		}
 
-		h := make([]byte, 16, 16+len(data))
+		reply := be.AppendUint32(nil, simpleReplyMagic)
+		reply = be.AppendUint32(reply, errno)
+		reply = be.AppendUint64(reply, r.handle)
 
-		be.PutUint32(h, simpleReplyMagic)
-		be.PutUint32(h[4:], errno)
-		be.PutUint64(h[8:], r.handle)
-
-		if _, err := c.Write(append(h, data...)); err != nil {
+		if _, err := conn.Write(append(reply, data...)); err != nil {
 			return
 		}
 	}
 }
 
-// perform does what a request wants; not ok: the server has been stopped.
-func (s *Server) perform(r request) (data []byte, errno uint32, ok bool) {
+// perform does what a request wants and returns what it reads and the error number that the client gets.
+func (s *Server) perform(r request) ([]byte, uint32, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if s.f == nil {
-		return nil, 0, false
+	if s.file == nil {
+		return nil, 0, errStopped
 	}
 
-	if a := s.armed; a != nil && r.writes() {
-		a.left--
-
-		if a.left <= 0 && !a.fired {
-			s.armed = nil
-			a.fired = true
-
-			a.done <- s.crashLocked(a.seed, a.p)
-		}
+	if r.isWrite() {
+		s.countDown()
 	}
 
-	if errno = s.fault(r); errno != 0 {
-		return nil, errno, true
+	if errno := s.findFault(r); errno != 0 {
+		return nil, errno, nil
 	}
 
 	data, err := s.access(r)
 
 	switch {
 	case errors.Is(err, syscall.ENOSPC):
-		return nil, eNoSpc, true
+		return nil, eNoSpc, nil
 	case errors.Is(err, errUnknown):
-		return nil, eInval, true
+		return nil, eInval, nil
 	case err != nil:
-		return nil, eIO, true
+		return nil, eIO, nil
+	default:
+		return data, 0, nil
 	}
-
-	return data, 0, true
 }
 
-// fault is the error a request gets before the disk's contents matter, or 0.
-func (s *Server) fault(r request) uint32 {
-	switch {
-	case s.off:
-		s.stats.FailedWhileOff++
-
-		return eIO
-	case s.refuse && r.writes():
-		s.stats.Refused++
-
-		return eIO
-	case (r.typ == cmdRead || r.writes()) && r.off+r.n > s.size:
-		if r.typ == cmdWrite {
-			return eNoSpc
-		}
-
-		return eInval
-	// (QEMU makes an aborted command of eIO, which Windows tries again for 30 seconds)
-	case (r.typ == cmdWrite || r.typ == cmdWriteZeroes) && s.unwritable(r.off, r.n):
-		s.stats.FailedWrites++
-
-		return eInval
-	case r.typ == cmdRead && s.unreadable(r.off, r.n):
-		s.stats.FailedReads++
-
-		return eInval
-	}
-
-	return 0
-}
-
-var errUnknown = errors.New("unknown command")
+var (
+	errUnknown = errors.New("unknown command")
+	errStopped = errors.New("the server has been stopped")
+)
 
 func (s *Server) access(r request) ([]byte, error) {
 	switch r.typ {
@@ -330,7 +195,7 @@ func (s *Server) access(r request) ([]byte, error) {
 		s.stats.Flushes++
 
 		return nil, s.flush()
+	default:
+		return nil, errUnknown
 	}
-
-	return nil, errUnknown
 }

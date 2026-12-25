@@ -13,69 +13,56 @@ import (
 
 // The disk's two layers: the image file is what the medium holds, pending what only its cache does.
 
-// failed keeps the first error of the image file (the host's: its work directory is full, say),
+// keepError keeps the first error of the image file (the host's: its work directory is full, say),
 // for Err. The guest gets it as an I/O error; without that, a write that never reached the image
 // would look like one that the drivers under test lost.
-func (s *Server) failed(err error) error {
-	if err != nil && s.err == nil && s.f != nil { // (nil: stopped)
+func (s *Server) keepError(err error) error {
+	if err != nil && s.err == nil && s.file != nil { // (nil: stopped)
 		s.err = fmt.Errorf("the host can't store %s: %w", s.path, err)
 	}
 
 	return err
 }
 
-// durable reads what the medium holds (zeros past the image's end).
-func (s *Server) durable(off, n int64) ([]byte, error) {
+// readMedium reads what the medium holds (zeros past the image's end).
+func (s *Server) readMedium(off, n int64) ([]byte, error) {
 	b := make([]byte, n)
 
-	if _, err := s.f.ReadAt(b, off); err != nil && !errors.Is(err, io.EOF) {
-		return nil, s.failed(err)
+	if _, err := s.file.ReadAt(b, off); err != nil && !errors.Is(err, io.EOF) {
+		return nil, s.keepError(err)
 	}
 
 	return b, nil
 }
 
 func (s *Server) store(atom int64, b []byte) error {
-	_, err := s.f.WriteAt(b, atom*s.atom)
+	_, err := s.file.WriteAt(b, atom*s.atom)
 
-	return s.failed(err)
+	return s.keepError(err)
 }
 
 func newest(versions [][]byte) []byte {
 	return versions[len(versions)-1]
 }
 
-// unreadable tells whether a read hits one of the bad parts (see FailReads).
-func (s *Server) unreadable(off, n int64) bool {
-	for _, r := range s.bad {
-		for a := max(off, r.Start) / s.atom; a*s.atom < min(off+n, r.End); a++ {
-			if !s.healed[a] {
-				return true
-			}
-		}
-	}
-
-	return false
-}
-
-func (s *Server) unwritable(off, n int64) bool {
-	return slices.ContainsFunc(s.badW, func(r Range) bool { return off < r.End && off+n > r.Start })
-}
-
 func (s *Server) read(off, n int64) ([]byte, error) {
-	out, err := s.durable(off, n)
+	out, err := s.readMedium(off, n)
 
 	if err != nil || len(s.pending) == 0 {
 		return out, err
 	}
 
-	for a := off / s.atom; a <= (off+n-1)/s.atom; a++ {
-		if v := s.pending[a]; len(v) > 0 {
-			st := a * s.atom
-			lo, hi := max(st, off), min(st+s.atom, off+n)
+	for atom := off / s.atom; atom <= (off+n-1)/s.atom; atom++ {
+		versions := s.pending[atom]
 
-			copy(out[lo-off:hi-off], newest(v)[lo-st:hi-st])
+		if len(versions) == 0 {
+			continue
 		}
+
+		start := atom * s.atom
+		low, high := max(start, off), min(start+s.atom, off+n)
+
+		copy(out[low-off:high-off], newest(versions)[low-start:high-start])
 	}
 
 	return out, nil
@@ -84,66 +71,88 @@ func (s *Server) read(off, n int64) ([]byte, error) {
 func (s *Server) write(off int64, data []byte, fua bool) error {
 	n := int64(len(data))
 
-	for a := off / s.atom; a <= (off+n-1)/s.atom; a++ {
-		st := a * s.atom
-		lo, hi := max(st, off), min(st+s.atom, off+n)
-		nv := make([]byte, s.atom)
+	for atom := off / s.atom; atom <= (off+n-1)/s.atom; atom++ {
+		start := atom * s.atom
+		low, high := max(start, off), min(start+s.atom, off+n)
+		whole := high-low == s.atom
+		version, err := s.createVersion(atom, whole)
 
-		if hi-lo < s.atom { // part of an atom: the rest stays as it is
-			if v := s.pending[a]; len(v) > 0 {
-				copy(nv, newest(v))
-			} else if old, err := s.durable(st, s.atom); err != nil {
-				return err
-			} else {
-				copy(nv, old)
-			}
+		if err != nil {
+			return err
 		}
 
-		copy(nv[lo-st:hi-st], data[lo-off:hi-off])
+		copy(version[low-start:high-start], data[low-off:high-off])
 
-		if len(s.bad) > 0 && hi-lo == s.atom {
-			s.healed[a] = true
+		if whole && len(s.badReads) > 0 {
+			s.healed[atom] = true
 		}
 
-		if fua {
-			if err := s.store(a, nv); err != nil {
-				return err
-			}
-
-			s.forget(a)
-		} else {
-			if len(s.pending[a]) == 0 {
-				s.order = append(s.order, a)
-			}
-
-			s.pending[a] = append(s.pending[a], nv)
-			s.held += s.atom
+		if err := s.keep(atom, version, fua); err != nil {
+			return err
 		}
 	}
 
-	return s.shrink()
+	return s.storeOldest()
+}
+
+// createVersion returns the buffer for a new version of an atom. If only a part of it is written the rest is as it was.
+func (s *Server) createVersion(atom int64, whole bool) ([]byte, error) {
+	if whole {
+		return make([]byte, s.atom), nil
+	}
+
+	if versions := s.pending[atom]; len(versions) > 0 {
+		return slices.Clone(newest(versions)), nil
+	}
+
+	return s.readMedium(atom*s.atom, s.atom)
+}
+
+// keep puts a version into the cache or, with FUA, on the medium.
+func (s *Server) keep(atom int64, version []byte, fua bool) error {
+	if fua {
+		if err := s.store(atom, version); err != nil {
+			return err
+		}
+
+		s.forget(atom)
+
+		return nil
+	}
+
+	if len(s.pending[atom]) == 0 {
+		s.order = append(s.order, atom)
+	}
+
+	s.pending[atom] = append(s.pending[atom], version)
+	s.held += s.atom
+
+	return nil
 }
 
 // forget drops an atom from the cache.
-func (s *Server) forget(a int64) {
-	s.held -= int64(len(s.pending[a])) * s.atom
+func (s *Server) forget(atom int64) {
+	s.held -= int64(len(s.pending[atom])) * s.atom
 
-	delete(s.pending, a)
+	delete(s.pending, atom)
 }
 
-// shrink stores the atoms that have waited longest while the cache holds more than it can.
-func (s *Server) shrink() error {
+// storeOldest stores the atoms that have waited longest while the cache holds more than it can.
+func (s *Server) storeOldest() error {
 	for s.held > maxCache && len(s.order) > 0 {
-		a := s.order[0]
+		atom := s.order[0]
 		s.order = s.order[1:]
+		versions := s.pending[atom]
 
-		if v := s.pending[a]; len(v) > 0 {
-			if err := s.store(a, newest(v)); err != nil {
-				return err
-			}
-
-			s.forget(a)
+		if len(versions) == 0 {
+			continue
 		}
+
+		if err := s.store(atom, newest(versions)); err != nil {
+			return err
+		}
+
+		s.forget(atom)
 	}
 
 	return nil
@@ -159,11 +168,13 @@ func (s *Server) flush() error {
 		}
 	}
 
-	s.empty()
+	s.clear()
 
 	return nil
 }
 
-func (s *Server) empty() {
-	s.pending, s.order, s.held = map[int64][][]byte{}, nil, 0
+func (s *Server) clear() {
+	s.pending = map[int64][][]byte{}
+	s.order = nil
+	s.held = 0
 }

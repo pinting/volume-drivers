@@ -58,7 +58,7 @@ func parallel(c *harness.Ctx) {
 	var pids []int
 
 	for _, v := range vols {
-		b := guesttools.BlkRun{Device: guesttools.VolumeDevice(v.num), Seed: v.seed, Epochs: epochs, IOs: ios, Threads: 8,
+		b := guesttools.BlkRun{Device: guesttools.GetVolumeDevice(v.num), Seed: v.seed, Epochs: epochs, IOs: ios, Threads: 8,
 			MaxSectors: maxSectors, MapOut: c.Tool("l4_map_" + v.id + ".txt"), Flags: []string{"--verify-end"}}
 
 		pids = append(pids, c.Spawn(c.Tool("blktest.exe")+" "+b.Args(), c.Tool("l4_out_"+v.id+".txt")))

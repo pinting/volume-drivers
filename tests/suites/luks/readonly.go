@@ -63,8 +63,8 @@ func readOnlyRefused(c *harness.Ctx, seed uint64) *luks.Container {
 
 		c.Expect(strings.Contains(c.ReadStatus(), "read-only"), "%s: status doesn't show read-only", ro.what)
 
-		dev := guesttools.VolumeDevice(vol)
-		out := blktest(c, guesttools.Region(dev, seed, 5, "write", MiB, 64<<10), 5*time.Minute)
+		dev := guesttools.GetVolumeDevice(vol)
+		out := blktest(c, guesttools.RegionArgs(dev, seed, 5, "write", MiB, 64<<10), 5*time.Minute)
 
 		c.Expect(!strings.Contains(out, "BLKTEST_OK"), "%s: a raw write to the read-only volume succeeded:\n%s", ro.what, out)
 		checkPattern(c, ro.what, vol, seed, roPayload)
@@ -104,12 +104,12 @@ func trim(c *harness.Ctx, s uint64, allow bool) {
 
 	mapFile := c.Tool("l9_map.txt")
 
-	runBlk(c, fmt.Sprintf("TRIM allowed=%v", allow), guesttools.BlkRun{Device: guesttools.VolumeDevice(vol), Seed: s, Epochs: epochs,
+	runBlk(c, fmt.Sprintf("TRIM allowed=%v", allow), guesttools.BlkRun{Device: guesttools.GetVolumeDevice(vol), Seed: s, Epochs: epochs,
 		IOs: ios, Threads: 4, MaxSectors: maxSectors, Trims: trims, MapOut: mapFile, Flags: guesttools.DefaultVerify})
 
 	// a TRIM that doesn't waive zeros on later reads is refused: decrypted, trimmed sectors
 	// are garbage, whatever the disk below does
-	out := c.RunPS(fmt.Sprintf("& %s trim %s 0 1048576 0", c.Tool("blktest.exe"), guesttools.VolumeDevice(vol)), 0).Stdout
+	out := c.RunPS(fmt.Sprintf("& %s trim %s 0 1048576 0", c.Tool("blktest.exe"), guesttools.GetVolumeDevice(vol)), 0).Stdout
 
 	c.Expect(strings.Contains(out, "TRIM_FAILED"), "a TRIM asking for zeros afterwards wasn't refused: %s", out)
 

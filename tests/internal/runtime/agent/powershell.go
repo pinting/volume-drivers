@@ -5,6 +5,7 @@ package agent
 
 import (
 	"encoding/base64"
+	"encoding/binary"
 	"regexp"
 	"strconv"
 	"strings"
@@ -13,14 +14,13 @@ import (
 
 // EncodedCommand returns PowerShell's -EncodedCommand form of script (UTF-16LE, base64).
 func EncodedCommand(script string) string {
-	u := utf16.Encode([]rune(script))
-	b := make([]byte, 2*len(u))
+	var data []byte
 
-	for i, c := range u {
-		b[2*i], b[2*i+1] = byte(c), byte(c>>8)
+	for _, unit := range utf16.Encode([]rune(script)) {
+		data = binary.LittleEndian.AppendUint16(data, unit)
 	}
 
-	return base64.StdEncoding.EncodeToString(b)
+	return base64.StdEncoding.EncodeToString(data)
 }
 
 // PSResult is a finished PowerShell script: its exit code (1 if the last statement failed),
@@ -38,24 +38,24 @@ var (
 
 // cleanCLIXML turns PowerShell's serialized error stream into plain text; streams of
 // progress records only become empty.
-func cleanCLIXML(s string) string {
-	if !strings.HasPrefix(s, "#< CLIXML") {
-		return s
+func cleanCLIXML(stream string) string {
+	if !strings.HasPrefix(stream, "#< CLIXML") {
+		return stream
 	}
 
-	var b strings.Builder
+	var text strings.Builder
 
-	for _, m := range clixmlError.FindAllStringSubmatch(s, -1) {
-		b.WriteString(m[1])
+	for _, found := range clixmlError.FindAllStringSubmatch(stream, -1) {
+		text.WriteString(found[1])
 	}
 
-	t := clixmlEsc.ReplaceAllStringFunc(b.String(), func(e string) string {
-		v, _ := strconv.ParseUint(e[2:6], 16, 16)
+	unescaped := clixmlEsc.ReplaceAllStringFunc(text.String(), func(escape string) string {
+		char, _ := strconv.ParseUint(escape[2:6], 16, 16)
 
-		return string(rune(v))
+		return string(rune(char))
 	})
 
-	r := strings.NewReplacer("&lt;", "<", "&gt;", ">", "&amp;", "&", "&quot;", `"`, "&apos;", "'")
+	entities := strings.NewReplacer("&lt;", "<", "&gt;", ">", "&amp;", "&", "&quot;", `"`, "&apos;", "'")
 
-	return strings.TrimSpace(r.Replace(t))
+	return strings.TrimSpace(entities.Replace(unescaped))
 }

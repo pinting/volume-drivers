@@ -32,8 +32,8 @@ type Layer struct {
 	Make func(m *Machine) error
 }
 
-// file is the image of the last of layers, whose name tells all that is in it.
-func (m *Machine) file(layers []Layer) string {
+// layerFile is the image of the last of layers, whose name tells all that is in it.
+func (m *Machine) layerFile(layers []Layer) string {
 	if len(layers) == 0 {
 		return m.Base
 	}
@@ -54,12 +54,13 @@ func (m *Machine) file(layers []Layer) string {
 func (m *Machine) layerDir() string {
 	return filepath.Join(filepath.Dir(m.Dir), "layers")
 }
+
 func (m *Machine) top() string {
 	return filepath.Join(m.Dir, "top.qcow2")
 }
 
-// newTop puts a new, empty layer on top.
-func (m *Machine) newTop(below string) error {
+// createTop puts a new, empty layer on top.
+func (m *Machine) createTop(below string) error {
 	_ = os.Remove(m.top())
 	_ = os.Remove(filepath.Join(m.Dir, "firmware.fd"))
 	// (small clusters: a changed 4 KiB block takes 32 KiB of RAM)
@@ -82,82 +83,86 @@ func (m *Machine) Use(layers ...Layer) error {
 		return err
 	}
 
-	m.prune(layers)
+	m.pruneLayers(layers)
 
 	m.layers = nil
 
-	for i, l := range layers {
-		file := m.file(layers[:i+1])
-
-		if _, err := os.Stat(file); err == nil {
-			m.layers = layers[:i+1]
-
-			continue
-		}
-
-		t0 := time.Now()
-
-		if err := m.makeLayer(l, file); err != nil {
-			return fmt.Errorf("making the layer %q: %w", l.Name, err)
+	for i, layer := range layers {
+		if err := m.requireLayer(layer, m.layerFile(layers[:i+1])); err != nil {
+			return err
 		}
 
 		m.layers = layers[:i+1]
-
-		report.Logf("VM: layer %q made in %.0f s, %d MiB", l.Name, time.Since(t0).Seconds(), allocated(file)>>20)
 	}
 
 	return m.Fresh()
 }
 
+// requireLayer makes a layer on those in use, unless it's there.
+func (m *Machine) requireLayer(layer Layer, file string) error {
+	if _, err := os.Stat(file); err == nil {
+		return nil
+	}
+
+	started := time.Now()
+
+	if err := m.makeLayer(layer, file); err != nil {
+		return fmt.Errorf("failed to make the layer %q: %w", layer.Name, err)
+	}
+
+	report.Logf("VM: layer %q made in %.0f s, %d MiB", layer.Name, time.Since(started).Seconds(), getAllocated(file)>>20)
+
+	return nil
+}
+
 // maxOldLayers is how much RAM layers may take that aren't in use, but may be again.
 const maxOldLayers = 1 << 30
 
-// prune removes the layers that haven't been in use for the longest, but none of those given.
-func (m *Machine) prune(layers []Layer) {
-	// (the lower one last, for it to be newer: no layer goes before those that are on top of it)
-	now := time.Now()
-
-	for i := len(layers); i > 0; i-- {
-		_ = os.Chtimes(m.file(layers[:i]), now, now.Add(time.Duration(-i)*time.Millisecond))
-	}
-
-	used := func(file string) bool {
-		for i := range layers {
-			if m.file(layers[:i+1]) == file {
-				return true
-			}
-		}
-
-		return false
-	}
-
-	type layer struct {
-		file string
-		at   time.Time
-	}
-
-	var old []layer
-	files, _ := filepath.Glob(filepath.Join(m.layerDir(), "*"))
-
-	for _, f := range files {
-		if st, err := os.Stat(f); err == nil && !used(f) {
-			old = append(old, layer{f, st.ModTime()})
-		}
-	}
-
-	slices.SortFunc(old, func(a, b layer) int { return b.at.Compare(a.at) }) // newest first
-
+// pruneLayers removes the layers that haven't been in use for the longest, but none of those given.
+func (m *Machine) pruneLayers(layers []Layer) {
+	used := m.touchLayers(layers)
+	old := m.listLayers()
+	old = slices.DeleteFunc(old, func(file string) bool { return slices.Contains(used, file) })
 	total := int64(0)
 
-	for i, l := range old {
-		if total += allocated(l.file); total > maxOldLayers {
-			for _, gone := range old[i:] {
-				_ = os.Remove(gone.file)
-			}
+	for _, file := range old {
+		total += getAllocated(file)
 
-			return
+		if total > maxOldLayers {
+			_ = os.Remove(file)
 		}
 	}
+}
+
+// touchLayers marks layers as used now, the lower ones as newer: no layer goes before those that are on top of it.
+func (m *Machine) touchLayers(layers []Layer) []string {
+	var files []string
+
+	now := time.Now()
+
+	for i := range layers {
+		file := m.layerFile(layers[:i+1])
+		files = append(files, file)
+		_ = os.Chtimes(file, now, now.Add(time.Duration(-i)*time.Millisecond))
+	}
+
+	return files
+}
+
+// listLayers returns the files of all layers, those used last first.
+func (m *Machine) listLayers() []string {
+	files, _ := filepath.Glob(filepath.Join(m.layerDir(), "*"))
+	used := map[string]time.Time{}
+
+	for _, file := range files {
+		if info, err := os.Stat(file); err == nil {
+			used[file] = info.ModTime()
+		}
+	}
+
+	slices.SortFunc(files, func(a, b string) int { return used[b].Compare(used[a]) })
+
+	return files
 }
 
 func (m *Machine) makeLayer(l Layer, file string) error {
@@ -182,7 +187,7 @@ func (m *Machine) Fresh() error {
 		return err
 	}
 
-	if err := m.newTop(m.file(m.layers)); err != nil {
+	if err := m.createTop(m.layerFile(m.layers)); err != nil {
 		return err
 	}
 
@@ -194,7 +199,7 @@ func (m *Machine) Fresh() error {
 // discard ends Windows, if it runs, and its top layer.
 func (m *Machine) discard() error {
 	if m.q != nil {
-		m.note()
+		m.noteCrash()
 		m.q.down(errors.New("the VM is being replaced"))
 
 		m.q = nil
@@ -209,10 +214,10 @@ func (m *Machine) discard() error {
 
 // Written is what the layer on top takes, in bytes of RAM.
 func (m *Machine) Written() int64 {
-	return allocated(m.top())
+	return getAllocated(m.top())
 }
 
-func allocated(file string) int64 {
+func getAllocated(file string) int64 {
 	st, err := os.Stat(file)
 
 	if err != nil {

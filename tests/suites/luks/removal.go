@@ -32,7 +32,7 @@ func surpriseRemoval(c *harness.Ctx) {
 
 	// a program with the raw volume open (no file system to refuse the lock) vetoes safe
 	// removal, and a close without --force; the volume stays usable
-	holder := holdRaw(c, guesttools.VolumeDevice(vol), "l7")
+	holder := holdRaw(c, guesttools.GetVolumeDevice(vol), "l7")
 	out := c.Eject("l7")
 
 	c.Expect(strings.Contains(out, "EJECT_VETOED"), "safe removal wasn't vetoed with the raw volume open:\n%s", out)
