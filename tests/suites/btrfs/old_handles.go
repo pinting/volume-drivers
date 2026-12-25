@@ -22,7 +22,7 @@ func init() {
 		OnlyEnc: "none",
 		Run:     oldHandles,
 		Title: "requests that Windows' own programs don't make: changes in a read-only subvolume through old handles, unknown inode flags, " +
-			"files without checksums, the data of a file with two names; what each disk of a RAID0 holds, after one was added",
+			"files without checksums, the data of a file with two names, data that become a stream and back; what each disk of a RAID0 holds, after one was added",
 	})
 }
 
@@ -39,6 +39,9 @@ func oldHandles(c *harness.Ctx) {
 		}
 	}
 	try("oldhandles", v.Letter)
+	try("streams", v.Letter)
+	v.Remount()
+	try("streamsagain", v.Letter)
 	btrtest(c, "compress", v.Path("plain.bin")) // sets the flags; the data still has no checksums
 	btrtest(c, "compress", v.Path("other.bin"))
 	v.Unmount()

@@ -68,6 +68,7 @@ static void walk(uint32_t ino, int depth) {
         break;
     case E4_S_IFDIR: {
         struct names *n = calloc(1, sizeof(*n));
+        budget -= (int)(a.size >> 21 < 1000 ? a.size >> 21 : 1000); /* a big one, maybe inside itself, takes its time */
         e4_readdir(in, 0, collect, n);
         for (int i = 0; i < n->n; i++) {
             uint32_t found;

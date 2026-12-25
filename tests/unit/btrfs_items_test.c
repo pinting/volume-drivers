@@ -79,8 +79,21 @@ static int scan(const char* path, const char* seeds) {
             bad++;
         } else if (h->level == 0) {
             int news = 0;
-            for (uint32_t i = 0; i < h->nritems; i++)
-                news |= !types[((const struct btrfs_item*)(block + sizeof(*h)))[i].key.type]++;
+            uint64_t file = 0, end = 0;
+            for (uint32_t i = 0; i < h->nritems; i++) {
+                const struct btrfs_item* it = (const struct btrfs_item*)(block + sizeof(*h)) + i;
+                news |= !types[it->key.type]++;
+                if (it->key.type != BTRFS_EXTENT_DATA_KEY)
+                    continue;
+                if (it->key.objectid != file)
+                    end = 0;
+                file = it->key.objectid;
+                if ((wrong = check_file_extent(&p, it->key.offset, block + sizeof(*h) + it->offset, it->size, &end))) {
+                    fprintf(stderr, "%s: at %llx: the extent of file %llu at %llx: %s is refused\n", path, (long long)here, (long long)file,
+                        (long long)it->key.offset, wrong);
+                    bad++;
+                }
+            }
             if (seeds && news && sb.nodesize == 0x4000) {
                 char name[4096];
                 snprintf(name, sizeof(name), "%s/%08x", seeds, *(uint32_t*)h->csum);

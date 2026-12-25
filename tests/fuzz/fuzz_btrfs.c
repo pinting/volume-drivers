@@ -45,6 +45,21 @@ static void walk(const struct btrfs_key* key, const uint8_t* data, uint32_t size
             sink += c->length / c->stripe_len;
             break;
         }
+        case BTRFS_EXTENT_DATA_KEY: {
+            // what the driver does with a file's extents after this check: the inline data is copied, and buffers are made
+            const struct btrfs_file_extent_item* ed = (const struct btrfs_file_extent_item*)data;
+            uint64_t end = 0;
+            if (check_file_extent(&params, key->offset, data, size, &end))
+                break;
+            if (end < key->offset)
+                __builtin_trap();
+            if (ed->type == BTRFS_FILE_EXTENT_INLINE && ed->compression == BTRFS_COMPRESS_NONE)
+                touch(data + offsetof(struct btrfs_file_extent_item, disk_bytenr), ed->ram_bytes);
+            if (ed->type != BTRFS_FILE_EXTENT_INLINE && ed->disk_bytenr != 0 &&
+                (ed->num_bytes > UINT32_MAX || ed->disk_num_bytes > UINT32_MAX || ed->num_bytes / params.sectorsize * 32 > UINT32_MAX))
+                __builtin_trap();
+            break;
+        }
         default:
             touch(data, size);
     }

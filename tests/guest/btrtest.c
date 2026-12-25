@@ -2043,7 +2043,7 @@ static NTSTATUS set_ea(HANDLE h, const char* name) {
     return NtSetEaFile(h, &iosb, &ea, sizeof(ea));
 }
 
-static NTSTATUS rename_by_handle(const wchar_t* path, const wchar_t* to) {
+static NTSTATUS rename_over(const wchar_t* path, const wchar_t* to, bool replace) {
     struct { FILE_RENAME_INFORMATION i; wchar_t more[64]; } r = { 0 };
     HANDLE h = CreateFileW(path, DELETE | SYNCHRONIZE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
                            FILE_FLAG_BACKUP_SEMANTICS, NULL);
@@ -2052,11 +2052,16 @@ static NTSTATUS rename_by_handle(const wchar_t* path, const wchar_t* to) {
 
     if (h == INVALID_HANDLE_VALUE)
         return STATUS_ACCESS_DENIED;
+    r.i.ReplaceIfExists = replace;
     r.i.FileNameLength = (ULONG)(wcslen(to) * sizeof(WCHAR));
     memcpy(r.i.FileName, to, r.i.FileNameLength);
     status = NtSetInformationFile(h, &iosb, &r, sizeof(r), (FILE_INFORMATION_CLASS)10); // FileRenameInformation
     CloseHandle(h);
     return status;
+}
+
+static NTSTATUS rename_by_handle(const wchar_t* path, const wchar_t* to) {
+    return rename_over(path, to, false);
 }
 
 static void put_text(const wchar_t* path, const char* text) {
@@ -2163,6 +2168,49 @@ static int cmd_oldhandles(const wchar_t* letter) {
     return 0;
 }
 
+// A stream that becomes the file's data, and data that become a stream. What else the file has stays: its name, its other
+// streams, its attributes. The second half is for after the volume has been mounted again.
+static int cmd_streams(const wchar_t* letter, bool again) {
+    wchar_t to_data[24], to_stream[24], gone[24], name[40];
+    NTSTATUS status;
+
+    swprintf(to_data, 24, L"%lc:\\to_data", letter[0]);
+    swprintf(to_stream, 24, L"%lc:\\to_stream", letter[0]);
+    swprintf(gone, 24, L"%lc:\\gone", letter[0]);
+    if (!again) {
+        put_text(to_data, "");
+        put_text((swprintf(name, 40, L"%ls:first", to_data), name), "of the first stream");
+        put_text((swprintf(name, 40, L"%ls:second", to_data), name), "of the second stream");
+        SetFileAttributesW(to_data, FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_ARCHIVE);
+        put_text(to_stream, "of the file");
+        put_text((swprintf(name, 40, L"%ls:second", to_stream), name), "of another stream");
+        put_text(gone, "of a file to be deleted");
+        commit(letter);
+        status = rename_over((swprintf(name, 40, L"%ls:first", to_data), name), L"::$DATA", true);
+        expect(status >= 0, "a stream made the file's data", status);
+        status = rename_by_handle(to_stream, L":first:$DATA");
+        expect(status >= 0, "the file's data made a stream", status);
+        status = rename_by_handle(gone, L":first:$DATA");
+        expect(status >= 0, "the data of a file to be deleted made a stream", status);
+        put_text((swprintf(name, 40, L"%ls:first", gone), name), "written by its new name");
+        expect(DeleteFileW(gone), "a file deleted whose data had become a stream", (NTSTATUS)GetLastError());
+        commit(letter);
+    }
+    expect(text_is(to_data, "of the first stream"), "the data that were a stream", 0);
+    expect(GetFileAttributesW((swprintf(name, 40, L"%ls:first", to_data), name)) == INVALID_FILE_ATTRIBUTES, "the stream that is the data now", 0);
+    expect(text_is((swprintf(name, 40, L"%ls:second", to_data), name), "of the second stream"), "the other stream of the same file", 0);
+    expect(GetFileAttributesW(to_data) == (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_ARCHIVE), "the file's attributes",
+           (NTSTATUS)GetFileAttributesW(to_data));
+    expect(text_is(to_stream, ""), "the file whose data became a stream", 0);
+    expect(text_is((swprintf(name, 40, L"%ls:first", to_stream), name), "of the file"), "the stream that was the data", 0);
+    expect(text_is((swprintf(name, 40, L"%ls:second", to_stream), name), "of another stream"), "the other stream of that file", 0);
+    expect(GetFileAttributesW(gone) == INVALID_FILE_ATTRIBUTES, "the deleted file", 0);
+    if (faults)
+        return 1;
+    printf(again ? "STREAMSAGAIN_OK\n" : "STREAMS_OK\n");
+    return 0;
+}
+
 static int cmd_usage(const wchar_t* letter) {
     uint8_t* buf = calloc(1, 1 << 16);
     btrfs_usage* u = (btrfs_usage*)buf;
@@ -2233,6 +2281,8 @@ int wmain(int argc, wchar_t** argv) {
         return cmd_snapshot(argv[2], argv[3], argv[4], argc >= 6);
     if (!wcscmp(c, L"compress"))
         return cmd_compress(argv[2]);
+    if (!wcscmp(c, L"streams") || !wcscmp(c, L"streamsagain"))
+        return cmd_streams(argv[2], !wcscmp(c, L"streamsagain"));
     if (!wcscmp(c, L"nocow"))
         return cmd_nocow(argv[2]);
     if (!wcscmp(c, L"info"))

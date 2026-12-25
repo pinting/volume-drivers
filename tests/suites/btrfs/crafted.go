@@ -149,7 +149,7 @@ $r = '%s:\'
 Set-Content "${r}f.txt:stream" ('s' * 5000)
 New-Item -ItemType HardLink "${r}hard" -Target "${r}f.txt" | Out-Null
 cmd /c mklink "${r}soft" f.txt | Out-Null
-New-Item -ItemType Directory "${r}c" | Out-Null; compact /c "${r}c" | Out-Null
+New-Item -ItemType Directory "${r}c" | Out-Null; & C:\opt\bin\btrfs.exe property set "${r}c" compression zstd | Out-Null
 [IO.File]::WriteAllText("${r}c\c.txt", 'compress me ' * 30000)
 fsutil file createnew "${r}prealloc" 3000000 | Out-Null
 Write-VolumeCache %[1]s`, v.Letter), 2*time.Minute)
@@ -244,17 +244,20 @@ Write-VolumeCache %[1]s -ErrorAction SilentlyContinue`, v.Letter), 3*time.Minute
 	}
 	c.Logf("B30: %d of %d damaged volumes could be read", mounted, rounds)
 
-	// one of the trees that every volume has isn't listed: its ROOT_ITEM is an item of an unknown type
-	const rootTree, rootItem = 1, 0x84
-	for _, tree := range []uint64{2, 4, 5, 7} {
+	// edit starts from the good disk and has f change items (key and data) in a tree's leaves
+	edit := func(tree uint64, f func(key, data []byte) bool) {
 		c.Must(image.CopyRegion(keep, 0, v.Image, 0, fileSize(c, keep), true), "restoring the disk")
-		found := false
-		for _, t := range trees[rootTree] {
+		changed := false
+		for _, t := range blocks { // (a tree's leaves are of several generations)
+			if binary.LittleEndian.Uint64(t.data[88:]) != tree || t.data[100] != 0 {
+				continue
+			}
 			b := bytes.Clone(t.data)
 			for i := range int(binary.LittleEndian.Uint32(b[96:])) {
-				if item := b[headerSize+i*itemSize:]; b[100] == 0 && binary.LittleEndian.Uint64(item) == tree && item[8] == rootItem {
-					item[8]++
-					found = true
+				item := b[headerSize+i*itemSize:][:itemSize]
+				at, size := binary.LittleEndian.Uint32(item[17:]), binary.LittleEndian.Uint32(item[21:])
+				if f(item[:17], b[headerSize+at:][:size]) {
+					changed = true
 				}
 			}
 			sign(b)
@@ -262,12 +265,82 @@ Write-VolumeCache %[1]s -ErrorAction SilentlyContinue`, v.Letter), 3*time.Minute
 				write(at, b)
 			}
 		}
-		c.Expect(found, "B30: tree %d isn't in the root tree", tree)
+		c.Expect(changed, "B30: nothing was changed")
+	}
+
+	// one of the trees that every volume has isn't listed: its ROOT_ITEM is an item of an unknown type
+	const rootTree, fsTree, rootItem, inodeItem, extentData = 1, 5, 0x84, 1, 0x6c
+	for _, tree := range []uint64{2, 4, 5, 7} {
+		edit(rootTree, func(key, _ []byte) bool {
+			if binary.LittleEndian.Uint64(key) != tree || key[8] != rootItem {
+				return false
+			}
+			key[8]++
+			return true
+		})
 		c.Logf("B30: without tree %d", tree)
 		v.Plug()
 		v.Mount()
 		c.PS(fmt.Sprintf(`Get-ChildItem %s:\ -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object { try { [void][IO.File]::ReadAllBytes($_.FullName) } catch { } }
 [IO.File]::WriteAllBytes('%[1]s:\new.bin', (New-Object byte[] 300000)); Write-VolumeCache %[1]s`, v.Letter), 3*time.Minute)
+		v.Unmount()
+		v.Unplug()
+	}
+
+	// a file whose extents claim what isn't there gives an error, not what is in memory behind them; the others can be read
+	put := func(b []byte, n uint64) { binary.LittleEndian.PutUint64(b, n) }
+	inline := func(e []byte) bool { return e[20] == 0 }
+	regular := func(e []byte) bool { return e[20] == 1 && e[16] == 0 && binary.LittleEndian.Uint64(e[21:]) != 0 }
+	for _, k := range []struct {
+		what   string
+		which  func(extent []byte) bool
+		at     uint64 // the extent's place in its file
+		size   uint64 // the file's; 0: as it was
+		change func(key, extent []byte)
+	}{
+		{"inline data longer than its item", inline, 0, 1 << 20, func(_, e []byte) { put(e[8:], 1<<20) }},
+		{"compressed inline data of 4 GiB", inline, 0, 1 << 20, func(_, e []byte) { put(e[8:], 1<<32-1); e[16] = 1 }},
+		{"an extent of 16 TiB", regular, 0, 1 << 30, func(_, e []byte) { put(e[29:], 1<<44); put(e[45:], 1<<44); put(e[8:], 1<<44) }},
+		{"more of an extent than there is", regular, 0, 1 << 30, func(_, e []byte) { put(e[45:], 1<<30) }},
+		{"a compressed extent of 1 GiB", regular, 0, 1 << 30, func(_, e []byte) { put(e[8:], 1<<30); put(e[45:], 1<<30); e[16] = 3 }},
+		{"extents that overlap", func(e []byte) bool { return e[16] != 0 }, 0x20000, 0, func(key, _ []byte) { put(key[9:], 0x1000) }},
+		{"a file of a negative size", regular, 0, 1 << 63, func(_, _ []byte) {}},
+	} {
+		var inode uint64
+		edit(fsTree, func(key, data []byte) bool {
+			if inode != 0 || key[8] != extentData || binary.LittleEndian.Uint64(key[9:]) != k.at || !k.which(data) {
+				return false
+			}
+			inode = binary.LittleEndian.Uint64(key)
+			return true
+		})
+		edit(fsTree, func(key, data []byte) bool {
+			switch {
+			case binary.LittleEndian.Uint64(key) != inode:
+				return false
+			case key[8] == inodeItem && k.size != 0:
+				put(data[16:], k.size)
+				return true
+			case key[8] == extentData && binary.LittleEndian.Uint64(key[9:]) == k.at:
+				k.change(key, data)
+				return true
+			}
+			return false
+		})
+		v.Plug()
+		v.Mount()
+		bad := 0
+		all := files.Tree()
+		all["c/c.txt"] = image.Files{"c.txt": []byte(strings.Repeat("compress me ", 30000))}.Tree()["c.txt"]
+		for n, h := range read(c, v, all) {
+			if h == "ERROR" {
+				bad++
+				continue
+			}
+			c.Expect(h == all[n], "B30: %s: %s reads as %s", k.what, n, h)
+		}
+		c.Logf("B30: %s: %d files give an error", k.what, bad)
+		c.Expect(bad == 1, "B30: %s: %d files give an error, not one", k.what, bad)
 		v.Unmount()
 		v.Unplug()
 	}
