@@ -137,7 +137,9 @@ func (r *metaRounds) judge(round int, out string) {
 // summary logs what the rounds did, and fails the test if that is too little to prove anything.
 func (r *metaRounds) summary(mounts, rounds int) {
 	r.failures.log(r.c)
-	r.c.Logf("low resources: %d/%d mounts, %d rounds done, %d file checks", mounts, rounds, r.done, r.checked)
+	r.c.Logf("low resources: %d/%d mounts, %d rounds done, %d file checks, %d allocations failed",
+		mounts, rounds, r.done, r.checked, r.c.ExpectFaults())
+
 	r.c.Expect(mounts >= 3 && r.done >= 3 && r.checked > 0,
 		"too few mounts (%d), finished rounds (%d) or checks (%d)", mounts, r.done, r.checked)
 }

@@ -150,6 +150,13 @@ func (m *Machine) Status() string {
 	return m.q.status()
 }
 
+// GetUptime returns how long Windows has been running.
+func (m *Machine) GetUptime() (time.Duration, error) {
+	status, err := m.agent().Status()
+
+	return status.Uptime, err
+}
+
 // Responds checks that Windows runs, its agent answers within limit and no process is stuck; else it says what is
 // wrong.
 func (m *Machine) Responds(limit time.Duration) error {

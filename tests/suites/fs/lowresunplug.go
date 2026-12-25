@@ -59,7 +59,9 @@ func testLowresUnplug(c *harness.Ctx) {
 	}
 
 	r.failures.log(c)
-	c.Logf("low resources, surprise removal: %d/%d mounts and pulls, %d file checks", r.mounts, rounds, r.checked)
+	c.Logf("low resources, surprise removal: %d/%d mounts and pulls, %d file checks, %d allocations failed",
+		r.mounts, rounds, r.checked, c.ExpectFaults())
+
 	c.Expect(r.mounts >= 5 && r.checked > 0, "too few mounts (%d) or file checks (%d)", r.mounts, r.checked)
 
 	// at the end: what the pulls left checks out once more, after a mount (allocations still fail)
