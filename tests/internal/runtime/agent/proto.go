@@ -61,6 +61,7 @@ type Run struct {
 type Exit struct {
 	Code     int
 	TimedOut bool   // it was ended for that
+	Stuck    bool   // it can't be ended: a request of its never comes back from a driver
 	Error    string // it couldn't be run
 }
 

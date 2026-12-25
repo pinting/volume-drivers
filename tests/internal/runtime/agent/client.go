@@ -44,6 +44,9 @@ func NewClient(up context.Context, address string) *Client {
 // ErrTimeout means that a command took longer than it was given; it has been ended.
 var ErrTimeout = errors.New("the command timed out")
 
+// ErrStuck means that a command couldn't be ended.
+var ErrStuck = errors.New("a process can't be ended, as a request of its doesn't")
+
 // GoneError means that the agent doesn't answer (any more): the guest has crashed, restarted or hangs.
 type GoneError struct{ Err error }
 
@@ -150,6 +153,8 @@ func (c *Client) Run(r Run) (out Output, err error) {
 			}
 			out.Code = x.Code
 			switch {
+			case x.Stuck:
+				return out, fmt.Errorf("%w (after %s)", ErrStuck, r.Timeout)
 			case x.Error != "":
 				return out, errors.New(x.Error)
 			case x.TimedOut:

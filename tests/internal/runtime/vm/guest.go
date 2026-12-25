@@ -51,7 +51,11 @@ func (g *Guest) PS(script string, timeout time.Duration) (PSResult, error) {
 	if timeout <= 0 {
 		timeout = 10 * time.Minute
 	}
-	return g.m.agent().PowerShell(agent.Run{Script: script, User: g.User, Pass: g.pass, Timeout: timeout})
+	r, err := g.m.agent().PowerShell(agent.Run{Script: script, User: g.User, Pass: g.pass, Timeout: timeout})
+	if errors.Is(err, agent.ErrStuck) {
+		g.m.stuck.Store(true)
+	}
+	return r, err
 }
 
 // MustPS runs a script and fails unless it exits with 0; returns its output.
@@ -326,6 +330,10 @@ const Handles = `& C:\wl\dbg\handle64.exe -accepteula -nobanner`
 // CrashDump is Machine.CrashDump.
 func (g *Guest) CrashDump(commands ...string) (string, error) { return g.m.CrashDump(commands...) }
 
+// Stuck notes that a request in the guest doesn't end, as a test has found out: Responds says so from now on, and whoever
+// asks takes a dump, to see who holds what.
+func (g *Guest) Stuck() { g.m.stuck.Store(true) }
+
 // AnalyzeDump runs the debugger's !analyze, and more commands, on the dump of the last crash.
 func (g *Guest) AnalyzeDump(commands ...string) (string, error) {
 	// (Windows makes MEMORY.DMP of what the crash has written during the next start, some of it after the logon)
@@ -344,7 +352,7 @@ if ($i -eq 120) { throw "Windows wrote no dump" }
 	}
 	lines := strings.Split(r.Stdout, "\n")
 	lines = slices.DeleteFunc(lines, func(l string) bool { return strings.HasPrefix(l, "NatVis script") })
-	return strings.Join(lines, "\n"), err
+	return nameOurs(strings.Join(lines, "\n"), g.m.Dist), err
 }
 
 // PurgeStandbyList writes out modified pages and drops the Windows standby list so

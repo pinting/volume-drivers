@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -30,6 +31,7 @@ const DefaultRAM = "/ram/volume-drivers"
 type Machine struct {
 	Base   string // the image of the system disk that is never written to
 	Dir    string // the running VM's files
+	Dist   string // the drivers as they're installed, for their symbols
 	Work   string // where screenshots and the like go
 	Memory int    // MiB
 	CPUs   int
@@ -39,8 +41,9 @@ type Machine struct {
 	layers []Layer          // the system disk above Base, but for its top
 	disks  map[string]*Disk // attached test disks, plugged in again after a reboot
 
-	crashes []string // bugchecks since Crashes was called
-	Events  []string // what had to be done to get Windows to boot; the harness reports and empties it
+	crashes []string    // bugchecks since Crashes was called
+	stuck   atomic.Bool // a process can't be ended: Windows hangs, although its agent answers
+	Events  []string    // what had to be done to get Windows to boot; the harness reports and empties it
 }
 
 // New describes the VM of the repository at root; ram is the directory for its layers ("": DefaultRAM).
@@ -52,6 +55,7 @@ func New(root, ram, work string) *Machine {
 		}
 	}
 	m := &Machine{Base: filepath.Join(root, "vm", "windows11.qcow2"), Dir: filepath.Join(ram, "vm"), Work: work,
+		Dist:   filepath.Join(root, "dist"),
 		Memory: 4096, CPUs: 6, disks: map[string]*Disk{}}
 	m.Guest = &Guest{m: m, User: adminUser, pass: adminPass, ToolDir: GuestToolDir}
 	return m
@@ -119,8 +123,11 @@ func (m *Machine) Status() string {
 	return m.q.status()
 }
 
-// Responds checks that Windows runs and its agent answers within limit; else it says what is wrong.
+// Responds checks that Windows runs, its agent answers within limit and no process is stuck; else it says what is wrong.
 func (m *Machine) Responds(limit time.Duration) error {
+	if m.stuck.Load() && m.Up() == nil {
+		return agent.ErrStuck
+	}
 	var err error
 	wait.Until(limit, time.Second, func() bool {
 		if m.Up() != nil {
@@ -154,6 +161,7 @@ const (
 // boot starts QEMU with the test disks plugged in before the firmware runs, as disks that stayed connected are,
 // and waits for Windows. A boot that doesn't get anywhere is tried once more, and reported.
 func (m *Machine) boot(disks map[string]*Disk) error {
+	m.stuck.Store(false)
 	var problem error
 	for try := 1; try <= 2; try++ {
 		var err error

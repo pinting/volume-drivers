@@ -252,12 +252,21 @@ func (s *server) run(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 	p.kill() // what it left behind, which also closes the pipes
-	output.Wait()
+	done := make(chan struct{})
+	go func() { output.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(endLimit):
+		x.Stuck = true
+	}
 	exit(x)
 	if r.Script != "" && r.User != "" {
 		go s.prepareSpare(r.User, r.Pass)
 	}
 }
+
+// endLimit is how long the processes of a command that was ended may take to go away.
+const endLimit = 30 * time.Second
 
 func (s *server) spawn(w http.ResponseWriter, req *http.Request) {
 	var r agent.Run
