@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+// Copyright (C) 2026 Dénes Tornyi
+
+// Handles and names from before something changed (test B27).
+
+#include "btrtest.h"
+
+static NTSTATUS set_ea(HANDLE h, const char* name) {
+    struct { ULONG next; UCHAR flags, name_len; USHORT value_len; char text[32]; } ea = { 0 };
+    IO_STATUS_BLOCK iosb;
+
+    ea.name_len = (UCHAR)strlen(name);
+    ea.value_len = 5;
+
+    strcpy(ea.text, name);
+    memcpy(ea.text + ea.name_len + 1, "value", 5);
+
+    return NtSetEaFile(h, &iosb, &ea, sizeof(ea));
+}
+
+static void set_read_only(const wchar_t* path, bool on) {
+    if (!SetFileAttributesW(path, FILE_ATTRIBUTE_DIRECTORY | (on ? FILE_ATTRIBUTE_READONLY : 0)))
+        die("changing whether a subvolume is read-only");
+}
+
+// Once the outer subvolume can be written to again, the one in it can be renamed and deleted.
+static void change_inner(const wchar_t* outer, const wchar_t* inner) {
+    wchar_t file[32], renamed[24];
+    NTSTATUS status;
+
+    swprintf(file, 32, L"%ls\\file", inner); // it isn't read-only itself
+    put_text(file, "in the inner one");
+    expect(text_is(file, "in the inner one"), "a file in the inner subvolume", 0);
+    set_read_only(outer, false);
+
+    status = rename_by_handle(inner, L"renamed");
+
+    expect(status >= 0, "the subvolume renamed, now that it may be", status);
+    swprintf(renamed, 24, L"%ls\\renamed", outer);
+    swprintf(file, 32, L"%ls\\file", renamed);
+    expect(DeleteFileW(file) && RemoveDirectoryW(renamed), "the subvolume deleted, now that it may be",
+           (NTSTATUS)GetLastError());
+}
+
+// In a read-only subvolume neither the attributes of files nor names change, also by handles from before.
+static void check_read_only(const wchar_t* root) {
+    wchar_t outer[16], inner[24], file[32];
+    NTSTATUS status;
+    HANDLE h;
+
+    swprintf(outer, 16, L"%lsouter", root);
+    swprintf(inner, 24, L"%ls\\inner", outer);
+    swprintf(file, 32, L"%ls\\file", outer);
+    make_subvolume(root, L"outer");
+    make_subvolume(outer, L"inner");
+    put_text(file, "in the outer one");
+
+    h = open_path(file, FILE_WRITE_EA | FILE_READ_EA | SYNCHRONIZE, OPEN_EXISTING);
+    status = set_ea(h, "BEFORE");
+
+    expect(status >= 0, "attributes in a subvolume that can be written to", status);
+    set_read_only(outer, true);
+
+    status = set_ea(h, "AFTER");
+
+    expect(status == STATUS_ACCESS_DENIED, "attributes set in a read-only subvolume", status);
+    CloseHandle(h);
+
+    status = rename_by_handle(inner, L"renamed");
+
+    expect(status == STATUS_ACCESS_DENIED, "a subvolume in a read-only one renamed", status);
+
+    h = CreateFileW(inner, DELETE, SHARE_ALL, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS |
+                    FILE_FLAG_DELETE_ON_CLOSE, NULL);
+
+    expect(h == INVALID_HANDLE_VALUE, "a subvolume in a read-only one opened to be deleted", 0);
+
+    if (h != INVALID_HANDLE_VALUE)
+        CloseHandle(h);
+
+    expect(!RemoveDirectoryW(inner), "a subvolume in a read-only one deleted", 0);
+
+    if (GetFileAttributesW(inner) != INVALID_FILE_ATTRIBUTES)
+        change_inner(outer, inner);
+    else
+        set_read_only(outer, false);
+}
+
+// Flags of an inode that nobody knows, or that need more than the flag (0x100000000: fs-verity), aren't taken.
+static void check_flags(const wchar_t* root) {
+    const uint64_t unknown = 0x100100000;
+    btrfs_set_inode_info change = { 0 };
+    btrfs_inode_info info;
+    wchar_t file[32];
+    HANDLE h;
+
+    swprintf(file, 32, L"%lsflags", root);
+    put_text(file, "flags");
+
+    h = open_path(file, FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | SYNCHRONIZE, OPEN_EXISTING);
+
+    read_inode_info(h, &info);
+
+    change.flags = info.flags | unknown | INODE_NODUMP;
+    change.flags_changed = TRUE;
+
+    write_inode_info(h, &change);
+    read_inode_info(h, &info);
+    expect(!(info.flags & unknown) && info.flags & INODE_NODUMP, "the inode's flags", (NTSTATUS)(info.flags >> 8));
+    CloseHandle(h);
+}
+
+// Makes a stream of the data of a file with two names, one of them open.
+static NTSTATUS check_two_names(const wchar_t* root) {
+    wchar_t file[32], other[32];
+    const char* data = "";
+    NTSTATUS status;
+    HANDLE h;
+
+    swprintf(file, 32, L"%lsname1", root);
+    swprintf(other, 32, L"%lsname2", root);
+    put_text(file, "data");
+
+    if (!CreateHardLinkW(other, file, NULL))
+        die("making a second name");
+
+    h = open_path(other, GENERIC_READ, OPEN_EXISTING);
+    status = rename_by_handle(file, L":stream:$DATA");
+
+    if (status < 0)
+        data = "data";
+
+    expect(text_is(file, data) && text_is(other, data), "a file whose data should become a stream, by both names",
+           status);
+
+    CloseHandle(h);
+    put_text(other, "new data");
+    expect(text_is(file, "new data"), "what was written through one name, read through the other", 0);
+
+    return status;
+}
+
+int run_oldhandles(int argc, wchar_t** argv) {
+    wchar_t root[4] = { argv[0][0], L':', L'\\', 0 };
+    NTSTATUS status;
+
+    enable_manage_volume();
+    check_read_only(root);
+    check_flags(root);
+
+    status = check_two_names(root);
+
+    printf("OLDHANDLES faults=%d, data to a stream: %08lx\n", faults, (unsigned long)status);
+
+    if (faults)
+        return 1;
+
+    printf("OLDHANDLES_OK\n");
+
+    return 0;
+}

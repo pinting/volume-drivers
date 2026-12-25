@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+// Copyright (C) 2026 Dénes Tornyi
+
+// Reparse points.
+
+#include "habits.h"
+
+#define REPARSE_HEADER 8 // of the tags that are Microsoft's own
+
+// Whoever asks for a reparse point's removal on something that isn't one is told so, and nothing is lost.
+void check_not_a_reparse_point(void) {
+    static const wchar_t* const names[] = { L"plain file", L"plain folder" };
+    REPARSE_GUID_DATA_BUFFER none = { .ReparseTag = IO_REPARSE_TAG_SYMLINK };
+    DWORD got;
+
+    make_file(names[0], "contents");
+    CreateDirectoryW(get_path(names[1]), NULL);
+
+    for (int i = 0; i < 2; i++) {
+        HANDLE h = open_file(names[i], FILE_WRITE_ATTRIBUTES, SHARE_ALL, OPEN_EXISTING,
+                             FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS);
+
+        SetLastError(0);
+
+        if (DeviceIoControl(h, FSCTL_DELETE_REPARSE_POINT, &none, REPARSE_HEADER, NULL, 0, &got, NULL) ||
+            GetLastError() != ERROR_NOT_A_REPARSE_POINT)
+            report("removing the reparse point of a %ls: error %lu", names[i], GetLastError());
+
+        CloseHandle(h);
+    }
+
+    if (!has_content(names[0], "contents"))
+        report("the plain file's contents are gone");
+}
+
+// A WSL symlink whose data is too short for one: refused, or kept as it is (NTFS doesn't look into it)
+void check_short_symlink(void) {
+    REPARSE_GUID_DATA_BUFFER link = { .ReparseTag = 0xA000001D };
+    LARGE_INTEGER size = { .QuadPart = 0 };
+    DWORD got;
+
+    for (WORD len = 0; len < 4; len++) {
+        HANDLE h;
+
+        make_file(L"short link", "x");
+
+        h = open_file(L"short link", GENERIC_READ | GENERIC_WRITE, SHARE_ALL, OPEN_EXISTING,
+                      FILE_FLAG_OPEN_REPARSE_POINT);
+
+        link.ReparseDataLength = len;
+
+        DeviceIoControl(h, FSCTL_SET_REPARSE_POINT, &link, REPARSE_HEADER + len, NULL, 0, &got, NULL);
+        CloseHandle(h);
+
+        h = open_file(L"short link", GENERIC_READ, SHARE_ALL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT);
+
+        if (!GetFileSizeEx(h, &size) || size.QuadPart > 16)
+            report("a symlink of %u bytes made a file of %lld bytes, error %lu", len, size.QuadPart, GetLastError());
+
+        CloseHandle(h);
+        DeleteFileW(get_path(L"short link"));
+    }
+}
+
+// A reparse point set through a handle to a stream: refused, or it's the file's. The stream keeps its data either way.
+void check_reparse_through_a_stream(void) {
+    REPARSE_GUID_DATA_BUFFER link = { .ReparseTag = 0xA000001D, .ReparseDataLength = 10 };
+    char got[16] = { 0 };
+    DWORD n = 0;
+    HANDLE h;
+    BOOL set;
+
+    make_file(L"has a stream", "contents");
+    make_file(L"has a stream:s", "in a stream");
+    memcpy(&link.ReparseGuid, "\2\0\0\0target", 10); // (a tag of Microsoft's has no GUID: the data is there)
+
+    h = open_file(L"has a stream:s", GENERIC_READ | GENERIC_WRITE, SHARE_ALL, OPEN_EXISTING,
+                  FILE_FLAG_OPEN_REPARSE_POINT);
+
+    set = DeviceIoControl(h, FSCTL_SET_REPARSE_POINT, &link, REPARSE_HEADER + 10, NULL, 0, &n, NULL);
+
+    CloseHandle(h);
+
+    h = open_file(L"has a stream:s", GENERIC_READ, SHARE_ALL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT);
+
+    if (!ReadFile(h, got, sizeof(got), &n, NULL) || n != 11 || memcmp(got, "in a stream", 11))
+        report("the stream has %lu bytes, '%.15s', after a reparse point was set through it (%d)", n, got, set);
+
+    CloseHandle(h);
+
+    if (set && !(GetFileAttributesW(get_path(L"has a stream")) & FILE_ATTRIBUTE_REPARSE_POINT))
+        report("a reparse point set through a stream isn't there");
+
+    if (set) { // (Btrfs gives a symlink of Linux as one of Windows)
+        BYTE through[2][512] = { 0 };
+
+        for (int i = 0; i < 2; i++) {
+            h = open_file(i ? L"has a stream:s" : L"has a stream", GENERIC_READ, SHARE_ALL, OPEN_EXISTING,
+                          FILE_FLAG_OPEN_REPARSE_POINT);
+
+            if (!DeviceIoControl(h, FSCTL_GET_REPARSE_POINT, NULL, 0, through[i], sizeof(through[i]), &n, NULL))
+                report("reading it through the %s: error %lu", i ? "stream" : "file", GetLastError());
+
+            CloseHandle(h);
+        }
+
+        if (memcmp(through[0], through[1], sizeof(through[0])))
+            report("through the stream the file has another reparse point");
+    }
+
+    if (!set && !has_content(L"has a stream", "contents"))
+        report("the file's contents are gone after a reparse point was refused");
+
+    DeleteFileW(get_path(L"has a stream"));
+}

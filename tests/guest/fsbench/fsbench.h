@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+// Copyright (C) 2026 Dénes Tornyi
+
+#pragma once
+
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define LARGE_SIZE (384ull << 20)
+#define LARGE_BLOCK (1u << 20) // of sequential I/O
+#define SMALL_COUNT 2000
+#define SMALL_SIZE 4096u
+
+typedef struct {
+    DWORD block;
+    int depth; // of the queue
+    uint64_t requests;
+    bool write;
+    bool random; // over the file, or one after another
+} direct_load;
+
+// main.c
+double get_seconds(void);
+void fail(const char* what); // ends the program
+uint64_t next_random(uint64_t* state);
+void fill_pattern(void* data, size_t size, uint64_t seed);
+
+// direct.c
+void create_large(const wchar_t* path);
+double run_direct(const wchar_t* path, const direct_load* load, uint64_t seed);
+void check_stamps(const wchar_t* path);
+
+// buffered.c
+double write_buffered(const wchar_t* path);
+double read_buffered(const wchar_t* path);
+
+// small.c: each returns how many operations it made
+int create_small(const wchar_t* dir);
+int list_small(const wchar_t* dir);
+int query_small(const wchar_t* dir);
+int read_small(const wchar_t* dir);
+int rename_small(const wchar_t* dir);
+int rename_small_and_back(const wchar_t* dir);
+int delete_small(const wchar_t* dir, const wchar_t* prefix);

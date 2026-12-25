@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+// Copyright (C) 2026 Dénes Tornyi
+
+#include "btrtest.h"
+
+// Waits until a balance, a removal or a shrinking is over, and returns how it ended. With stop, it's stopped as soon as
+// it knows which chunks to move.
+NTSTATUS wait_balance(HANDLE h, bool stop) {
+    btrfs_query_balance q;
+
+    for (;;) {
+        check(ctl(h, FSCTL_BTRFS_QUERY_BALANCE, NULL, 0, &q, sizeof(q)), "FSCTL_BTRFS_QUERY_BALANCE");
+
+        if (!(q.status & (BTRFS_BALANCE_RUNNING | BTRFS_BALANCE_PAUSED)))
+            return q.status & BTRFS_BALANCE_ERROR ? q.error : STATUS_SUCCESS;
+
+        if (stop && q.total_chunks) {
+            printf("STOPPED with %llu of %llu chunks left\n", (unsigned long long)q.chunks_left,
+                   (unsigned long long)q.total_chunks);
+
+            ctl(h, FSCTL_BTRFS_STOP_BALANCE, NULL, 0, NULL, 0); // (refused if it has just ended)
+
+            stop = false;
+        }
+
+        Sleep(stop ? 1 : 200);
+    }
+}
+
+void balance(const wchar_t* letter, const wchar_t* profile) {
+    HANDLE h = open_root(letter);
+    btrfs_start_balance b = { 0 };
+
+    for (int i = 0; i < 3; i++) {
+        b.opts[i].flags = BTRFS_BALANCE_OPTS_ENABLED;
+
+        if (profile) {
+            b.opts[i].flags |= BTRFS_BALANCE_OPTS_CONVERT;
+            b.opts[i].convert = wcscmp(profile, L"dup") ? BTRFS_AVAIL_ALLOC_BIT_SINGLE : 0x20; // BLOCK_FLAG_DUPLICATE
+        }
+    }
+
+    check(ctl(h, FSCTL_BTRFS_START_BALANCE, &b, sizeof(b), NULL, 0), "FSCTL_BTRFS_START_BALANCE");
+    check(wait_balance(h, false), "balance");
+    CloseHandle(h);
+}
+
+int run_balance(int argc, wchar_t** argv) {
+    balance(argv[0], argc >= 2 ? argv[1] : NULL);
+    printf("BALANCE_OK\n");
+
+    return 0;
+}
+
+int run_balusage(int argc, wchar_t** argv) {
+    const wchar_t* letter = argv[0];
+    int from = _wtoi(argv[1]);
+    int to = _wtoi(argv[2]);
+    HANDLE h = open_root(letter);
+    btrfs_start_balance b = { 0 };
+    btrfs_query_balance q;
+
+    for (int i = 0; i < 3; i++) {
+        b.opts[i].flags = BTRFS_BALANCE_OPTS_ENABLED | BTRFS_BALANCE_OPTS_USAGE;
+        b.opts[i].usage_start = (uint8_t)from;
+        b.opts[i].usage_end = (uint8_t)to;
+    }
+
+    check(ctl(h, FSCTL_BTRFS_START_BALANCE, &b, sizeof(b), NULL, 0), "FSCTL_BTRFS_START_BALANCE");
+
+    // (how many chunks it takes is known once it has looked at all of them)
+    uint64_t total = 0;
+
+    do {
+        check(ctl(h, FSCTL_BTRFS_QUERY_BALANCE, NULL, 0, &q, sizeof(q)), "FSCTL_BTRFS_QUERY_BALANCE");
+
+        if (q.status & BTRFS_BALANCE_RUNNING && q.total_chunks > total)
+            total = q.total_chunks;
+
+        Sleep(1);
+    } while (q.status & (BTRFS_BALANCE_RUNNING | BTRFS_BALANCE_PAUSED));
+
+    if (q.status & BTRFS_BALANCE_ERROR)
+        check(q.error, "balance");
+
+    printf("BALUSAGE chunks=%llu\nBALUSAGE_OK\n", (unsigned long long)total);
+
+    return 0;
+}

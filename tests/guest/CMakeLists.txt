@@ -29,8 +29,19 @@ endif()
 
 set(CMAKE_C_STANDARD 11)
 
-foreach(tool blktest fsx ejector e4diag e4test fsbench btrtest shared through lan habits full race pool anyreq)
+set(folders anyreq blktest btrtest e4diag e4test fsbench fsx full habits lan pool race shared through)
+set(files ejector)
+
+foreach(tool ${folders})
+    file(GLOB sources CONFIGURE_DEPENDS ${tool}/*.c)
+    add_executable(${tool} ${sources})
+endforeach()
+
+foreach(tool ${files})
     add_executable(${tool} ${tool}.c)
+endforeach()
+
+foreach(tool ${folders} ${files})
     target_compile_definitions(${tool} PRIVATE _WIN32_WINNT=0x0A00)
     target_compile_options(${tool} PRIVATE -Wall -Wextra -Wno-unused-parameter -O2 -municode)
     target_link_options(${tool} PRIVATE -municode -static -static-libgcc)

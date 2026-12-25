@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+// Copyright (C) 2026 Dénes Tornyi
+
+// Buffered, sequential I/O on the large file.
+
+#include "fsbench.h"
+
+static HANDLE open_buffered(const wchar_t* path, DWORD access, DWORD disposition, DWORD flags) {
+    HANDLE h = CreateFileW(path, access, 0, NULL, disposition, flags, NULL);
+
+    if (h == INVALID_HANDLE_VALUE)
+        fail("CreateFile (buffered)");
+
+    return h;
+}
+
+double write_buffered(const wchar_t* path) {
+    static uint8_t data[LARGE_BLOCK];
+    double start;
+    HANDLE h;
+
+    fill_pattern(data, sizeof(data), 0x55AA55AA11223344ull);
+
+    start = get_seconds();
+    h = open_buffered(path, GENERIC_READ | GENERIC_WRITE, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL);
+
+    for (uint64_t offset = 0; offset < LARGE_SIZE; offset += LARGE_BLOCK) {
+        DWORD done;
+
+        if (!WriteFile(h, data, LARGE_BLOCK, &done, NULL) || done != LARGE_BLOCK)
+            fail("WriteFile (buffered)");
+    }
+
+    if (!FlushFileBuffers(h))
+        fail("FlushFileBuffers (buffered)");
+
+    CloseHandle(h);
+
+    return get_seconds() - start;
+}
+
+double read_buffered(const wchar_t* path) {
+    static uint8_t data[LARGE_BLOCK];
+    double start = get_seconds();
+    HANDLE h = open_buffered(path, GENERIC_READ, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN);
+
+    for (uint64_t offset = 0; offset < LARGE_SIZE; offset += LARGE_BLOCK) {
+        DWORD done;
+
+        if (!ReadFile(h, data, LARGE_BLOCK, &done, NULL) || done != LARGE_BLOCK)
+            fail("ReadFile (buffered)");
+    }
+
+    CloseHandle(h);
+
+    return get_seconds() - start;
+}

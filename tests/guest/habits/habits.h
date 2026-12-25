@@ -1,0 +1,112 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+// Copyright (C) 2026 Dénes Tornyi
+
+#pragma once
+
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <winioctl.h>
+#include <winternl.h>
+#include <sddl.h>
+#include <aclapi.h>
+#include <stdarg.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define SECOND 10000000LL
+#define MB (1u << 20)
+#define SHARE_ALL (FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+
+// newer than some MinGW headers
+#define INFO_DISPOSITION_EX 21
+#define INFO_RENAME_EX 22
+#define DISPOSE_DELETE 0x01
+#define DISPOSE_POSIX 0x02
+#define DISPOSE_IGNORE_READONLY 0x10
+#define RENAME_REPLACE 0x01
+#define RENAME_POSIX 0x02
+#define NT_RENAME 10
+#define NT_LINK 11
+
+typedef struct {
+    DWORD Flags;
+    HANDLE RootDirectory;
+    DWORD FileNameLength;
+    WCHAR FileName[MAX_PATH];
+} rename_request;
+
+extern const wchar_t* dir; // where the checks have their files
+extern const char* check_name;
+extern bool failed; // it has reported something
+
+// common.c
+void report(const char* fmt, ...);
+const wchar_t* get_path(const wchar_t* name);
+HANDLE open_file(const wchar_t* name, DWORD access, DWORD share, DWORD disposition, DWORD flags);
+void write_at(HANDLE h, uint64_t off, const void* data, DWORD len);
+bool has_at(HANDLE h, uint64_t off, const void* data, DWORD len);
+void make_file(const wchar_t* name, const char* text);
+bool has_content(const wchar_t* name, const char* text);
+LONGLONG get_time(void);
+LONGLONG get_write_time(HANDLE h);
+LONGLONG get_write_time_of(const wchar_t* name);
+bool rename_to(HANDLE h, const wchar_t* name, DWORD flags);
+HANDLE create_allocated(const wchar_t* name, LONGLONG space, ULONG disposition); // Windows has no function for that
+bool zero_range(HANDLE h, uint64_t from, uint64_t to);
+void fill_pages(HANDLE h, unsigned pages, char c);
+void check_pages(HANDLE h, unsigned from, unsigned to, char c, const char* what);
+NTSTATUS set_name(HANDLE h, ULONG class, const wchar_t* name);
+void set_size(HANDLE h, LONGLONG size);
+
+// the checks
+void check_time_of_a_write(void);
+void check_time_after_the_cache(void);
+void check_time_given_by_another_handle(void);
+void check_time_given_while_open(void);
+void check_time_of_a_long_open_file(void);
+void check_times_by_the_clock(void);
+void check_time_after_a_stream(void);
+void check_replace_an_open_file(void);
+void check_delete_read_only(void);
+void check_overwrite_hidden(void);
+void check_attributes_of_others(void);
+void check_emptied_while_open(void);
+void check_deleted_file(void);
+void check_deleted_by_both_names(void);
+void check_zero_a_long_range(void);
+void check_zero_a_mapped_range(void);
+void check_ranges_of_a_sparse_file(void);
+void check_zero_past_the_end(void);
+void check_copy_of_a_file_being_written(void);
+void check_space_allocated(void);
+void check_cut_after_growing(void);
+void check_space_allocated_for_a_stream(void);
+void check_size_of_a_folder(void);
+void check_streams_of_a_file(void);
+void check_stream_names(void);
+void check_stream_deleted_and_made_again(void);
+void check_read_only_from_the_start(void);
+void check_stream_of_a_folder(void);
+void check_acl_of_a_new_file(void);
+void check_replace_without_the_right(void);
+void check_rights_from_elsewhere(void);
+void check_emptied_without_the_right(void);
+void check_volume_of_a_folder(void);
+void check_renamed_through_another_handle(void);
+void check_folder_into_itself(void);
+void check_forbidden_characters(void);
+void check_names_of_links(void);
+void check_length_of_a_name(void);
+void check_length_of_a_streams_name(void);
+void check_ids_after_a_move(void);
+void check_ids_in_a_listing(void);
+void check_not_a_reparse_point(void);
+void check_short_symlink(void);
+void check_reparse_through_a_stream(void);
+void check_callers_eas(void);
+void check_large_eas(void);
+void check_wild_pointers(void);
+void check_wild_pointers_that_wait(void);

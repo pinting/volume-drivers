@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+// Copyright (C) 2026 Dénes Tornyi
+
+// Sizes of files, and space allocated for them.
+
+#include "habits.h"
+
+static void check_with_space(LONGLONG space) {
+    static const char zeros[4096];
+    HANDLE h = create_allocated(L"allocated", space, FILE_CREATE);
+    LARGE_INTEGER size = { 0 };
+
+    if (h == INVALID_HANDLE_VALUE)
+        return;
+
+    if (GetFileSizeEx(h, &size) && size.QuadPart != 0)
+        report("with %lld bytes allocated its size is %lld", space, size.QuadPart);
+
+    write_at(h, 0, "beginning", 9);
+    FlushFileBuffers(h);
+    write_at(h, 900000, "end", 3);
+    FlushFileBuffers(h);
+    write_at(h, 3, "INN", 3);
+    FlushFileBuffers(h);
+    CloseHandle(h);
+
+    h = open_file(L"allocated", GENERIC_READ | GENERIC_WRITE, SHARE_ALL, OPEN_EXISTING, 0);
+
+    if (!has_at(h, 0, "begINNing", 9) || !has_at(h, 9, zeros, sizeof(zeros)) ||
+        !has_at(h, 900000 - 4096, zeros, sizeof(zeros)) || !has_at(h, 900000, "end", 3))
+        report("with %lld bytes allocated it has other contents", space);
+
+    set_size(h, 5);
+    CloseHandle(h);
+
+    if (!has_content(L"allocated", "begIN"))
+        report("with %lld bytes allocated and cut short it has other contents", space);
+
+    DeleteFileW(get_path(L"allocated"));
+}
+
+// Space allocated for a file says nothing about its size, and what's behind its small beginning stays zeros.
+void check_space_allocated(void) {
+    check_with_space(100);
+    check_with_space(1 << 20);
+}
+
+// A small file that's on the disk, made longer, and cut to a size in between before that's there too.
+void check_cut_after_growing(void) {
+    static const struct { DWORD small, longer, cut; } sizes[] = {
+        { 1000, 3858, 2452 }, { 2000, 4096, 2049 }, { 100, 1500, 700 }, { 1500, 9000, 3000 }, { 3000, 6000, 5000 }
+    };
+
+    for (int i = 0; i < 5; i++) {
+        LARGE_INTEGER size = { 0 };
+        char data[9000];
+        HANDLE h = open_file(L"cut", GENERIC_READ | GENERIC_WRITE, SHARE_ALL, CREATE_ALWAYS, 0);
+
+        for (int k = 0; k < 9000; k++)
+            data[k] = (char)('A' + k % 53);
+
+        write_at(h, 0, data, sizes[i].small + 50);
+        set_size(h, sizes[i].small);
+        FlushFileBuffers(h);
+        write_at(h, 0, data, sizes[i].longer);
+        set_size(h, sizes[i].cut);
+        GetFileSizeEx(h, &size);
+
+        if (size.QuadPart != sizes[i].cut)
+            report("of %lu bytes, then %lu, cut to %lu: it has %lld", sizes[i].small, sizes[i].longer, sizes[i].cut,
+                   size.QuadPart);
+        else if (!has_at(h, 0, data, sizes[i].cut))
+            report("cut to %lu bytes it has other contents", sizes[i].cut);
+
+        // what was cut off doesn't come back
+        set_size(h, 9000);
+        memset(data + sizes[i].cut, 0, 9000 - sizes[i].cut);
+
+        if (!has_at(h, 0, data, 9000))
+            report("cut to %lu bytes and made longer again it has other contents", sizes[i].cut);
+
+        CloseHandle(h);
+        DeleteFileW(get_path(L"cut"));
+    }
+}
+
+// Space allocated for a stream, as above for a file.
+void check_space_allocated_for_a_stream(void) {
+    static const ULONG dispositions[] = { FILE_CREATE, FILE_OVERWRITE_IF };
+    FILE_ALLOCATION_INFO more = { .AllocationSize.QuadPart = 5000 };
+
+    make_file(L"has space", "contents");
+
+    for (int i = 0; i < 2; i++) {
+        HANDLE h = create_allocated(L"has space:stream", 100, dispositions[i]);
+        LARGE_INTEGER size;
+
+        if (h == INVALID_HANDLE_VALUE)
+            continue;
+
+        if (GetFileSizeEx(h, &size) && size.QuadPart != 0)
+            report("%s with 100 bytes allocated its size is %lld", i ? "overwritten" : "created", size.QuadPart);
+
+        write_at(h, 0, "beginning", 9);
+
+        if (!SetFileInformationByHandle(h, FileAllocationInfo, &more, sizeof(more)))
+            report("allocating 5000 bytes: error %lu", GetLastError());
+
+        if (GetFileSizeEx(h, &size) && size.QuadPart != 9)
+            report("with 5000 bytes allocated its size is %lld", size.QuadPart);
+
+        CloseHandle(h);
+
+        if (!has_content(L"has space:stream", "beginning"))
+            report("it has other contents");
+    }
+
+    DeleteFileW(get_path(L"has space"));
+}
+
+// The right to add files to a folder is the one to write to a file.
+void check_size_of_a_folder(void) {
+    static const ULONG classes[] = { 19, 20, 39 }; // FileAllocation-, FileEndOfFile- and FileValidDataLengthInformation
+    LARGE_INTEGER size = { 0 };
+    IO_STATUS_BLOCK iosb;
+    DWORD n;
+    HANDLE h;
+
+    CreateDirectoryW(get_path(L"sized"), NULL);
+    make_file(L"sized\\inside", "x");
+
+    h = open_file(L"sized", FILE_WRITE_DATA | SYNCHRONIZE, SHARE_ALL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS);
+
+    for (int i = 0; i < 3; i++) {
+        NTSTATUS st = NtSetInformationFile(h, &iosb, &size, sizeof(size), (FILE_INFORMATION_CLASS)classes[i]);
+
+        if (st >= 0)
+            report("class %lu set a folder's size", classes[i]);
+    }
+
+    if (WriteFile(h, "x", 1, &n, NULL))
+        report("writing to a folder worked");
+
+    CloseHandle(h);
+
+    if (RemoveDirectoryW(get_path(L"sized")))
+        report("a folder with a file in it was deleted");
+
+    if (!has_content(L"sized\\inside", "x"))
+        report("the file in it isn't what it was");
+
+    DeleteFileW(get_path(L"sized\\inside"));
+    RemoveDirectoryW(get_path(L"sized"));
+}

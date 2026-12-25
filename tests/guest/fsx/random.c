@@ -1,0 +1,367 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+// Copyright (C) 2026 Dénes Tornyi
+
+// Random operations on one file, checked against a model.
+
+#include "fsx.h"
+#include "../rng.h"
+
+#define ALIGN 4096
+#define OP_COUNT 11
+
+static const char* const op_names[OP_COUNT] = {
+    "write", "read", "dwrite", "dread", "wtwrite", "truncate", "mapwrite", "mapread", "flush", "reopen", "zero"
+};
+
+// (in the order of op_names)
+typedef enum { WRITE, READ, DWRITE, DREAD, WTWRITE, TRUNCATE, MAPWRITE, MAPREAD, FLUSH, REOPEN, ZERO } op_kind;
+
+typedef struct {
+    op_kind op;
+    uint64_t off, len, size_after;
+} logged_op;
+
+static logged_op history[64];
+static unsigned long done_count;
+
+static void log_op(op_kind op, uint64_t off, uint64_t len, uint64_t size_after) {
+    logged_op* l = &history[done_count % 64];
+    l->op = op;
+    l->off = off;
+    l->len = len;
+    l->size_after = size_after;
+    done_count++;
+}
+
+static void dump_history(void) {
+    unsigned long i, start = done_count > 64 ? done_count - 64 : 0;
+
+    for (i = start; i < done_count; i++) {
+        logged_op* l = &history[i % 64];
+
+        printf("  #%lu %-8s off=%llu len=%llu size=%llu\n", i, op_names[l->op], (unsigned long long)l->off,
+               (unsigned long long)l->len, (unsigned long long)l->size_after);
+    }
+}
+
+static void check(const uint8_t* model, const uint8_t* got, uint64_t off, size_t len, const char* how) {
+    size_t i;
+
+    if (!memcmp(model + off, got, len))
+        return;
+
+    for (i = 0; i < len && model[off + i] == got[i]; i++) {
+    }
+
+    printf("MISMATCH (%s) at file offset %llu (region %llu+%llu): expected %02x, got %02x\n", how,
+           (unsigned long long)(off + i), (unsigned long long)off, (unsigned long long)len, model[off + i], got[i]);
+
+    dump_history();
+    exit(1);
+}
+
+static HANDLE hb, hd, hw; // buffered, unbuffered and write-through
+
+static void open_handles(const wchar_t* path, DWORD disp) {
+    DWORD share = SHARE_ALL;
+
+    hb = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, share, NULL, disp, FILE_ATTRIBUTE_NORMAL, NULL);
+
+    if (hb == INVALID_HANDLE_VALUE)
+        die("open buffered");
+
+    hd = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, share, NULL, OPEN_EXISTING, FILE_FLAG_NO_BUFFERING, NULL);
+
+    if (hd == INVALID_HANDLE_VALUE)
+        die("open unbuffered");
+
+    hw = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, share, NULL, OPEN_EXISTING, FILE_FLAG_WRITE_THROUGH, NULL);
+
+    if (hw == INVALID_HANDLE_VALUE)
+        die("open write-through");
+}
+
+static void close_handles(void) {
+    CloseHandle(hb);
+    CloseHandle(hd);
+    CloseHandle(hw);
+}
+
+// what fsx writes: random bytes, or some that a file system can compress
+static void fill(uint64_t seed, uint64_t stream, uint8_t* out, size_t len, bool compressible) {
+    make_bytes(seed, stream, out, len);
+
+    for (size_t k = 0; compressible && k < len; k++)
+        out[k] = (uint8_t)(k % 64 ? 'a' + (stream & 15) : out[k]);
+}
+
+// the file as it should be, and what the operations share
+static struct {
+    uint64_t seed;
+    rng_t rng;
+    uint8_t* model;
+    uint8_t* buf;
+    uint64_t size, maxsize, maxwrite;
+    bool compressible; // what the next write writes
+    bool no_zeroing; // the file system doesn't know FSCTL_SET_ZERO_DATA
+} x;
+
+// where an operation was, for the history
+typedef struct {
+    uint64_t off, len;
+} span;
+
+static uint64_t below(uint64_t n) {
+    return rng_next(&x.rng) % n;
+}
+
+// gives buf what the model has at a place from now on
+static void new_data(span at) {
+    fill(x.seed, rng_next(&x.rng), x.buf, (size_t)at.len, x.compressible);
+    memcpy(x.model + at.off, x.buf, (size_t)at.len);
+}
+
+static void write_op(HANDLE h, span at, const char* what) {
+    new_data(at);
+    write_at(h, at.off, x.buf, (size_t)at.len, what);
+
+    if (at.off + at.len > x.size)
+        x.size = at.off + at.len;
+}
+
+// reads through a handle, which must return as much as the file has there, and that
+static void read_op(HANDLE h, span at, const char* what) {
+    size_t want = (size_t)(at.off + at.len > x.size ? x.size - at.off : at.len);
+    size_t got = read_at(h, at.off, x.buf, (size_t)at.len, what);
+
+    if (got != want) {
+        printf("SHORT READ (%s) at %llu+%llu: %llu bytes, file size %llu\n", what, (unsigned long long)at.off,
+               (unsigned long long)at.len, (unsigned long long)got, (unsigned long long)x.size);
+
+        dump_history();
+            exit(1);
+    }
+
+    check(x.model, x.buf, at.off, got, what);
+}
+
+// reads or writes the file through a mapping of all of it
+static void mapped_op(span at, bool write) {
+    HANDLE m = CreateFileMappingW(hb, NULL, write ? PAGE_READWRITE : PAGE_READONLY, 0, 0, NULL);
+    uint8_t* v = m ? MapViewOfFile(m, write ? FILE_MAP_WRITE : FILE_MAP_READ, 0, 0, 0) : NULL;
+
+    if (!v)
+        die(write ? "mapping for a write" : "mapping for a read");
+
+    if (write) {
+        new_data(at);
+        memcpy(v + at.off, x.buf, (size_t)at.len);
+
+        if (rng_next(&x.rng) & 1)
+            FlushViewOfFile(v, 0);
+    } else
+        check(x.model, v + at.off, at.off, (size_t)at.len, "mapped read");
+
+    UnmapViewOfFile(v);
+    CloseHandle(m);
+}
+
+static void truncate_op(uint64_t size) {
+    set_size(hb, size, "truncate");
+
+    if (size > x.size)
+        memset(x.model + x.size, 0, (size_t)(size - x.size));
+    else
+        memset(x.model + size, 0, (size_t)(x.maxsize - size));
+
+    x.size = size;
+}
+
+static void zero_op(span at) {
+    FILE_ZERO_DATA_INFORMATION z = { .FileOffset.QuadPart = (LONGLONG)at.off,
+                                     .BeyondFinalZero.QuadPart = (LONGLONG)(at.off + at.len) };
+
+    DWORD ret;
+
+    memset(x.model + at.off, 0, (size_t)at.len);
+
+    if (!x.no_zeroing && !DeviceIoControl(hb, FSCTL_SET_ZERO_DATA, &z, sizeof(z), NULL, 0, &ret, NULL)) {
+        if (GetLastError() != ERROR_INVALID_FUNCTION)
+            die("FSCTL_SET_ZERO_DATA");
+
+        // not implemented by this file system (exFAT, FAT): zero by writing
+        printf("FSCTL_SET_ZERO_DATA not supported; zeroing by writes\n");
+
+        x.no_zeroing = true;
+    }
+
+    if (x.no_zeroing)
+        write_at(hb, at.off, x.model + at.off, (size_t)at.len, "zero write");
+}
+
+// a place that the file has, of at most max bytes
+static span inside(uint64_t max) {
+    span at;
+
+    at.off = below(x.size);
+    at.len = 1 + below(x.size - at.off < max ? x.size - at.off : max);
+
+    return at;
+}
+
+// a place for a write, which may make the file bigger, in units of align bytes
+static span anywhere(uint64_t align) {
+    span at;
+
+    at.len = align * (1 + below(x.maxwrite / align));
+    at.off = align * below((x.maxsize - at.len) / align);
+
+    return at;
+}
+
+// Does an operation, and returns where that was.
+static span do_op(op_kind op, const wchar_t* path) {
+    span at = { 0, 0 };
+
+    switch (op) {
+        case WRITE:
+        case WTWRITE:
+            at = anywhere(1);
+
+            write_op(op == WRITE ? hb : hw, at, op_names[op]);
+
+            break;
+        case DWRITE: // unbuffered: sector aligned
+            at = anywhere(ALIGN);
+
+            write_op(hd, at, op_names[op]);
+
+            break;
+        case READ:
+            at = inside(x.size);
+
+            read_op(hb, at, "buffered read");
+
+            break;
+        case DREAD:
+            at.off = ALIGN * below((x.size + ALIGN - 1) / ALIGN);
+            at.len = ALIGN * (1 + below(16));
+
+            read_op(hd, at, "unbuffered read");
+
+            break;
+        case MAPREAD:
+            at = inside(x.size);
+
+            mapped_op(at, false);
+
+            break;
+        case MAPWRITE:
+            at = inside(65536);
+
+            mapped_op(at, true);
+
+            break;
+        case TRUNCATE:
+            at.off = at.len = below(x.maxsize);
+
+            truncate_op(at.len);
+
+            break;
+        case ZERO:
+            at = inside(x.size);
+
+            zero_op(at);
+
+            break;
+        case FLUSH:
+            if (!FlushFileBuffers(hb))
+                die("FlushFileBuffers");
+
+            break;
+        case REOPEN:
+            close_handles();
+            open_handles(path, OPEN_EXISTING);
+
+            break;
+    }
+
+    return at;
+}
+
+static void run_op(const wchar_t* path) {
+    op_kind op = (op_kind)below(OP_COUNT);
+    bool needs_data = op == READ || op == MAPREAD || op == DREAD || op == MAPWRITE || op == ZERO;
+    span at;
+
+    if (needs_data && x.size == 0)
+        return;
+
+    at = do_op(op, path);
+
+    log_op(op, at.off, at.len, x.size);
+
+    if (get_size(hb) == x.size)
+        return;
+
+    printf("SIZE MISMATCH after %s: file %llu, model %llu\n", op_names[op], (unsigned long long)get_size(hb),
+           (unsigned long long)x.size);
+
+    dump_history();
+    exit(1);
+}
+
+static void save_model(const wchar_t* path) {
+    HANDLE h = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+
+    if (h == INVALID_HANDLE_VALUE)
+        die("create model file");
+
+    write_all(h, x.model, (size_t)x.size, "write model");
+    CloseHandle(h);
+}
+
+static void prepare(uint64_t seed, uint64_t maxsize) {
+    on_failure = dump_history;
+    x.seed = seed;
+    x.maxsize = maxsize & ~(uint64_t)(ALIGN - 1);
+    x.maxwrite = min(x.maxsize / 2, 65536);
+
+    if (x.maxwrite < ALIGN)
+        die("the size is too small");
+
+    x.model = calloc(1, (size_t)x.maxsize + ALIGN);
+    x.buf = VirtualAlloc(NULL, (size_t)x.maxsize + 16 * ALIGN, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+
+    if (!x.model || !x.buf)
+        die("alloc");
+
+    rng_init(&x.rng, seed, 0xf5f5);
+}
+
+int run_fsx(int argc, wchar_t** argv) {
+    const wchar_t* path = argv[0];
+    unsigned long ops = wcstoul(argv[2], NULL, 10);
+
+    prepare(_wcstoui64(argv[1], NULL, 10), _wcstoui64(argv[3], NULL, 10));
+    open_handles(path, CREATE_ALWAYS);
+
+    for (unsigned long i = 0; i < ops; i++) {
+        x.compressible = i & 1;
+
+        run_op(path);
+    }
+
+    // all of it again, buffered and unbuffered (as far as its last sector goes)
+    read_op(hb, (span){ 0, x.size }, "final buffered read");
+    read_op(hd, (span){ 0, (x.size + ALIGN - 1) & ~(uint64_t)(ALIGN - 1) }, "final unbuffered read");
+
+    if (!FlushFileBuffers(hb))
+        die("final flush");
+
+    close_handles();
+    save_model(argv[4]);
+    printf("FSX_OK ops=%lu size=%llu\n", ops, (unsigned long long)x.size);
+
+    return 0;
+}

@@ -1,0 +1,237 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+// Copyright (C) 2026 Dénes Tornyi
+
+// Who may do what.
+
+#include "habits.h"
+
+static HANDLE create_with_acl(const wchar_t* name, const wchar_t* sddl, DWORD access, bool folder) {
+    SECURITY_ATTRIBUTES sa = { .nLength = sizeof(sa) };
+    HANDLE h = INVALID_HANDLE_VALUE;
+
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SDDL_REVISION_1, &sa.lpSecurityDescriptor, NULL)) {
+        report("%ls: error %lu", sddl, GetLastError());
+
+        return h;
+    }
+
+    if (!folder)
+        h = CreateFileW(get_path(name), access, SHARE_ALL, &sa, CREATE_NEW, 0, NULL);
+
+    if (folder ? !CreateDirectoryW(get_path(name), &sa) : h == INVALID_HANDLE_VALUE)
+        report("creating %ls: error %lu", name, GetLastError());
+
+    LocalFree(sa.lpSecurityDescriptor);
+
+    return h;
+}
+
+static void check_acl(const wchar_t* name, const wchar_t* want) {
+    static uint64_t sd[512];
+    wchar_t* text = NULL;
+    DWORD n;
+
+    // GetNamedSecurityInfo would tidy it up
+    if (!GetFileSecurityW(get_path(name), DACL_SECURITY_INFORMATION, sd, sizeof(sd), &n)) {
+        report("reading the ACL of %ls: error %lu", name, GetLastError());
+
+        return;
+    }
+
+    ConvertSecurityDescriptorToStringSecurityDescriptorW(sd, SDDL_REVISION_1, DACL_SECURITY_INFORMATION, &text, NULL);
+
+    if (wcscmp(text, want))
+        report("%ls has %ls instead of %ls", name, text, want);
+
+    LocalFree(text);
+}
+
+static void set_acl(const wchar_t* name, const wchar_t* sddl) {
+    PSECURITY_DESCRIPTOR sd;
+
+    ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SDDL_REVISION_1, &sd, NULL);
+
+    if (!SetFileSecurityW(get_path(name), DACL_SECURITY_INFORMATION, sd))
+        report("setting the ACL of %ls: error %lu", name, GetLastError());
+
+    LocalFree(sd);
+}
+
+// Lets everybody at a file or a folder of the checks again, so that the test can read and delete it.
+static void allow_everybody(const wchar_t* name) {
+    set_acl(name, L"D:P(A;OICI;FA;;;WD)");
+}
+
+// A file made with an ACL has that one, not also what its folder hands down.
+void check_acl_of_a_new_file(void) {
+    static const wchar_t* const given[][2] = {
+        { L"D:(A;;FA;;;BA)", L"D:(A;;FA;;;BA)" },
+        { L"D:P(A;;FA;;;BA)", L"D:P(A;;FA;;;BA)" },
+        { L"D:AI(A;;FA;;;BA)", L"D:(A;;FA;;;BA)" },
+        { L"D:AR(A;;FA;;;BG)", L"D:(A;;FA;;;BG)" },
+        { L"O:BA", L"D:AI(A;ID;FA;;;BA)(A;ID;FA;;;SY)(A;ID;0x1200a9;;;BU)" },
+    };
+
+    PSECURITY_DESCRIPTOR sd;
+
+    // a folder that hands its entries down as folders do that Windows' tools made
+    create_with_acl(L"acl", L"D:P(A;OICI;FA;;;BA)", 0, true);
+    ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:PAI(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;BU)",
+                                                         SDDL_REVISION_1, &sd, NULL);
+
+    SetSecurityDescriptorControl(sd, SE_DACL_AUTO_INHERIT_REQ, SE_DACL_AUTO_INHERIT_REQ);
+
+    if (!SetFileSecurityW(get_path(L"acl"), DACL_SECURITY_INFORMATION, sd))
+        report("setting the folder's ACL: error %lu", GetLastError());
+
+    LocalFree(sd);
+    make_file(L"acl\\plain", "x");
+    check_acl(L"acl\\plain", L"D:AI(A;ID;FA;;;BA)(A;ID;FA;;;SY)(A;ID;0x1200a9;;;BU)");
+
+    for (size_t i = 0; i < ARRAYSIZE(given); i++) {
+        wchar_t name[32];
+
+        swprintf(name, 32, L"acl\\f%d", (int)i);
+        CloseHandle(create_with_acl(name, given[i][0], GENERIC_WRITE, false));
+        check_acl(name, given[i][1]);
+        allow_everybody(name);
+    }
+
+    create_with_acl(L"acl\\folder", L"D:(A;OICI;FA;;;BA)", 0, true);
+    check_acl(L"acl\\folder", L"D:(A;OICI;FA;;;BA)");
+    make_file(L"acl\\folder\\file", "x");
+
+    if (GetFileAttributesW(get_path(L"acl\\folder\\file")) == INVALID_FILE_ATTRIBUTES)
+        report("a file in it: error %lu", GetLastError());
+}
+
+static void set_privilege(const wchar_t* name, bool on) {
+    TOKEN_PRIVILEGES tp = { .PrivilegeCount = 1, .Privileges[0].Attributes = on ? SE_PRIVILEGE_ENABLED : 0 };
+    HANDLE token;
+
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &token))
+        return;
+
+    LookupPrivilegeValueW(NULL, name, &tp.Privileges[0].Luid);
+    AdjustTokenPrivileges(token, FALSE, &tp, 0, NULL, NULL);
+    CloseHandle(token);
+}
+
+// Who may not delete a file may not replace it either.
+void check_replace_without_the_right(void) {
+    HANDLE h;
+
+    set_privilege(L"SeBackupPrivilege", false);
+    set_privilege(L"SeRestorePrivilege", false);
+    // everybody may add files here, nobody may delete another's
+    create_with_acl(L"drop", L"D:P(A;;0x1200af;;;WD)", 0, true);
+
+    h = create_with_acl(L"drop\\theirs", L"D:P(A;;FR;;;WD)", GENERIC_READ, false);
+
+    CloseHandle(h);
+
+    h = create_with_acl(L"drop\\mine", L"D:P(A;;FA;;;WD)", GENERIC_WRITE | DELETE, false);
+
+    write_at(h, 0, "mine", 4);
+
+    if (rename_to(h, L"drop\\theirs", RENAME_REPLACE))
+        report("a file that may not be deleted was replaced");
+    else if (GetLastError() != ERROR_ACCESS_DENIED)
+        report("replacing it: error %lu", GetLastError());
+
+    CloseHandle(h);
+    allow_everybody(L"drop");
+    allow_everybody(L"drop\\theirs");
+}
+
+static bool can_open(const wchar_t* name, DWORD access, DWORD flags) {
+    HANDLE h = CreateFileW(get_path(name), access, SHARE_ALL, NULL, OPEN_EXISTING, flags, NULL);
+
+    if (h == INVALID_HANDLE_VALUE)
+        return false;
+
+    CloseHandle(h);
+
+    return true;
+}
+
+// Who may delete what is in a folder needs no right on the file; a backup reads what its user can't.
+void check_rights_from_elsewhere(void) {
+    HANDLE h;
+
+    set_privilege(L"SeBackupPrivilege", false);
+    set_privilege(L"SeRestorePrivilege", false);
+    create_with_acl(L"mine", L"D:P(A;;FA;;;WD)", 0, true);
+    CloseHandle(create_with_acl(L"mine\\closed", L"D:P(D;;FA;;;WD)", GENERIC_WRITE, false));
+    CloseHandle(create_with_acl(L"mine\\closed2", L"D:P(D;;FR;;;WD)", GENERIC_WRITE, false));
+
+    if (can_open(L"mine\\closed2", GENERIC_READ, 0) ||
+        can_open(L"mine\\closed2", GENERIC_READ, FILE_FLAG_BACKUP_SEMANTICS))
+        report("a closed file was opened");
+
+    if (GetFileAttributesW(get_path(L"mine\\closed2")) == INVALID_FILE_ATTRIBUTES)
+        report("the attributes of a closed file: error %lu", GetLastError());
+
+    make_file(L"mine\\new", "new");
+
+    h = open_file(L"mine\\new", DELETE | SYNCHRONIZE, SHARE_ALL, OPEN_EXISTING, 0);
+
+    if (!rename_to(h, L"mine\\closed", RENAME_REPLACE))
+        report("replacing a closed file in a folder of ours: error %lu", GetLastError());
+
+    CloseHandle(h);
+    set_privilege(L"SeBackupPrivilege", true);
+
+    if (can_open(L"mine\\closed2", GENERIC_READ, 0))
+        report("a closed file was opened without asking for a backup");
+
+    if (!can_open(L"mine\\closed2", GENERIC_READ, FILE_FLAG_BACKUP_SEMANTICS))
+        report("a backup can't read a closed file: error %lu", GetLastError());
+
+    if (can_open(L"mine\\closed2", GENERIC_WRITE, FILE_FLAG_BACKUP_SEMANTICS))
+        report("the right to back up let a file be written");
+
+    set_privilege(L"SeBackupPrivilege", false);
+
+    if (!DeleteFileW(get_path(L"mine\\closed2")))
+        report("deleting a closed file in a folder of ours: error %lu", GetLastError());
+
+    make_file(L"twice", "twice");
+
+    if (!can_open(L"twice", GENERIC_READ, 0) || !has_content(L"twice", "twice"))
+        report("a plain file");
+}
+
+// Who may only read a file can't empty it by the way it's opened.
+void check_emptied_without_the_right(void) {
+    static const DWORD how[] = { CREATE_ALWAYS, TRUNCATE_EXISTING };
+    HANDLE h;
+
+    set_privilege(L"SeBackupPrivilege", false);
+    set_privilege(L"SeRestorePrivilege", false);
+    create_with_acl(L"readers", L"D:P(A;;0x1200af;;;WD)", 0, true);
+
+    h = create_with_acl(L"readers\\theirs", L"D:P(A;;FA;;;WD)", GENERIC_WRITE, false);
+
+    write_at(h, 0, "theirs", 6);
+    CloseHandle(h);
+    set_acl(L"readers\\theirs", L"D:P(A;;FR;;;WD)");
+
+    for (int i = 0; i < 2; i++) {
+        // (TRUNCATE_EXISTING wants GENERIC_WRITE of its callers)
+        h = CreateFileW(get_path(L"readers\\theirs"), i ? GENERIC_WRITE : GENERIC_READ, SHARE_ALL, NULL, how[i], 0,
+                        NULL);
+
+        if (h != INVALID_HANDLE_VALUE) {
+            report("a file that may only be read was emptied (%d)", i);
+            CloseHandle(h);
+        } else if (GetLastError() != ERROR_ACCESS_DENIED)
+            report("emptying it (%d): error %lu", i, GetLastError());
+
+        if (!has_content(L"readers\\theirs", "theirs"))
+            report("its contents are gone (%d)", i);
+    }
+
+    allow_everybody(L"readers");
+    allow_everybody(L"readers\\theirs");
+}

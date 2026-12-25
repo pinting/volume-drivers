@@ -1,229 +1,309 @@
-/* SPDX-License-Identifier: LGPL-2.1-or-later
- * Copyright (C) 2026 Dénes Tornyi */
+// SPDX-License-Identifier: LGPL-2.1-or-later
+// Copyright (C) 2026 Dénes Tornyi
 
-/* A filter driver for the test VM only (test F20). Started, it attaches itself to the disk
- * its service key's "Device" value names. Told to, it has the disk want its medium verified,
- * as Windows' disk driver does when a removable disk lets a request time out (seen with event
- * 153 and SRB_STATUS_TIMEOUT).
- *
- *   writing to \\.\wlverify\same    the disk driver's flag for it is set (until somebody clears it,
- *                                it answers requests that don't override it with
- *                                STATUS_VERIFY_REQUIRED), and the next two flushes get that too
- *   writing to \\.\wlverify\other   all requests get it from now on, and reads that override it
- *                                find zeros: another medium is in the drive (no write gets to
- *                                the disk any more: as after a power cut) */
+// A filter driver for the test VM only (test F20). Started, it attaches itself to the disk its service key's "Device"
+// value names. Told to, it has the disk want its medium verified, as Windows' disk driver does when a removable disk
+// lets a request time out (seen with event 153 and SRB_STATUS_TIMEOUT).
+//
+//   opening \\.\wlverify\same    the disk driver's flag for it is set (until somebody clears it, it answers requests
+//                                that don't override it with STATUS_VERIFY_REQUIRED), and the next two flushes get
+//                                that too
+//   opening \\.\wlverify\other   all requests get it from now on, and reads that override it find zeros: another
+//                                medium is in the drive (no write gets to the disk any more: as after a power cut)
 
 #include <ntddk.h>
 #include <stdbool.h>
 
-NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT drvobj, PUNICODE_STRING regpath);
-
 typedef struct {
-    PDEVICE_OBJECT lower;       // NULL: the control device
+    PDEVICE_OBJECT lower; // NULL: the control device
     PDEVICE_OBJECT disk;
 } extension;
 
-static PDEVICE_OBJECT ctl, filter;
-static volatile LONG armed, other_medium;
+typedef union {
+    KEY_VALUE_PARTIAL_INFORMATION info;
+    UCHAR bytes[512];
+} registry_value;
 
-static NTSTATUS complete(PIRP Irp, NTSTATUS Status, ULONG_PTR info) {
-    Irp->IoStatus.Status = Status;
-    Irp->IoStatus.Information = info;
+NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING service_key);
 
-    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+static UNICODE_STRING control_name = RTL_CONSTANT_STRING(L"\\Device\\wlverify");
+static UNICODE_STRING control_link = RTL_CONSTANT_STRING(L"\\DosDevices\\wlverify");
+static PDEVICE_OBJECT control_device;
+static PDEVICE_OBJECT filter;
+static volatile LONG flushes_to_refuse;
+static volatile LONG other_medium;
 
-    return Status;
+static NTSTATUS complete(PIRP irp, NTSTATUS status, ULONG_PTR information) {
+    irp->IoStatus.Status = status;
+    irp->IoStatus.Information = information;
+
+    IoCompleteRequest(irp, IO_NO_INCREMENT);
+
+    return status;
 }
 
-static NTSTATUS control(PIRP Irp, PIO_STACK_LOCATION sl) {
-    UNICODE_STRING same = RTL_CONSTANT_STRING(L"\\same"), other = RTL_CONSTANT_STRING(L"\\other");
+static NTSTATUS follow_command(PUNICODE_STRING name) {
+    UNICODE_STRING same = RTL_CONSTANT_STRING(L"\\same");
+    UNICODE_STRING other = RTL_CONSTANT_STRING(L"\\other");
+    PDEVICE_OBJECT device = filter;
 
-    switch (sl->MajorFunction) {
+    if (device && RtlEqualUnicodeString(name, &same, TRUE)) {
+        ((extension*)device->DeviceExtension)->disk->Flags |= DO_VERIFY_VOLUME;
+
+        InterlockedExchange(&flushes_to_refuse, 2);
+
+        return STATUS_SUCCESS;
+    }
+
+    if (device && RtlEqualUnicodeString(name, &other, TRUE)) {
+        InterlockedExchange(&other_medium, 1);
+
+        return STATUS_SUCCESS;
+    }
+
+    return STATUS_OBJECT_NAME_NOT_FOUND;
+}
+
+static NTSTATUS dispatch_control(PIRP irp, PIO_STACK_LOCATION location) {
+    switch (location->MajorFunction) {
         case IRP_MJ_CREATE:
-            if (filter && RtlEqualUnicodeString(&sl->FileObject->FileName, &same, TRUE)) {
-                PDEVICE_OBJECT dev = filter;
-
-                if (dev)
-                    ((extension*)dev->DeviceExtension)->disk->Flags |= DO_VERIFY_VOLUME;
-
-                InterlockedExchange(&armed, 2);
-            } else if (filter && RtlEqualUnicodeString(&sl->FileObject->FileName, &other, TRUE))
-                InterlockedExchange(&other_medium, 1);
-            else
-                return complete(Irp, STATUS_OBJECT_NAME_NOT_FOUND, 0);
-
-            return complete(Irp, STATUS_SUCCESS, 0);
+            return complete(irp, follow_command(&location->FileObject->FileName), 0);
         case IRP_MJ_CLEANUP:
         case IRP_MJ_CLOSE:
-            return complete(Irp, STATUS_SUCCESS, 0);
+            return complete(irp, STATUS_SUCCESS, 0);
         case IRP_MJ_WRITE:
-            return complete(Irp, STATUS_SUCCESS, sl->Parameters.Write.Length);
+            return complete(irp, STATUS_SUCCESS, location->Parameters.Write.Length);
         default:
-            return complete(Irp, STATUS_INVALID_DEVICE_REQUEST, 0);
+            return complete(irp, STATUS_INVALID_DEVICE_REQUEST, 0);
     }
 }
 
-static NTSTATUS NTAPI dispatch(PDEVICE_OBJECT DeviceObject, PIRP Irp) {
-    PIO_STACK_LOCATION sl = IoGetCurrentIrpStackLocation(Irp);
-    extension* ext = DeviceObject->DeviceExtension;
-    PDEVICE_OBJECT lower = ext->lower;
-    UCHAR major = sl->MajorFunction;
-    NTSTATUS Status;
+static NTSTATUS read_zeros(PIRP irp, ULONG size) {
+    void* data = MmGetSystemAddressForMdlSafe(irp->MdlAddress, HighPagePriority);
 
-    if (DeviceObject == ctl)
-        return control(Irp, sl);
+    if (!data)
+        return complete(irp, STATUS_INSUFFICIENT_RESOURCES, 0);
 
-    if (major == IRP_MJ_READ || major == IRP_MJ_WRITE || major == IRP_MJ_FLUSH_BUFFERS) {
-        bool overrides = major != IRP_MJ_FLUSH_BUFFERS && (sl->Flags & SL_OVERRIDE_VERIFY_VOLUME);
+    RtlZeroMemory(data, size);
 
-        if (other_medium && major == IRP_MJ_READ && overrides && Irp->MdlAddress) {
-            void* p = MmGetSystemAddressForMdlSafe(Irp->MdlAddress, HighPagePriority);
+    return complete(irp, STATUS_SUCCESS, size);
+}
 
-            if (p)
-                RtlZeroMemory(p, sl->Parameters.Read.Length);
+static bool wants_verification(UCHAR major) {
+    if (other_medium)
+        return true;
 
-            return complete(Irp, p ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES,
-                            p ? sl->Parameters.Read.Length : 0);
-        }
+    return major == IRP_MJ_FLUSH_BUFFERS && flushes_to_refuse > 0 && InterlockedDecrement(&flushes_to_refuse) >= 0;
+}
 
-        if (other_medium && major == IRP_MJ_WRITE && overrides)
-            return complete(Irp, STATUS_SUCCESS, sl->Parameters.Write.Length);   // written to the other medium
+// Answers a read, write or flush if the disk isn't to see it. Returns whether it did.
+static bool answer(PDEVICE_OBJECT disk, PIRP irp, PIO_STACK_LOCATION location, NTSTATUS* status) {
+    UCHAR major = location->MajorFunction;
+    bool overrides = major != IRP_MJ_FLUSH_BUFFERS && (location->Flags & SL_OVERRIDE_VERIFY_VOLUME);
 
-        if (!overrides &&
-            (other_medium || (major == IRP_MJ_FLUSH_BUFFERS && armed > 0 && InterlockedDecrement(&armed) >= 0))) {
-            if (Irp->Tail.Overlay.Thread)
-                IoSetHardErrorOrVerifyDevice(Irp, ext->disk);
+    if (other_medium && major == IRP_MJ_READ && overrides && irp->MdlAddress) {
+        *status = read_zeros(irp, location->Parameters.Read.Length);
 
-            return complete(Irp, STATUS_VERIFY_REQUIRED, 0);
-        }
+        return true;
     }
 
-    if (major == IRP_MJ_POWER)
-        PoStartNextPowerIrp(Irp);
+    // (written to the other medium)
+    if (other_medium && major == IRP_MJ_WRITE && overrides) {
+        *status = complete(irp, STATUS_SUCCESS, location->Parameters.Write.Length);
 
-    IoSkipCurrentIrpStackLocation(Irp);
+        return true;
+    }
 
-    if (major == IRP_MJ_POWER)
-        return PoCallDriver(lower, Irp);
+    if (overrides || !wants_verification(major))
+        return false;
 
-    if (major != IRP_MJ_PNP || sl->MinorFunction != IRP_MN_REMOVE_DEVICE)
-        return IoCallDriver(lower, Irp);
+    if (irp->Tail.Overlay.Thread)
+        IoSetHardErrorOrVerifyDevice(irp, disk);
 
-    Status = IoCallDriver(lower, Irp);
+    *status = complete(irp, STATUS_VERIFY_REQUIRED, 0);
 
-    if (filter == DeviceObject)
+    return true;
+}
+
+static NTSTATUS remove_filter(PDEVICE_OBJECT device, PIRP irp) {
+    PDEVICE_OBJECT lower = ((extension*)device->DeviceExtension)->lower;
+    NTSTATUS status;
+
+    IoSkipCurrentIrpStackLocation(irp);
+
+    status = IoCallDriver(lower, irp);
+
+    if (filter == device)
         filter = NULL;
 
     IoDetachDevice(lower);
-    IoDeleteDevice(DeviceObject);
+    IoDeleteDevice(device);
 
-    return Status;
+    return status;
 }
 
-static void NTAPI unload(PDRIVER_OBJECT drvobj) {
-    UNICODE_STRING link = RTL_CONSTANT_STRING(L"\\DosDevices\\wlverify");
-    PDEVICE_OBJECT dev = filter;
-    LARGE_INTEGER t;
+static NTSTATUS NTAPI dispatch(PDEVICE_OBJECT device, PIRP irp) {
+    PIO_STACK_LOCATION location = IoGetCurrentIrpStackLocation(irp);
+    extension* ext = device->DeviceExtension;
+    UCHAR major = location->MajorFunction;
+    NTSTATUS status;
 
-    UNREFERENCED_PARAMETER(drvobj);
+    if (device == control_device)
+        return dispatch_control(irp, location);
 
-    if (dev) {
-        filter = NULL;
+    if ((major == IRP_MJ_READ || major == IRP_MJ_WRITE || major == IRP_MJ_FLUSH_BUFFERS) &&
+        answer(ext->disk, irp, location, &status))
+        return status;
 
-        IoDetachDevice(((extension*)dev->DeviceExtension)->lower);
+    if (major == IRP_MJ_PNP && location->MinorFunction == IRP_MN_REMOVE_DEVICE)
+        return remove_filter(device, irp);
 
-        t.QuadPart = -10000 * 1000;     // requests on their way through
+    if (major != IRP_MJ_POWER) {
+        IoSkipCurrentIrpStackLocation(irp);
 
-        KeDelayExecutionThread(KernelMode, FALSE, &t);
-        IoDeleteDevice(dev);
+        return IoCallDriver(ext->lower, irp);
     }
 
-    IoDeleteSymbolicLink(&link);
-    IoDeleteDevice(ctl);
+    PoStartNextPowerIrp(irp);
+    IoSkipCurrentIrpStackLocation(irp);
+
+    return PoCallDriver(ext->lower, irp);
 }
 
-NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT drvobj, PUNICODE_STRING regpath) {
-    union {
-        KEY_VALUE_PARTIAL_INFORMATION info;
-        UCHAR buf[512];
-    } u;
+static void detach_filter(void) {
+    LARGE_INTEGER second = { .QuadPart = -10000 * 1000 };
+    PDEVICE_OBJECT device = filter;
 
-    UNICODE_STRING name = RTL_CONSTANT_STRING(L"Device"), link = RTL_CONSTANT_STRING(L"\\DosDevices\\wlverify"),
-                   ctl_name = RTL_CONSTANT_STRING(L"\\Device\\wlverify");
+    if (!device)
+        return;
 
-    PDEVICE_OBJECT dev = NULL, top;
-    OBJECT_ATTRIBUTES oa;
-    PFILE_OBJECT fo;
-    extension* ext;
-    NTSTATUS Status;
+    filter = NULL;
+
+    IoDetachDevice(((extension*)device->DeviceExtension)->lower);
+
+    // for the requests on their way through
+    KeDelayExecutionThread(KernelMode, FALSE, &second);
+    IoDeleteDevice(device);
+}
+
+static void NTAPI unload(PDRIVER_OBJECT driver) {
+    UNREFERENCED_PARAMETER(driver);
+
+    detach_filter();
+    IoDeleteSymbolicLink(&control_link);
+    IoDeleteDevice(control_device);
+}
+
+static NTSTATUS read_disk_name(PUNICODE_STRING service_key, registry_value* value, UNICODE_STRING* disk) {
+    UNICODE_STRING name = RTL_CONSTANT_STRING(L"Device");
+    OBJECT_ATTRIBUTES attributes;
+    NTSTATUS status;
     HANDLE key;
-    ULONG len;
+    ULONG size;
 
-    InitializeObjectAttributes(&oa, regpath, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    InitializeObjectAttributes(&attributes, service_key, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
 
-    Status = ZwOpenKey(&key, KEY_QUERY_VALUE, &oa);
+    status = ZwOpenKey(&key, KEY_QUERY_VALUE, &attributes);
 
-    if (!NT_SUCCESS(Status))
-        return Status;
+    if (!NT_SUCCESS(status))
+        return status;
 
-    Status = ZwQueryValueKey(key, &name, KeyValuePartialInformation, &u, sizeof(u), &len);
+    status = ZwQueryValueKey(key, &name, KeyValuePartialInformation, value, sizeof(*value), &size);
 
     ZwClose(key);
 
-    if (!NT_SUCCESS(Status))
-        return Status;
+    if (!NT_SUCCESS(status))
+        return status;
 
-    for (int i = 0; i <= IRP_MJ_MAXIMUM_FUNCTION; i++)
-        drvobj->MajorFunction[i] = dispatch;
-
-    drvobj->DriverUnload = unload;
-
-    Status = IoCreateDevice(drvobj, sizeof(extension), &ctl_name, FILE_DEVICE_UNKNOWN, 0, FALSE, &ctl);
-
-    if (!NT_SUCCESS(Status))
-        return Status;
-
-    ((extension*)ctl->DeviceExtension)->lower = NULL;
-    Status = IoCreateSymbolicLink(&link, &ctl_name);
-
-    if (!NT_SUCCESS(Status))
-        goto fail;
-
-    name.Buffer = (PWCH)u.info.Data;
-    name.Length = name.MaximumLength = (USHORT)(u.info.DataLength - sizeof(WCHAR));
-    Status = IoGetDeviceObjectPointer(&name, FILE_READ_ATTRIBUTES, &fo, &top);
-
-    if (!NT_SUCCESS(Status))
-        goto fail_link;
-
-    Status = IoCreateDevice(drvobj, sizeof(extension), NULL, top->DeviceType, top->Characteristics, FALSE, &dev);
-
-    if (NT_SUCCESS(Status)) {
-        ext = dev->DeviceExtension;
-        ext->disk = fo->DeviceObject;
-        dev->Flags |= top->Flags & (DO_DIRECT_IO | DO_BUFFERED_IO | DO_POWER_PAGABLE | DO_POWER_INRUSH);
-        Status = IoAttachDeviceToDeviceStackSafe(dev, fo->DeviceObject, &ext->lower);
-    }
-
-    ObDereferenceObject(fo);
-
-    if (!NT_SUCCESS(Status)) {
-        if (dev)
-            IoDeleteDevice(dev);
-
-        goto fail_link;
-    }
-
-    filter = dev;
-    dev->Flags &= ~DO_DEVICE_INITIALIZING;
+    disk->Buffer = (PWCH)value->info.Data;
+    disk->Length = disk->MaximumLength = (USHORT)(value->info.DataLength - sizeof(WCHAR));
 
     return STATUS_SUCCESS;
+}
 
-fail_link:
-    IoDeleteSymbolicLink(&link);
+static NTSTATUS create_control(PDRIVER_OBJECT driver) {
+    NTSTATUS status = IoCreateDevice(driver, sizeof(extension), &control_name, FILE_DEVICE_UNKNOWN, 0, FALSE,
+                                     &control_device);
 
-fail:
-    IoDeleteDevice(ctl);
+    if (!NT_SUCCESS(status))
+        return status;
 
-    return Status;
+    ((extension*)control_device->DeviceExtension)->lower = NULL;
+
+    status = IoCreateSymbolicLink(&control_link, &control_name);
+
+    if (!NT_SUCCESS(status))
+        IoDeleteDevice(control_device);
+
+    return status;
+}
+
+static NTSTATUS attach_to(PDRIVER_OBJECT driver, PDEVICE_OBJECT disk, PDEVICE_OBJECT top) {
+    PDEVICE_OBJECT device;
+    extension* ext;
+    NTSTATUS status = IoCreateDevice(driver, sizeof(extension), NULL, top->DeviceType, top->Characteristics, FALSE,
+                                     &device);
+
+    if (!NT_SUCCESS(status))
+        return status;
+
+    ext = device->DeviceExtension;
+    ext->disk = disk;
+    device->Flags |= top->Flags & (DO_DIRECT_IO | DO_BUFFERED_IO | DO_POWER_PAGABLE | DO_POWER_INRUSH);
+
+    status = IoAttachDeviceToDeviceStackSafe(device, disk, &ext->lower);
+
+    if (!NT_SUCCESS(status)) {
+        IoDeleteDevice(device);
+
+        return status;
+    }
+
+    filter = device;
+    device->Flags &= ~DO_DEVICE_INITIALIZING;
+
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS create_filter(PDRIVER_OBJECT driver, PUNICODE_STRING disk) {
+    PDEVICE_OBJECT top;
+    PFILE_OBJECT file;
+    NTSTATUS status = IoGetDeviceObjectPointer(disk, FILE_READ_ATTRIBUTES, &file, &top);
+
+    if (!NT_SUCCESS(status))
+        return status;
+
+    status = attach_to(driver, file->DeviceObject, top);
+
+    ObDereferenceObject(file);
+
+    return status;
+}
+
+NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING service_key) {
+    registry_value value;
+    UNICODE_STRING disk;
+    NTSTATUS status = read_disk_name(service_key, &value, &disk);
+
+    if (!NT_SUCCESS(status))
+        return status;
+
+    for (int i = 0; i <= IRP_MJ_MAXIMUM_FUNCTION; i++)
+        driver->MajorFunction[i] = dispatch;
+
+    driver->DriverUnload = unload;
+
+    status = create_control(driver);
+
+    if (!NT_SUCCESS(status))
+        return status;
+
+    status = create_filter(driver, &disk);
+
+    if (!NT_SUCCESS(status)) {
+        IoDeleteSymbolicLink(&control_link);
+        IoDeleteDevice(control_device);
+    }
+
+    return status;
 }
