@@ -34,62 +34,89 @@ type Outcome struct {
 //go:embed known
 var knownFailures embed.FS
 
-// checkKnown compares what failed on a plain disk with the list of known failures. The list as it
-// would be after this run is left in the work directory.
-func checkKnown(c *harness.Ctx, suite string, base Outcomes) {
-	name := suite + "_" + c.FS.Name() + ".txt"
+// readKnown returns how many tests of a suite there are at least, and which of them are known to fail.
+func readKnown(c *harness.Ctx, name string) (int, map[string]bool) {
 	text, err := knownFailures.ReadFile("known/" + name)
 
 	c.Must(err, "the known failures")
 
 	first, rest, _ := strings.Cut(string(text), "\n")
+	known := map[string]bool{}
+
 	var atLeast int
+
 	_, err = fmt.Sscanf(first, "tests %d", &atLeast)
 
 	c.Must(err, "known/%s: the number of tests", name)
 
-	known := map[string]bool{}
-
-	for _, l := range strings.Split(strings.TrimSpace(rest), "\n") {
-		known[l] = l != ""
+	for _, line := range strings.Fields(rest) {
+		known[line] = true
 	}
 
-	var failing, unknown, better []string
+	return atLeast, known
+}
 
-	for k, v := range base {
-		switch {
-		case !v.OK:
-			failing = append(failing, k)
+// checkKnown compares what failed on a plain disk with the list of known failures. The list as it would be after this
+// run is left in the work directory, and beside it why each test failed.
+func checkKnown(c *harness.Ctx, suite string, base Outcomes) {
+	name := suite + "_" + c.FS.Name() + ".txt"
+	atLeast, known := readKnown(c, name)
+	failing := base.listFailing()
 
-			if !known[k] {
-				unknown = append(unknown, fmt.Sprintf("%s: %s %s", k, v.State, report.Head(v.Detail, 300)))
-			}
-		case known[k]:
-			better = append(better, k)
+	var reasons, unknown, better []string
+
+	for _, test := range failing {
+		reason := fmt.Sprintf("%s: %s %s", test, base[test].State, report.Head(base[test].Detail, 300))
+		reasons = append(reasons, reason)
+
+		if !known[test] {
+			unknown = append(unknown, reason)
 		}
 	}
 
-	slices.Sort(failing)
-	slices.Sort(unknown)
+	for test := range known {
+		if base[test].OK {
+			better = append(better, test)
+		}
+	}
+
 	slices.Sort(better)
 
-	now := filepath.Join(c.Env.Work, "known_"+name)
+	list := filepath.Join(c.Env.Work, "known_"+name)
+	text := fmt.Sprintf("tests %d\n%s\n", len(base), strings.Join(failing, "\n"))
 
-	c.Must(os.WriteFile(now, fmt.Appendf(nil, "tests %d\n%s\n", len(base), strings.Join(failing, "\n")), 0o644),
-		"writing %s", now)
+	c.Must(os.WriteFile(list, []byte(text), 0o644), "writing %s", list)
+
+	why := filepath.Join(c.Env.Work, "failed_"+name)
+
+	c.Must(os.WriteFile(why, []byte(strings.Join(reasons, "\n")+"\n"), 0o644), "writing %s", why)
 
 	if len(better) > 0 {
 		c.Logf("%s on plain %s: known to fail, but passed: %s", suite, c.FS.Windows(), strings.Join(better, ", "))
 	}
 
 	c.Expect(len(unknown) == 0, "%s: %d tests fail on a plain disk that aren't known to (%s):\n%s",
-		suite, len(unknown), now, strings.Join(unknown[:min(40, len(unknown))], "\n"))
+		suite, len(unknown), list, strings.Join(unknown[:min(40, len(unknown))], "\n"))
 
 	c.Expect(len(base) >= atLeast, "%s: only %d of %d tests ran on a plain disk", suite, len(base), atLeast)
 }
 
 // Outcomes maps third-party test names to their outcomes.
 type Outcomes map[string]Outcome
+
+func (o Outcomes) listFailing() []string {
+	var failing []string
+
+	for test, outcome := range o {
+		if !outcome.OK {
+			failing = append(failing, test)
+		}
+	}
+
+	slices.Sort(failing)
+
+	return failing
+}
 
 func (o Outcomes) listPassing() map[string]bool {
 	pass := map[string]bool{}
