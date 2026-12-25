@@ -1,57 +1,54 @@
-/* SPDX-License-Identifier: LGPL-2.1-or-later
- * Copyright (C) 2026 Dénes Tornyi */
+// SPDX-License-Identifier: LGPL-2.1-or-later
+// Copyright (C) 2026 Dénes Tornyi
 
-/* libFuzzer target: libluks' JSON parser on arbitrary bytes, then every accessor the header
- * parser uses, on every node of whatever it accepted. */
+// libFuzzer target: libluks' JSON parser on arbitrary bytes, then every accessor the header parser uses, on every node
+// of whatever it accepted.
 
 #include "luks_user.h"
 
 #include <stdint.h>
 #include <string.h>
 
-static void walk(const luks_json* n, unsigned depth) {
-    for (; n; n = n->next) {
-        int64_t i;
-        uint64_t u;
+#define DEEPEST 64
 
-        if (n->key) {
-            /* look the member up again through the accessors */
-            (void)luks_json_get(n, n->key);
-            (void)luks_json_get_string(n, n->key);
-            (void)luks_json_get_int(n, n->key, &i);
-            (void)luks_json_get_u64_string(n, n->key, &u);
+static void look_up(const luks_json* object, const char* name) {
+    int64_t number;
+    uint64_t text_number;
+
+    luks_json_get(object, name);
+    luks_json_get_string(object, name);
+    luks_json_get_int(object, name, &number);
+    luks_json_get_u64_string(object, name, &text_number);
+}
+
+static void walk(const luks_json* node, int depth) {
+    static volatile size_t sink;
+
+    for (; node; node = node->next) {
+        if (node->key)
+            look_up(node, node->key);
+
+        if (node->type == LUKS_JSON_STRING && node->str)
+            sink += strlen(node->str);
+
+        if (node->type == LUKS_JSON_OBJECT) {
+            look_up(node, "keyslots");
+            look_up(node, "type");
+            look_up(node, "priority");
+            look_up(node, "offset");
         }
 
-        if (n->type == LUKS_JSON_STRING && n->str)
-            (void)strlen(n->str);
-
-        if (n->type == LUKS_JSON_OBJECT) {
-            (void)luks_json_get(n, "keyslots");
-            (void)luks_json_get_string(n, "type");
-            (void)luks_json_get_int(n, "priority", &i);
-            (void)luks_json_get_u64_string(n, "offset", &u);
-        }
-
-        if (depth < 64)
-            walk(n->child, depth + 1);
+        if (depth < DEEPEST)
+            walk(node->child, depth + 1);
     }
 }
 
 int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
-    luks_json_doc doc;
-    char err[128];
-    const luks_json* root;
+    luks_json_doc document = { 0 };
+    char error[128];
 
-    memset(&doc, 0, sizeof(doc));
-
-    root = luks_json_parse(&doc, (const char*)data, size, err, sizeof(err));
-
-    if (root)
-        walk(root, 0);
-    else
-        (void)strlen(err);
-
-    luks_json_free(&doc);
+    walk(luks_json_parse(&document, (const char*)data, size, error, sizeof(error)), 0);
+    luks_json_free(&document);
 
     return 0;
 }

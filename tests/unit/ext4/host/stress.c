@@ -1,512 +1,581 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (C) 2026 Dénes Tornyi
+
+// The core under load from many threads, for ThreadSanitizer, the other sanitizers and e2fsck: random operations on a
+// few folders with a few names, so that the threads meet on the same inodes, blocks and log space all the time. They
+// lock as the driver does:
 //
-// The core under load from many threads, for ThreadSanitizer, the sanitizers and e2fsck:
-// random operations on a few directories with a few names, so that the threads meet on the
-// same inodes, blocks and log space all the time. Locking as the driver does it:
-// - ns, shared: creates and unlinks (then the directory's lock, then the inode's);
-//   exclusive: renames and links (the inodes' locks in ascending order)
-// - reads, writes, attributes and listings: the one inode's lock
+//   creates, unlinks      names, shared; then the folder's lock, then the inode's
+//   renames, links        names, exclusively; then the inodes' locks in ascending order
+//   everything else       the one inode's lock
+//
 // Inodes are put without any lock.
 
 #define _GNU_SOURCE
 #include <pthread.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#include "e4.h"
-#include "e4_crc.h"
-#include "ondisk.h"
-#include "os_host.h"
+#include "e4walk.h"
 
-#define DIRS 5
+#define FOLDERS 5
 #define NAMES 24
+#define HELD 8
+#define BUFFER_SIZE (1 << 18)
+#define PAGE 4096
 
-static struct e4_fs *fs;
-static pthread_rwlock_t ns = PTHREAD_RWLOCK_INITIALIZER;
-static uint32_t dirs[DIRS];
-static long bad;
+typedef struct {
+    pthread_t thread;
+    uint64_t random;
+    struct e4_inode* held[HELD];
+    uint8_t* buffer;
+    long operations;
+} worker;
+
+typedef struct {
+    int share; // percent
+    void (*run)(worker* w);
+} operation;
+
+typedef struct {
+    struct e4_inode* folder;
+    char text[256];
+    unsigned length;
+} name;
+
+static pthread_rwlock_t names = PTHREAD_RWLOCK_INITIALIZER;
+static uint32_t folders[FOLDERS];
+static long failures;
 static uint64_t deadline;
-static bool shut;
+static bool shutting_down;
 
-struct thread {
-    pthread_t t;
-    unsigned id;
-    uint64_t rnd;
-    struct e4_inode *held[8];
-    uint8_t *buf;
-    long ops;
-};
+static uint32_t get_random(worker* w) {
+    w->random ^= w->random << 13;
+    w->random ^= w->random >> 7;
+    w->random ^= w->random << 17;
 
-static uint32_t rnd(struct thread *t) {
-    t->rnd ^= t->rnd << 13;
-    t->rnd ^= t->rnd >> 7;
-    t->rnd ^= t->rnd << 17;
-
-    return (uint32_t)(t->rnd >> 16);
+    return (uint32_t)(w->random >> 16);
 }
 
-/* the errors the operations may meet: what another thread did, or a full volume */
-static void check(const char *op, int err) {
+// Counts the errors that neither another thread nor a full volume explains.
+static void check(const char* what, int err) {
     switch (err) {
-    case 0:
-    case E4_ERR_NOENT:
-    case E4_ERR_EXIST:
-    case E4_ERR_NOSPC:
-    case E4_ERR_DQUOT:
-    case E4_ERR_NOTEMPTY:
-    case E4_ERR_ISDIR:
-    case E4_ERR_NOTDIR:
-    case E4_ERR_NODATA:
-    case E4_ERR_RANGE:
-    case E4_ERR_MLINK:
-    case E4_ERR_FBIG:
-    case E4_ERR_UNSUPP:
-    case E4_ERR_PERM:
-    case E4_ERR_INVAL:
-        return;
-    case E4_ERR_ROFS:
-        if (shut)
+        case 0:
+        case E4_ERR_NOENT:
+        case E4_ERR_EXIST:
+        case E4_ERR_NOSPC:
+        case E4_ERR_DQUOT:
+        case E4_ERR_NOTEMPTY:
+        case E4_ERR_ISDIR:
+        case E4_ERR_NOTDIR:
+        case E4_ERR_NODATA:
+        case E4_ERR_RANGE:
+        case E4_ERR_MLINK:
+        case E4_ERR_FBIG:
+        case E4_ERR_UNSUPP:
+        case E4_ERR_PERM:
+        case E4_ERR_INVAL:
             return;
+        case E4_ERR_ROFS:
+            if (shutting_down)
+                return;
     }
 
-    fprintf(stderr, "stress: %s: %s\n", op, e4_strerror(err));
-    __atomic_add_fetch(&bad, 1, __ATOMIC_RELAXED);
+    fprintf(stderr, "stress: %s: %s\n", what, e4_strerror(err));
+    __atomic_add_fetch(&failures, 1, __ATOMIC_RELAXED);
 }
 
-static struct e4_inode *dir_get(struct thread *t, unsigned *which) {
-    struct e4_inode *d;
-    unsigned i = rnd(t) % DIRS;
-    int err = e4_iget(fs, dirs[i], &d);
-
-    if (err) {
-        check("iget of a directory", err == E4_ERR_NOENT ? E4_ERR_CORRUPT : err);
-
-        return NULL;
-    }
-
-    if (which)
-        *which = i;
-
-    return d;
-}
-
-static unsigned name_of(struct thread *t, char *out) {
-    unsigned n = rnd(t) % NAMES;
-
-    /* some long names, so that directories take several blocks */
-    return (unsigned)sprintf(out, n % 3 ? "n%02u" : "n%02u-%0*d", n, n % 2 ? 180 : 90, 7);
-}
-
-/* finds an entry: the inode referenced */
-static struct e4_inode *find(struct e4_inode *dir, const char *name, unsigned len) {
-    uint32_t ino;
-    unsigned type;
-    struct e4_inode *in = NULL;
-
-    e4_ilock_shared(dir);
-
-    int err = e4_lookup(dir, name, len, &ino, &type);
-
-    e4_iunlock(dir);
-
-    if (!err) {
-        /* it may have been deleted meanwhile */
-        err = e4_iget(fs, ino, &in);
-
-        if (err) {
-            if (err != E4_ERR_CORRUPT)
-                check("iget", err);
-
-            return NULL;
-        }
-    } else
-        check("lookup", err);
-
-    return in;
-}
-
-/* the entry still is the inode (the driver's check under the directory's lock) */
-static bool still(struct e4_inode *dir, const char *name, unsigned len, struct e4_inode *in) {
-    uint32_t ino;
-    unsigned type;
-
-    return !e4_lookup(dir, name, len, &ino, &type) && ino == e4_ino(in);
-}
-
-static void op_create(struct thread *t) {
-    struct e4_inode *dir = dir_get(t, NULL), *in;
-    char name[256];
-    unsigned len = name_of(t, name), k = rnd(t) % 10;
-    struct e4_create_args a = {.mode = E4_S_IFREG | 0644, .uid = rnd(t) % 3, .gid = rnd(t) % 3};
-    char target[200];
-
-    if (!dir)
-        return;
-
-    if (k == 0)
-        a.mode = E4_S_IFDIR | 0755;
-    else if (k == 1) {
-        a.mode = E4_S_IFLNK | 0777;
-
-        memset(target, 'x', sizeof(target));
-
-        a.target = target;
-        a.target_len = rnd(t) % 2 ? 20 : 199;
-    }
-
-    pthread_rwlock_rdlock(&ns);
-    e4_ilock_excl(dir);
-
-    int err = e4_create(dir, name, len, &a, &in);
-
-    e4_iunlock(dir);
-    pthread_rwlock_unlock(&ns);
-    check("create", err);
+static struct e4_inode* get_folder(worker* w) {
+    struct e4_inode* folder;
+    int err = e4_iget(fs, folders[get_random(w) % FOLDERS], &folder);
 
     if (!err)
-        e4_iput(in);
+        return folder;
 
-    e4_iput(dir);
-}
-
-static void op_unlink(struct thread *t) {
-    struct e4_inode *dir = dir_get(t, NULL), *in;
-    char name[256];
-    unsigned len = name_of(t, name);
-
-    if (!dir)
-        return;
-
-    in = find(dir, name, len);
-
-    if (in && in != dir) {
-        pthread_rwlock_rdlock(&ns);
-        e4_ilock_excl(dir);
-        e4_ilock_excl(in);
-
-        if (still(dir, name, len, in))
-            check("unlink", e4_unlink(dir, name, len, in));
-
-        e4_iunlock(in);
-        e4_iunlock(dir);
-        pthread_rwlock_unlock(&ns);
-
-        /* sometimes it stays open, deleted */
-        if (rnd(t) % 4 == 0) {
-            unsigned h = rnd(t) % 8;
-            struct e4_inode *x = t->held[h];
-            t->held[h] = in;
-            in = x;
-        }
-    }
-
-    e4_iput(in);
-    e4_iput(dir);
-}
-
-static void lock_sorted(struct e4_inode **v, unsigned *n) {
-    /* each once, in ascending order */
-    unsigned m = 0;
-
-    for (unsigned i = 0; i < *n; i++) {
-        bool dup = !v[i];
-
-        for (unsigned j = 0; j < m && !dup; j++)
-            dup = v[j] == v[i];
-
-        if (!dup)
-            v[m++] = v[i];
-    }
-
-    for (unsigned i = 1; i < m; i++)
-        for (unsigned j = i; j && e4_ino(v[j - 1]) > e4_ino(v[j]); j--) {
-            struct e4_inode *x = v[j];
-            v[j] = v[j - 1];
-            v[j - 1] = x;
-        }
-
-    for (unsigned i = 0; i < m; i++)
-        e4_ilock_excl(v[i]);
-
-    *n = m;
-}
-
-static void op_rename_or_link(struct thread *t, bool link) {
-    struct e4_inode *d1 = dir_get(t, NULL), *d2 = dir_get(t, NULL), *in = NULL, *victim = NULL;
-    char n1[256], n2[256];
-    unsigned l1 = name_of(t, n1), l2 = name_of(t, n2);
-
-    if (d1 && d2) {
-        pthread_rwlock_wrlock(&ns);
-
-        in = find(d1, n1, l1);
-        victim = find(d2, n2, l2);
-
-        if (in && in != victim && in != d1 && in != d2 && victim != d1 && victim != d2) {
-            struct e4_attr a;
-            struct e4_inode *v[4] = {d1, d2, in, victim};
-            unsigned n = 4;
-
-            lock_sorted(v, &n);
-            e4_getattr(in, &a);
-
-            if (link) {
-                if ((a.mode & E4_S_IFMT) != E4_S_IFDIR)
-                    check("link", e4_link(d2, n2, l2, in, victim));
-            } else
-                check("rename", e4_rename(d1, n1, l1, in, d2, n2, l2, victim, 0));
-
-            while (n)
-                e4_iunlock(v[--n]);
-        }
-
-        pthread_rwlock_unlock(&ns);
-    }
-
-    e4_iput(in);
-    e4_iput(victim);
-    e4_iput(d1);
-    e4_iput(d2);
-}
-
-static struct e4_inode *any(struct thread *t) {
-    unsigned k = rnd(t) % 12;
-    struct e4_inode *in = NULL, *dir;
-    char name[256];
-    unsigned len;
-
-    if (k < 8 && t->held[k]) {
-        e4_iref(t->held[k]);
-
-        return t->held[k];
-    }
-
-    dir = dir_get(t, NULL);
-
-    if (dir) {
-        len = name_of(t, name);
-        in = find(dir, name, len);
-
-        e4_iput(dir);
-    }
-
-    return in;
-}
-
-static bool is_file(struct e4_inode *in) {
-    struct e4_attr a;
-
-    e4_ilock_shared(in);
-    e4_getattr(in, &a);
-    e4_iunlock(in);
-
-    return (a.mode & E4_S_IFMT) == E4_S_IFREG && !a.encrypted;
-}
-
-static void op_data(struct thread *t) {
-    struct e4_inode *in = any(t);
-    uint64_t off = rnd(t) % (rnd(t) % 4 ? 200000 : 3000000);
-    size_t len = 1 + rnd(t) % (rnd(t) % 4 ? 9000 : 150000), done;
-
-    if (!in)
-        return;
-
-    if (is_file(in)) {
-        switch (rnd(t) % 10) {
-        case 0:
-            e4_ilock_excl(in);
-            check("truncate", e4_truncate(in, rnd(t) % 3 ? off : 0));
-            e4_iunlock(in);
-
-            break;
-        case 1:
-            e4_ilock_excl(in);
-            check("fallocate", e4_fallocate(in, off, len * 4, rnd(t) % 2 ? E4_FALLOC_KEEP_SIZE : 0));
-            e4_iunlock(in);
-
-            break;
-        case 2:
-            e4_ilock_excl(in);
-            check("punch", e4_fallocate(in, off, len, E4_FALLOC_PUNCH | E4_FALLOC_KEEP_SIZE));
-            e4_iunlock(in);
-
-            break;
-        case 3:
-        case 4:
-        case 5:
-            e4_ilock_shared(in);
-            check("read", e4_read(in, off, t->buf, len, &done));
-            e4_iunlock(in);
-
-            break;
-        case 6:
-            e4_ilock_excl(in);
-
-            /* only what a direct write may have written: inside the size */
-            {
-                struct e4_attr a;
-
-                e4_getattr(in, &a);
-
-                if ((off & ~4095ull) + 4096 <= a.size)
-                    check("mark written", e4_mark_written(in, off & ~4095ull, 4096));
-            }
-
-            e4_iunlock(in);
-
-            break;
-        default:
-            memset(t->buf, (int)rnd(t), len);
-            e4_ilock_excl(in);
-            check("write", e4_write(in, off, t->buf, len, &done));
-            e4_iunlock(in);
-        }
-    }
-
-    e4_iput(in);
-}
-
-static int xa_count(void *ctx, int index, const char *name, unsigned len, uint32_t size) {
-    (*(unsigned *)ctx)++;
-
-    return 0;
-}
-
-static void op_meta(struct thread *t) {
-    struct e4_inode *in = any(t);
-    char name[16];
-    unsigned nl = (unsigned)sprintf(name, "a%u", rnd(t) % 6), n = 0;
-    static const size_t sizes[] = {1, 30, 200, 900, 3000, 9000};
-    size_t vl = sizes[rnd(t) % 6], got;
-
-    if (!in)
-        return;
-
-    switch (rnd(t) % 6) {
-    case 0:
-    case 1:
-        /* few different values: they are shared */
-        memset(t->buf, (int)(rnd(t) % 2), vl);
-        e4_ilock_excl(in);
-        check("xattr set", e4_xattr_set(in, E4_XATTR_INDEX_USER, name, nl, t->buf, vl, 0));
-        e4_iunlock(in);
-
-        break;
-    case 2:
-        e4_ilock_excl(in);
-        check("xattr remove", e4_xattr_set(in, E4_XATTR_INDEX_USER, name, nl, NULL, 0, 0));
-        e4_iunlock(in);
-
-        break;
-    case 3:
-        e4_ilock_shared(in);
-        check("xattr list", e4_xattr_list(in, xa_count, &n));
-        check("xattr get", e4_xattr_get(in, E4_XATTR_INDEX_USER, name, nl, t->buf, 65536, &got));
-        e4_iunlock(in);
-
-        break;
-    default: {
-        struct e4_setattr sa = {.mask = E4_SET_MODE | E4_SET_UID | E4_SET_MTIME, .mode = 0600 | (rnd(t) & 077),
-                                .uid = rnd(t) % 3};
-
-        sa.mtime.sec = rnd(t);
-
-        e4_ilock_excl(in);
-        check("setattr", e4_setattr(in, &sa));
-        e4_iunlock(in);
-    }
-    }
-
-    e4_iput(in);
-}
-
-static int list_one(void *ctx, const char *name, unsigned len, uint32_t ino, unsigned type, uint64_t next) {
-    struct e4_attr a;
-    int64_t open_size;
-    bool xattrs;
-    struct e4_inode *in;
-
-    (void)ctx;
-
-    if (!e4_cached_attr(fs, ino, &a, &open_size, &xattrs) && !e4_iget(fs, ino, &in)) {
-        if (e4_ilock_tryshared(in)) {
-            e4_getattr(in, &a);
-            e4_iunlock(in);
-        }
-
-        e4_iput(in);
-    }
-
-    return 0;
-}
-
-static void op_list(struct thread *t) {
-    struct e4_inode *dir = dir_get(t, NULL);
-
-    if (!dir)
-        return;
-
-    e4_ilock_shared(dir);
-    check("readdir", e4_readdir(dir, 0, list_one, NULL));
-    e4_iunlock(dir);
-    e4_iput(dir);
-}
-
-static void *worker(void *ctx) {
-    struct thread *t = ctx;
-
-    while (e4_os_ticks_ms() < __atomic_load_n(&deadline, __ATOMIC_RELAXED) &&
-           !__atomic_load_n(&bad, __ATOMIC_RELAXED)) {
-        unsigned k = rnd(t) % 100;
-        t->ops++;
-
-        if (k < 18)
-            op_create(t);
-        else if (k < 32)
-            op_unlink(t);
-        else if (k < 38)
-            op_rename_or_link(t, false);
-        else if (k < 42)
-            op_rename_or_link(t, true);
-        else if (k < 70)
-            op_data(t);
-        else if (k < 85)
-            op_meta(t);
-        else if (k < 93)
-            op_list(t);
-        else if (k < 95)
-            check("commit", e4_commit(fs));
-        else if (k < 96)
-            check("checkpoint", e4_checkpoint(fs));
-        else if (k < 97) {
-            struct e4_statfs s;
-
-            e4_statfs(fs, &s);
-            check("release frees", e4_release_frees(fs));
-        } else if (k < 98) {
-            if (!e4_reserve_clusters(fs, 3))
-                e4_unreserve_clusters(fs, 3);
-        } else {
-            unsigned h = rnd(t) % 8;
-
-            e4_iput(t->held[h]);
-
-            t->held[h] = NULL;
-        }
-    }
-
-    for (int i = 0; i < 8; i++)
-        e4_iput(t->held[i]);
+    // (none of them is ever deleted)
+    check("iget of a folder", err == E4_ERR_NOENT ? E4_ERR_CORRUPT : err);
 
     return NULL;
 }
 
-/* the driver's tick: once a second there, often here */
-static void *ticker(void *ctx) {
-    while (e4_os_ticks_ms() < __atomic_load_n(&deadline, __ATOMIC_RELAXED) &&
-           !__atomic_load_n(&bad, __ATOMIC_RELAXED)) {
+// Chooses a folder and a name in it. Some names are long, so that folders take several blocks.
+static bool choose_name(worker* w, name* n) {
+    unsigned number = get_random(w) % NAMES;
+
+    n->folder = get_folder(w);
+
+    if (number % 3)
+        n->length = (unsigned)sprintf(n->text, "n%02u", number);
+    else
+        n->length = (unsigned)sprintf(n->text, "n%02u-%0*d", number, number % 2 ? 180 : 90, 7);
+
+    return n->folder;
+}
+
+static struct e4_inode* find(const name* n) {
+    struct e4_inode* inode;
+    uint32_t ino;
+    unsigned type;
+    int err;
+
+    e4_ilock_shared(n->folder);
+
+    err = e4_lookup(n->folder, n->text, n->length, &ino, &type);
+
+    e4_iunlock(n->folder);
+
+    if (err) {
+        check("lookup", err);
+
+        return NULL;
+    }
+
+    err = e4_iget(fs, ino, &inode);
+
+    if (!err)
+        return inode;
+
+    // it may have been deleted meanwhile
+    if (err != E4_ERR_CORRUPT)
+        check("iget", err);
+
+    return NULL;
+}
+
+// Reports whether the name still is the inode's (the driver's check under the folder's lock).
+static bool is_current(const name* n, struct e4_inode* inode) {
+    uint32_t ino;
+    unsigned type;
+
+    return !e4_lookup(n->folder, n->text, n->length, &ino, &type) && ino == e4_ino(inode);
+}
+
+static void create(worker* w) {
+    struct e4_create_args arguments = { .mode = E4_S_IFREG | 0644 };
+    struct e4_inode* inode;
+    unsigned kind = get_random(w) % 10;
+    char target[200];
+    name n;
+    int err;
+
+    if (!choose_name(w, &n))
+        return;
+
+    arguments.uid = get_random(w) % 3;
+    arguments.gid = get_random(w) % 3;
+
+    if (kind == 0)
+        arguments.mode = E4_S_IFDIR | 0755;
+
+    if (kind == 1) {
+        memset(target, 'x', sizeof(target));
+
+        arguments.mode = E4_S_IFLNK | 0777;
+        arguments.target = target;
+        arguments.target_len = get_random(w) % 2 ? 20 : 199;
+    }
+
+    pthread_rwlock_rdlock(&names);
+    e4_ilock_excl(n.folder);
+
+    err = e4_create(n.folder, n.text, n.length, &arguments, &inode);
+
+    e4_iunlock(n.folder);
+    pthread_rwlock_unlock(&names);
+    check("create", err);
+
+    if (!err)
+        e4_iput(inode);
+
+    e4_iput(n.folder);
+}
+
+static void remove_name(worker* w) {
+    struct e4_inode* inode;
+    name n;
+
+    if (!choose_name(w, &n))
+        return;
+
+    inode = find(&n);
+
+    if (inode && inode != n.folder) {
+        pthread_rwlock_rdlock(&names);
+        e4_ilock_excl(n.folder);
+        e4_ilock_excl(inode);
+
+        if (is_current(&n, inode))
+            check("unlink", e4_unlink(n.folder, n.text, n.length, inode));
+
+        e4_iunlock(inode);
+        e4_iunlock(n.folder);
+        pthread_rwlock_unlock(&names);
+    }
+
+    // sometimes it stays open, deleted
+    if (inode && inode != n.folder && get_random(w) % 4 == 0) {
+        unsigned i = get_random(w) % HELD;
+        struct e4_inode* old = w->held[i];
+
+        w->held[i] = inode;
+        inode = old;
+    }
+
+    e4_iput(inode);
+    e4_iput(n.folder);
+}
+
+static int compare_inodes(const void* a, const void* b) {
+    uint32_t x = e4_ino(*(struct e4_inode* const*)a);
+    uint32_t y = e4_ino(*(struct e4_inode* const*)b);
+
+    return x < y ? -1 : x > y;
+}
+
+// Locks each inode once, in ascending order. Returns how many there are.
+static int lock_all(struct e4_inode** inodes, int count) {
+    int unique = 0;
+
+    for (int i = 0; i < count; i++) {
+        bool known = !inodes[i];
+
+        for (int j = 0; j < unique; j++)
+            known = known || inodes[j] == inodes[i];
+
+        if (!known)
+            inodes[unique++] = inodes[i];
+    }
+
+    qsort(inodes, unique, sizeof(*inodes), compare_inodes);
+
+    for (int i = 0; i < unique; i++)
+        e4_ilock_excl(inodes[i]);
+
+    return unique;
+}
+
+static void move(const name* from, const name* to, struct e4_inode* inode, struct e4_inode* victim, bool link) {
+    struct e4_inode* inodes[] = { from->folder, to->folder, inode, victim };
+    int count = lock_all(inodes, COUNT(inodes));
+    struct e4_attr attributes;
+
+    e4_getattr(inode, &attributes);
+
+    if (!link)
+        check("rename", e4_rename(from->folder, from->text, from->length, inode, to->folder, to->text, to->length,
+                                  victim, 0));
+    else if ((attributes.mode & E4_S_IFMT) != E4_S_IFDIR)
+        check("link", e4_link(to->folder, to->text, to->length, inode, victim));
+
+    while (count)
+        e4_iunlock(inodes[--count]);
+}
+
+static void rename_or_link(worker* w, bool link) {
+    struct e4_inode* inode;
+    struct e4_inode* victim;
+    name from, to;
+
+    if (!choose_name(w, &from))
+        return;
+
+    if (!choose_name(w, &to)) {
+        e4_iput(from.folder);
+
+        return;
+    }
+
+    pthread_rwlock_wrlock(&names);
+
+    inode = find(&from);
+    victim = find(&to);
+
+    if (inode && inode != victim && inode != from.folder && inode != to.folder && victim != from.folder &&
+        victim != to.folder)
+        move(&from, &to, inode, victim, link);
+
+    pthread_rwlock_unlock(&names);
+
+    e4_iput(inode);
+    e4_iput(victim);
+    e4_iput(from.folder);
+    e4_iput(to.folder);
+}
+
+static void rename_entry(worker* w) {
+    rename_or_link(w, false);
+}
+
+static void add_link(worker* w) {
+    rename_or_link(w, true);
+}
+
+// Returns one of the open, deleted inodes, or one that has a name.
+static struct e4_inode* get_inode(worker* w) {
+    unsigned i = get_random(w) % 12;
+    struct e4_inode* inode;
+    name n;
+
+    if (i < HELD && w->held[i]) {
+        e4_iref(w->held[i]);
+
+        return w->held[i];
+    }
+
+    if (!choose_name(w, &n))
+        return NULL;
+
+    inode = find(&n);
+
+    e4_iput(n.folder);
+
+    return inode;
+}
+
+static bool is_file(struct e4_inode* inode) {
+    struct e4_attr attributes;
+
+    e4_ilock_shared(inode);
+    e4_getattr(inode, &attributes);
+    e4_iunlock(inode);
+
+    return (attributes.mode & E4_S_IFMT) == E4_S_IFREG && !attributes.encrypted;
+}
+
+// Marks only what a direct write may have written: what is inside the size.
+static void mark_written(struct e4_inode* inode, uint64_t offset) {
+    struct e4_attr attributes;
+
+    offset -= offset % PAGE;
+
+    e4_getattr(inode, &attributes);
+
+    if (offset + PAGE <= attributes.size)
+        check("mark written", e4_mark_written(inode, offset, PAGE));
+}
+
+static void change_data(worker* w, struct e4_inode* inode, unsigned kind, uint64_t offset, size_t size) {
+    size_t done;
+
+    switch (kind) {
+        case 0:
+            check("truncate", e4_truncate(inode, get_random(w) % 3 ? offset : 0));
+            break;
+        case 1:
+            check("fallocate", e4_fallocate(inode, offset, size * 4, get_random(w) % 2 ? E4_FALLOC_KEEP_SIZE : 0));
+            break;
+        case 2:
+            check("punch", e4_fallocate(inode, offset, size, E4_FALLOC_PUNCH | E4_FALLOC_KEEP_SIZE));
+            break;
+        case 3:
+            mark_written(inode, offset);
+            break;
+        default:
+            memset(w->buffer, (int)get_random(w), size);
+            check("write", e4_write(inode, offset, w->buffer, size, &done));
+    }
+}
+
+static void use_data(worker* w) {
+    struct e4_inode* inode = get_inode(w);
+    uint64_t offset = get_random(w) % (get_random(w) % 4 ? 200000 : 3000000);
+    size_t size = 1 + get_random(w) % (get_random(w) % 4 ? 9000 : 150000);
+    unsigned kind = get_random(w) % 10;
+    size_t done;
+
+    if (!inode)
+        return;
+
+    if (is_file(inode) && kind >= 7) {
+        e4_ilock_shared(inode);
+        check("read", e4_read(inode, offset, w->buffer, size, &done));
+        e4_iunlock(inode);
+    } else if (is_file(inode)) {
+        e4_ilock_excl(inode);
+        change_data(w, inode, kind, offset, size);
+        e4_iunlock(inode);
+    }
+
+    e4_iput(inode);
+}
+
+static int ignore_attribute(void* context, int index, const char* name, unsigned length, uint32_t size) {
+    return 0;
+}
+
+static void read_attributes(worker* w, struct e4_inode* inode, const char* name, unsigned length) {
+    size_t size;
+
+    e4_ilock_shared(inode);
+    check("xattr list", e4_xattr_list(inode, ignore_attribute, NULL));
+    check("xattr get", e4_xattr_get(inode, E4_XATTR_INDEX_USER, name, length, w->buffer, 65536, &size));
+    e4_iunlock(inode);
+}
+
+static void set_attribute(worker* w, struct e4_inode* inode, const char* name, unsigned length) {
+    static const size_t sizes[] = { 1, 30, 200, 900, 3000, 9000 };
+    size_t size = sizes[get_random(w) % COUNT(sizes)];
+
+    // (only two different values: they are shared)
+    memset(w->buffer, (int)(get_random(w) % 2), size);
+    e4_ilock_excl(inode);
+    check("xattr set", e4_xattr_set(inode, E4_XATTR_INDEX_USER, name, length, w->buffer, size, 0));
+    e4_iunlock(inode);
+}
+
+static void remove_attribute(struct e4_inode* inode, const char* name, unsigned length) {
+    e4_ilock_excl(inode);
+    check("xattr remove", e4_xattr_set(inode, E4_XATTR_INDEX_USER, name, length, NULL, 0, 0));
+    e4_iunlock(inode);
+}
+
+static void change_inode(worker* w, struct e4_inode* inode) {
+    struct e4_setattr attributes = {
+        .mask = E4_SET_MODE | E4_SET_UID | E4_SET_MTIME,
+        .mode = 0600 | (get_random(w) & 077),
+        .uid = get_random(w) % 3,
+        .mtime.sec = get_random(w),
+    };
+
+    e4_ilock_excl(inode);
+    check("setattr", e4_setattr(inode, &attributes));
+    e4_iunlock(inode);
+}
+
+static void use_attributes(worker* w) {
+    struct e4_inode* inode = get_inode(w);
+    char name[32];
+    unsigned length = (unsigned)sprintf(name, "a%u", get_random(w) % 6);
+
+    if (!inode)
+        return;
+
+    switch (get_random(w) % 6) {
+        case 0:
+        case 1:
+            set_attribute(w, inode, name, length);
+            break;
+        case 2:
+            remove_attribute(inode, name, length);
+            break;
+        case 3:
+            read_attributes(w, inode, name, length);
+            break;
+        default:
+            change_inode(w, inode);
+    }
+
+    e4_iput(inode);
+}
+
+static int look_at_entry(void* context, const char* name, unsigned length, uint32_t ino, unsigned type, uint64_t next) {
+    struct e4_attr attributes;
+    struct e4_inode* inode;
+    int64_t open_size;
+    bool xattrs;
+
+    if (e4_cached_attr(fs, ino, &attributes, &open_size, &xattrs) || e4_iget(fs, ino, &inode))
+        return 0;
+
+    if (e4_ilock_tryshared(inode)) {
+        e4_getattr(inode, &attributes);
+        e4_iunlock(inode);
+    }
+
+    e4_iput(inode);
+
+    return 0;
+}
+
+static void list(worker* w) {
+    struct e4_inode* folder = get_folder(w);
+
+    if (!folder)
+        return;
+
+    e4_ilock_shared(folder);
+    check("readdir", e4_readdir(folder, 0, look_at_entry, NULL));
+    e4_iunlock(folder);
+    e4_iput(folder);
+}
+
+static void commit(worker* w) {
+    check("commit", e4_commit(fs));
+}
+
+static void checkpoint(worker* w) {
+    check("checkpoint", e4_checkpoint(fs));
+}
+
+static void release_frees(worker* w) {
+    struct e4_statfs volume;
+
+    e4_statfs(fs, &volume);
+    check("release frees", e4_release_frees(fs));
+}
+
+static void reserve(worker* w) {
+    if (!e4_reserve_clusters(fs, 3))
+        e4_unreserve_clusters(fs, 3);
+}
+
+static void close_held(worker* w) {
+    unsigned i = get_random(w) % HELD;
+
+    e4_iput(w->held[i]);
+
+    w->held[i] = NULL;
+}
+
+static bool is_running(void) {
+    return e4_os_ticks_ms() < __atomic_load_n(&deadline, __ATOMIC_RELAXED) &&
+           !__atomic_load_n(&failures, __ATOMIC_RELAXED);
+}
+
+static void run_random_operation(worker* w) {
+    static const operation operations[] = {
+        { 18, create },
+        { 14, remove_name },
+        { 6, rename_entry },
+        { 4, add_link },
+        { 28, use_data },
+        { 15, use_attributes },
+        { 8, list },
+        { 2, commit },
+        { 1, checkpoint },
+        { 1, release_frees },
+        { 1, reserve },
+        { 2, close_held },
+    };
+    int number = (int)(get_random(w) % 100);
+
+    for (size_t i = 0; i < COUNT(operations); i++) {
+        number -= operations[i].share;
+
+        if (number >= 0)
+            continue;
+
+        operations[i].run(w);
+
+        return;
+    }
+}
+
+static void* run_worker(void* context) {
+    worker* w = context;
+
+    for (; is_running(); w->operations++)
+        run_random_operation(w);
+
+    for (int i = 0; i < HELD; i++)
+        e4_iput(w->held[i]);
+
+    return NULL;
+}
+
+// The driver's tick: once a second there, often here.
+static void* run_ticker(void* context) {
+    while (is_running()) {
         check("tick", e4_tick(fs));
 
         if (e4_commit_due(fs))
@@ -515,86 +584,97 @@ static void *ticker(void *ctx) {
         e4_os_sleep_ms(20);
     }
 
-    return ctx;
+    return NULL;
 }
 
-int e4h_stress(struct e4_fs *f, unsigned threads, unsigned seconds, unsigned seed, bool shutdown) {
-    struct thread *t = calloc(threads, sizeof(*t));
-    pthread_t tk;
-    struct e4_inode *root;
-    long ops = 0;
-    int refused = 0;
+static int create_folders(void) {
+    struct e4_create_args arguments = { .mode = E4_S_IFDIR | 0755 };
+    struct e4_inode* root;
+    int err = e4_iget(fs, E4_ROOT_INO, &root);
 
-    fs = f;
-    shut = shutdown;
+    if (err)
+        return err;
 
-    if (e4_iget(fs, E4_ROOT_INO, &root))
-        return 1;
+    folders[0] = E4_ROOT_INO;
 
-    dirs[0] = E4_ROOT_INO;
+    for (int i = 1; i < FOLDERS && !err; i++) {
+        struct e4_inode* folder;
+        char text[32];
 
-    for (unsigned i = 1; i < DIRS; i++) {
-        char name[16];
-        struct e4_create_args a = {.mode = E4_S_IFDIR | 0755};
-        struct e4_inode *d;
-
-        sprintf(name, "stress%u", i);
+        sprintf(text, "stress%d", i);
         e4_ilock_excl(root);
 
-        int err = e4_create(root, name, strlen(name), &a, &d);
+        err = e4_create(root, text, strlen(text), &arguments, &folder);
 
         e4_iunlock(root);
 
-        if (err) {
-            fprintf(stderr, "stress: mkdir: %s\n", e4_strerror(err));
+        if (err)
+            break;
 
-            return 1;
-        }
+        folders[i] = e4_ino(folder);
 
-        dirs[i] = e4_ino(d);
-
-        e4_iput(d);
+        e4_iput(folder);
     }
 
     e4_iput(root);
 
+    return err;
+}
+
+// Shuts the volume down in the middle of it: from then on every change is refused.
+static void shut_down(unsigned seconds) {
+    int err;
+
+    e4_os_sleep_ms(seconds * 500u);
+
+    err = e4_shutdown(fs);
+
+    if (err) {
+        fprintf(stderr, "stress: shutdown: %s\n", e4_strerror(err));
+        __atomic_add_fetch(&failures, 1, __ATOMIC_RELAXED);
+    }
+
+    __atomic_store_n(&deadline, 0, __ATOMIC_RELAXED);
+}
+
+int stress(unsigned threads, unsigned seconds, unsigned seed, bool shutdown) {
+    worker* workers = calloc(threads, sizeof(*workers));
+    pthread_t ticker;
+    long operations = 0;
+    int err = create_folders();
+
+    if (err) {
+        fprintf(stderr, "stress: mkdir: %s\n", e4_strerror(err));
+        free(workers);
+
+        return 1;
+    }
+
+    shutting_down = shutdown;
     deadline = e4_os_ticks_ms() + seconds * 1000u;
 
     for (unsigned i = 0; i < threads; i++) {
-        t[i].id = i;
-        t[i].rnd = (seed * 1000003ull + i + 1) * 0x9E3779B97F4A7C15ull;
-        t[i].buf = malloc(1 << 18);
+        workers[i].random = (seed * 1000003ull + i + 1) * 0x9E3779B97F4A7C15ull;
+        workers[i].buffer = malloc(BUFFER_SIZE);
 
-        pthread_create(&t[i].t, NULL, worker, &t[i]);
+        pthread_create(&workers[i].thread, NULL, run_worker, &workers[i]);
     }
 
-    pthread_create(&tk, NULL, ticker, NULL);
+    pthread_create(&ticker, NULL, run_ticker, NULL);
 
-    if (shutdown) {
-        /* in the middle of it: from then on every change is refused */
-        e4_os_sleep_ms(seconds * 500u);
-
-        int err = e4_shutdown(fs);
-
-        if (err) {
-            fprintf(stderr, "stress: shutdown: %s\n", e4_strerror(err));
-
-            refused = 1;
-        }
-
-        __atomic_store_n(&deadline, 0, __ATOMIC_RELAXED);
-    }
+    if (shutdown)
+        shut_down(seconds);
 
     for (unsigned i = 0; i < threads; i++) {
-        pthread_join(t[i].t, NULL);
-        free(t[i].buf);
+        pthread_join(workers[i].thread, NULL);
+        free(workers[i].buffer);
 
-        ops += t[i].ops;
+        operations += workers[i].operations;
     }
 
-    pthread_join(tk, NULL);
-    free(t);
-    fprintf(stderr, "stress: %ld operations\n", ops);
+    pthread_join(ticker, NULL);
+    free(workers);
+    fprintf(stderr, "stress: %ld operations\n", operations);
 
-    return bad || refused ? 1 : 0;
+    return failures ? 1 : 0;
 }
