@@ -1,54 +1,69 @@
 #!/bin/bash
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # Copyright (C) 2026 Dénes Tornyi
-# Fetches the third-party file system test suites that F15 runs on a WinLUKS volume, into
-# build/fstests. None of them is part of volume-drivers; each is pinned by its hash.
+
+# Fetches the third-party file system test suites that F15 runs, into build/fstests. None of them is part of
+# volume-drivers; each is pinned by its hash.
 #
-#   winfsp-tests   WinFsp's test suite (external mode: tests the file system of the current
-#                  directory), from the WinFsp 2.2 release (GPLv3). It links winfsp-x64.dll,
-#                  taken from the WinFsp installer; the WinFsp driver isn't needed.
-#   winfstest      black-box Win32 file system tests from billziss-gh/secfs.test (BSD-style
-#                  licence), built here with MinGW-w64. Its harness is Python 2: it gets a
-#                  mechanical port to Python 3 (tests/cmd/srcpatch), and the Windows embeddable Python runs it.
-#   fsx            the Windows port of Apple's fsx in the same repository (what WinFsp's CI
-#                  runs), built here with MinGW-w64 (APSL 2.0).
+#   winfsp-tests   WinFsp's test suite (external mode: tests the file system of the current directory), from the
+#                  WinFsp 2.2 release (GPLv3). It links winfsp-x64.dll, taken from the WinFsp installer; the WinFsp
+#                  driver isn't needed.
+#   winfstest      black-box Win32 file system tests from billziss-gh/secfs.test (BSD-style licence), built here with
+#                  MinGW-w64. Its harness is Python 2: it gets a mechanical port to Python 3 (tests/cmd/srcpatch), and
+#                  the Windows embeddable Python runs it.
+#   fsx            the Windows port of Apple's fsx in the same repository (what WinFsp's CI runs), built here with
+#                  MinGW-w64 (APSL 2.0).
 #
 # Needs curl, msitools (msiextract), 7z, go and x86_64-w64-mingw32-gcc.
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
 . tests/thirdparty/pinned.sh
-OUT=build/fstests
-DL="$OUT/dl"
-mkdir -p "$DL"
 
-WINFSP=https://github.com/winfsp/winfsp/releases/download/v2.2
-SECFS_COMMIT=edf5eb4a108bfb41073f765aef0cdd32bb3ee1ed
-PYV=3.13.9
+out=build/fstests
+downloads=$out/dl
+sources=$out/src
+unpacked=$out/x
+compiler=x86_64-w64-mingw32-gcc
 
-fetch "$WINFSP/winfsp-tests-2.2.26323.zip" "$DL/winfsp-tests.zip" 17bdae984b2683f9a6e37d3b2d394c7fbd71cb9295c4b450370641648a8a0276
-fetch "$WINFSP/winfsp-2.2.26323.msi" "$DL/winfsp.msi" 36ce01f9eedbbe6842b7fb4bedc79d7d4f71983e8aceb6877b46a07b331c7e19
-fetch "https://codeload.github.com/billziss-gh/secfs.test/tar.gz/$SECFS_COMMIT" "$DL/secfs.tar.gz" \
-    b733bf40549631cfe568083f5ed2e3ab83362c2f4f53e07549ad34c674f20c9c
-fetch "https://www.python.org/ftp/python/$PYV/python-$PYV-embed-amd64.zip" "$DL/python-embed.zip" \
-    91d828c2da3a029b41699e918674a0cb379c02cf20dab9c501306885f837402a
+fetch_archives() {
+    local winfsp=https://github.com/winfsp/winfsp/releases/download/v2.2
+    local secfs=https://codeload.github.com/billziss-gh/secfs.test/tar.gz/edf5eb4a108bfb41073f765aef0cdd32bb3ee1ed
+    local python=https://www.python.org/ftp/python/3.13.9/python-3.13.9-embed-amd64.zip
 
-# winfsp-tests
-rm -rf "$OUT/winfsp" "$OUT/x"
-mkdir -p "$OUT/winfsp" "$OUT/x"
-7z x -y -o"$OUT/winfsp" "$DL/winfsp-tests.zip" winfsp-tests-x64.exe License.txt >/dev/null
-(cd "$OUT/x" && msiextract "../dl/winfsp.msi" >/dev/null)
-cp "$(find "$OUT/x" -name winfsp-x64.dll | head -1)" "$OUT/winfsp/"
-rm -rf "$OUT/x"
+    mkdir -p "$downloads"
+    fetch "$winfsp/winfsp-tests-2.2.26323.zip" "$downloads/winfsp-tests.zip" \
+        17bdae984b2683f9a6e37d3b2d394c7fbd71cb9295c4b450370641648a8a0276
+    fetch "$winfsp/winfsp-2.2.26323.msi" "$downloads/winfsp.msi" \
+        36ce01f9eedbbe6842b7fb4bedc79d7d4f71983e8aceb6877b46a07b331c7e19
+    fetch "$secfs" "$downloads/secfs.tar.gz" b733bf40549631cfe568083f5ed2e3ab83362c2f4f53e07549ad34c674f20c9c
+    fetch "$python" "$downloads/python-embed.zip" 91d828c2da3a029b41699e918674a0cb379c02cf20dab9c501306885f837402a
+}
 
-# winfstest
-rm -rf "$OUT/winfstest" "$OUT/fsx" "$OUT/src"
-mkdir -p "$OUT/src" "$OUT/winfstest"
-tar xzf "$DL/secfs.tar.gz" -C "$OUT/src" --strip-components=1
-W="$OUT/src/winfstest"
-go -C tests build -o "../$OUT/srcpatch" ./cmd/srcpatch
-"$OUT/srcpatch" winfstest "$W" /usr/x86_64-w64-mingw32/include/winerror.h
-cat > "$OUT/src/winfstest_mingw.h" <<'EOF'
+unpack_winfsp_tests() {
+    rm -rf "${out:?}/winfsp" "${unpacked:?}"
+    mkdir -p "$out/winfsp"
+    7z x -y -o"$out/winfsp" "$downloads/winfsp-tests.zip" winfsp-tests-x64.exe License.txt >/dev/null
+    unpack_msi "$downloads/winfsp.msi" "$unpacked"
+    cp "$(find "$unpacked" -name winfsp-x64.dll | head -1)" "$out/winfsp/"
+    rm -rf "${unpacked:?}"
+}
+
+unpack_sources() {
+    rm -rf "${sources:?}"
+    mkdir -p "$sources"
+    tar xzf "$downloads/secfs.tar.gz" -C "$sources" --strip-components=1
+    go -C tests build -o "../$out/srcpatch" ./cmd/srcpatch
+}
+
+build_winfstest() {
+    local folder=$sources/winfstest header=$sources/winfstest_mingw.h
+
+    rm -rf "${out:?}/winfstest"
+    mkdir -p "$out/winfstest"
+    "$out/srcpatch" winfstest "$folder" /usr/x86_64-w64-mingw32/include/winerror.h
+
+    cat > "$header" <<'END'
 /* For building winfstest with MinGW-w64: what MSVC's SDK headers give it. */
 #include <windows.h>
 typedef struct _REPARSE_DATA_BUFFER {
@@ -70,29 +85,44 @@ typedef struct _REPARSE_DATA_BUFFER {
         } GenericReparseBuffer;
     };
 } REPARSE_DATA_BUFFER, *PREPARSE_DATA_BUFFER;
-EOF
-# fsx: MinGW-w64's signal type, no UCRT errno mapping (tests/cmd/srcpatch)
-F="$OUT/src/fstools/src/fsx"
-"$OUT/srcpatch" fsx "$F/fsx.c"
-cat > "$F/mingw_shim.c" <<'CEOF'
+END
+
+    "$compiler" -O2 -municode -include "$header" -I"$folder" -o "$out/winfstest/winfstest.exe" \
+        "$folder/winfstest.c" -lntdll
+    cp -r "$folder/winfstest.py" "$folder/License" "$folder/t" "$out/winfstest/"
+}
+
+# With MinGW-w64's signal type, and without UCRT's errno mapping (tests/cmd/srcpatch).
+build_fsx() {
+    local folder=$sources/fstools/src/fsx
+
+    rm -rf "${out:?}/fsx"
+    mkdir -p "$out/fsx"
+    "$out/srcpatch" fsx "$folder/fsx.c"
+
+    cat > "$folder/mingw_shim.c" <<'END'
 #include <errno.h>
 long random(void);
 int __cdecl __acrt_errno_from_os_error(unsigned long e) { (void)e; return EIO; }
 #include "win/random.c"
-CEOF
-mkdir -p "$OUT/fsx"
-x86_64-w64-mingw32-gcc -O2 -w -include stdint.h -I"$F" -o "$OUT/fsx/fsx.exe" "$F/fsx.c" "$F/win/getopt.c" "$F/win/mman.c" \
-    "$F/mingw_shim.c" -lntdll
+END
 
-x86_64-w64-mingw32-gcc -O2 -municode -include "$OUT/src/winfstest_mingw.h" -I"$W" -o "$OUT/winfstest/winfstest.exe" \
-    "$W/winfstest.c" -lntdll
-cp "$W/winfstest.py" "$W/License" "$OUT/winfstest/"
-cp -r "$W/t" "$OUT/winfstest/"
-rm -rf "$OUT/src" "$OUT/srcpatch"
+    "$compiler" -O2 -w -include stdint.h -I"$folder" -o "$out/fsx/fsx.exe" "$folder/fsx.c" "$folder/win/getopt.c" \
+        "$folder/win/mman.c" "$folder/mingw_shim.c" -lntdll
+}
 
-# the Windows embeddable Python that runs winfstest's tests
-rm -rf "$OUT/python"
-mkdir -p "$OUT/python"
-7z x -y -o"$OUT/python" "$DL/python-embed.zip" >/dev/null
+# The Windows embeddable Python, which runs winfstest's tests.
+unpack_python() {
+    rm -rf "${out:?}/python"
+    mkdir -p "$out/python"
+    7z x -y -o"$out/python" "$downloads/python-embed.zip" >/dev/null
+}
 
-echo "file system test suites in $OUT"
+fetch_archives
+unpack_winfsp_tests
+unpack_sources
+build_winfstest
+build_fsx
+unpack_python
+rm -rf "${sources:?}" "${out:?}/srcpatch"
+echo "file system test suites in $out"
