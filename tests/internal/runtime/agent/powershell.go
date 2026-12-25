@@ -15,9 +15,11 @@ import (
 func EncodedCommand(script string) string {
 	u := utf16.Encode([]rune(script))
 	b := make([]byte, 2*len(u))
+
 	for i, c := range u {
 		b[2*i], b[2*i+1] = byte(c), byte(c>>8)
 	}
+
 	return base64.StdEncoding.EncodeToString(b)
 }
 
@@ -40,14 +42,20 @@ func cleanCLIXML(s string) string {
 	if !strings.HasPrefix(s, "#< CLIXML") {
 		return s
 	}
+
 	var b strings.Builder
+
 	for _, m := range clixmlError.FindAllStringSubmatch(s, -1) {
 		b.WriteString(m[1])
 	}
+
 	t := clixmlEsc.ReplaceAllStringFunc(b.String(), func(e string) string {
 		v, _ := strconv.ParseUint(e[2:6], 16, 16)
+
 		return string(rune(v))
 	})
+
 	r := strings.NewReplacer("&lt;", "<", "&gt;", ">", "&amp;", "&", "&quot;", `"`, "&apos;", "'")
+
 	return strings.TrimSpace(r.Replace(t))
 }

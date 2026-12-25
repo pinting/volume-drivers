@@ -23,6 +23,7 @@ func init() {
 			if fileSystem == "exfat" {
 				return "exFAT has neither POSIX semantics nor hard links"
 			}
+
 			return ""
 		},
 		Title: "renames and hard links over files, and over folders that are empty, full, in use or read-only, with and without " +
@@ -45,6 +46,7 @@ const (
 func replaceResult(fileSystem string, posix, folder bool, over string) string {
 	const replaced = "0"
 	ext4 := fileSystem == "ext4"
+
 	switch {
 	case !folder && over == "file":
 		return replaced
@@ -63,6 +65,7 @@ func replaceResult(fileSystem string, posix, folder bool, over string) string {
 	case over == "readonly" && !ext4: // (where folders have no such attribute)
 		return denied
 	}
+
 	return replaced
 }
 
@@ -70,6 +73,7 @@ func replaceResult(fileSystem string, posix, folder bool, over string) string {
 func replaceByRename(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "f42", Size: 128 * MiB, NVMe: true})
 	want := map[string]string{}
+
 	for _, flags := range []string{"plain", "posix"} {
 		for _, how := range []string{"file", "link", "folder"} {
 			for _, over := range []string{"file", "empty", "full", "open", "openshared", "readonly", "stream"} {
@@ -77,23 +81,30 @@ func replaceByRename(c *harness.Ctx) {
 			}
 		}
 	}
+
 	out := c.MustPS(fmt.Sprintf("$root = '%s'\n", v.Path(""))+replaceScript, 5*time.Minute)
 	got := map[string]string{}
+
 	for _, l := range strings.Split(strings.ReplaceAll(out, "\r", ""), "\n") {
 		if name, r, ok := strings.Cut(l, ": "); ok {
 			got[name] = r
 		}
 	}
+
 	var wrong []string
+
 	for name, w := range want {
 		after := " replaced"
+
 		if w != "0" {
 			after = " kept"
 		}
+
 		if got[name] != w+after {
 			wrong = append(wrong, fmt.Sprintf("%s: %q, expected %q", name, got[name], w+after))
 		}
 	}
+
 	slices.Sort(wrong)
 	c.Expect(len(wrong) == 0, "F42: %d of %d are wrong:\n%s", len(wrong), len(want), report.Head(strings.Join(wrong, "\n"), 3000))
 	v.Finish()

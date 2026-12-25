@@ -33,11 +33,19 @@ func init() {
 }
 
 // With returns ext4 that is made with extra mkfs.ext4 options.
-func With(opts ...string) Ext4 { return Ext4{name: "ext4", opts: opts} }
+func With(opts ...string) Ext4 {
+	return Ext4{name: "ext4", opts: opts}
+}
 
-func (e Ext4) Name() string     { return e.name }
-func (Ext4) Windows() string    { return "ext4" }
-func (Ext4) DriverName() string { return "winext4.sys" }
+func (e Ext4) Name() string {
+	return e.name
+}
+func (Ext4) Windows() string {
+	return "ext4"
+}
+func (Ext4) DriverName() string {
+	return "winext4.sys"
+}
 func (Ext4) Caps() fs.Caps {
 	return fs.Caps{Journaled: true, Sparse: true, HostFiles: true, HostOnly: true, PartType: 0x83, OwnVolumes: true, Trim: true}
 }
@@ -48,33 +56,44 @@ func (e Ext4) Mkfs(img string, size int64, label string, sector int, files image
 	if err := image.Sparse(img, size); err != nil {
 		return err
 	}
+
 	// nodiscard: mke2fs punches holes in an image file and then counts on them reading
 	// zeros (it leaves the inode tables and the journal unwritten and marks the tables
 	// zeroed), which isn't so once the image is encrypted sparsely (see luks.Container), nor
 	// on a real dm-crypt device
 	args := []string{"mkfs.ext4", "-F", "-q", "-L", label, "-E", "root_owner=0:0,nodiscard"}
+
 	if sector > 1024 {
 		args = append(args, "-b", strconv.Itoa(max(sector, 4096)))
 	}
+
 	args = append(args, e.opts...)
+
 	if len(files) > 0 {
 		src, err := files.WriteTemp(filepath.Dir(img))
+
 		if err != nil {
 			return err
 		}
+
 		defer os.RemoveAll(src)
+
 		args = append(args, "-d", src)
 	}
+
 	_, err := hostexec.Must(nil, append(args, img)...)
+
 	return err
 }
 
 // Check runs e2fsck -fn (forced, read-only): exit code 0 is a clean file system.
 func (Ext4) Check(img string) (bool, string, error) {
 	r, err := hostexec.Run(nil, 0, "e2fsck", "-fn", img)
+
 	if err != nil {
 		return false, "", err
 	}
+
 	return r.Code == 0, r.Output(), nil
 }
 
@@ -82,24 +101,32 @@ func (Ext4) Check(img string) (bool, string, error) {
 // target instead of a hash; lost+found (made by mkfs) is left out.
 func (Ext4) Read(img, work string) (image.Tree, error) {
 	out, err := os.MkdirTemp(work, "ext4x-")
+
 	if err != nil {
 		return nil, err
 	}
+
 	defer os.RemoveAll(out)
+
 	r, err := hostexec.Run(nil, 0, "debugfs", "-R", "rdump / "+out, img)
+
 	if err != nil {
 		return nil, err
 	}
+
 	// rdump restores owners, which needs root; anything else it complains about is an error
 	var problems []string
+
 	for _, l := range strings.Split(r.Output(), "\n") {
 		if strings.HasPrefix(l, "rdump:") && !strings.Contains(l, "while changing ownership") {
 			problems = append(problems, l)
 		}
 	}
+
 	if r.Code != 0 || len(problems) > 0 {
 		return nil, fmt.Errorf("debugfs rdump of %s: %s", img, report.Tail(strings.Join(problems, "\n"), 1500))
 	}
+
 	return image.ReadTree(out, "lost+found")
 }
 
@@ -107,35 +134,50 @@ func (Ext4) Read(img, work string) (image.Tree, error) {
 // backup in group 1.
 func (Ext4) VerifyLayout(read func(off, n int64) ([]byte, error), size int64, sector int) error {
 	sb, err := read(1024, 1024)
+
 	if err != nil {
 		return err
 	}
+
 	le := binary.LittleEndian
+
 	if le.Uint16(sb[56:]) != 0xEF53 {
 		return fmt.Errorf("no ext4 superblock at byte 1024")
 	}
+
 	bs := int64(1024) << le.Uint32(sb[24:])
 	blocks := int64(le.Uint32(sb[4:]))
+
 	if le.Uint32(sb[96:])&0x80 != 0 { // INCOMPAT_64BIT
 		blocks |= int64(le.Uint32(sb[0x150:])) << 32
 	}
+
 	perGroup := int64(le.Uint32(sb[32:]))
+
 	if blocks*bs > size || blocks*bs < size-perGroup*bs {
 		return fmt.Errorf("superblock: %d blocks of %d bytes for a %d-byte volume", blocks, bs, size)
 	}
+
 	first := int64(le.Uint32(sb[20:])) // s_first_data_block: 1 with 1 KiB blocks
 	off := (first + perGroup) * bs
+
 	if blocks <= first+perGroup {
 		return nil // one group only
 	}
+
 	b, err := read(off, 1024)
+
 	if err != nil {
 		return err
 	}
+
 	if le.Uint16(b[56:]) != 0xEF53 || le.Uint16(b[90:]) != 1 { // s_block_group_nr
 		return fmt.Errorf("no backup superblock of group 1 at byte %d", off)
 	}
+
 	return nil
 }
 
-func (Ext4) ChkdskTolerates(string) (bool, string) { return false, "" }
+func (Ext4) ChkdskTolerates(string) (bool, string) {
+	return false, ""
+}

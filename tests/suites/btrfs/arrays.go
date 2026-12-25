@@ -49,13 +49,17 @@ const (
 func newArray(c *harness.Ctx, id, profile string, disks int) *array {
 	a := makeArray(c, id, profile, disks)
 	first := 0
+
 	for i, img := range a.images {
 		a.disks = append(a.disks, c.CacheDisk(a.disk(i), img, 512))
+
 		if n := c.Attach(a.disk(i), img, harness.DiskOpts{Cache: a.disks[i]}); i == 0 {
 			first = n
 		}
 	}
+
 	c.Must(btrfsfs.Btrfs{}.MountOwnVolume(c.G, first, 1, a.letter), "mounting %s", a.profile)
+
 	return a
 }
 
@@ -63,21 +67,30 @@ func newArray(c *harness.Ctx, id, profile string, disks int) *array {
 func makeArray(c *harness.Ctx, id, profile string, disks int) *array {
 	a := &array{c: c, id: id, profile: profile, letter: c.Letter()}
 	var parts []string
+
 	for i := range disks {
 		parts = append(parts, c.Path(fmt.Sprintf("%s_part%d.img", id, i)))
+
 		defer os.Remove(parts[i])
 	}
+
 	c.Must(btrfsfs.MkfsArray(parts, arrayDisk, strings.ToUpper(id), profile), "making the file system")
+
 	for i, p := range parts {
 		img := c.Path(fmt.Sprintf("%s_disk%d.img", id, i))
 		_, err := image.MBRDisk(img, []image.Part{{Source: p, Size: arrayDisk, MBR: 0x83}}, arrayDisk+2*mib, 512)
+
 		c.Must(err, "making disk %d", i)
+
 		a.images = append(a.images, img)
 	}
+
 	return a
 }
 
-func (a *array) disk(i int) string { return fmt.Sprintf("%sd%d", a.id, i) }
+func (a *array) disk(i int) string {
+	return fmt.Sprintf("%sd%d", a.id, i)
+}
 
 // forget has the driver read everything from the disks again: the volume is dismounted, and mounted by the next access.
 func (a *array) forget() {
@@ -98,14 +111,17 @@ func (a *array) dismount() {
 // remove unplugs one of the disks for good and deletes its image.
 func (a *array) remove(i int) {
 	a.c.Detach(a.disk(i))
+
 	if a.disks != nil {
 		a.disks[i].Stop()
 	}
+
 	a.c.Must(os.Remove(a.images[i]), "removing an image")
 }
 
 func (a *array) done() {
 	a.dismount()
+
 	for i := range a.images {
 		a.remove(i)
 	}
@@ -114,19 +130,25 @@ func (a *array) done() {
 // medium copies the file system that a disk itself holds, whatever Windows has in its memory. The caller deletes it.
 func (a *array) medium(i int) string {
 	disk, fs := a.c.Path(a.id+"_medium.img"), a.c.Path(fmt.Sprintf("%s_fs%d.img", a.id, i))
+
 	defer os.Remove(disk)
+
 	a.c.Must(a.disks[i].Medium(disk), "copying disk %d", i)
 	a.c.Must(image.CopyRegion(disk, partOf, fs, 0, arrayDisk, true), "copying the file system")
+
 	return fs
 }
 
 // chunks reads the chunk tree from the disks.
 func (a *array) chunks() []btrfsfs.Chunk {
 	var devices []string
+
 	for i := range a.disks {
 		devices = append(devices, a.medium(i))
+
 		defer os.Remove(devices[i])
 	}
+
 	return chunkTree(a.c, devices...)
 }
 
@@ -137,11 +159,14 @@ func (a *array) copies(kind string) (sides [2][]nbdcache.Range) {
 		if !strings.Contains(k.Kind, kind) {
 			continue
 		}
+
 		for i, s := range k.Stripes {
 			sides[i] = append(sides[i], nbdcache.Range{Start: partOf + s.Start, End: partOf + s.Start + k.Length})
 		}
 	}
+
 	a.c.Expect(len(sides[0]) > 0 && (len(sides[1]) == 0 || len(sides[1]) == len(sides[0])), "chunks with one and two copies: %v", sides)
+
 	return
 }
 
@@ -168,6 +193,7 @@ func (a *array) failed() (n int) {
 	for _, d := range a.disks {
 		n += d.Stats().FailedReads
 	}
+
 	return
 }
 
@@ -185,14 +211,19 @@ func (a *array) expect(want image.Tree, when string) {
 
 func unreadableDisk(c *harness.Ctx) {
 	files := image.Files{"large.bin": pattern.Bytes(c.Seed, 7801, 3*mib), "odd.bin": pattern.Bytes(c.Seed, 7802, mib+777)}
+
 	for i := range 60 {
 		files[fmt.Sprintf("dir%d/f%02d.bin", i%4, i)] = pattern.Bytes(c.Seed, uint64(7810+i), 100+i*3001)
 	}
+
 	for _, r := range redundant {
 		a := newArray(c, r.id("b16"), r.profile, r.disks)
+
 		a.makeNoCOW("nocow")
 		putFiles(c, a.letter, files, "cow", "nocow")
+
 		want := image.Merge(files.Tree().Prefixed("cow"), files.Tree().Prefixed("nocow"))
+
 		a.forget()
 		a.expect(want, "nothing failing")
 
@@ -205,7 +236,9 @@ func unreadableDisk(c *harness.Ctx) {
 
 		// no disk can be read: errors, but no wrong contents, and all is there again afterwards
 		a.failFrom(0, len(a.disks))
+
 		wrong := differences(want, hashes(c, a.letter, want), true)
+
 		c.Expect(len(wrong) == 0, "B16 %s: %d files have other contents while no disk can be read: %s", r.profile, len(wrong), report.Head(strings.Join(wrong, "; "), 1200))
 		a.works()
 		a.forget()
@@ -217,6 +250,7 @@ func unreadableDisk(c *harness.Ctx) {
 // oneAfterTheOther makes each disk (or each copy, with dup) unreadable in turn, and adds a file to want each time.
 func oneAfterTheOther(a *array, r raid, want image.Tree) {
 	var faults []func()
+
 	if r.profile == "dup" {
 		for _, side := range a.copies("") {
 			faults = append(faults, func() { a.disks[0].FailReads(side...) })
@@ -226,16 +260,21 @@ func oneAfterTheOther(a *array, r raid, want image.Tree) {
 			faults = append(faults, func() { a.failFrom(i, r.faulty) })
 		}
 	}
+
 	c := a.c
+
 	for i, fail := range faults {
 		// Each round reads what the one before has repaired, too: the disk that failed then has to do for this one's.
 		before := a.failed()
 		when := fmt.Sprintf("part %d of %d unreadable", i+1, len(faults))
+
 		c.Logf("B16 %s: %s", r.profile, when)
 		fail()
 		a.forget()
 		a.expect(want, when)
+
 		written := image.Files{fmt.Sprintf("written%d.bin", i): pattern.Bytes(c.Seed, uint64(7900+i), 300000+i)}
+
 		putFiles(c, a.letter, written, "cow")
 		maps.Copy(want, written.Tree().Prefixed("cow"))
 		c.Logf("B16 %s, %s: %d reads failed", r.profile, when, a.failed()-before)

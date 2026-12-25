@@ -88,10 +88,13 @@ func WriteFrame(w io.Writer, typ byte, payload []byte) error {
 		payload = payload[len(part):]
 		b := make([]byte, 5, 5+len(part))
 		b[0] = typ
+
 		binary.BigEndian.PutUint32(b[1:], uint32(len(part)))
+
 		if _, err := w.Write(append(b, part...)); err != nil {
 			return err
 		}
+
 		if len(payload) == 0 {
 			return nil
 		}
@@ -101,14 +104,19 @@ func WriteFrame(w io.Writer, typ byte, payload []byte) error {
 // ReadFrame receives one frame.
 func ReadFrame(r io.Reader) (typ byte, payload []byte, err error) {
 	var h [5]byte
+
 	if _, err := io.ReadFull(r, h[:]); err != nil {
 		return 0, nil, err
 	}
+
 	n := binary.BigEndian.Uint32(h[1:])
+
 	if n > maxFrame {
 		return 0, nil, fmt.Errorf("agent: a frame of %d bytes", n)
 	}
+
 	payload = make([]byte, n)
 	_, err = io.ReadFull(r, payload)
+
 	return h[0], payload, err
 }

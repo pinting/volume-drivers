@@ -44,27 +44,35 @@ func NewEnv(root, work, ram string, seed uint64) (*Env, error) {
 	if work == "" {
 		work = DefaultWorkDir
 	}
+
 	e := &Env{Root: root, Work: work, VM: vm.New(root, ram, work), Seed: seed, cache: map[string]any{}}
+
 	// The lock comes first: what is removed below may be the disks of a run that is going on.
 	if err := e.VM.Lock(); err != nil {
 		return nil, err
 	}
+
 	shared := filepath.Join(work, "shared")
+
 	for _, left := range []string{filepath.Join(work, "t"), shared, e.SharedRAMPath("")} {
 		if err := os.RemoveAll(left); err != nil {
 			return nil, fmt.Errorf("removing what an earlier run left: %w", err)
 		}
 	}
+
 	for _, dir := range []string{shared, e.SharedRAMPath("")} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return nil, err
 		}
 	}
+
 	for _, dir := range []string{work, filepath.Dir(e.VM.Dir)} {
 		if err := checkPlace(dir); err != nil {
 			return nil, err
 		}
 	}
+
 	_, e.swapped = memory()
+
 	return e, e.checkHost()
 }

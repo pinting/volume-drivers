@@ -20,14 +20,19 @@ func init() {
 func flush(c *harness.Ctx) {
 	// a container that never held a file system, so nothing mounts and writes on dismount
 	ct := c.Container("l5", luks.Default(), 128*MiB, "")
+
 	c.ProtectHeader(ct)
+
 	cd := c.CacheDisk("l5", ct.Path, 4096)
 	n := c.Attach("l5", ct.Path, harness.DiskOpts{Cache: cd})
 	vol := c.Open(fmt.Sprintf("disk%d", n), pw, "--no-letter").Volume
 	s0 := cd.Stats()
+
 	runBlk(c, "blktest", guesttools.BlkRun{Device: guesttools.VolumeDevice(vol), Seed: c.Seed, Epochs: 5, IOs: 100, Threads: 4,
 		MaxSectors: 64, Flags: []string{"--fresh"}})
+
 	s1 := cd.Stats()
+
 	c.Expect(s1.Flushes-s0.Flushes >= 5, "5 volume flushes didn't reach the disk: %d -> %d", s0.Flushes, s1.Flushes)
 	c.Expect(s1.FUAWrites == s0.FUAWrites, "plain writes went to the disk as FUA (the cache isn't really on): %+v -> %+v", s0, s1)
 	c.Logf("5 epochs: flushes %d -> %d, FUA writes %d -> %d", s0.Flushes, s1.Flushes, s0.FUAWrites, s1.FUAWrites)

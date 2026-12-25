@@ -10,8 +10,12 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func ptr[T any](p *T) unsafe.Pointer { return unsafe.Pointer(p) }
-func sizeof[T any](v T) uintptr      { return unsafe.Sizeof(v) }
+func ptr[T any](p *T) unsafe.Pointer {
+	return unsafe.Pointer(p)
+}
+func sizeof[T any](v T) uintptr {
+	return unsafe.Sizeof(v)
+}
 
 var (
 	advapi32          = windows.NewLazySystemDLL("advapi32.dll")
@@ -31,6 +35,7 @@ func (a *account) close() {
 	if a.profile != 0 {
 		_, _, _ = unloadUserProfile.Call(uintptr(a.token), uintptr(a.profile))
 	}
+
 	a.token.Close()
 }
 
@@ -40,38 +45,53 @@ func logOn(user, pass string) (*account, error) {
 		interactive = 2
 		batch       = 4 // only administrators may; it gives them the elevated token
 	)
+
 	u, err := windows.UTF16PtrFromString(user)
+
 	if err != nil {
 		return nil, err
 	}
+
 	p, err := windows.UTF16PtrFromString(pass)
+
 	if err != nil {
 		return nil, err
 	}
+
 	domain, _ := windows.UTF16PtrFromString(".")
 	var a account
+
 	for _, kind := range []uintptr{batch, interactive} {
 		var ok uintptr
 		ok, _, err = logonUser.Call(uintptr(ptr(u)), uintptr(ptr(domain)), uintptr(ptr(p)), kind, 0, uintptr(ptr(&a.token)))
+
 		if ok != 0 {
 			err = nil
+
 			break
 		}
 	}
+
 	if err != nil {
 		return nil, fmt.Errorf("logging %s on: %w", user, err)
 	}
+
 	info := struct {
 		size, flags                         uint32
 		user, path, def, server, policyPath *uint16
 		profile                             windows.Handle
 	}{flags: 1 /* PI_NOUI */, user: u}
+
 	info.size = uint32(sizeof(info))
+
 	if ok, _, err := loadUserProfile.Call(uintptr(a.token), uintptr(ptr(&info))); ok == 0 {
 		a.close()
+
 		return nil, fmt.Errorf("loading the profile of %s: %w", user, err)
 	}
+
 	a.profile = info.profile
+
 	return &a, nil
 }
 
@@ -79,12 +99,16 @@ func logOn(user, pass string) (*account, error) {
 func desktopUser() (*account, error) {
 	session := windows.WTSGetActiveConsoleSessionId()
 	var t windows.Token
+
 	if err := windows.WTSQueryUserToken(session, &t); err != nil {
 		return nil, fmt.Errorf("nobody is logged on at the console: %w", err)
 	}
+
 	if full, err := t.GetLinkedToken(); err == nil { // (none: the token isn't a restricted one)
 		t.Close()
+
 		t = full
 	}
+
 	return &account{token: t}, nil
 }

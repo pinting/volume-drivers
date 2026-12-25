@@ -37,6 +37,7 @@ func diskParts(typ byte, parts ...ext4Part) (out []image.Part) {
 	for _, p := range parts {
 		out = append(out, image.Part{Source: p.img, Size: p.size, MBR: typ, GPT: "8300"})
 	}
+
 	return out
 }
 
@@ -44,6 +45,7 @@ func testAutomount(c *harness.Ctx) {
 	src := e4source(c, ext4img.Opts{SmallFiles: 20, NoXattr: true}, "small")
 	partA := mkfsExt4(c, "e1a", src, 64)
 	partB := mkfsExt4(c, "e1b", src, 48, "-b", "1024")
+
 	defer os.Remove(partA.img)
 	defer os.Remove(partB.img)
 
@@ -51,28 +53,35 @@ func testAutomount(c *harness.Ctx) {
 	wantB := hostManifest(c, partB.img, 512)
 
 	nonExt4 := c.Path("e1_other.img")
+
 	c.Must(os.WriteFile(nonExt4, pattern.Bytes(c.Seed, 61, 8<<20), 0o644), "writing non-ext4 partition")
+
 	defer os.Remove(nonExt4)
+
 	otherPart := ext4Part{name: "other", img: nonExt4, size: 8 << 20}
 
 	a, b, other := partA, partB, otherPart
 	mbr := func(typ byte, sector int) func(string) error {
 		return func(d string) error {
 			_, err := image.MBRDisk(d, diskParts(typ, a), diskSizeFor([]ext4Part{a}), sector)
+
 			return err
 		}
 	}
+
 	whole := func(d string) error { return image.CopyRegion(a.img, 0, d, 0, a.size, true) }
 	layouts := []diskLayout{
 		{name: "MBR 0x83", verifyReplug: true, build: mbr(0x83, 512), expected: map[int]ext4img.Tree{1: wantA}},
 		{name: "GPT Linux (two ext4 + one non-ext4)", verifyReplug: true, expected: map[int]ext4img.Tree{1: wantA, 3: wantB},
 			build: func(d string) error {
 				_, err := image.GPTDisk(d, diskParts(0x83, a, other, b), diskSizeFor([]ext4Part{a, b, other}))
+
 				return err
 			}},
 		{name: "MBR logical partitions", expected: map[int]ext4img.Tree{1: wantB, 3: wantA},
 			build: func(d string) error {
 				_, err := image.MBRLogicalDisk(d, diskParts(0x83, b, other, a), diskSizeFor([]ext4Part{a, b, other})+4*image.MiB, 512)
+
 				return err
 			}},
 		{name: "ext4 in basic-data partition (MBR 0x07)", build: mbr(0x07, 512), expected: map[int]ext4img.Tree{1: wantA}},
@@ -89,18 +98,25 @@ func testAutomount(c *harness.Ctx) {
 
 func verifyAutomountLayout(c *harness.Ctx, id string, layout diskLayout) {
 	disk := c.Path(id + ".disk")
+
 	os.Remove(disk)
+
 	defer os.Remove(disk)
 
 	c.Must(layout.build(disk), "%s: creating disk image", layout.name)
+
 	diskNum := c.Attach(id, disk, layout.opts)
 	vols := waitExt4Volumes(c, diskNum, len(layout.expected), layout.name)
 
 	letters := map[int]string{}
+
 	for part, want := range layout.expected {
 		vol, ok := vols[part]
+
 		c.Expect(ok, "%s: partition %d not mounted (got %v)", layout.name, part, vols)
+
 		letters[part] = vol.Letter()
+
 		expectManifest(c, fmt.Sprintf("%s part %d", layout.name, part), want, guestWalk(c, vol.Letter()+`:\`))
 	}
 
@@ -108,8 +124,10 @@ func verifyAutomountLayout(c *harness.Ctx, id string, layout diskLayout) {
 		// MountMgr should remember assigned drive letters via the ext4 volume UUID.
 		c.Detach(id)
 		c.Must(c.G.WaitDiskGone(vm.SerialOf(id), time.Minute), "unplugging")
+
 		diskNum = c.Attach(id, disk, layout.opts)
 		replugged := waitExt4Volumes(c, diskNum, len(layout.expected), layout.name+" after replug")
+
 		for part, origLetter := range letters {
 			c.Expect(replugged[part].Letter() == origLetter,
 				"%s: partition %d remounted at %s:, expected %s:", layout.name, part, replugged[part].Letter(), origLetter)
@@ -119,6 +137,7 @@ func verifyAutomountLayout(c *harness.Ctx, id string, layout diskLayout) {
 	for part, want := range layout.expected {
 		expectManifest(c, fmt.Sprintf("%s part %d final", layout.name, part), want, guestWalk(c, letters[part]+`:\`))
 	}
+
 	ejectAndDetach(c, id)
 	verifyAllClean(c, disk, layout.name, true)
 }

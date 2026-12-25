@@ -44,24 +44,32 @@ func testFeatureMatrix(c *harness.Ctx) {
 
 	for _, prof := range ext4img.Profiles() {
 		part := buildProfile(c, prof)
+
 		if prof.Name == "journal-replay" {
 			c.Must(ext4img.DirtyJournal(part.img), "dirtying journal-replay image")
 		}
+
 		wants[prof.Name] = hostManifest(c, part.img, max(prof.Sector, 512))
+
 		if prof.Name == "journal-replay" {
 			c.Expect(wants[prof.Name]["a.txt"].Content == ext4img.CrcOf([]byte("JJJJJJ")),
 				"host core did not replay journal-replay image")
 		}
+
 		if prof.Sector > 512 {
 			special = append(special, specialProfile{part, prof})
+
 			continue
 		}
+
 		batch = append(batch, part)
+
 		if len(batch) == 6 {
 			batches = append(batches, batch)
 			batch = nil
 		}
 	}
+
 	if len(batch) > 0 {
 		batches = append(batches, batch)
 	}
@@ -70,10 +78,13 @@ func testFeatureMatrix(c *harness.Ctx) {
 		id := fmt.Sprintf("e2%c", 'a'+i)
 		disk := wrapGPT(c, id, group, "8300")
 		names := make([]string, len(group))
+
 		for j, p := range group {
 			names[j] = p.name
+
 			os.Remove(p.img)
 		}
+
 		verifyProfileDisk(c, id, disk, harness.DiskOpts{}, names, wants)
 		os.Remove(disk)
 	}
@@ -81,6 +92,7 @@ func testFeatureMatrix(c *harness.Ctx) {
 	for i, sp := range special {
 		id := fmt.Sprintf("e2s%d", i)
 		disk := wrapMBR(c, id, sp.part, sp.profile.Sector)
+
 		os.Remove(sp.part.img)
 		verifyProfileDisk(c, id, disk, harness.DiskOpts{Sector: sp.profile.Sector}, []string{sp.part.name}, wants)
 		os.Remove(disk)
@@ -94,9 +106,11 @@ func verifyProfileDisk(c *harness.Ctx, id, disk string, baseOpts harness.DiskOpt
 	roOpts.ReadOnly = true
 	diskNum := c.Attach(id, disk, roOpts)
 	vols := waitExt4Volumes(c, diskNum, len(names), "read-only "+id)
+
 	for i, name := range names {
 		expectManifest(c, name, wants[name], guestWalk(c, vols[i+1].Letter()+`:\`))
 	}
+
 	c.Detach(id)
 	expectImageUnchanged(c, disk, roHash, "read-only "+id)
 
@@ -104,21 +118,31 @@ func verifyProfileDisk(c *harness.Ctx, id, disk string, baseOpts harness.DiskOpt
 	diskNum = c.Attach(id, disk, baseOpts)
 	vols = waitExt4Volumes(c, diskNum, len(names), "writable "+id)
 	guestTrees := make([]ext4img.Tree, len(names))
+
 	for i, name := range names {
 		vol, ok := vols[i+1]
+
 		c.Expect(ok, "%s: not mounted for writing", name)
+
 		letter := vol.Letter()
 		out := c.PS(harness.RenderPS(featureWriteScript, map[string]string{"letter": letter}), 30*time.Minute).Stdout
+
 		c.Expect(strings.Contains(out, "ERRORS=0"), "%s: Windows write pass failed:\n%s", name, report.Tail(out, 3000))
+
 		guestTrees[i] = guestWalk(c, letter+`:\`)
 	}
+
 	ejectAndDetach(c, id)
 
 	imgs := extractExt4Partitions(c, disk)
+
 	c.Expect(len(imgs) == len(names), "%s: extracted %d filesystems, want %d", id, len(imgs), len(names))
+
 	for i, img := range imgs {
 		expectClean(c, img, names[i]+" after Windows writes")
+
 		hostTree := hostManifest(c, img, max(baseOpts.Sector, 512))
+
 		expectManifest(c, names[i]+" (after Windows writes)", hostTree, guestTrees[i])
 		os.Remove(img)
 	}

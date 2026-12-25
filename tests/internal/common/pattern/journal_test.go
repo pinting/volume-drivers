@@ -17,35 +17,51 @@ func TestJournalCheckSplitReplace(t *testing.T) {
 	const seed = 77
 	var acks []journalOp
 	var ack strings.Builder
+
 	ack.WriteString("START 77\r\n")
+
 	for k := 0; k <= 9; k++ {
 		for _, op := range journalSchedule(k) {
 			if k == 9 && op.op == 'R' {
 				break
 			}
+
 			acks = append(acks, op)
+
 			fmt.Fprintf(&ack, "%c %d\r\n", op.op, op.k)
 		}
 	}
+
 	files, config := journalReplay(seed, acks)
+
 	if config == nil {
 		t.Fatal("no replace acknowledged before step 9")
 	}
+
 	got := map[string]string{}
+
 	maps.Copy(got, files)
+
 	got["config.tmp"] = hexSHA(journalConfig(seed, 9))
 
 	check := func(split bool, want int) {
 		t.Helper()
+
 		p, n, err := JournalCheck(seed, ack.String(), got, split)
+
 		if err != nil || len(p) != want || n != len(acks) {
 			t.Errorf("split %v: problems %v (want %d), acks %d of %d, err %v", split, p, want, n, len(acks), err)
 		}
 	}
+
 	check(true, 0)
 	check(false, 1)
+
 	got["config.tmp"] = hexSHA([]byte("torn"))
+
 	check(true, 1)
+
 	got["config.dat"] = hexSHA(config)
+
 	check(false, 0)
 }

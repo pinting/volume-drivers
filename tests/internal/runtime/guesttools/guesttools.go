@@ -13,7 +13,9 @@ import (
 )
 
 // VolumeDevice is the device path of WinLUKS volume n (for raw I/O).
-func VolumeDevice(n int) string { return fmt.Sprintf(`\\?\GLOBALROOT\Device\WinLuksVolume%d`, n) }
+func VolumeDevice(n int) string {
+	return fmt.Sprintf(`\\?\GLOBALROOT\Device\WinLuksVolume%d`, n)
+}
 
 // BlkRun is a "blktest run": epochs of random non-overlapping writes (generation e in epoch
 // e), concurrent read checks, optional TRIMs, a flush per epoch and an acknowledgement log.
@@ -38,6 +40,7 @@ func dash(s string) string {
 	if s == "" {
 		return "-"
 	}
+
 	return s
 }
 
@@ -57,6 +60,7 @@ func (b BlkRun) OK(out string) bool {
 	if !strings.Contains(out, "BLKTEST_OK") {
 		return false
 	}
+
 	for _, f := range b.Flags {
 		switch f {
 		case "--verify-start":
@@ -69,6 +73,7 @@ func (b BlkRun) OK(out string) bool {
 			}
 		}
 	}
+
 	return true
 }
 
@@ -78,14 +83,18 @@ func Region(dev string, seed uint64, gen int, verb string, off, length int64) st
 }
 
 // Edge is "blktest edge": bounds, alignment, odd buffers, big transfers.
-func Edge(dev string) string { return fmt.Sprintf("edge '%s'", dev) }
+func Edge(dev string) string {
+	return fmt.Sprintf("edge '%s'", dev)
+}
 
 // Bench is "blktest bench".
 func Bench(dev string, mib, blockKiB, depth int, random bool) string {
 	s := fmt.Sprintf("bench '%s' %d %d %d", dev, mib, blockKiB, depth)
+
 	if random {
 		s += " random"
 	}
+
 	return s
 }
 
@@ -94,25 +103,31 @@ var benchRE = regexp.MustCompile(`write (\d+) MB/s, read (\d+) MB/s`)
 // BenchResult parses a bench's write and read speed (MB/s).
 func BenchResult(out string) (w, r int, ok bool) {
 	m := benchRE.FindStringSubmatch(out)
+
 	if m == nil {
 		return 0, 0, false
 	}
+
 	w, _ = strconv.Atoi(m[1])
 	r, _ = strconv.Atoi(m[2])
+
 	return w, r, true
 }
 
 // LastAck returns the last epoch an acknowledgement log ("E <n>" lines) acknowledged.
 func LastAck(text string) int {
 	last := 0
+
 	for _, l := range strings.Split(text, "\n") {
 		p := strings.Fields(l)
+
 		if len(p) == 2 && p[0] == "E" {
 			if n, err := strconv.Atoi(p[1]); err == nil {
 				last = n
 			}
 		}
 	}
+
 	return last
 }
 
@@ -121,9 +136,12 @@ var handlesRE = regexp.MustCompile(`HANDLES (\d+)`)
 // Handles parses "fsx handles" (-1 if it printed no count).
 func Handles(out string) int {
 	m := handlesRE.FindStringSubmatch(out)
+
 	if m == nil {
 		return -1
 	}
+
 	n, _ := strconv.Atoi(m[1])
+
 	return n
 }

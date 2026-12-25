@@ -39,21 +39,28 @@ var knownFailures embed.FS
 func expectKnown(c *harness.Ctx, suite string, base Outcomes) {
 	name := suite + "_" + c.FS.Name() + ".txt"
 	text, err := knownFailures.ReadFile("known/" + name)
+
 	c.Must(err, "the known failures")
+
 	first, rest, _ := strings.Cut(string(text), "\n")
 	var atLeast int
 	_, err = fmt.Sscanf(first, "tests %d", &atLeast)
+
 	c.Must(err, "known/%s: the number of tests", name)
+
 	known := map[string]bool{}
+
 	for _, l := range strings.Split(strings.TrimSpace(rest), "\n") {
 		known[l] = l != ""
 	}
 
 	var failing, unknown, better []string
+
 	for k, v := range base {
 		switch {
 		case !v.OK:
 			failing = append(failing, k)
+
 			if !known[k] {
 				unknown = append(unknown, fmt.Sprintf("%s: %s %s", k, v.State, report.Head(v.Detail, 300)))
 			}
@@ -61,16 +68,22 @@ func expectKnown(c *harness.Ctx, suite string, base Outcomes) {
 			better = append(better, k)
 		}
 	}
+
 	slices.Sort(failing)
 	slices.Sort(unknown)
 	slices.Sort(better)
+
 	now := filepath.Join(c.Env.Work, "known_"+name)
+
 	c.Must(os.WriteFile(now, fmt.Appendf(nil, "tests %d\n%s\n", len(base), strings.Join(failing, "\n")), 0o644), "writing %s", now)
+
 	if len(better) > 0 {
 		c.Logf("%s on plain %s: known to fail, but passed: %s", suite, c.FS.Windows(), strings.Join(better, ", "))
 	}
+
 	c.Expect(len(unknown) == 0, "%s: %d tests fail on a plain disk that aren't known to (%s):\n%s",
 		suite, len(unknown), now, strings.Join(unknown[:min(40, len(unknown))], "\n"))
+
 	c.Expect(len(base) >= atLeast, "%s: only %d of %d tests ran on a plain disk", suite, len(base), atLeast)
 }
 
@@ -79,17 +92,20 @@ type Outcomes map[string]Outcome
 
 func (o Outcomes) passing() map[string]bool {
 	pass := map[string]bool{}
+
 	for k, v := range o {
 		if v.OK {
 			pass[k] = true
 		}
 	}
+
 	return pass
 }
 
 // runBaseline runs suite on an unencrypted (enc.None) volume once per run and caches the results.
 func runBaseline(c *harness.Ctx, suite string, size int64, run func(v *harness.Volume) Outcomes) Outcomes {
 	key := fmt.Sprintf("%s@%s@none", suite, c.FS.Name())
+
 	return c.Cache(key, func() any {
 		v := c.NewVolume(harness.VolumeSpec{
 			ID:    strings.ToLower(c.Test.ID) + "b",
@@ -98,9 +114,12 @@ func runBaseline(c *harness.Ctx, suite string, size int64, run func(v *harness.V
 			Enc:   enc.None{},
 			Label: "BASE",
 		})
+
 		res := run(v)
+
 		v.CheckOut()
 		v.Done()
+
 		return res
 	}).(Outcomes)
 }
@@ -110,8 +129,10 @@ func runBaseline(c *harness.Ctx, suite string, size int64, run func(v *harness.V
 func differential(c *harness.Ctx, suite string, size int64, run func(v *harness.Volume) Outcomes) []string {
 	base := runBaseline(c, suite, size, run)
 	basePass := base.passing()
+
 	c.Logf("%s on plain %s: %d tests, %d pass", suite, c.FS.Windows(), len(base), len(basePass))
 	expectKnown(c, suite, base)
+
 	if !c.Enc.Encrypted() {
 		return nil
 	}
@@ -122,30 +143,37 @@ func differential(c *harness.Ctx, suite string, size int64, run func(v *harness.
 		NVMe:  true,
 		Label: strings.ToUpper(c.Enc.Name()),
 	})
+
 	actual := run(v)
 
 	var regressions []string
 	onlyEncrypted := 0
+
 	for k := range basePass {
 		if !actual[k].OK {
 			m := actual[k]
+
 			if m.State == "" {
 				m.State = "missing"
 			}
+
 			regressions = append(regressions, fmt.Sprintf("%s %s: plain passes, %s %s %s",
 				suite, k, c.Enc.Name(), m.State, report.Head(m.Detail, 300)))
 		}
 	}
+
 	for k, m := range actual {
 		if m.OK && !basePass[k] {
 			onlyEncrypted++
 		}
 	}
+
 	slices.Sort(regressions)
 	c.Logf("%s: %d tests; plain %s passes %d, %s %d; plain-only: %d, %s-only: %d",
 		suite, len(base), c.FS.Windows(), len(basePass), c.Enc.Name(), len(actual.passing()),
 		len(regressions), c.Enc.Name(), onlyEncrypted)
 
 	v.Finish()
+
 	return regressions
 }

@@ -95,22 +95,32 @@ const maxCache = 256 << 20
 // keeps or loses as a whole.
 func Start(image, sock string, atom int) (*Server, error) {
 	f, err := os.OpenFile(image, os.O_RDWR, 0)
+
 	if err != nil {
 		return nil, err
 	}
+
 	st, err := f.Stat()
+
 	if err != nil {
 		f.Close()
+
 		return nil, err
 	}
+
 	_ = os.Remove(sock)
 	ln, err := net.Listen("unix", sock)
+
 	if err != nil {
 		f.Close()
+
 		return nil, err
 	}
+
 	s := &Server{path: image, f: f, size: st.Size(), atom: int64(atom), pending: map[int64][][]byte{}, ln: ln, Socket: sock}
+
 	go s.accept()
+
 	return s, nil
 }
 
@@ -119,10 +129,13 @@ func (s *Server) Stop() {
 	s.ln.Close()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
 	if s.f != nil {
 		s.f.Close()
+
 		s.f = nil
 	}
+
 	_ = os.Remove(s.Socket)
 }
 
@@ -130,9 +143,11 @@ func (s *Server) Stop() {
 func (s *Server) Stats() Stats {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
 	st := s.stats
 	st.PendingAtoms = len(s.pending)
 	st.Clients = s.clients
+
 	return st
 }
 
@@ -141,6 +156,7 @@ func (s *Server) Stats() Stats {
 func (s *Server) Err() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
 	return s.err
 }
 
@@ -149,6 +165,7 @@ func (s *Server) Err() error {
 func (s *Server) Medium(dst string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
 	return s.copyTo(dst)
 }
 
@@ -156,13 +173,16 @@ func (s *Server) copyTo(dst string) error {
 	if out, err := exec.Command("cp", "--sparse=always", s.path, dst).CombinedOutput(); err != nil {
 		return fmt.Errorf("copying %s: %w: %s", s.path, err, out)
 	}
+
 	return nil
 }
 
 // PowerOn makes the disk work again after a crash.
 func (s *Server) PowerOn() {
 	s.mu.Lock()
+
 	s.off = false
+
 	s.mu.Unlock()
 }
 
@@ -170,7 +190,9 @@ func (s *Server) PowerOn() {
 // a disk that can't store anything any more.
 func (s *Server) RefuseWrites(on bool) {
 	s.mu.Lock()
+
 	s.refuse = on
+
 	s.mu.Unlock()
 }
 
@@ -181,7 +203,9 @@ type Range struct{ Start, End int64 }
 // written there can be read again, as on a disk that puts another sector in a bad one's place.
 func (s *Server) FailReads(bad ...Range) {
 	s.mu.Lock()
+
 	s.bad, s.healed = bad, map[int64]bool{}
+
 	s.mu.Unlock()
 }
 
@@ -189,7 +213,9 @@ func (s *Server) FailReads(bad ...Range) {
 // part: all writes work again).
 func (s *Server) FailWrites(bad ...Range) {
 	s.mu.Lock()
+
 	s.badW = bad
+
 	s.mu.Unlock()
 }
 
@@ -202,27 +228,40 @@ func (s *Server) Crash(seed uint64, p float64) CrashResult {
 	r := rand.New(rand.NewPCG(seed^0x5eed, 0))
 	k := 1 + r.IntN(1000)
 	a := &armedCrash{seed: seed, p: p, left: k, done: make(chan CrashResult, 1)}
+
 	s.mu.Lock()
+
 	s.armed = a
+
 	s.mu.Unlock()
+
 	select {
 	case res := <-a.done:
 		res.K = fmt.Sprint(k)
+
 		return res
 	case <-time.After(5 * time.Second):
 	}
+
 	s.mu.Lock()
+
 	if !a.fired {
 		s.armed = nil
 		a.fired = true
 		res := s.crashLocked(a.seed, a.p)
+
 		s.mu.Unlock()
+
 		res.K = "idle"
+
 		return res
 	}
+
 	s.mu.Unlock()
+
 	res := <-a.done
 	res.K = fmt.Sprint(k)
+
 	return res
 }
 
@@ -230,30 +269,40 @@ func (s *Server) Crash(seed uint64, p float64) CrashResult {
 func (s *Server) CutCopy(dst string, seed uint64, p float64) (CrashResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
 	if err := s.copyTo(dst); err != nil {
 		return CrashResult{}, err
 	}
+
 	f, err := os.OpenFile(dst, os.O_WRONLY, 0)
+
 	if err != nil {
 		return CrashResult{}, err
 	}
+
 	res := s.survivors(seed, p, func(atom int64, b []byte) {
 		if _, werr := f.WriteAt(b, atom*s.atom); werr != nil && err == nil {
 			err = werr
 		}
 	})
+
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
+
 	res.K = "a copy"
+
 	return res, err
 }
 
 func (s *Server) crashLocked(seed uint64, p float64) CrashResult {
 	res := s.survivors(seed, p, func(atom int64, b []byte) { _ = s.store(atom, b) }) // (Err tells)
+
 	s.empty()
+
 	s.stats.Crashes++
 	s.off = true
+
 	return res
 }
 
@@ -261,18 +310,24 @@ func (s *Server) crashLocked(seed uint64, p float64) CrashResult {
 func (s *Server) survivors(seed uint64, p float64, store func(atom int64, b []byte)) CrashResult {
 	r := rand.New(rand.NewPCG(seed, 1))
 	var res CrashResult
+
 	for _, a := range slices.Sorted(maps.Keys(s.pending)) {
 		v := s.pending[a]
+
 		if r.Float64() < p {
 			k := r.IntN(len(v))
+
 			if k != len(v)-1 {
 				res.OlderVersion++
 			}
+
 			store(a, v[k])
+
 			res.Applied++
 		} else {
 			res.Dropped++
 		}
 	}
+
 	return res
 }

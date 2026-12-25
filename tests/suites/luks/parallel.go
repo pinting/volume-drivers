@@ -33,6 +33,7 @@ func parallel(c *harness.Ctx) {
 		{"c", luks.LUKS2("aes-xts-plain", 256, 4096), 4096},
 		{"d", luks.LUKS2("aes-xts-plain64", 512, 512), 512},
 	}
+
 	type vol struct {
 		id     string
 		ct     *luks.Container
@@ -40,37 +41,54 @@ func parallel(c *harness.Ctx) {
 		num    int
 		sector int
 	}
+
 	var vols []vol
+
 	for i, cf := range cfgs {
 		seed := c.Seed*1000 + uint64(i)
 		ct := c.PatternContainer("l4_"+cf.id, cf.f, payload, seed)
+
 		c.ProtectHeader(ct)
+
 		n := c.Attach("l4"+cf.id, ct.Path, harness.DiskOpts{Sector: cf.diskSector})
 		o := c.Open(fmt.Sprintf("disk%d", n), pw, "--no-letter")
 		vols = append(vols, vol{cf.id, ct, seed, o.Volume, sectorOf(ct, cf.diskSector)})
 	}
+
 	var pids []int
+
 	for _, v := range vols {
 		b := guesttools.BlkRun{Device: guesttools.VolumeDevice(v.num), Seed: v.seed, Epochs: epochs, IOs: ios, Threads: 8,
 			MaxSectors: maxSectors, MapOut: c.Tool("l4_map_" + v.id + ".txt"), Flags: []string{"--verify-end"}}
+
 		pids = append(pids, c.Spawn(c.Tool("blktest.exe")+" "+b.Args(), c.Tool("l4_out_"+v.id+".txt")))
 	}
+
 	// hold most of the free memory (there's no paging file)
 	_, freeMiB := c.GuestMemMiB()
 	hogMiB := max(256, min(3000, freeMiB*3/4))
+
 	c.Logf("memory hog: %d MiB of %d MiB free", hogMiB, freeMiB)
+
 	hog := c.Spawn(c.Tool("fsx.exe")+fmt.Sprintf(" hog %d 900", hogMiB), c.Tool("l4_out_hog.txt"))
+
 	c.WaitPIDs(pids, time.Hour)
 	c.G.Kill(hog)
+
 	maps := map[string]string{}
+
 	for _, v := range vols {
 		out := c.Text(c.Tool("l4_out_" + v.id + ".txt"))
+
 		c.Expect(strings.Contains(out, "BLKTEST_OK") && strings.Contains(out, "VERIFY end: ok"), "l4 %s: blktest failed:\n%s", v.id, report.Tail(out, 2000))
+
 		maps[v.id] = c.Text(c.Tool("l4_map_" + v.id + ".txt"))
 	}
+
 	c.Close("--all")
 	c.ExpectNoneOpen("volumes left open")
 	c.DetachAll()
+
 	for _, v := range vols {
 		hostVerifyBlk(c, v.ct, pattern.NewSchedule(v.seed, payload, v.sector, ios, maxSectors, 0), epochs, maps[v.id])
 	}

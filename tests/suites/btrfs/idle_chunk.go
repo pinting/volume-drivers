@@ -30,28 +30,39 @@ func newChunk(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "b24", Size: 900 * mib, NVMe: true})
 	kinds := func() (kinds []string) { // of the chunks, in the order of their addresses
 		img := v.PlainImage()
+
 		defer os.Remove(img)
+
 		for _, k := range chunkTree(c, img) {
 			kind, _, _ := strings.Cut(k.Kind, "|")
 			kinds = append(kinds, kind)
 		}
+
 		return
 	}
+
 	c.MustPS(fmt.Sprintf(`$b = New-Object byte[] 1MB; $f = [IO.File]::Create('%[1]s:\data.bin'); for ($i = 0; $i -lt 40; $i++) { $f.Write($b, 0, $b.Length) }; $f.Close()
 Write-VolumeCache %[1]s`, v.Letter), 2*time.Minute)
+
 	before := kinds()
+
 	c.Expect(len(before) > 0 && before[len(before)-1] == "DATA", "B24: the last chunk isn't one for data: %v", before)
+
 	const round = 15000
+
 	for i := 0; ; i++ {
 		c.Expect(i < 8, "B24: %d files, and no new chunk", i*round)
 		c.MustPS(fmt.Sprintf(`$d = '%[1]s:\d%[2]d'; [IO.Directory]::CreateDirectory($d) | Out-Null; $s = 'x' * 2000
 for ($i = 0; $i -lt %[3]d; $i++) { [IO.File]::WriteAllText("$d\f$i", $s) }
 Write-VolumeCache %[1]s`, v.Letter, i, round), 10*time.Minute)
+
 		if now := kinds(); len(now) > len(before) {
 			c.Logf("B24: chunks %v after %d files, %v before", now, (i+1)*round, before)
 			c.Expect(now[len(before)] == "METADATA", "B24: the new chunk isn't one for metadata")
+
 			break
 		}
 	}
+
 	v.Finish()
 }

@@ -24,17 +24,21 @@ import (
 // nothing written later can be acknowledged). C: isn't under test: all that Windows wrote to it is kept.
 func (m *Machine) PowerCut(caches []*nbdcache.Server, seed uint64, p float64) ([]nbdcache.CrashResult, error) {
 	var res []nbdcache.CrashResult
+
 	for i, c := range caches {
 		res = append(res, c.Crash(seed+uint64(i), p))
 	}
+
 	disks, err := m.restart(func(string) bool { return false }, func() {
 		for _, c := range caches {
 			c.PowerOn()
 		}
 	})
+
 	if err != nil {
 		return res, fmt.Errorf("after the power cut: %w", err)
 	}
+
 	// (only now: Windows' own check of file systems at the boot would come before any test)
 	return res, m.plug(disks)
 }
@@ -48,17 +52,22 @@ func (m *Machine) Suspend(asleep time.Duration) error {
 	if _, err := m.Guest.Spawn("powershell -NoProfile -NonInteractive -EncodedCommand " + agent.EncodedCommand(suspendPS)); err != nil {
 		return err
 	}
+
 	if st := m.q.waitStatus(downLimit, "suspended"); st != "suspended" {
 		return fmt.Errorf("the guest didn't go to sleep (QEMU status %s): %s", st, m.Diagnose("sleep"))
 	}
+
 	report.Logf("guest asleep (S3) for %s", asleep)
 	time.Sleep(asleep)
+
 	if err := m.QMP("system_wakeup", nil, nil); err != nil {
 		return err
 	}
+
 	if err := m.waitReady(bootLimit); err != nil {
 		return fmt.Errorf("the guest didn't wake up: %w: %s", err, m.Diagnose("wake"))
 	}
+
 	return nil
 }
 
@@ -68,33 +77,47 @@ func (m *Machine) Suspend(asleep time.Duration) error {
 func (m *Machine) ScanRAM(path string, scan func(io.Reader) error) error {
 	_ = os.Remove(path)
 	abs, _ := filepath.Abs(path)
+
 	if err := syscall.Mkfifo(abs, 0o600); err != nil {
 		return err
 	}
+
 	defer os.Remove(abs)
+
 	done := make(chan error, 1)
+
 	go func() {
 		f, err := os.Open(abs) // (waits for QEMU to open it)
+
 		if err != nil {
 			done <- err
+
 			return
 		}
+
 		defer f.Close()
+
 		err = scan(f)
 		_, _ = io.Copy(io.Discard, f) // (QEMU mustn't block on a full pipe)
+
 		done <- err
 	}()
+
 	qerr := m.QMP("dump-guest-memory", qmp.Args{"paging": false, "protocol": "file:" + abs}, nil)
+
 	if qerr != nil {
 		// QEMU may not have opened it: let the reader go (EOF)
 		if w, err := os.OpenFile(abs, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
 			w.Close()
 		}
 	}
+
 	serr := <-done
+
 	if qerr != nil {
 		return qerr
 	}
+
 	return serr
 }
 
@@ -113,20 +136,28 @@ func (m *Machine) Hibernate(h Hibernation) (map[string]*Disk, error) {
 	if h.Command == "" {
 		h.Command = "shutdown.exe /h"
 	}
+
 	if _, err := m.Guest.Spawn(h.Command); err != nil {
 		return nil, err
 	}
+
 	if err := m.waitDown(downLimit, "hibernation"); err != nil {
 		return nil, err
 	}
+
 	report.Logf("guest hibernated (S4) and powered off (%s)", h.Command)
+
 	var failure error
+
 	if h.AtPowerOff != nil {
 		failure = h.AtPowerOff()
 	}
+
 	left, err := m.restart(h.Keep, h.WhileOff)
+
 	if err != nil {
 		return nil, fmt.Errorf("resuming from hibernation: %w", err)
 	}
+
 	return left, failure
 }

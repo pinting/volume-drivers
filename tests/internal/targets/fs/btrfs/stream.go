@@ -75,7 +75,9 @@ const (
 var castagnoli = crc32.MakeTable(crc32.Castagnoli)
 
 // crc32c is Btrfs' way: from 0, and not inverted.
-func crc32c(p []byte) uint32 { return ^crc32.Update(^uint32(0), castagnoli, p) }
+func crc32c(p []byte) uint32 {
+	return ^crc32.Update(^uint32(0), castagnoli, p)
+}
 
 // Receiver does what btrfs receive would do with send streams, in memory (there's no Btrfs to receive into without a
 // Linux machine), and is stricter: an error is anything that a correct stream has no reason to do, even if Linux
@@ -100,34 +102,45 @@ type command struct {
 
 func (c *command) raw(a int) []byte {
 	v, ok := c.attrs[a]
+
 	if !ok && c.err == nil {
 		c.err = fmt.Errorf("no attribute %d", a)
 	}
+
 	return v
 }
 
-func (c *command) str(a int) string { return string(c.raw(a)) }
+func (c *command) str(a int) string {
+	return string(c.raw(a))
+}
 
 func (c *command) sized(a, n int) []byte {
 	v := c.raw(a)
+
 	if len(v) != n {
 		if c.err == nil {
 			c.err = fmt.Errorf("attribute %d has %d bytes, not %d", a, len(v), n)
 		}
+
 		return make([]byte, n)
 	}
+
 	return v
 }
 
-func (c *command) num(a int) uint64 { return binary.LittleEndian.Uint64(c.sized(a, 8)) }
+func (c *command) num(a int) uint64 {
+	return binary.LittleEndian.Uint64(c.sized(a, 8))
+}
 
 func (c *command) String() string {
 	s := commandNames[c.id]
+
 	for _, a := range []int{aPath, aPathTo, aPathLink, aClonePath, aXattrName} {
 		if v, ok := c.attrs[a]; ok {
 			s += fmt.Sprintf(" %q", v)
 		}
 	}
+
 	return s
 }
 
@@ -136,52 +149,68 @@ func (r *Receiver) Receive(stream []byte) (*Subvolume, Commands, error) {
 	var s *Subvolume
 	count := Commands{}
 	rest, ok := bytes.CutPrefix(stream, []byte(streamMagic))
+
 	if !ok {
 		return nil, count, fmt.Errorf("not a send stream of version 1")
 	}
+
 	for n := 0; ; n++ {
 		at := len(stream) - len(rest)
 		c, left, err := nextCommand(rest)
+
 		if err != nil {
 			return nil, count, fmt.Errorf("command %d, at byte %d: %w", n, at, err)
 		}
+
 		rest = left
 		count[commandNames[c.id]]++
+
 		if c.id == cEnd {
 			break
 		}
+
 		if (c.id == cSubvol || c.id == cSnapshot) != (n == 0) {
 			return nil, count, fmt.Errorf("command %d is %s", n, c)
 		}
+
 		if n == 0 {
 			s, err = r.start(c)
 		} else {
 			err = r.apply(s, c)
 		}
+
 		if err == nil {
 			err = c.err
 		}
+
 		if err != nil {
 			return nil, count, fmt.Errorf("command %d, at byte %d: %s: %w", n, at, c, err)
 		}
 	}
+
 	if s == nil || len(rest) > 0 {
 		return nil, count, fmt.Errorf("the stream has no subvolume, or %d bytes after its end", len(rest))
 	}
+
 	var hash func(n *Node)
 	hash = func(n *Node) {
 		if n.Type == 'f' {
 			n.Size, n.Hash = int64(len(n.data)), image.BytesSHA256(n.data)
 		}
+
 		for _, e := range n.Entries {
 			hash(e)
 		}
 	}
+
 	hash(s.Root)
+
 	if r.received == nil {
 		r.received = map[string]*Subvolume{}
 	}
+
 	r.received[s.key()] = s
+
 	return s, count, nil
 }
 
@@ -189,43 +218,59 @@ func nextCommand(b []byte) (*command, []byte, error) {
 	if len(b) < 10 {
 		return nil, nil, fmt.Errorf("the stream ends without an end command")
 	}
+
 	size := uint64(binary.LittleEndian.Uint32(b)) + 10
 	c := &command{id: int(binary.LittleEndian.Uint16(b[4:])), attrs: map[int][]byte{}}
+
 	if size >= maxCommand || size > uint64(len(b)) {
 		return nil, nil, fmt.Errorf("command of %d bytes, with %d left", size, len(b))
 	}
+
 	if c.id < cSubvol || c.id > cEnd {
 		return nil, nil, fmt.Errorf("unknown command %d", c.id)
 	}
+
 	whole := bytes.Clone(b[:size])
+
 	clear(whole[6:10])
+
 	if sum := binary.LittleEndian.Uint32(b[6:]); sum != crc32c(whole) {
 		return nil, nil, fmt.Errorf("checksum %08x, should be %08x", sum, crc32c(whole))
 	}
+
 	for p := whole[10:]; len(p) > 0; {
 		if len(p) < 4 || len(p)-4 < int(binary.LittleEndian.Uint16(p[2:])) {
 			return nil, nil, fmt.Errorf("%s: an attribute goes beyond its end", c)
 		}
+
 		a, n := int(binary.LittleEndian.Uint16(p)), int(binary.LittleEndian.Uint16(p[2:]))
+
 		if _, twice := c.attrs[a]; twice {
 			return nil, nil, fmt.Errorf("%s: attribute %d twice", c, a)
 		}
+
 		c.attrs[a], p = p[4:4+n], p[4+n:]
 	}
+
 	return c, b[size:], nil
 }
 
 func (r *Receiver) start(c *command) (*Subvolume, error) {
 	s := &Subvolume{Root: &Node{Type: 'd', Mode: modeUnset, Entries: map[string]*Node{}}}
+
 	if c.id == cSnapshot {
 		parent := Subvolume{UUID: hex.EncodeToString(c.sized(aCloneUUID, 16)), CTransID: c.num(aCloneCTransID)}
 		p := r.received[parent.key()]
+
 		if p == nil {
 			return nil, fmt.Errorf("the parent %s hasn't been received", parent.key())
 		}
+
 		s = p.copy()
 	}
+
 	s.Name, s.UUID, s.CTransID = c.str(aPath), hex.EncodeToString(c.sized(aUUID, 16)), c.num(aCTransID)
+
 	return s, nil
 }
 
@@ -235,7 +280,9 @@ var newNodes = map[int]byte{cMkfile: 'f', cMkdir: 'd', cMkfifo: 'p', cMksock: 's
 // newNode makes what a command for a new file, directory, ... says.
 func newNode(c *command) (*Node, error) {
 	n := &Node{Type: newNodes[c.id], Mode: modeUnset, Xattrs: map[string]string{}}
+
 	c.num(aIno) // (Linux insists on it)
+
 	switch c.id {
 	case cMkdir:
 		n.Entries = map[string]*Node{}
@@ -245,6 +292,7 @@ func newNode(c *command) (*Node, error) {
 	case cMknod:
 		dev := c.num(aRdev) // as mknod(2) takes it
 		n.Major, n.Minor = dev>>8&0xFFF|dev>>32&^0xFFF, dev&0xFF|dev>>12&0xFFFFFF00
+
 		switch mode := c.num(aMode) & 0o170000; mode {
 		case 0o020000:
 			n.Type = 'c'
@@ -254,38 +302,47 @@ func newNode(c *command) (*Node, error) {
 			return nil, fmt.Errorf("mode %o", mode)
 		}
 	}
+
 	return n, nil
 }
 
 // apply does what one command says.
 func (r *Receiver) apply(s *Subvolume, c *command) error {
 	path := c.str(aPath)
+
 	switch c.id {
 	case cMkfile, cMkdir, cMknod, cMkfifo, cMksock, cSymlink:
 		n, err := newNode(c)
+
 		if err != nil {
 			return err
 		}
+
 		return s.add(path, n)
 	case cRename:
 		return s.rename(path, c.str(aPathTo))
 	case cLink:
 		n, err := s.find(c.str(aPathLink))
+
 		if err != nil {
 			return err
 		}
+
 		if n.Type == 'd' {
 			return errors.New("a link to a directory")
 		}
+
 		return s.add(path, n)
 	case cUnlink, cRmdir:
 		return s.remove(path, c.id == cRmdir)
 	}
 
 	n, err := s.find(path)
+
 	if err != nil {
 		return err
 	}
+
 	switch c.id {
 	case cWrite, cClone, cTruncate:
 		return r.changeData(s, n, c)
@@ -299,29 +356,37 @@ func (r *Receiver) changeData(s *Subvolume, n *Node, c *command) error {
 	if n.Type != 'f' {
 		return errors.New("not a file")
 	}
+
 	switch c.id {
 	case cTruncate:
 		return n.resize(c.num(aSize))
 	case cWrite:
 		return n.write(c.num(aFileOffset), c.raw(aData))
 	}
+
 	from := Subvolume{UUID: hex.EncodeToString(c.sized(aCloneUUID, 16)), CTransID: c.num(aCloneCTransID)}
 	src := s
+
 	if from.key() != s.key() {
 		if src = r.received[from.key()]; src == nil {
 			return fmt.Errorf("from %s, which hasn't been received", from.key())
 		}
 	}
+
 	f, err := src.find(c.str(aClonePath))
+
 	if err != nil {
 		return fmt.Errorf("the source: %w", err)
 	}
+
 	off, size, to := c.num(aCloneOffset), c.num(aCloneLen), c.num(aFileOffset)
 	have := uint64(len(f.data))
 	toTheEnds := off+size == have && to+size >= uint64(len(n.data)) // (only then may the last block be a part of one)
+
 	if off%cloneBlock != 0 || to%cloneBlock != 0 || size == 0 || off+size > have || size%cloneBlock != 0 && !toTheEnds {
 		return fmt.Errorf("%d bytes from %d (of %d) to %d (of %d)", size, off, have, to, len(n.data))
 	}
+
 	return n.write(to, bytes.Clone(f.data[off:off+size]))
 }
 
@@ -332,27 +397,33 @@ func (n *Node) changeMetadata(c *command) error {
 		if n.Xattrs == nil {
 			n.Xattrs = map[string]string{}
 		}
+
 		n.Xattrs[c.str(aXattrName)] = c.str(aXattrData)
 	case cRemoveXattr:
 		if _, ok := n.Xattrs[c.str(aXattrName)]; !ok {
 			return errors.New("no such xattr")
 		}
+
 		delete(n.Xattrs, c.str(aXattrName))
 	case cChmod:
 		if n.Type == 'l' {
 			return errors.New("chmod would follow the symlink")
 		}
+
 		n.Mode = uint32(c.num(aMode)) & 0o7777
 	case cChown:
 		n.UID, n.GID = c.num(aUID), c.num(aGID)
+
 		if n.Type == 'f' && n.Mode != modeUnset {
 			n.Mode &^= 0o6000
 		}
 	case cUtimes:
 		c.sized(aAtime, 12)
 		c.sized(aCtime, 12)
+
 		t := c.sized(aMtime, 12)
 		n.Mtime = fmt.Sprintf("%d.%d", binary.LittleEndian.Uint64(t), binary.LittleEndian.Uint32(t[8:]))
 	}
+
 	return nil
 }

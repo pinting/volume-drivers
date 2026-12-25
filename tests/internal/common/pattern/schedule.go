@@ -36,6 +36,7 @@ func NewSchedule(seed uint64, size int64, sector int, ios, maxSectors, trims int
 	s.su = s.Sector / UnitSize
 	s.NUnits = uint64(size) / UnitSize
 	s.MaxSectors = min(uint64(maxSectors), s.nsectors)
+
 	return s
 }
 
@@ -46,26 +47,32 @@ func (s *Schedule) Epoch(e int) (writes, trims []Extent) {
 	pick := func(maxCount uint64) (Extent, bool) {
 		count := min(1+r.Next()%maxCount, s.nsectors)
 		start := r.Next() % (s.nsectors - count + 1)
+
 		for i := start; i < start+count; i++ {
 			if busy[i] {
 				return Extent{}, false
 			}
 		}
+
 		for i := start; i < start+count; i++ {
 			busy[i] = true
 		}
+
 		return Extent{start, count}, true
 	}
+
 	for i := 0; i < s.IOs; i++ {
 		if x, ok := pick(s.MaxSectors); ok {
 			writes = append(writes, x)
 		}
 	}
+
 	for i := 0; i < s.Trims; i++ {
 		if x, ok := pick(s.MaxSectors * 4); ok {
 			trims = append(trims, x)
 		}
 	}
+
 	return writes, trims
 }
 
@@ -78,15 +85,19 @@ func (s *Schedule) mark(gens []uint64, x Extent, g uint64) {
 // Replay returns the generation of every unit after the given number of completed epochs.
 func (s *Schedule) Replay(epochs int) []uint64 {
 	gens := make([]uint64, s.NUnits)
+
 	for e := 1; e <= epochs; e++ {
 		w, t := s.Epoch(e)
+
 		for _, x := range w {
 			s.mark(gens, x, uint64(e))
 		}
+
 		for _, x := range t {
 			s.mark(gens, x, Trimmed)
 		}
 	}
+
 	return gens
 }
 
@@ -98,92 +109,124 @@ func (s *Schedule) CheckAfterCrash(image string, acked int, offset int64) ([]str
 	writes, trims := s.Epoch(acked + 1)
 	const none = ^uint64(0)
 	alt := make([]uint64, s.NUnits)
+
 	for i := range alt {
 		alt[i] = none
 	}
+
 	for _, x := range writes {
 		s.mark(alt, x, uint64(acked+1))
 	}
+
 	for _, x := range trims {
 		s.mark(gens, x, Trimmed)
 	}
+
 	f, err := os.Open(image)
+
 	if err != nil {
 		return nil, err
 	}
+
 	defer f.Close()
+
 	r := bufio.NewReaderSize(io.NewSectionReader(f, offset, int64(s.NUnits)*UnitSize), 4<<20)
 	var problems []string
 	got := make([]byte, UnitSize)
 	want := make([]byte, UnitSize)
+
 	for u := uint64(0); u < s.NUnits; u++ {
 		if _, err := io.ReadFull(r, got); err != nil {
 			return nil, fmt.Errorf("%s: short read at unit %d: %w", image, u, err)
 		}
+
 		g := gens[u]
+
 		if g == Trimmed {
 			continue
 		}
+
 		Unit(want, s.Seed, u, g)
+
 		if bytes.Equal(got, want) {
 			continue
 		}
+
 		if a := alt[u]; a != none {
 			Unit(want, s.Seed, u, a)
+
 			if bytes.Equal(got, want) {
 				continue
 			}
 		}
+
 		if len(problems) >= 30 {
 			return append(problems, "..."), nil
 		}
+
 		problems = append(problems, fmt.Sprintf("unit %d: neither generation %d nor an in-flight write", u, g))
 	}
+
 	return problems, nil
 }
 
 // ParseGenMap reads blktest's final state: lines "start count gen" (run-length encoded).
 func ParseGenMap(text string) ([]uint64, error) {
 	var gens []uint64
+
 	for _, line := range strings.Split(text, "\n") {
 		p := strings.Fields(line)
+
 		if len(p) != 3 {
 			continue
 		}
+
 		start, err1 := strconv.ParseUint(p[0], 10, 64)
 		count, err2 := strconv.ParseUint(p[1], 10, 64)
 		g, err3 := strconv.ParseUint(p[2], 10, 64)
+
 		if err1 != nil || err2 != nil || err3 != nil {
 			continue
 		}
+
 		if start != uint64(len(gens)) {
 			return nil, fmt.Errorf("gap in the generation map at unit %d", len(gens))
 		}
+
 		for i := uint64(0); i < count; i++ {
 			gens = append(gens, g)
 		}
 	}
+
 	return gens, nil
 }
 
 // WriteImage fills a plaintext payload of size bytes with generation-0 units.
 func WriteImage(path string, size int64, seed uint64) error {
 	f, err := os.Create(path)
+
 	if err != nil {
 		return err
 	}
+
 	w := bufio.NewWriterSize(f, 4<<20)
 	unit := make([]byte, UnitSize)
+
 	for u := uint64(0); u < uint64(size)/UnitSize; u++ {
 		Unit(unit, seed, u, 0)
+
 		if _, err := w.Write(unit); err != nil {
 			f.Close()
+
 			return err
 		}
 	}
+
 	if err := w.Flush(); err != nil {
 		f.Close()
+
 		return err
 	}
+
 	return f.Close()
 }

@@ -29,9 +29,12 @@ type Journal struct {
 func StartJournal(c *harness.Ctx, v *harness.Volume, mode, dir string, seed uint64) *Journal {
 	j := &Journal{c: c, v: v, dir: dir, seed: seed,
 		ack: c.Tool(fmt.Sprintf("%s_%s_ack.txt", v.Spec.ID, dir)), out: c.Tool(fmt.Sprintf("%s_%s_out.txt", v.Spec.ID, dir))}
+
 	c.Remove(j.ack)
 	c.MustPS(fmt.Sprintf(`New-Item -ItemType Directory %s | Out-Null`, v.Path(dir)), time.Minute)
+
 	j.pid = c.Spawn(fmt.Sprintf("%s %s %s %s %d 3600", c.Tool("fsx.exe"), mode, v.Path(dir), j.ack, seed), j.out)
+
 	return j
 }
 
@@ -44,9 +47,11 @@ func (j *Journal) ExpectRunning() {
 func (j *Journal) Check() {
 	acks := strings.ReplaceAll(strings.ReplaceAll(j.c.Text(j.ack), "\r\n", "\n"), "\n", "\r\n")
 	problems, n, err := pattern.JournalCheck(j.seed, acks, j.c.GuestTree(j.v.Path(j.dir)), j.c.FS.Caps().SplitReplace)
+
 	j.c.Must(err, "%s: reading fsx's journal", j.dir)
 	j.c.Expect(n > 0, "%s: no operation was acknowledged", j.dir)
 	j.c.Expect(len(problems) == 0, "%s: %s lost acknowledged operations (%d acked): %v",
 		j.dir, j.c.FS.Windows(), n, problems[:min(10, len(problems))])
+
 	j.c.Logf("%s: %d acknowledged operations intact", j.dir, n)
 }

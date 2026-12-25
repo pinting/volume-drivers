@@ -26,9 +26,11 @@ const Command = `C:\opt\bin\btrfs.exe`
 // PushInstaller copies the WinBtrfs built here, with its install.bat, to a guest directory.
 func PushInstaller(g *vm.Guest, repoRoot, dir string) error {
 	var paths []string
+
 	for _, n := range []string{"btrfs.inf", "btrfs-vol.inf", "install.bat", "uninstall.bat", "btrfs.sys", "shellbtrfs.dll", "ubtrfs.dll", "mkbtrfs.exe", "btrfs.exe"} {
 		paths = append(paths, filepath.Join(repoRoot, "dist", "btrfs", n))
 	}
+
 	return g.Push(dir, paths...)
 }
 
@@ -37,6 +39,7 @@ func (Btrfs) Installed(g *vm.Guest) error {
 	if st := strings.TrimSpace(g.Out(`(Get-Service btrfs).Status`, time.Minute)); st != "Running" {
 		return fmt.Errorf("WinBtrfs doesn't run: %q", st)
 	}
+
 	return nil
 }
 
@@ -107,6 +110,7 @@ for ($i = 0; $i -lt 150 -and -not $there; $i++) {
 }
 if (-not $there) { throw "no file system at %[3]s: (volume '$vol' of $id; $why): $(@(Btrfs-Volumes) -join ', ')" }
 `, disk, part, letter), 5*time.Minute)
+
 	return err
 }
 
@@ -119,20 +123,26 @@ func (Btrfs) UnmountOwnVolume(g *vm.Guest, disk int, letter string) error {
 func (Btrfs) Cleanup(g *vm.Guest, expectCorruption bool) (string, []string) {
 	var left string
 	var err error
+
 	wait.Until(30*time.Second, time.Second, func() bool {
 		var r vm.PSResult
+
 		if r, err = g.PS(volumesPS+`"LEFT=" + (@(Btrfs-Volumes) -join ', ')`, 2*time.Minute); err != nil {
 			return true
 		}
+
 		_, left, _ = strings.Cut(r.Stdout, "LEFT=")
 		left = strings.TrimSpace(left)
+
 		return left == ""
 	})
+
 	switch {
 	case err != nil:
 		return "", []string{"listing WinBtrfs' volumes: " + err.Error()}
 	case left != "":
 		return "", []string{"WinBtrfs still has volumes after disks were unplugged: " + left}
 	}
+
 	return "", nil
 }

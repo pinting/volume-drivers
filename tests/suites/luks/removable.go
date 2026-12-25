@@ -21,8 +21,10 @@ func init() {
 
 func removableRule(c *harness.Ctx) {
 	ct := c.Container("l13", luks.Default(), 32*MiB, "")
+
 	c.ProtectHeader(ct)
 	c.Defer(func() { c.Must(enc.AllowRemovable(c.G, true), "allowing removable disks again") })
+
 	allow := func(on bool) { c.Must(enc.AllowRemovable(c.G, on), "setting AllowRemovable") }
 
 	for _, d := range []struct {
@@ -36,20 +38,29 @@ func removableRule(c *harness.Ctx) {
 	} {
 		n := c.Attach("l13", ct.Path, d.opts)
 		dev := fmt.Sprintf("disk%d", n)
+
 		allow(false)
+
 		if d.refused {
 			for _, env := range []map[string]string{nil, {"WINLUKS_TEST_SKIP_REMOVABLE_CHECK": "1"}} {
 				rc, out := c.Winluks("open "+dev+" --no-letter", vm.WinluksOpts{Passphrase: harness.Pass(pw), Env: env})
+
 				c.Expect(rc == 5 && strings.Contains(out, "--allow-removable"), "%s, environment %v: exit code %d, expected 5 and the reason:\n%s",
 					d.what, env, rc, out)
+
 				c.Expect(env != nil || !strings.Contains(out, "Enter passphrase"), "%s: asked for the passphrase first:\n%s", d.what, out)
 			}
+
 			c.ExpectNoneOpen(d.what + " was refused")
+
 			rc, out := c.Winluks("open "+dev+" --test-passphrase", vm.WinluksOpts{Passphrase: harness.Pass(pw)})
+
 			c.Expect(rc == 0, "%s: --test-passphrase: exit code %d:\n%s", d.what, rc, out)
 			allow(true)
 		}
+
 		vol := c.Open(dev, pw, "--no-letter").Volume
+
 		c.Close(fmt.Sprint(vol))
 		c.Detach("l13")
 	}

@@ -23,10 +23,12 @@ func init() {
 			if fileSystem == "ntfs" && encrypted {
 				return "a bug of NTFS's own"
 			}
+
 			return ""
 		},
 		Title: "a USB disk pulled out a second after files were copied, renamed and deleted on it, without \"Safely remove\" (Windows' quick-removal policy): all of it is there",
 	})
+
 	harness.Register(harness.Test{
 		ID:    "F43",
 		Name:  "pulled-while-open",
@@ -40,6 +42,7 @@ func init() {
 func pulledAfterCopy(c *harness.Ctx) {
 	const files = 300
 	v := c.NewVolume(harness.VolumeSpec{ID: "f30", Size: 512 * MiB})
+
 	c.MustPS(fmt.Sprintf(`$v = '%s:'
 mkdir "$v\old" | Out-Null
 [IO.File]::WriteAllText("$v\gone.txt", 'gone'); [IO.File]::WriteAllText("$v\before.txt", 'renamed')`, v.Letter), time.Minute)
@@ -52,8 +55,10 @@ if ($r -eq 0) { [IO.File]::Delete("$v\gone.txt") }
 if ($r -eq 1) { [IO.File]::Move("$v\before.txt", "$v\after.txt") }
 if ($r -eq 2) { [IO.Directory]::Move("$v\old", "$v\new") }
 Start-Sleep 1`, v.Letter, round, files), 2*time.Minute)
+
 		v.Unplug()
 		v.Insert()
+
 		out := c.MustPS(fmt.Sprintf(`$v = '%s:'; $r = %d; $lost = 0
 for ($i = 0; $i -lt %d; $i++) {
     try { if ([IO.File]::ReadAllText("$v\copy$r\f$i.txt") -ne "round $r, file $i") { $lost++ } } catch { $lost++ }
@@ -62,8 +67,10 @@ for ($i = 0; $i -lt %d; $i++) {
 if (Test-Path "$v\gone.txt") { 'the deleted file is back' }
 if ($r -ge 1 -and -not (Test-Path "$v\after.txt")) { 'the renamed file has its old name' }
 if ($r -ge 2 -and -not (Test-Path "$v\new")) { 'the renamed directory has its old name' }`, v.Letter, round, files), 2*time.Minute)
+
 		c.Expect(strings.TrimSpace(out) == "lost 0", "F30, round %d: after the disk was pulled out (of %d files): %s", round, files, strings.TrimSpace(out))
 	}
+
 	settled(c, v)
 }
 
@@ -71,8 +78,10 @@ if ($r -ge 2 -and -not (Test-Path "$v\new")) { 'the renamed directory has its ol
 // them, but a disk with the quick-removal policy has them a few seconds later.
 func pulledWhileOpen(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "f43", Size: 512 * MiB})
+
 	c.MustPS(fmt.Sprintf(`[IO.File]::WriteAllBytes('%s', (New-Object byte[] 100000))`, v.Path("old.bin")), time.Minute)
 	time.Sleep(3 * time.Second)
+
 	for round := range 3 {
 		// (the handles go with the process, but only after the disk has)
 		c.MustPS(fmt.Sprintf(`$script = @'
@@ -93,9 +102,11 @@ for ($i = 0; $i -lt 300 -and -not (Test-Path C:\f43.written); $i++) { Start-Slee
 if (-not (Test-Path C:\f43.written)) { throw 'nothing was written' }
 Start-Sleep 3
 Set-Content C:\f43.pid $p.Id`, v.Letter, round), 2*time.Minute)
+
 		v.Unplug()
 		c.PS(`Stop-Process -Force (Get-Content C:\f43.pid) -ErrorAction SilentlyContinue; Remove-Item C:\f43.*`, time.Minute)
 		v.Insert()
+
 		out := strings.TrimSpace(c.MustPS(fmt.Sprintf(`$r = %[2]d
 $t = ''; for ($i = 0; $i -lt 100; $i++) { $t += ('round {0}, line {1:d4}' -f $r, $i) + "`+"`n"+`" }
 function Is($what, $ok) { if (-not $ok) { "$what isn't what was written" } }
@@ -105,11 +116,15 @@ Is 'the old file' ($b.Length -eq 100000 -and [Text.Encoding]::ASCII.GetString($b
 $b = if (Test-Path '%[1]s:\big%[2]d.bin') { [IO.File]::ReadAllBytes('%[1]s:\big%[2]d.bin') } else { @() }
 Is "the big file ($($b.Length) bytes)" ($b.Length -eq 3500000 -and [Text.Encoding]::ASCII.GetString($b) -ceq [string]::new([char](97 + $r), 3500000))
 'DONE'`, v.Letter, round), 2*time.Minute))
+
 		if c.FS.Name() == "ntfs" || c.FS.Name() == "exfat" { // Windows' own drivers do as they please
 			c.Logf("F43, round %d: %s", round, out)
+
 			continue
 		}
+
 		c.Expect(out == "DONE", "F43, round %d: after the disk was pulled out: %s", round, out)
 	}
+
 	settled(c, v)
 }

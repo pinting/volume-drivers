@@ -31,24 +31,32 @@ func init() {
 func repeatRounds(c *harness.Ctx, r *lrmRounds, seed int) (finish func(limit time.Duration) (out string, ended bool)) {
 	stop := make(chan struct{})
 	done := make(chan string, 1)
+
 	go func() {
 		var all strings.Builder
+
 		for k := 0; ; k++ {
 			res, err := c.G.PS(r.script(seed*100+k), 10*time.Minute)
+
 			all.WriteString(res.Stdout)
+
 			if err != nil {
 				all.WriteString("\nSCRIPT ERROR: " + err.Error() + "\n")
 			}
+
 			select {
 			case <-stop:
 				done <- all.String()
+
 				return
 			default:
 			}
 		}
 	}()
+
 	return func(limit time.Duration) (string, bool) {
 		close(stop)
+
 		select {
 		case out := <-done:
 			return out, true
@@ -64,6 +72,7 @@ func repeatRounds(c *harness.Ctx, r *lrmRounds, seed int) (finish func(limit tim
 // at the end.
 func lowresUnplug(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "lowresunplug", Size: 160 * MiB})
+
 	c.WaitFaults()
 
 	r := newLRMRounds(c, v.Letter)
@@ -74,32 +83,46 @@ func lowresUnplug(c *harness.Ctx) {
 	for round := 0; round < 30; round++ {
 		if !plugged {
 			v.Plug()
+
 			plugged = true
 		}
+
 		if !mounted {
 			if err := v.TryMount(); err != nil {
 				r.failures.add("mount", err.Error())
 				c.Logf("round %d: mount failed (%s)", round, report.Head(err.Error(), 1500))
 				v.Unplug()
+
 				plugged = false
+
 				continue
 			}
+
 			mounted = true
 		}
+
 		mounts++
 
 		finish := repeatRounds(c, r, round)
 		delay := time.Duration(1000+rng.IntN(14000)) * time.Millisecond
+
 		time.Sleep(delay)
 		v.Unplug()
+
 		out, ended := finish(10 * time.Minute)
+
 		c.Expect(ended, "round %d: the rounds' script didn't end within 10 minutes of the disk's removal", round)
+
 		pulled++
+
 		c.Logf("round %d: the disk was pulled after %v, %d script run(s)", round, delay, strings.Count(out, "CHECKED (mounted)"))
+
 		plugged, mounted = false, false
+
 		if i := strings.Index(out, "SCRIPT ERROR: "); i >= 0 {
 			c.Logf("round %d: %s", round, report.Head(out[i:], 300))
 		}
+
 		r.judge(round, out)
 	}
 
@@ -111,19 +134,25 @@ func lowresUnplug(c *harness.Ctx) {
 	if !plugged {
 		v.Plug()
 	}
+
 	err := wait.Tries(20, 0, func() error {
 		err := v.TryMount()
+
 		if err != nil {
 			v.Unplug()
 			v.Plug()
 		}
+
 		return err
 	})
+
 	c.Expect(err == nil, "mounting the volume at the end: %v", err)
 	r.run(1000)
+
 	// a clean dismount: the host's checker doesn't replay a journal (ext4's, which the mount
 	// replayed and the pulls left again), so the file system it checks must be clean
 	err = wait.Tries(30, 2*time.Second, v.TryUnmount)
+
 	c.Expect(err == nil, "the volume could not be dismounted at the end in 30 attempts: %v", err)
 	v.Unplug()
 	v.LastCheck()

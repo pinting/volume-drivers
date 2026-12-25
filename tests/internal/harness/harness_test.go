@@ -18,19 +18,25 @@ import (
 
 func mustEnc(t *testing.T, name string) enc.Layer {
 	t.Helper()
+
 	l, err := enc.Lookup(name)
+
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	return l
 }
 
 func mustFS(t *testing.T, name string) fs.FileSystem {
 	t.Helper()
+
 	f, err := fs.Lookup(name)
+
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	return f
 }
 
@@ -50,12 +56,15 @@ func TestSelectionOrthogonalMatrix(t *testing.T) {
 	sel := harness.Selection{Encs: []enc.Layer{luksEnc}, IncludeRaw: true}
 	run, _ := sel.Expand(false)
 	var names []string
+
 	for _, i := range run {
 		names = append(names, i.Name())
 	}
+
 	if !slices.Equal(names, []string{"T_RAW"}) {
 		t.Fatalf("pure encryption selection: got %v, want [T_RAW]", names)
 	}
+
 	if d := sel.VerifierDrivers(); !slices.Equal(d, []string{"winluks.sys"}) {
 		t.Fatalf("pure encryption verifier drivers: got %v", d)
 	}
@@ -64,15 +73,19 @@ func TestSelectionOrthogonalMatrix(t *testing.T) {
 	sel = harness.Selection{Encs: []enc.Layer{noneEnc}, FS: []fs.FileSystem{ext4FS}}
 	run, skipped := sel.Expand(false)
 	names = nil
+
 	for _, i := range run {
 		names = append(names, i.Name())
 	}
+
 	if !slices.Equal(names, []string{"T_FS_ANY[ext4@none]", "T_EXT4_ONLY[ext4@none]"}) {
 		t.Fatalf("ext4@none selection: got %v", names)
 	}
+
 	if len(skipped) != 1 || skipped[0].Instance.Name() != "T_FS_LUKS[ext4@none]" {
 		t.Fatalf("ext4@none skipped: got %v", skipped)
 	}
+
 	if d := sel.VerifierDrivers(); !slices.Equal(d, []string{"winext4.sys"}) {
 		t.Fatalf("ext4@none verifier drivers: got %v", d)
 	}
@@ -81,13 +94,17 @@ func TestSelectionOrthogonalMatrix(t *testing.T) {
 	sel = harness.Selection{Encs: []enc.Layer{luksEnc}, FS: []fs.FileSystem{ntfsFS, ext4FS}}
 	run, _ = sel.Expand(false)
 	names = nil
+
 	for _, i := range run {
 		names = append(names, i.Name())
 	}
+
 	want := []string{"T_FS_ANY[ntfs@luks]", "T_FS_ANY[ext4@luks]", "T_FS_LUKS[ntfs@luks]", "T_FS_LUKS[ext4@luks]"}
+
 	if !slices.Equal(names, want) {
 		t.Fatalf("luks x (ntfs,ext4) selection: got %v, want %v", names, want)
 	}
+
 	if d := sel.VerifierDrivers(); !slices.Equal(d, []string{"winluks.sys", "winext4.sys"}) {
 		t.Fatalf("stacked verifier drivers: got %v", d)
 	}

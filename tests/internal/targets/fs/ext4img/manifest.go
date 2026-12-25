@@ -36,16 +36,22 @@ type Tree map[string]*Entry
 func Parse(out string) (Tree, error) {
 	tr := Tree{}
 	sc := bufio.NewScanner(strings.NewReader(out))
+
 	sc.Buffer(make([]byte, 1<<20), 1<<20)
+
 	for sc.Scan() {
 		line := strings.TrimRight(sc.Text(), "\r")
+
 		if line == "" {
 			continue
 		}
+
 		f := strings.Split(line, "\t")
+
 		if len(f) != 11 {
 			return nil, fmt.Errorf("bad manifest line %q", line)
 		}
+
 		perm, _ := strconv.ParseUint(f[2], 8, 32)
 		uid, _ := strconv.ParseUint(f[3], 10, 32)
 		gid, _ := strconv.ParseUint(f[4], 10, 32)
@@ -58,6 +64,7 @@ func Parse(out string) (Tree, error) {
 		tr[f[0]] = &Entry{Typ: f[1][0], Perm: uint32(perm), UID: uint32(uid), GID: uint32(gid), Ino: ino, Size: size,
 			Content: f[7], Xattrs: UserOnly(f[8]), Mtime: s, Nsec: ns, Links: uint32(links)}
 	}
+
 	return tr, sc.Err()
 }
 
@@ -66,15 +73,19 @@ func UserOnly(x string) string {
 	if x == "-" {
 		return x
 	}
+
 	var keep []string
+
 	for _, a := range strings.Split(x, ";") {
 		if strings.HasPrefix(a, "user.") {
 			keep = append(keep, a)
 		}
 	}
+
 	if len(keep) == 0 {
 		return "-"
 	}
+
 	return strings.Join(keep, ";")
 }
 
@@ -82,24 +93,33 @@ func UserOnly(x string) string {
 func UserXattrs(p string) string {
 	buf := make([]byte, 65536)
 	n, err := syscall.Listxattr(p, buf)
+
 	if err != nil || n == 0 {
 		return "-"
 	}
+
 	var names []string
+
 	for _, name := range strings.Split(string(buf[:n]), "\x00") {
 		if !strings.HasPrefix(name, "user.") {
 			continue
 		}
+
 		v := make([]byte, 65536)
 		vn, err := syscall.Getxattr(p, name, v)
+
 		if err != nil {
 			continue
 		}
+
 		names = append(names, fmt.Sprintf("%s=%d:%s", name, vn, CrcOf(v[:vn])))
 	}
+
 	if len(names) == 0 {
 		return "-"
 	}
+
 	sort.Strings(names)
+
 	return strings.Join(names, ";")
 }

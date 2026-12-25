@@ -10,7 +10,10 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SRC="$(cd "$HERE/../../luks/src" && pwd)"
-WORK="${WORK:-$(mktemp -d)}"
+if [[ -z "${WORK:-}" ]]; then # (one that the caller names stays)
+    WORK="$(mktemp -d)"
+    trap 'rm -rf "$WORK"' EXIT
+fi
 BIN_DIR="${BIN_DIR:-$WORK}"
 mkdir -p "$WORK" "$BIN_DIR"
 INC="-I$SRC/common -I$SRC/lib -I$SRC/lib/argon2"
@@ -87,4 +90,4 @@ for o in "-m dup" "-m single -d raid0" "-m raid1 -d raid1" "-m raid1c3 -d raid1c
     rm -f "${disks[@]}"
 done
 
-echo "host tests passed; work directory: $WORK"
+echo "host tests passed"

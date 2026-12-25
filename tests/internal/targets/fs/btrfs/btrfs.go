@@ -25,13 +25,23 @@ type Btrfs struct {
 }
 
 // With returns Btrfs that is made with extra mkfs.btrfs options.
-func With(opts ...string) Btrfs { return Btrfs{opts} }
+func With(opts ...string) Btrfs {
+	return Btrfs{opts}
+}
 
-func init() { fs.Register(Btrfs{}) }
+func init() {
+	fs.Register(Btrfs{})
+}
 
-func (Btrfs) Name() string       { return "btrfs" }
-func (Btrfs) Windows() string    { return "Btrfs" }
-func (Btrfs) DriverName() string { return "btrfs.sys" }
+func (Btrfs) Name() string {
+	return "btrfs"
+}
+func (Btrfs) Windows() string {
+	return "Btrfs"
+}
+func (Btrfs) DriverName() string {
+	return "btrfs.sys"
+}
 func (Btrfs) Caps() fs.Caps {
 	return fs.Caps{ACLs: true, Streams: true, Sparse: true, HostFiles: true, HostOnly: true,
 		PartType: 0x83, OwnVolumes: true, Trim: true, Journaled: true,
@@ -39,28 +49,39 @@ func (Btrfs) Caps() fs.Caps {
 		MinSize: 1 << 30}
 }
 
-func (Btrfs) ChkdskTolerates(string) (bool, string) { return false, "" }
+func (Btrfs) ChkdskTolerates(string) (bool, string) {
+	return false, ""
+}
 
 // Mkfs makes the file system, with files (paths with / for subdirectories) by --rootdir.
 func (b Btrfs) Mkfs(img string, size int64, label string, sector int, files image.Files) error {
 	if err := image.Sparse(img, size); err != nil {
 		return err
 	}
+
 	// -K: no TRIM, which would punch holes (see ext4.Mkfs)
 	args := []string{"mkfs.btrfs", "-q", "-K", "-L", label}
+
 	if size < 110<<20 {
 		args = append(args, "-m", "single") // (the default, two copies, takes more)
 	}
+
 	args = append(args, b.opts...)
+
 	if len(files) > 0 {
 		src, err := files.WriteTemp(filepath.Dir(img))
+
 		if err != nil {
 			return err
 		}
+
 		defer os.RemoveAll(src)
+
 		args = append(args, "--rootdir", src)
 	}
+
 	_, err := hostexec.Must(nil, append(args, img)...)
+
 	return err
 }
 
@@ -71,16 +92,20 @@ func MkfsArray(imgs []string, size int64, label, profile string) error {
 			return err
 		}
 	}
+
 	_, err := hostexec.Must(nil, append([]string{"mkfs.btrfs", "-q", "-K", "-L", label, "-d", profile, "-m", profile}, imgs...)...)
+
 	return err
 }
 
 // Check runs btrfs check, which also reads all data and checks it against its checksums.
 func (Btrfs) Check(img string) (bool, string, error) {
 	r, err := hostexec.Run(nil, 0, "btrfs", "check", "--readonly", "--check-data-csum", img)
+
 	if err != nil {
 		return false, "", err
 	}
+
 	return r.Code == 0, r.Output(), nil
 }
 
@@ -88,10 +113,13 @@ func (Btrfs) Check(img string) (bool, string, error) {
 // the directories Windows manages itself are left out.
 func (Btrfs) Read(img, work string) (image.Tree, error) {
 	out, err := Restore(img, work)
+
 	if err != nil {
 		return nil, err
 	}
+
 	defer os.RemoveAll(out)
+
 	return image.ReadTree(out, image.WindowsDirs...)
 }
 
@@ -99,26 +127,34 @@ func (Btrfs) Read(img, work string) (image.Tree, error) {
 // its own place, and all the same file system, of the volume's size.
 func (Btrfs) VerifyLayout(read func(off, n int64) ([]byte, error), size int64, sector int) error {
 	var fsid []byte
+
 	for _, off := range []int64{64 << 10, 64 << 20, 256 << 30} {
 		if off+4096 > size {
 			break
 		}
+
 		sb, err := read(off, 4096)
+
 		if err != nil {
 			return err
 		}
+
 		le := binary.LittleEndian
+
 		if string(sb[0x40:0x48]) != "_BHRfS_M" || int64(le.Uint64(sb[0x30:])) != off {
 			return fmt.Errorf("no Btrfs superblock at byte %d", off)
 		}
+
 		if total := int64(le.Uint64(sb[0x70:])); total > size || total < size-size/16 {
 			return fmt.Errorf("superblock at byte %d: %d bytes for a %d-byte volume", off, total, size)
 		}
+
 		if fsid == nil {
 			fsid = sb[0x20:0x30]
 		} else if !bytes.Equal(fsid, sb[0x20:0x30]) {
 			return fmt.Errorf("superblock at byte %d: another file system's", off)
 		}
 	}
+
 	return nil
 }

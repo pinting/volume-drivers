@@ -24,6 +24,7 @@ func init() {
 		Run:   testNames,
 		Title: "names: UTF-8, invalid UTF-8, Windows-forbidden chars, 255-byte names, a/A siblings, reserved device names, trailing dots/spaces (read and write round-trip)",
 	})
+
 	register(harness.Test{
 		ID:    "E6",
 		Name:  "ext4-links",
@@ -48,6 +49,7 @@ $r
 
 func testNames(c *harness.Ctx) {
 	dir := c.Path("e3src")
+
 	os.RemoveAll(dir)
 	c.Must(os.MkdirAll(dir, 0o755), "creating %s", dir)
 
@@ -61,29 +63,38 @@ func testNames(c *harness.Ctx) {
 		"trailing dot.", "trailing space ", " leading space", "..dots", "...",
 		"$MFT", "$Extend", "desktop.ini", "~$lock",
 	}
+
 	indexOf := map[string]string{}
+
 	for i, name := range names {
 		indexOf[name] = strconv.Itoa(i)
+
 		c.Must(os.WriteFile(filepath.Join(dir, name), []byte(strconv.Itoa(i)), 0o644), "writing %q", name)
 	}
+
 	c.Must(os.MkdirAll(filepath.Join(dir, "sub dir.", "ünï"), 0o755), "mkdir")
 	c.Must(os.WriteFile(filepath.Join(dir, "sub dir.", "ünï", "deep\xff"), []byte("deep"), 0o644), "write deep")
 
 	part := mkfsExt4(c, "e3", dir, 64)
 	want := hostManifest(c, part.img, 512)
+
 	c.Expect(len(want) >= len(names), "host core read %d entries, expected >= %d", len(want), len(names))
 
 	disk := wrapMBR(c, "e3", part, 512)
+
 	os.Remove(part.img)
+
 	defer os.Remove(disk)
 
 	// Pass 1: Read-only verification of all Linux-created edge-case names.
 	origHash := imageHash(c, disk)
 	diskNum := c.Attach("e3", disk, harness.DiskOpts{ReadOnly: true})
 	letter := waitExt4Volumes(c, diskNum, 1, "E3 names")[1].Letter()
+
 	expectManifest(c, "E3 names", want, guestWalk(c, letter+`:\`))
 
 	out := c.PS(harness.RenderPS(namesCheckPS, map[string]string{"l": letter}), 5*time.Minute).Stdout
+
 	for _, wantLine := range []string{
 		"exact=" + indexOf["case"],
 		"upper=" + indexOf["CASE"],
@@ -93,12 +104,14 @@ func testNames(c *harness.Ctx) {
 	} {
 		c.Expect(strings.Contains(out, wantLine), "E3 names: expected %q in:\n%s", wantLine, out)
 	}
+
 	c.Detach("e3")
 	expectImageUnchanged(c, disk, origHash, "E3 names read-only")
 
 	// Pass 2: Writable round-trip (Windows creates Unicode, escapes, 255B, reserved, case-only rename).
 	diskNum = c.Attach("e3", disk, harness.DiskOpts{NVMe: true})
 	letter = waitExt4Volumes(c, diskNum, 1, "E3 names write")[1].Letter()
+
 	e4test(c, "NAMES_OK", fmt.Sprintf(`names %s:\win_names`, letter), 5*time.Minute)
 	dismountAndVerify(c, "e3", diskNum, letter, disk, "E3 names write round-trip", guestWalk(c, letter+`:\`), 512)
 }
@@ -124,8 +137,11 @@ $r
 
 func testLinks(c *harness.Ctx) {
 	dir := c.Path("e6src")
+
 	os.RemoveAll(dir)
+
 	must := func(err error) { c.Must(err, "building E6 links source tree") }
+
 	must(os.MkdirAll(filepath.Join(dir, "d", "inner"), 0o755))
 	must(os.WriteFile(filepath.Join(dir, "d", "inner", "f.txt"), []byte("through a link\n"), 0o644))
 	must(os.WriteFile(filepath.Join(dir, "target.txt"), []byte("target\n"), 0o644))
@@ -139,11 +155,15 @@ func testLinks(c *harness.Ctx) {
 	must(syscall.Mkfifo(filepath.Join(dir, "fifo"), 0o644))
 
 	part := mkfsExt4(c, "e6", dir, 64)
+
 	runDebugfs(c, part.img, "mknod chr c 1 3", "mknod blk b 8 1")
+
 	want := hostManifest(c, part.img, 512)
 
 	disk := wrapMBR(c, "e6", part, 512)
+
 	os.Remove(part.img)
+
 	defer os.Remove(disk)
 
 	// Pass 1: Read-only check of Linux symlinks, hard links, FIFO, and device nodes.
@@ -151,18 +171,23 @@ func testLinks(c *harness.Ctx) {
 	diskNum := c.Attach("e6", disk, harness.DiskOpts{ReadOnly: true})
 	letter := waitExt4Volumes(c, diskNum, 1, "E6 links")[1].Letter()
 	got := guestWalk(c, letter+`:\`)
+
 	copyDeviceNodeMetadata(want, got)
 	expectManifest(c, "E6 links", want, got)
 
 	out := c.PS(harness.RenderPS(linksCheckPS, map[string]string{"l": letter}), 5*time.Minute).Stdout
+
 	for _, wantText := range []string{
 		"rel=target", "dirlink=through a link", "up=target", "relattr=", "ReparsePoint",
 		"target=target.txt", "abs=refused", "dangling=refused", "fifo=refused",
 	} {
 		c.Expect(strings.Contains(out, wantText), "E6 links: expected %q in:\n%s", wantText, out)
 	}
+
 	c.Expect(strings.Contains(strings.ToLower(out), "0xa000001d"), "E6: absolute symlink is not an LX symlink:\n%s", out)
+
 	ids := regexp.MustCompile(`ids=(\S+)/(\S+)`).FindStringSubmatch(out)
+
 	c.Expect(len(ids) == 3 && ids[1] == ids[2], "E6: hard links reported different file IDs:\n%s", out)
 	c.Detach("e6")
 	expectImageUnchanged(c, disk, origHash, "E6 links read-only")
@@ -170,14 +195,19 @@ func testLinks(c *harness.Ctx) {
 	// Pass 2: Writable round-trip (Windows creates hard links and relative/drive/slow/LX symlinks).
 	diskNum = c.Attach("e6", disk, harness.DiskOpts{NVMe: true})
 	letter = waitExt4Volumes(c, diskNum, 1, "E6 links write")[1].Letter()
+
 	e4test(c, "LINKS_OK", fmt.Sprintf(`links %s:\`, letter), 5*time.Minute)
 
 	dismountAndDetach(c, "e6", diskNum, letter)
+
 	img := singlePartition(c, disk, "E6")
+
 	defer os.Remove(img)
 
 	expectClean(c, img, "E6")
+
 	host := hostManifest(c, img, 512)
+
 	c.Expect(host["sym_drv"] != nil && host["sym_drv"].Content == "->/mnt/c/Windows/win.ini", "E6 drive symlink: %+v", host["sym_drv"])
 	c.Expect(host["sym_lx"] != nil && host["sym_lx"].Content == "->/usr/local/bin/example", "E6 LX symlink: %+v", host["sym_lx"])
 	c.Expect(host["sym_rel"] != nil && host["sym_rel"].Content == "->hard1.txt", "E6 rel symlink: %+v", host["sym_rel"])

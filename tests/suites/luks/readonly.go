@@ -27,15 +27,18 @@ const roPayload = 128 * MiB
 
 func readonlyTrim(c *harness.Ctx) {
 	ct := readOnlyRefused(c, c.Seed+9)
+
 	for i, allow := range []bool{false, true} {
 		trim(c, c.Seed+10+uint64(i), allow)
 	}
 
 	// the persistent allow-discards flag in the LUKS2 header
 	c.RewriteHeader(ct, func(md map[string]any) { luks.Obj(md, "config")["flags"] = []any{"allow-discards"} })
+
 	n := c.Attach("l9", ct.Path, harness.DiskOpts{NVMe: true})
 	vol := c.Open(fmt.Sprintf("disk%d", n), pw, "--no-letter").Volume
 	st := c.Status()
+
 	c.Expect(strings.Contains(st, "discards"), "the header's persistent allow-discards flag was ignored:\n%s", report.Tail(st, 1000))
 	c.Close(fmt.Sprint(vol))
 }
@@ -43,8 +46,11 @@ func readonlyTrim(c *harness.Ctx) {
 // readOnlyRefused checks both kinds of read-only volumes, and returns the container, unchanged.
 func readOnlyRefused(c *harness.Ctx, seed uint64) *luks.Container {
 	ct := c.PatternContainer("l9", luks.Default(), roPayload, seed)
+
 	c.ProtectHeader(ct)
+
 	whole, err := image.FileSHA256(ct.Path)
+
 	c.Must(err, "hashing")
 
 	for _, ro := range []struct {
@@ -54,17 +60,23 @@ func readOnlyRefused(c *harness.Ctx, seed uint64) *luks.Container {
 	}{{"--readonly", harness.DiskOpts{}, "--readonly"}, {"write-protected media", harness.DiskOpts{ReadOnly: true}, ""}} {
 		n := c.Attach("l9", ct.Path, ro.opts)
 		vol := c.Open(fmt.Sprintf("disk%d", n), pw, "--no-letter "+ro.args).Volume
+
 		c.Expect(strings.Contains(c.Status(), "read-only"), "%s: status doesn't show read-only", ro.what)
+
 		dev := guesttools.VolumeDevice(vol)
 		out := blktest(c, guesttools.Region(dev, seed, 5, "write", MiB, 64<<10), 5*time.Minute)
+
 		c.Expect(!strings.Contains(out, "BLKTEST_OK"), "%s: a raw write to the read-only volume succeeded:\n%s", ro.what, out)
 		checkPattern(c, ro.what, vol, seed, roPayload)
 		c.Close(fmt.Sprint(vol))
 		c.Detach("l9")
+
 		h, err := image.FileSHA256(ct.Path)
+
 		c.Must(err, "hashing")
 		c.Expect(h == whole, "%s: the container changed", ro.what)
 	}
+
 	return ct
 }
 
@@ -74,58 +86,82 @@ func readOnlyRefused(c *harness.Ctx, seed uint64) *luks.Container {
 func trim(c *harness.Ctx, s uint64, allow bool) {
 	const payload, epochs, ios, maxSectors, trims = roPayload, 4, 100, 64, 40
 	tc := c.PatternContainer("l9t", luks.Default(), payload, s)
+
 	c.ProtectHeader(tc)
+
 	n := c.Attach("l9t", tc.Path, harness.DiskOpts{NVMe: true})
 	args := "--no-letter"
+
 	if allow {
 		args += " --allow-discards"
 	}
+
 	vol := c.Open(fmt.Sprintf("disk%d", n), pw, args).Volume
 	st := c.Status()
+
 	c.Expect(strings.Contains(st, "discards") == allow, "status: discards should be %v:\n%s", allow, st)
 	c.Expect(!strings.Contains(st, "no-TRIM-on-disk"), "the NVMe test disk doesn't offer TRIM:\n%s", st)
+
 	mapFile := c.Tool("l9_map.txt")
+
 	runBlk(c, fmt.Sprintf("TRIM allowed=%v", allow), guesttools.BlkRun{Device: guesttools.VolumeDevice(vol), Seed: s, Epochs: epochs,
 		IOs: ios, Threads: 4, MaxSectors: maxSectors, Trims: trims, MapOut: mapFile, Flags: guesttools.DefaultVerify})
+
 	// a TRIM that doesn't waive zeros on later reads is refused: decrypted, trimmed sectors
 	// are garbage, whatever the disk below does
 	out := c.PS(fmt.Sprintf("& %s trim %s 0 1048576 0", c.Tool("blktest.exe"), guesttools.VolumeDevice(vol)), 0).Stdout
+
 	c.Expect(strings.Contains(out, "TRIM_FAILED"), "a TRIM asking for zeros afterwards wasn't refused: %s", out)
+
 	got := luks.TrimCount(c.Status())
 	mapText := c.Text(mapFile)
+
 	c.Close(fmt.Sprint(vol))
 	c.Detach("l9t")
 	c.Logf("TRIM allowed=%v: the volume passed %d TRIM requests down", allow, got)
+
 	if !allow {
 		c.Expect(got == 0, "the volume passed %d TRIM requests down although discards weren't allowed", got)
 		c.DoneWith(tc.Path)
+
 		return
 	}
+
 	c.Expect(got > 0, "TRIM was allowed but the volume passed none down")
+
 	// the trimmed ranges are zeroes in the image (QEMU deallocates), so they can't decrypt
 	// to the model: CheckAfterCrash skips them; everything else must be intact
 	img := c.Decrypt(tc)
 	sch := pattern.NewSchedule(s, payload, 4096, ios, maxSectors, trims)
 	gens, err := pattern.ParseGenMap(mapText)
+
 	c.Must(err, "reading the map")
+
 	problems, err := sch.CheckAfterCrash(img, epochs, 0)
+
 	os.Remove(img)
 	c.Must(err, "checking")
 	c.Expect(len(problems) == 0, "data next to trimmed ranges damaged: %v", head(problems, 10))
+
 	// each trimmed 4 KiB unit that stayed trimmed must be zeroes in the ciphertext image:
 	// the TRIM reached the right place
 	var trimmed, zero int
+
 	for u, g := range gens {
 		if g != pattern.Trimmed || u%8 != 0 {
 			continue
 		}
+
 		trimmed++
 		b, err := image.ReadAt(tc.Path, tc.DataOffset+int64(u)*pattern.UnitSize, 4096)
+
 		c.Must(err, "reading the image")
+
 		if image.AllZero(b) {
 			zero++
 		}
 	}
+
 	c.Logf("trimmed 4 KiB blocks: %d, deallocated in the image: %d", trimmed, zero)
 	c.Expect(trimmed > 0 && zero*2 >= trimmed, "trimmed blocks weren't deallocated on the disk (%d of %d)", zero, trimmed)
 	c.DoneWith(tc.Path)

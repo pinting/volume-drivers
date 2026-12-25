@@ -23,6 +23,7 @@ func init() {
 		Reboots: true,
 		Title:   "journal: dirty Linux journal replayed on writable mount; power cut during metadata storm on volatile-cache disk preserves all acknowledged ops and stays e2fsck clean",
 	})
+
 	register(harness.Test{
 		ID:      "E9",
 		Name:    "ext4-orphans",
@@ -42,12 +43,15 @@ func testJournal(c *harness.Ctx) {
 func testDirtyLinuxJournalReplay(c *harness.Ctx) {
 	src := e4source(c, ext4img.Opts{SmallFiles: 20}, "small-x")
 	part := mkfsExt4(c, "e8_dirty", src, 64)
+
 	c.Must(ext4img.DirtyJournal(part.img), "dirtying journal")
 
 	disk, diskNum, letter := attachSingleExt4(c, "e8a", part, harness.DiskOpts{}, "E8 dirty replay")
+
 	defer os.Remove(disk)
 
 	got := c.MustPS(fmt.Sprintf(`[IO.File]::ReadAllText('%s:\a.txt')`, letter), time.Minute)
+
 	c.Expect(strings.HasPrefix(got, "JJJJJJ"), "E8 dirty journal not replayed on rw mount: got %q", report.Head(got, 80))
 	c.MustPS(fmt.Sprintf(`[IO.File]::WriteAllText('%s:\after_replay.txt', 'ok')`, letter), time.Minute)
 	dismountAndVerify(c, "e8a", diskNum, letter, disk, "E8 dirty replay rw", guestWalk(c, letter+`:\`), 512)
@@ -56,10 +60,13 @@ func testDirtyLinuxJournalReplay(c *harness.Ctx) {
 func testPowerCutDuringMetadataStorm(c *harness.Ctx) {
 	part := mkfsExt4(c, "e8_storm", "", 256)
 	disk := wrapMBR(c, "e8b", part, 512)
+
 	os.Remove(part.img)
+
 	defer os.Remove(disk)
 
 	cache := c.CacheDisk("e8b", disk, 512)
+
 	defer cache.Stop()
 
 	diskNum := c.Attach("e8b", disk, harness.DiskOpts{Cache: cache})
@@ -67,13 +74,16 @@ func testPowerCutDuringMetadataStorm(c *harness.Ctx) {
 
 	ackFile := c.Tool("e8_ack.txt")
 	outFile := c.Tool("e8_out.txt")
+
 	c.Remove(ackFile)
 
 	pid := c.Spawn(fmt.Sprintf(`%s storm %s:\storm %s %d 600`, c.Tool("e4test.exe"), letter, ackFile, c.Seed+88), outFile)
+
 	time.Sleep(25 * time.Second)
 	c.Expect(c.G.Alive(pid), "e4test storm exited before power cut:\n%s", report.Tail(c.Text(outFile), 1500))
 
 	res, err := c.VM.PowerCut([]*nbdcache.Server{cache}, c.Seed+88, 0.5)
+
 	c.Must(err, "E8 power cut")
 	c.Logf("E8 power cut: %v", res)
 
@@ -81,20 +91,25 @@ func testPowerCutDuringMetadataStorm(c *harness.Ctx) {
 	letter = waitExt4Volumes(c, diskNum, 1, "E8 after power cut")[1].Letter()
 
 	wantFiles := parseStormAckLog(c.Text(ackFile))
+
 	c.Expect(len(wantFiles) > 0, "E8 storm acknowledged 0 operations")
 	c.Logf("E8 verifying %d acknowledged metadata-storm files", len(wantFiles))
 
 	walk := guestWalk(c, letter+`:\`)
 	missing := 0
+
 	for rel, body := range wantFiles {
 		entry := walk["storm/"+rel]
+
 		if entry == nil || entry.Content != ext4img.CrcOf([]byte(body)) {
 			missing++
+
 			if missing <= 10 {
 				c.Logf("E8 missing/wrong: storm/%s got=%+v", rel, entry)
 			}
 		}
 	}
+
 	c.Expect(missing == 0, "E8 lost %d of %d acknowledged storm operations", missing, len(wantFiles))
 	ejectAndDetach(c, "e8b")
 	cache.Stop()
@@ -103,12 +118,15 @@ func testPowerCutDuringMetadataStorm(c *harness.Ctx) {
 
 func parseStormAckLog(text string) map[string]string {
 	want := map[string]string{}
+
 	for _, line := range strings.Split(strings.ReplaceAll(text, "\r", ""), "\n") {
 		fields := strings.Fields(line)
+
 		if len(fields) == 3 && fields[0] == "CREATE" {
 			want[fields[1]] = fields[2]
 		}
 	}
+
 	return want
 }
 
@@ -124,17 +142,20 @@ func testOrphans(c *harness.Ctx) {
 	} {
 		testLinuxAndWindowsOrphans(c, tc.name, tc.opts)
 	}
+
 	testPowerCutWithOpenUnlinkedFile(c)
 }
 
 func testLinuxAndWindowsOrphans(c *harness.Ctx, variant string, mkfsOpts []string) {
 	part := mkfsExt4(c, "e9_"+variant, "", 64, mkfsOpts...)
+
 	// Leave an open-unlinked inode on the orphan list/file via e4walk.
 	runHostWalkScript(c, part.img, "e9_"+variant,
 		"create orph 644\nwrite orph 0 524288 9\nhold orph\nunlink orph\ncommit\n")
 
 	id := "e9" + variant
 	disk, _, letter := attachSingleExt4(c, id, part, harness.DiskOpts{}, "E9 "+variant)
+
 	defer os.Remove(disk)
 
 	e4test(c, "ORPHANS_OK", fmt.Sprintf(`orphans %s:\`, letter), 5*time.Minute)
@@ -145,18 +166,24 @@ func testLinuxAndWindowsOrphans(c *harness.Ctx, variant string, mkfsOpts []strin
 // holdUnlinked starts a program that creates unlinked.bin, deletes it and keeps it open; returns once it has.
 func holdUnlinked(c *harness.Ctx, letter, outFile string) (pid int) {
 	c.Remove(outFile)
+
 	pid = c.Spawn(fmt.Sprintf(`%s holdunlink %s:\unlinked.bin`, c.Tool("e4test.exe"), letter), outFile)
+
 	c.WaitText(outFile, "HOLD_READY", 30*time.Second)
+
 	return pid
 }
 
 func testPowerCutWithOpenUnlinkedFile(c *harness.Ctx) {
 	part := mkfsExt4(c, "e9_cut", "", 128)
 	disk := wrapMBR(c, "e9cut", part, 512)
+
 	os.Remove(part.img)
+
 	defer os.Remove(disk)
 
 	cache := c.CacheDisk("e9cut", disk, 512)
+
 	defer cache.Stop()
 
 	diskNum := c.Attach("e9cut", disk, harness.DiskOpts{Cache: cache})
@@ -165,12 +192,14 @@ func testPowerCutWithOpenUnlinkedFile(c *harness.Ctx) {
 	holdUnlinked(c, letter, c.Tool("e9_hold.txt"))
 
 	res, err := c.VM.PowerCut([]*nbdcache.Server{cache}, c.Seed+99, 0.5)
+
 	c.Must(err, "E9 power cut")
 	c.Logf("E9 power cut: %v", res)
 
 	diskNum = c.DiskNumber("e9cut")
 	letter = waitExt4Volumes(c, diskNum, 1, "E9 after power cut")[1].Letter()
 	exists := strings.TrimSpace(c.MustPS(fmt.Sprintf(`Test-Path %s:\unlinked.bin`, letter), time.Minute))
+
 	c.Expect(exists == "False", "E9 unlinked file reappeared after power cut (%s)", exists)
 
 	ejectAndDetach(c, "e9cut")

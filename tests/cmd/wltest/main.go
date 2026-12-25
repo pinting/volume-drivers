@@ -58,27 +58,34 @@ func usage() {
 
 func splitList(s string) []string {
 	var out []string
+
 	for _, part := range strings.Split(s, ",") {
 		if part = strings.TrimSpace(part); part != "" {
 			out = append(out, part)
 		}
 	}
+
 	return out
 }
 
 func repoRoot() (string, error) {
 	dir, err := os.Getwd()
+
 	if err != nil {
 		return "", err
 	}
+
 	for {
 		if st, err := os.Stat(filepath.Join(dir, "vm")); err == nil && st.IsDir() {
 			return dir, nil
 		}
+
 		parent := filepath.Dir(dir)
+
 		if parent == dir {
 			return "", errors.New("not inside the repository (no vm/ directory found above cwd); use --root")
 		}
+
 		dir = parent
 	}
 }
@@ -101,6 +108,7 @@ func parseFlags(cmd string, args []string) config {
 	fl.Usage = usage
 
 	var cfg config
+
 	fl.StringVar(&cfg.enc, "enc", "luks", "encryption/block layers ("+strings.Join(enc.Names(), ", ")+", or all)")
 	fl.StringVar(&cfg.fs, "fs", "none,ntfs", "file systems (none = raw block/encryption only, "+strings.Join(fs.Names(), ", ")+", or all)")
 	fl.StringVar(&cfg.only, "only", "", "run only these tests (IDs, names, or instance names, comma-separated)")
@@ -117,6 +125,7 @@ func parseFlags(cmd string, args []string) config {
 
 	flag.CommandLine = fl
 	_ = fl.Parse(args)
+
 	return cfg
 }
 
@@ -126,13 +135,17 @@ func (cfg config) selection() (harness.Selection, error) {
 
 	for _, name := range splitList(cfg.enc) {
 		layers := enc.All()
+
 		if name != "all" {
 			l, err := enc.Lookup(name)
+
 			if err != nil {
 				return sel, err
 			}
+
 			layers = []enc.Layer{l}
 		}
+
 		for _, l := range layers {
 			if !slices.Contains(sel.Encs, l) {
 				sel.Encs = append(sel.Encs, l)
@@ -143,22 +156,29 @@ func (cfg config) selection() (harness.Selection, error) {
 	for _, name := range splitList(cfg.fs) {
 		if name == "none" {
 			sel.IncludeRaw = true
+
 			continue
 		}
+
 		systems := fs.All()
+
 		if name != "all" {
 			f, err := fs.Lookup(name)
+
 			if err != nil {
 				return sel, err
 			}
+
 			systems = []fs.FileSystem{f}
 		}
+
 		for _, f := range systems {
 			if !slices.ContainsFunc(sel.FS, func(have fs.FileSystem) bool { return have.Name() == f.Name() }) {
 				sel.FS = append(sel.FS, f)
 			}
 		}
 	}
+
 	return sel, sel.Check()
 }
 
@@ -167,9 +187,11 @@ func main() {
 		usage()
 		os.Exit(2)
 	}
+
 	cmd := os.Args[1]
 	cfg := parseFlags(cmd, os.Args[2:])
 	sel, err := cfg.selection()
+
 	if err != nil {
 		fatalf("%v", err)
 	}
@@ -177,6 +199,7 @@ func main() {
 	switch cmd {
 	case "list":
 		printList(sel, cfg.verifier)
+
 		return
 	case "run", "install":
 	default:
@@ -185,34 +208,46 @@ func main() {
 	}
 
 	root := cfg.root
+
 	if root == "" {
 		root, err = repoRoot()
+
 		if err != nil {
 			fatalf("%v", err)
 		}
 	}
+
 	env, err := harness.NewEnv(root, cfg.work, cfg.ram, cfg.seed)
+
 	if err != nil {
 		fatalf("%v", err)
 	}
+
 	env.OneWindows = cfg.oneWindows
 	profile := harness.Profile{Desktop: cfg.desktop}
+
 	if cmd == "install" {
 		if cfg.verifier {
 			profile.Verify = sel.VerifierDrivers()
 		}
+
 		if err := env.Use(profile); err != nil {
 			fatalf("%v", err)
 		}
+
 		return
 	}
 
 	interrupted := make(chan os.Signal, 1)
+
 	signal.Notify(interrupted, syscall.SIGTERM, syscall.SIGINT)
 	go func() {
 		s := <-interrupted
+
 		report.Logf("%v: ending the VM", s)
+
 		_ = env.VM.Kill()
+
 		os.Exit(130)
 	}()
 
@@ -221,19 +256,25 @@ func main() {
 	debug.SetMemoryLimit(1 << 30)
 
 	report.Logf("seed %d", cfg.seed)
+
 	started := time.Now()
 	results, err := run(env, sel, profile, cfg)
+
 	if !cfg.keep {
 		err = errors.Join(err, env.VM.Stop())
 	}
+
 	bad := harness.Summary(results, started)
+
 	if err != nil {
 		fatalf("%v", err)
 	}
+
 	if env.Stopped != nil {
 		fmt.Fprintln(os.Stderr, "wltest: stopped:", env.Stopped)
 		os.Exit(exitStopped)
 	}
+
 	if bad > 0 {
 		os.Exit(1)
 	}
@@ -246,54 +287,73 @@ func run(env *harness.Env, sel harness.Selection, profile harness.Profile, cfg c
 	opts := harness.Options{KeepGoing: cfg.keepGoing}
 	pass := func(lowResources bool) (err error) {
 		insts, skipped := sel.Expand(lowResources)
+
 		for _, s := range skipped {
 			report.Logf("skipping %s: %s", s.Instance.Name(), s.Why)
 		}
+
 		profile.LowResources = lowResources
 		env.Profile = profile
 		results, err = env.RunInstances(insts, opts, results)
+
 		return err
 	}
+
 	if !cfg.verifier {
 		err = pass(false)
+
 		return results, err
 	}
+
 	if profile.Verify = sel.VerifierDrivers(); len(profile.Verify) == 0 {
 		return nil, errors.New("--verifier: none of our drivers is under test")
 	}
+
 	opts.Label = "+verifier"
+
 	if err := pass(false); err != nil {
 		return results, err
 	}
+
 	if env.Stopped != nil || !cfg.keepGoing && slices.ContainsFunc(results, func(r harness.Result) bool { return r.Status != "PASS" }) {
 		return results, nil
 	}
+
 	err = pass(true)
+
 	return results, err
 }
 
 func printList(sel harness.Selection, verifier bool) {
 	insts, skipped := sel.Expand(false)
 	low, lowSkipped := sel.Expand(true)
+
 	if verifier {
 		insts = append(insts, low...)
 	}
+
 	for _, inst := range insts {
 		note := ""
+
 		if inst.Test.Reboots {
 			note = " (reboots)"
 		}
+
 		if inst.Test.LowResources {
 			note = " (verifier low-resources pass)"
 		}
+
 		fmt.Printf("%-20s %-5s %s%s\n", inst.Name(), inst.LayerLabel(), inst.Test.Title, note)
 	}
+
 	for _, s := range append(skipped, lowSkipped...) {
 		if s.Instance.Test.LowResources && !verifier {
 			continue
 		}
+
 		fmt.Printf("%-20s skip  %s\n", s.Instance.Name(), s.Why)
 	}
+
 	if !verifier && len(low) > 0 {
 		fmt.Printf("(+%d low-resources instance(s) with --verifier)\n", len(low))
 	}

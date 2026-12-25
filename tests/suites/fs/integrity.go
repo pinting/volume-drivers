@@ -22,12 +22,14 @@ func init() {
 		Run:   interop,
 		Title: "interop: host-made and Windows-formatted volumes across 512e/4Kn disks and LUKS1/LUKS2 formats verified by chkdsk and host reader",
 	})
+
 	harness.Register(harness.Test{
 		ID:    "F2",
 		Name:  "fsx",
 		Run:   fsxTest,
 		Title: "fsx: buffered, unbuffered, write-through, mapped, truncate, and sparse I/O against a model; verified across remount, chkdsk, and host reader",
 	})
+
 	harness.Register(harness.Test{
 		ID:      "F7",
 		Name:    "reboot",
@@ -50,18 +52,24 @@ func interop(c *harness.Ctx) {
 		{"c", luks.LUKS2("aes-xts-plain64", 512, 4096), 4096, false},
 		{"d", luks.LUKS2("aes-xts-plain64", 256, 4096), 512, true},
 	}
+
 	files := hostFiles(c, fileSet(c, 9000, 0, 1, 4095, 4096, 65537, 1<<20, 5<<20+3))
 
 	for _, tc := range cases {
 		origin := "Windows"
+
 		if tc.hostMade {
 			origin = "host"
 		}
+
 		desc := fmt.Sprintf("%s (%s-made, %d-byte sectors", tc.id, origin, tc.diskSector)
+
 		if c.Enc.Encrypted() {
 			desc += ", " + tc.format.String()
 		}
+
 		desc += ")"
+
 		c.Logf("F1 %s", desc)
 
 		spec := harness.VolumeSpec{
@@ -71,16 +79,21 @@ func interop(c *harness.Ctx) {
 			DiskSector: tc.diskSector,
 			HostMade:   tc.hostMade,
 		}
+
 		if tc.hostMade {
 			spec.HostFiles = files
 		}
+
 		v := c.NewVolume(spec)
 
 		want := tree.Prefixed("tree")
+
 		if tc.hostMade && files != nil {
 			expectFiles(c, v, files, desc+": host-written files")
+
 			want = image.Merge(want, files.Tree())
 		}
+
 		c.CopyTree(v.Letter, "tree")
 		expectTree(c, v.Path("tree"), tree, desc)
 		v.FinishWith(want)
@@ -93,21 +106,31 @@ func fsxTest(c *harness.Ctx) {
 	models["fsx.bin"] = Fsx(c, v.Path("fsx.bin"), c.Seed, 25000, 16*MiB)
 
 	v.Remount()
+
 	want := map[string]string{}
+
 	for file, model := range models {
 		want[file] = c.SHA(model)
+
 		c.Expect(c.SHA(v.Path(file)) == want[file], "%s differs from its model after a remount", file)
 	}
+
 	c.ExpectChkdsk(v.Letter)
 
 	v.Eject()
+
 	img := v.PlainImage()
+
 	defer os.Remove(img)
+
 	c.HostCheckFS(img, "f2")
+
 	got := c.HostReadFS(img)
+
 	for file, hash := range want {
 		c.Expect(got[file] == hash, "%s read on the host differs from its model", file)
 	}
+
 	v.Done()
 }
 
@@ -117,23 +140,29 @@ func reboot(c *harness.Ctx) {
 		c.NewVolume(harness.VolumeSpec{ID: "f7u", Size: 160 * MiB}),
 		c.NewVolume(harness.VolumeSpec{ID: "f7n", Size: 160 * MiB, NVMe: true, Format: luks.LUKS1("aes-xts-plain64", 512, "sha256")}),
 	}
+
 	for _, v := range vols {
 		c.CopyTree(v.Letter, "tree")
 	}
 
 	t0 := time.Now()
+
 	c.Must(c.VM.Reboot(), "rebooting with mounted volumes")
 	c.Logf("reboot with %d mounted volumes took %.0f s", len(vols), time.Since(t0).Seconds())
 
 	for _, v := range vols {
 		v.Rediscover()
 		v.Mount()
+
 		dirtyOut := c.PS(fmt.Sprintf("fsutil dirty query %s:", v.Letter), 0).Stdout
+
 		c.Expect(strings.Contains(dirtyOut, "NOT Dirty"), "%s: is dirty after orderly reboot: %s",
 			v.Letter, report.Tail(dirtyOut, 300))
+
 		expectTree(c, v.Path("tree"), tree, v.Letter+": after reboot")
 		c.ExpectChkdsk(v.Letter)
 	}
+
 	for _, v := range vols {
 		v.Eject()
 		v.LastVerify(tree.Prefixed("tree"))

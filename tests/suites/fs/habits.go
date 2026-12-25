@@ -28,6 +28,7 @@ func init() {
 // habitWords are what habits.exe is told of the file system: it leaves out the checks for what isn't there.
 func habitWords(c *harness.Ctx) string {
 	words := []string{}
+
 	for _, w := range []struct {
 		word string
 		has  bool
@@ -44,26 +45,33 @@ func habitWords(c *harness.Ctx) string {
 			words = append(words, w.word)
 		}
 	}
+
 	if some := os.Getenv("HABITS"); some != "" { // such as @3-5: only these checks
 		words = append(words, "'"+strings.ReplaceAll(some, ",", "' '")+"'")
 	}
+
 	return strings.Join(words, " ")
 }
 
 func habits(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "f37", Size: 2 * GiB, NVMe: fsxOnNVMe(c)})
 	places := map[string]string{"a folder": "mkdir '%[1]s' | Out-Null"}
+
 	if c.FS.Name() == "btrfs" { // where a file's number says nothing without the subvolume's
 		places["a subvolume"] = "C:\\opt\\bin\\btrfs.exe subvolume create '%[1]s' | Out-Null"
 	}
+
 	for _, place := range slices.Sorted(maps.Keys(places)) {
 		dir := v.Path("habits_" + place[2:])
 		out := c.PS(fmt.Sprintf(places[place]+"; %[2]s '%[1]s' %[3]s 2>&1 | Out-String", dir, c.Tool("habits.exe"), habitWords(c)), 5*time.Minute).Stdout
+
 		for _, line := range strings.Split(out, "\n") {
 			c.Expect(!strings.HasPrefix(line, "BAD "), "F37 in %s: %s", place, strings.TrimSpace(strings.TrimPrefix(line, "BAD ")))
 		}
+
 		c.Expect(strings.Contains(out, "HABITS_DONE"), "F37 in %s didn't get to its end: %s", place, report.Tail(out, 2000))
 		c.Logf("F37: %d checks in %s", strings.Count(out, "OK "), place)
 	}
+
 	settled(c, v)
 }

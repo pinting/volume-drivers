@@ -36,27 +36,36 @@ func benchRun(c *harness.Ctx, dir string, runs int) map[string]float64 {
 	r := c.PS(fmt.Sprintf(`& '%s' '%s' %d 2>&1`, c.Tool("fsbench.exe"), dir, runs), 2*time.Hour)
 	out := r.Stdout
 	var line string
+
 	for _, l := range strings.Split(out, "\n") {
 		if strings.HasPrefix(strings.TrimSpace(l), "RESULT ") {
 			line = l
 		}
 	}
+
 	if r.Code != 0 || line == "" {
 		c.Fatalf("fsbench on %s failed (exit %d):\n%s", dir, r.Code, report.Tail(out+r.Stderr, 3000))
 	}
+
 	c.Logf("fsbench %s:\n%s", dir, strings.TrimSpace(out))
+
 	m := map[string]float64{}
+
 	for _, kv := range benchKV.FindAllStringSubmatch(line, -1) {
 		f, err := strconv.ParseFloat(kv[2], 64)
+
 		c.Must(err, "fsbench's %s", kv[1])
+
 		m[kv[1]] = f
 	}
+
 	return m
 }
 
 func benchSave(c *harness.Ctx, column string, m map[string]float64) {
 	b, _ := json.MarshalIndent(m, "", "  ")
 	p := filepath.Join(c.Env.Work, "bench_"+column+".json")
+
 	c.Must(os.WriteFile(p, b, 0o644), "writing %s", p)
 	c.Logf("bench %s: seq W/R %.0f/%.0f MiB/s, rand R QD1/QD32 %.0f/%.0f IOPS, rand W QD1/QD32 %.0f/%.0f IOPS, "+
 		"buffered W/R %.0f/%.0f MiB/s, small create/enum/stat/read/rename/delete %.0f/%.0f/%.0f/%.0f/%.0f/%.0f files/s",
@@ -69,10 +78,13 @@ func bench(c *harness.Ctx) {
 	column := c.FS.Name() + "_" + c.Enc.Name()
 	// BENCH_USB=1: a USB disk instead (Windows' quick-removal policy, as external disks get)
 	nvme := os.Getenv("BENCH_USB") != "1"
+
 	if !nvme {
 		column += "_usb"
 	}
+
 	v := c.NewVolume(harness.VolumeSpec{ID: "p1", Size: benchDisk, NVMe: nvme, Label: "BENCH", Preallocate: true})
+
 	benchSave(c, column, benchRun(c, v.Letter+":", runs))
 	v.Eject()
 	c.DoneWith(v.Image)
@@ -80,8 +92,10 @@ func bench(c *harness.Ctx) {
 	if c.FS.Name() != "ntfs" || c.Enc.Encrypted() || !nvme {
 		return
 	}
+
 	// the same NTFS volume under BitLocker, fully encrypted (not used-space-only)
 	bl := c.NewVolume(harness.VolumeSpec{ID: "p1bl", Size: benchDisk, NVMe: true, Label: "BENCHBL", Preallocate: true})
+
 	c.MustPS(fmt.Sprintf(`
 $ErrorActionPreference = 'Stop'
 $pw = ConvertTo-SecureString 'BenchPass123!' -AsPlainText -Force
@@ -95,6 +109,7 @@ $bv = Get-BitLockerVolume -MountPoint %[1]s:
 if ($bv.VolumeStatus -ne 'FullyEncrypted') { throw "BitLocker: $($bv.VolumeStatus) $($bv.EncryptionPercentage)%%" }
 "BitLocker: $($bv.EncryptionMethod) $($bv.VolumeStatus)"
 `, bl.Letter), 15*time.Minute)
+
 	benchSave(c, "ntfs_bitlocker", benchRun(c, bl.Letter+":", runs))
 	c.PS(fmt.Sprintf(`Disable-BitLocker -MountPoint %s: | Out-Null`, bl.Letter), time.Minute)
 	bl.Unplug()

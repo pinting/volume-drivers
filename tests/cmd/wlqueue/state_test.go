@@ -26,9 +26,11 @@ func TestResults(t *testing.T) {
 	r := parseResults(sampleLog)
 	want := []result{{"F4[btrfs@luks]", "PASS", "22:33:29", 21, ""}, {"B2[btrfs@luks]", "PASS", "22:50:00", 61, "22:34:29"},
 		{"E1[ext4@none]", "PASS", "22:40:00", 5, ""}, {"L3", "FAIL", "22:52:00", 60, "22:52:00"}, {"L4", "PASS", "22:53:00", 7, ""}}
+
 	if !slices.Equal(r, want) {
 		t.Fatalf("got %v", r)
 	}
+
 	if s := testSeconds(sampleLog); s != 21+60+61+5+60+7 {
 		t.Fatalf("%d seconds", s)
 	}
@@ -36,21 +38,27 @@ func TestResults(t *testing.T) {
 
 func TestPart(t *testing.T) {
 	parts, err := parsePlan("# c\n\na | 5 | x | --enc luks --fs none,ext4 --skip F1\nb | 6 | y | --enc none --fs all\n")
+
 	if err != nil || len(parts) != 2 {
 		t.Fatal(parts, err)
 	}
+
 	if d := parts[0].drivers(); !slices.Equal(d, []string{"ext4", "luks"}) {
 		t.Errorf("a tests %v", d)
 	}
+
 	if d := parts[1].drivers(); !slices.Equal(d, []string{"btrfs", "ext4"}) {
 		t.Errorf("b tests %v", d)
 	}
+
 	if a := parts[0].withSkip([]string{"F2[ext4@luks]"}); a[len(a)-1] != "F1,F2[ext4@luks]" || parts[0].args[5] != "F1" {
 		t.Errorf("skip: %v, the part's own: %v", a, parts[0].args)
 	}
+
 	if a := parts[1].withSkip([]string{"F2", "F3"}); a[len(a)-2] != "--skip" || a[len(a)-1] != "F2,F3" {
 		t.Errorf("skip: %v", a)
 	}
+
 	if _, err := parsePlan("a | 5 | x | y\na | 5 | x | y\n"); err == nil {
 		t.Error("two parts of the same name")
 	}
@@ -58,15 +66,19 @@ func TestPart(t *testing.T) {
 
 func TestSeed(t *testing.T) {
 	q, p := queue{logs: t.TempDir()}, part{name: "a"}
+
 	if err := os.WriteFile(q.path("a.seed"), []byte("20260101"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+
 	if s := q.seed(p); s != "20260101" {
 		t.Errorf("a part that goes on gets the seed %s", s)
 	}
+
 	if err := q.retire(p); err != nil {
 		t.Fatal(err)
 	}
+
 	if s := q.seed(p); s == "20260101" || s != q.seed(p) {
 		t.Errorf("a part that starts anew gets the seed %s, then %s", s, q.seed(p))
 	}
@@ -74,9 +86,11 @@ func TestSeed(t *testing.T) {
 
 func TestQueueFile(t *testing.T) {
 	b, err := os.ReadFile("../../queue.txt")
+
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	if parts, err := parsePlan(string(b)); err != nil || len(parts) == 0 {
 		t.Fatal(parts, err)
 	}

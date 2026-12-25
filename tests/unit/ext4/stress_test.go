@@ -18,9 +18,11 @@ import (
 func TestStress(t *testing.T) {
 	asan := e4walk(t)
 	tsan := filepath.Join(filepath.Dir(asan), "e4walk-tsan")
+
 	if err := ext4img.BuildWalker(repoRoot(), tsan, "thread"); err != nil {
 		t.Fatal(err)
 	}
+
 	for _, c := range []struct {
 		name string
 		mb   int64
@@ -43,26 +45,36 @@ func TestStress(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
+
 			bins := []string{asan, tsan}
+
 			for i, bin := range bins {
 				img := filepath.Join(t.TempDir(), "img")
+
 				if err := os.WriteFile(img, nil, 0o644); err != nil {
 					t.Fatal(err)
 				}
+
 				if err := os.Truncate(img, c.mb<<20); err != nil {
 					t.Fatal(err)
 				}
+
 				run(t, "mkfs.ext4", append(append([]string{}, c.mkfs...), "-q", "-F", img)...)
+
 				args := []string{"-w", img, "stress", "6", "4", "1"}
+
 				if strings.HasPrefix(c.name, "shutdown") {
 					args = append(args, "shutdown")
 				}
+
 				cmd := exec.Command(bin, args...)
 				cmd.Env = append(os.Environ(), "TSAN_OPTIONS=history_size=4 suppressions="+
 					filepath.Join(repoRoot(), "tests", "unit", "ext4", "host", "tsan.supp"))
+
 				if out, err := cmd.CombinedOutput(); err != nil {
 					t.Fatalf("run %d: %v\n%s", i, err, tail(string(out)))
 				}
+
 				run(t, "e2fsck", "-fn", img)
 			}
 		})

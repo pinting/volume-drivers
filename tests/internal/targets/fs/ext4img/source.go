@@ -24,19 +24,26 @@ import (
 var castag = crc32.MakeTable(crc32.Castagnoli)
 
 // CrcOf is the manifest's content checksum (crc32c).
-func CrcOf(b []byte) string { return fmt.Sprintf("%08x", crc32.Checksum(b, castag)) }
+func CrcOf(b []byte) string {
+	return fmt.Sprintf("%08x", crc32.Checksum(b, castag))
+}
 
 // CrcOfFile is CrcOf of a file's contents, without holding them in memory: the sparse ones are of several GiB.
 func CrcOfFile(p string) (string, error) {
 	f, err := os.Open(p)
+
 	if err != nil {
 		return "", err
 	}
+
 	defer f.Close()
+
 	h := crc32.New(castag)
+
 	if _, err := io.CopyBuffer(h, struct{ io.Reader }{f}, make([]byte, 1<<20)); err != nil {
 		return "", err
 	}
+
 	return fmt.Sprintf("%08x", h.Sum32()), nil
 }
 
@@ -44,7 +51,9 @@ func CrcOfFile(p string) (string, error) {
 func Pattern(seed, n int) []byte {
 	r := rand.New(rand.NewSource(int64(seed)))
 	b := make([]byte, n)
+
 	r.Read(b)
+
 	return b
 }
 
@@ -64,11 +73,14 @@ func SourceRoot() (dir string, err error) {
 		if dir, err = os.MkdirTemp(parent, "ext4-sources-"); err != nil {
 			continue
 		}
+
 		if err = syscall.Setxattr(dir, "user.try", make([]byte, 8000), 0); err == nil {
 			return dir, syscall.Removexattr(dir, "user.try")
 		}
+
 		_ = os.Remove(dir)
 	}
+
 	return "", fmt.Errorf("no file system for files with large xattrs: %w", err)
 }
 
@@ -78,7 +90,9 @@ type source struct {
 	err  error
 }
 
-func (s *source) path(p string) string { return filepath.Join(s.root, p) }
+func (s *source) path(p string) string {
+	return filepath.Join(s.root, p)
+}
 
 func (s *source) try(do func() error) {
 	if s.err == nil {
@@ -86,7 +100,9 @@ func (s *source) try(do func() error) {
 	}
 }
 
-func (s *source) mkdir(p string) { s.try(func() error { return os.MkdirAll(s.path(p), 0o755) }) }
+func (s *source) mkdir(p string) {
+	s.try(func() error { return os.MkdirAll(s.path(p), 0o755) })
+}
 
 func (s *source) write(p string, data []byte) {
 	s.mkdir(filepath.Dir(p))
@@ -115,13 +131,16 @@ type piece struct {
 func (s *source) sparse(p string, pieces ...piece) {
 	s.try(func() error {
 		f, err := os.Create(s.path(p))
+
 		if err != nil {
 			return err
 		}
+
 		for _, x := range pieces {
 			_, werr := f.WriteAt(x.data, x.at)
 			err = errors.Join(err, werr)
 		}
+
 		return errors.Join(err, f.Close())
 	})
 }
@@ -129,13 +148,16 @@ func (s *source) sparse(p string, pieces ...piece) {
 // MakeSource writes the tree mkfs.ext4 -d copies.
 func MakeSource(root string, o Opts) error {
 	s := &source{root: root}
+
 	s.sizes()
 	s.holes()
 	s.links()
 	s.names(o)
+
 	if !o.NoXattr {
 		s.xattrs(o.BigXattr)
 	}
+
 	return s.err
 }
 
@@ -145,9 +167,11 @@ func (s *source) sizes() {
 	s.write("tiny", []byte("x"))
 	s.write("fifty", Pattern(1, 50))   // fits inline (60 bytes)
 	s.write("seventy", Pattern(2, 70)) // doesn't
+
 	for i, n := range []int{511, 512, 513, 1023, 1024, 1025, 4095, 4096, 4097, 65535, 65536, 65537} {
 		s.write(fmt.Sprintf("sizes/s%d", n), Pattern(10+i, n))
 	}
+
 	s.write("dir/sub/deep/file.bin", Pattern(3, 300000))
 	s.write("big5m", Pattern(4, 5<<20))
 	s.mkdir("emptydir")
@@ -155,11 +179,14 @@ func (s *source) sizes() {
 
 func (s *source) holes() {
 	s.sparse("sparse", piece{0, []byte("start")}, piece{3 << 20, []byte("middle")}, piece{10 << 20, []byte("end")})
+
 	// fragmented: data in every other 4 KiB block (many extents: a deeper extent tree)
 	var every []piece
+
 	for i := range 1200 {
 		every = append(every, piece{int64(i) * 8192, Pattern(100+i, 4096)})
 	}
+
 	s.sparse("frag", every...)
 	// over 4 GiB, mostly a hole (triple indirect blocks with 1 KiB blocks)
 	s.sparse("huge", piece{0, []byte("head")}, piece{5 << 30, []byte("tail")})
@@ -183,16 +210,20 @@ func (s *source) names(o Opts) {
 	s.chmod("perm/ro", 0o444)
 	s.write("perm/exec", []byte("#!/bin/sh\n"))
 	s.chmod("perm/exec", 0o755)
+
 	for i := range o.SmallFiles {
 		s.write(fmt.Sprintf("big/file_%d", i), []byte(strconv.Itoa(i)))
 	}
+
 	for i := range o.LongNames {
 		s.write(fmt.Sprintf("long/%0200d", i), nil)
 	}
+
 	if o.Casefold {
 		s.write("cf/Hello.txt", []byte("hi"))
 		s.write("cf/STRASSE", []byte("s"))
 		s.write("cf/ÉCOLE", []byte("e"))
+
 		for i := range 400 {
 			s.write(fmt.Sprintf("cf/Mixed_Case_%d", i), nil)
 		}
@@ -204,9 +235,11 @@ func (s *source) xattrs(big bool) {
 	s.xattr("xattrs", "user.small", []byte("v"))
 	s.xattr("xattrs", "user.medium", Pattern(5, 200))
 	s.xattr("xattrs", "user.empty", nil)
+
 	if big {
 		s.xattr("xattrs", "user.big", Pattern(6, 8000))
 	}
+
 	s.mkdir("xdir")
 	s.xattr("xdir", "user.d", []byte("dir"))
 }

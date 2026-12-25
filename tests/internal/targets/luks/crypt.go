@@ -38,11 +38,14 @@ type IVRule struct {
 // "aes-cbc-essiv:sha256", ...), key and encryption sector size.
 func NewSectorCipher(spec string, key []byte, sector int) (*Crypter, error) {
 	parts := strings.SplitN(spec, "-", 3)
+
 	if len(parts) != 3 || parts[0] != "aes" {
 		return nil, fmt.Errorf("crypter: unsupported cipher %s", spec)
 	}
+
 	cr := &Crypter{sector: sector}
 	var err error
+
 	switch parts[1] {
 	case "xts":
 		if cr.xts, err = xts.NewCipher(aes.NewCipher, key); err != nil {
@@ -55,21 +58,25 @@ func NewSectorCipher(spec string, key []byte, sector int) (*Crypter, error) {
 	default:
 		return nil, fmt.Errorf("crypter: unsupported mode %s", parts[1])
 	}
+
 	switch parts[2] {
 	case "plain64":
 	case "plain":
 		cr.iv.Plain32 = true
 	case "essiv:sha256":
 		h := sha256.Sum256(key)
+
 		if cr.iv.ESSIV, err = aes.NewCipher(h[:]); err != nil {
 			return nil, err
 		}
 	default:
 		return nil, fmt.Errorf("crypter: unsupported IV %s", parts[2])
 	}
+
 	if cr.xts != nil && cr.iv.ESSIV != nil {
 		return nil, fmt.Errorf("crypter: XTS with ESSIV isn't supported")
 	}
+
 	return cr, nil
 }
 
@@ -82,6 +89,7 @@ func (cr *Crypter) ivNumber(ivSector uint64) uint64 {
 	if cr.iv.Plain32 {
 		return ivSector & 0xffffffff
 	}
+
 	return ivSector
 }
 
@@ -89,6 +97,7 @@ func (cr *Crypter) ivNumber(ivSector uint64) uint64 {
 // iv_tweak included) is ivSector.
 func (cr *Crypter) CryptSector(dst, src []byte, ivSector uint64, encrypt bool) {
 	n := cr.ivNumber(ivSector)
+
 	switch {
 	case cr.xts != nil && encrypt:
 		cr.xts.Encrypt(dst, src, n)
@@ -96,10 +105,13 @@ func (cr *Crypter) CryptSector(dst, src []byte, ivSector uint64, encrypt bool) {
 		cr.xts.Decrypt(dst, src, n)
 	default:
 		var iv [16]byte
+
 		binary.LittleEndian.PutUint64(iv[:], n)
+
 		if cr.iv.ESSIV != nil {
 			cr.iv.ESSIV.Encrypt(iv[:], iv[:])
 		}
+
 		if encrypt {
 			cipher.NewCBCEncrypter(cr.cbc, iv[:]).CryptBlocks(dst, src)
 		} else {
@@ -119,10 +131,13 @@ func (cr *Crypter) CryptTweaked(off int64, ivTweak uint64, data []byte, encrypt 
 	if off%int64(cr.sector) != 0 || len(data)%cr.sector != 0 {
 		return nil, fmt.Errorf("crypter: %d+%d isn't sector-aligned", off, len(data))
 	}
+
 	out := make([]byte, len(data))
+
 	for i := 0; i < len(data); i += cr.sector {
 		cr.CryptSector(out[i:i+cr.sector], data[i:i+cr.sector], uint64(off+int64(i))/512+ivTweak, encrypt)
 	}
+
 	return out, nil
 }
 
@@ -132,44 +147,62 @@ func (c *Container) DecryptRegion(off, length int64, disk string, base int64) ([
 	if disk == "" {
 		disk = c.Path
 	}
+
 	f, err := os.Open(disk)
+
 	if err != nil {
 		return nil, err
 	}
+
 	defer f.Close()
+
 	cr, err := c.NewCrypter()
+
 	if err != nil {
 		return nil, err
 	}
+
 	// whole encryption sectors around the region (a file system's superblock is 1 KiB in)
 	sec := int64(cr.sector)
 	start, end := off/sec*sec, (off+length+sec-1)/sec*sec
 	b := make([]byte, end-start)
+
 	if _, err := f.ReadAt(b, base+c.DataOffset+start); err != nil {
 		return nil, err
 	}
+
 	dec, err := cr.Crypt(start, b, false)
+
 	if err != nil {
 		return nil, err
 	}
+
 	return dec[off-start : off-start+length], nil
 }
 
 // EncryptRegion encrypts plaintext into the payload at off (the inverse of DecryptRegion).
 func (c *Container) EncryptRegion(off int64, plaintext []byte) error {
 	cr, err := c.NewCrypter()
+
 	if err != nil {
 		return err
 	}
+
 	b, err := cr.Crypt(off, plaintext, true)
+
 	if err != nil {
 		return err
 	}
+
 	f, err := os.OpenFile(c.Path, os.O_RDWR, 0)
+
 	if err != nil {
 		return err
 	}
+
 	defer f.Close()
+
 	_, err = f.WriteAt(b, c.DataOffset+off)
+
 	return err
 }

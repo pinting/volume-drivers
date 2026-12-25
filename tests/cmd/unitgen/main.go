@@ -20,15 +20,19 @@ func main() {
 	if len(os.Args) < 2 {
 		usage()
 	}
+
 	var err error
+
 	switch os.Args[1] {
 	case "crypto-vectors":
 		seed := uint64(1234)
+
 		if len(os.Args) > 2 {
 			if seed, err = strconv.ParseUint(os.Args[2], 10, 64); err != nil {
 				usage()
 			}
 		}
+
 		err = cryptoVectors(os.Stdout, seed)
 	case "selftest":
 		err = selftestHeader(os.Stdout)
@@ -36,10 +40,12 @@ func main() {
 		if len(os.Args) != 3 {
 			usage()
 		}
+
 		err = luksImages(os.Args[2])
 	default:
 		usage()
 	}
+
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "unitgen:", err)
 		os.Exit(1)

@@ -41,23 +41,30 @@ func swapCards(c *harness.Ctx, what string, quiet time.Duration) {
 	files := func(i int) image.Files {
 		return image.Files{fmt.Sprintf("only%d.txt", i): []byte("card"), "big.bin": pattern.Bytes(c.Seed+uint64(i), 7300, 5*mib)}
 	}
+
 	first := c.NewVolume(harness.VolumeSpec{ID: "b12", Size: 400 * mib, HostFiles: files(0), Removable: true})
 	second, err := c.Enc.PrepareDisk(enc.DiskRequest{WorkDir: c.Work, Name: "B12_second", Size: 400 * mib, DiskSector: 512,
 		Label: "SECOND", HostMade: true, HostFiles: files(1), FS: c.FS})
+
 	c.Must(err, "preparing the second card")
 
 	c.MustPS(fmt.Sprintf(`[IO.File]::WriteAllText('%[1]s:\kept.txt', 'kept'); Write-VolumeCache %[1]s`, first.Letter), time.Minute)
+
 	// a handle that stays open over the swap, and data and metadata nobody flushed
 	holder := c.HoldFile(first.Path("big.bin"))
+
 	c.MustPS(fmt.Sprintf(`[IO.File]::WriteAllBytes('%[1]s:\later.bin', (New-Object byte[] 3000000)); mkdir %[1]s:\late | Out-Null`, first.Letter), time.Minute)
 	c.Must(c.VM.ChangeMedium("b12", second.Image), "swapping the card")
 	time.Sleep(quiet)
 
 	var list string
+
 	wait.Until(time.Minute, 3*time.Second, func() bool {
 		list = c.PS(fmt.Sprintf(`cmd /c dir /b %s:\ 2>&1 | Out-String`, first.Letter), time.Minute).Stdout
+
 		return strings.Contains(list, "only1")
 	})
+
 	c.G.Kill(holder)
 	// (removable media can't be taken offline, as Unmount does)
 	c.PS(fmt.Sprintf(`fsutil volume dismount %s: 2>&1 | Out-String`, first.Letter), time.Minute)
@@ -66,13 +73,17 @@ func swapCards(c *harness.Ctx, what string, quiet time.Duration) {
 
 	for i, disk := range []*enc.PreparedDisk{first.Prepared, second} {
 		img := c.Path(fmt.Sprintf("B12_%d_fs.img", i))
+
 		c.Must(c.Enc.ExtractFS(disk, img, false), "extracting card %d", i)
 		c.HostCheckFS(img, fmt.Sprintf("B12, %s: card %d", what, i))
+
 		tree := c.HostReadFS(img)
+
 		c.Expect(tree[fmt.Sprintf("only%d.txt", i)] != "" && tree[fmt.Sprintf("only%d.txt", 1-i)] == "", "B12, %s: card %d has the other's files", what, i)
 		c.Expect((tree["kept.txt"] != "") == (i == 0), "B12, %s: kept.txt is on the wrong card (%d)", what, i)
 		c.DoneWith(img)
 	}
+
 	c.DoneWith(first.Image)
 	c.DoneWith(second.Image)
 }
@@ -81,11 +92,14 @@ func swapCards(c *harness.Ctx, what string, quiet time.Duration) {
 // request to a USB stick timed out, or after a sleep: the volume stays writable, and loses nothing.
 func sameCard(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "b12s", Size: 1 << 30, Removable: true, HostFiles: image.Files{"a.txt": []byte("a")}})
+
 	fs.LoadVerifydisk(c, v.Disk)
 
 	out := c.Tool("b12_fsx.txt")
 	writer := c.Spawn(fmt.Sprintf("%s fsx %s %d 1000000 8388608 %s", c.Tool("fsx.exe"), v.Path("fsx.bin"), c.Seed, c.Tool("b12_model.bin")), out)
+
 	time.Sleep(4 * time.Second)
+
 	for i := 0; i < 12; i++ {
 		fs.VerifyWanted(c, "same")
 		// (some of them meet a commit)
@@ -93,12 +107,15 @@ func sameCard(c *harness.Ctx) {
 		time.Sleep(time.Second)
 		c.Expect(c.G.Alive(writer), "B12: fsx stopped (medium check %d): %s", i, fs.FsxVerdict(c.Text(out)))
 	}
+
 	c.G.Kill(writer)
 	c.MustPS(fmt.Sprintf(`[IO.File]::WriteAllText('%[1]s:\kept.txt', 'kept'); Write-VolumeCache %[1]s`, v.Letter), time.Minute)
 	c.PS(fmt.Sprintf(`fsutil volume dismount %s: 2>&1 | Out-String`, v.Letter), time.Minute)
 	v.Unplug()
 	v.HostCheck()
+
 	img := v.PlainImage()
+
 	c.Expect(c.HostReadFS(img)["kept.txt"] != "", "B12: kept.txt is missing on the card that was only looked at again")
 	c.DoneWith(img)
 	v.Done()

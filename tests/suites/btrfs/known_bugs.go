@@ -34,6 +34,7 @@ func knownBugs(c *harness.Ctx) {
 // becomes a regular file first); the host's check finds it.
 func staleTail(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "b8", Size: 200 * mib})
+
 	c.MustPS(fmt.Sprintf(`
 $f = [IO.File]::Open('%s', 'Create', 'ReadWrite')
 $b = New-Object byte[] 20480
@@ -43,9 +44,12 @@ $f.Flush($true)
 $f.SetLength(17000)
 $f.SetLength(20480)
 $f.Close()`, v.Path("tail.bin")), time.Minute)
+
 	btrtest(c, "symwrite", v.Path("sym5"))
 	v.Remount()
+
 	out := strings.TrimSpace(c.MustPS(fmt.Sprintf(`$b = [IO.File]::ReadAllBytes('%s'); "$($b.Length) $(($b[17000..20479] | Where-Object { $_ }).Count)"`, v.Path("tail.bin")), time.Minute))
+
 	c.Expect(out == "20480 0", "B8: stale data in a file cut short and extended: size and bytes of 3480 not zero: %s", out)
 	v.Eject()
 	v.LastCheck()
@@ -54,9 +58,12 @@ $f.Close()`, v.Path("tail.bin")), time.Minute)
 // newStressed makes a volume with a subvolume and a folder for snapshots, and has btrtest's stress write to it.
 func newStressed(c *harness.Ctx, id, options string) (v *harness.Volume, out string, ok bool) {
 	v = c.NewVolume(harness.VolumeSpec{ID: id, Size: 1 << 30})
+
 	btrtest(c, "subvol", v.Letter+`:\ work`)
 	c.MustPS(fmt.Sprintf(`New-Item -ItemType Directory %s:\snaps | Out-Null`, v.Letter), time.Minute)
+
 	out, ok = tryBtrtest(c, "stress", fmt.Sprintf(`%[1]s:\work %[1]s:\snaps %[2]d %[3]s`, v.Letter, c.Seed, options))
+
 	return
 }
 
@@ -65,11 +72,15 @@ func newStressed(c *harness.Ctx, id, options string) (v *harness.Volume, out str
 // fixed in WinBtrfs: a shared data ref turned normal stayed in the extent's count).
 func leakedSpace(c *harness.Ctx) {
 	v, out, ran := newStressed(c, "b8s", "60 wvfs")
+
 	v.Eject()
+
 	ok, check := v.HostCheckResult()
+
 	c.Expect(ok, "B8: space leaked by snapshots deleted during writes (%s): %s; btrtest: %s",
 		regexp.MustCompile(`super bytes used \d+ mismatches actual used \d+`).FindString(check), report.Tail(check, 1500),
 		report.Head(oneLine(out), 200))
+
 	c.Expect(ran, "B8: snapshots deleted during writes: %s", report.Head(oneLine(out), 300))
 	v.Done()
 }
@@ -79,9 +90,12 @@ func leakedSpace(c *harness.Ctx) {
 // extent item counted a shared data ref as 1, and open files were pointed at the new addresses only after the write).
 func balanceDuringWrites(c *harness.Ctx) {
 	v, out, ran := newStressed(c, "b8b", "60")
+
 	c.Expect(ran, "B8: balance during writes, with snapshots: corrupts: %s", report.Head(oneLine(out), 300))
 	v.Eject()
+
 	ok, check := v.HostCheckResult()
+
 	c.Expect(ok, "B8: after a balance during writes, with snapshots: btrfs check: %s", report.Tail(check, 1500))
 	v.Done()
 }

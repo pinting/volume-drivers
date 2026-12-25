@@ -39,13 +39,19 @@ func soak(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "s1", Size: 1536 * MiB, NVMe: true, Label: "SOAK"})
 	r := c.PS(fmt.Sprintf("$V = '%s:'; $Minutes = %d\n%s", v.Letter, minutes, soakScript), time.Duration(minutes+30)*time.Minute)
 	out := r.Stdout + r.Stderr
+
 	c.Logf("soak output:\n%s", report.Tail(out, 4000))
+
 	found := soakResult.FindAllStringSubmatch(out, -1)
+
 	c.Expect(len(found) == 4, "soak: %d of the 4 jobs reported:\n%s", len(found), report.Tail(out, 3000))
+
 	for _, m := range found {
 		rounds, _ := strconv.Atoi(m[2])
+
 		c.Expect(rounds > 0 && m[3] == "0", "soak job %s: %s rounds, %s errors:\n%s", m[1], m[2], m[3], report.Tail(out, 3000))
 	}
+
 	c.Expect(!strings.Contains(out, "Exception"), "soak: a job failed:\n%s", report.Tail(out, 3000))
 
 	v.Finish()

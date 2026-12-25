@@ -92,12 +92,15 @@ type Driver interface {
 // drive letter to go. It is UnmountOwnVolume of the drivers that make their own volume devices.
 func TakeOffline(g *vm.Guest, disk int, letter string) error {
 	rc, out, err := g.Run(fmt.Sprintf(`cmd /c "%s\e4test.exe offline %s %d 2>&1"`, g.ToolDir, letter, disk), 5*time.Minute)
+
 	if err != nil {
 		return err
 	}
+
 	if rc != 0 || !strings.Contains(out, "OFFLINE_OK") {
 		return fmt.Errorf("dismounting %s: (disk %d) failed (%d):\n%s", letter, disk, rc, report.Tail(out, 2000))
 	}
+
 	return g.WaitDriveGone(letter, time.Minute)
 }
 
@@ -107,24 +110,31 @@ var ErrNoHostFiles = errors.New("the host tools can't put files into this file s
 var registry = map[string]FileSystem{}
 
 // Register adds a FileSystem implementation to the global registry.
-func Register(f FileSystem) { registry[f.Name()] = f }
+func Register(f FileSystem) {
+	registry[f.Name()] = f
+}
 
 // Lookup finds a file system by name (case-insensitive).
 func Lookup(name string) (FileSystem, error) {
 	f, ok := registry[strings.ToLower(name)]
+
 	if !ok {
 		return nil, fmt.Errorf("unknown file system %q (known: %s)", name, strings.Join(Names(), ", "))
 	}
+
 	return f, nil
 }
 
 // Names lists the registered file systems.
 func Names() []string {
 	var n []string
+
 	for k := range registry {
 		n = append(n, k)
 	}
+
 	sort.Strings(n)
+
 	return n
 }
 
@@ -132,25 +142,31 @@ func Names() []string {
 func All() []FileSystem {
 	names := Names()
 	out := make([]FileSystem, 0, len(names))
+
 	for _, n := range names {
 		out = append(out, registry[n])
 	}
+
 	return out
 }
 
 // Drivers returns all registered file systems that implement Driver.
 func Drivers() []Driver {
 	var out []Driver
+
 	for _, f := range All() {
 		if d, ok := f.(Driver); ok {
 			out = append(out, d)
 		}
 	}
+
 	return out
 }
 
 // Label cuts a volume label to the 11 characters that every file system takes.
-func Label(s string) string { return s[:min(len(s), 11)] }
+func Label(s string) string {
+	return s[:min(len(s), 11)]
+}
 
 // Recognized is how winluks.exe reports a volume it opened with this file system on it.
 func Recognized(f FileSystem, openOutput string) bool {
@@ -176,5 +192,6 @@ func ChkdskNormalLine(l string, extra []*regexp.Regexp) bool {
 			}
 		}
 	}
+
 	return false
 }

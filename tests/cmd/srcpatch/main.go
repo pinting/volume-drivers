@@ -20,6 +20,7 @@ import (
 
 func main() {
 	var err error
+
 	switch {
 	case len(os.Args) == 4 && os.Args[1] == "winfstest":
 		err = winfstest(os.Args[2], os.Args[3])
@@ -29,6 +30,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "usage: srcpatch winfstest DIR WINERROR_H | fsx FSX_C")
 		os.Exit(2)
 	}
+
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "srcpatch:", err)
 		os.Exit(1)
@@ -38,13 +40,17 @@ func main() {
 // edit rewrites a file with fn.
 func edit(path string, fn func(string) (string, error)) error {
 	b, err := os.ReadFile(path)
+
 	if err != nil {
 		return err
 	}
+
 	s, err := fn(string(b))
+
 	if err != nil {
 		return fmt.Errorf("%s: %w", path, err)
 	}
+
 	return os.WriteFile(path, []byte(s), 0o644)
 }
 
@@ -53,6 +59,7 @@ func replaceOnce(s, old, new string) (string, error) {
 	if n := strings.Count(s, old); n != 1 {
 		return s, fmt.Errorf("%q occurs %d times, expected once", old, n)
 	}
+
 	return strings.Replace(s, old, new, 1), nil
 }
 
@@ -77,6 +84,7 @@ func port(s string) string {
 	for _, r := range py3 {
 		s = r.re.ReplaceAllString(s, r.repl)
 	}
+
 	return s
 }
 
@@ -85,41 +93,53 @@ func winfstest(dir, winerrorH string) error {
 	if err := edit(filepath.Join(dir, "winfstest.c"), func(c string) (string, error) {
 		c = strings.ReplaceAll(c, "{ L#n,", "{ WL_WIDEN(#n),")
 		c, err := replaceOnce(c, "#define SYM(n)", "#define WL_WIDEN2(x) L##x\n#define WL_WIDEN(x) WL_WIDEN2(x)\n#define SYM(n)")
+
 		return regexp.MustCompile(`\bwcstoull\(`).ReplaceAllString(c, "_wcstoui64("), err
 	}); err != nil {
 		return err
 	}
+
 	// error names MinGW-w64's winerror.h doesn't define
 	h, err := os.ReadFile(winerrorH)
+
 	if err != nil {
 		return err
 	}
+
 	defined := map[string]bool{}
+
 	for _, m := range define.FindAllStringSubmatch(string(h), -1) {
 		defined[m[1]] = true
 	}
+
 	if err := edit(filepath.Join(dir, "winerror.i"), func(s string) (string, error) {
 		var keep []string
+
 		for _, l := range strings.Split(strings.TrimRight(s, "\n"), "\n") {
 			if m := errRef.FindStringSubmatch(l); m != nil && !defined[m[1]] {
 				continue
 			}
+
 			keep = append(keep, l)
 		}
+
 		return strings.Join(keep, "\n") + "\n", nil
 	}); err != nil {
 		return err
 	}
+
 	if err := edit(filepath.Join(dir, "winfstest.py"), func(s string) (string, error) {
 		return replaceOnce(port(s), "stdin=subprocess.PIPE, stdout=subprocess.PIPE)",
 			"stdin=subprocess.PIPE, stdout=subprocess.PIPE, universal_newlines=True)")
 	}); err != nil {
 		return err
 	}
+
 	return filepath.WalkDir(filepath.Join(dir, "t"), func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".t") {
 			return err
 		}
+
 		return edit(p, func(s string) (string, error) { return port(s), nil })
 	})
 }
@@ -129,6 +149,7 @@ func winfstest(dir, winerrorH string) error {
 func fsx(path string) error {
 	return edit(path, func(s string) (string, error) {
 		var err error
+
 		for _, r := range [][2]string{
 			{"(_crt_signal_t)func", "(__p_sig_fn_t)func"},
 			{"\tvoid __cdecl __acrt_errno_map_os_error(unsigned long const oserrno);\n" +
@@ -140,6 +161,7 @@ func fsx(path string) error {
 				return s, err
 			}
 		}
+
 		return s, nil
 	})
 }

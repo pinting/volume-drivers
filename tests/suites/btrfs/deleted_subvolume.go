@@ -27,6 +27,7 @@ func deletedSubvolume(c *harness.Ctx) {
 	c.FS = btrfsfs.With("--subvol", "ro:keep")
 	files := image.Files{"keep/file.txt": []byte("in a subvolume that stays"), "file.txt": []byte("beside it")}
 	v := c.NewVolume(harness.VolumeSpec{ID: "b19", Size: 400 * mib, HostFiles: files})
+
 	c.Logf("B19: %s", strings.TrimSpace(btrtest(c, "delsubvol", v.Letter+" 4")))
 	v.Eject()
 	v.LastVerify(files.Tree())

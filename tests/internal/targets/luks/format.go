@@ -46,14 +46,20 @@ func LUKS1(cipher string, keyBits int, hash string) Format {
 }
 
 // Default is what most tests use: LUKS2, AES-XTS-512, 4096-byte sectors.
-func Default() Format { return LUKS2("aes-xts-plain64", 512, 4096) }
+func Default() Format {
+	return LUKS2("aes-xts-plain64", 512, 4096)
+}
 
 // WithKDF returns the format with another KDF for its first key slot.
-func (f Format) WithKDF(k KDF) Format { f.KDF = k; return f }
+func (f Format) WithKDF(k KDF) Format {
+	f.KDF = k
+	return f
+}
 
 // WithExtra returns the format with more luksFormat arguments.
 func (f Format) WithExtra(a ...string) Format {
 	f.Extra = append(append([]string(nil), f.Extra...), a...)
+
 	return f
 }
 
@@ -63,12 +69,16 @@ func (f Format) Args() []string {
 		return append([]string{"--type", "luks1", "--cipher", f.Cipher, "--key-size", strconv.Itoa(f.KeyBits), "--hash", f.Hash,
 			"--pbkdf-force-iterations", "1000"}, f.Extra...)
 	}
+
 	kdf := f.KDF
+
 	if kdf == nil {
 		kdf = FastKDF
 	}
+
 	a := []string{"--type", "luks2", "--cipher", f.Cipher, "--key-size", strconv.Itoa(f.KeyBits), "--sector-size",
 		strconv.Itoa(f.Sector), "--hash", f.Hash}
+
 	return append(append(a, kdf...), f.Extra...)
 }
 
@@ -77,11 +87,14 @@ func (f Format) EncSector() int {
 	if f.Version == 1 {
 		return 512
 	}
+
 	return f.Sector
 }
 
 // PlainIVs reports whether the IVs are 32 bits ("plain"), repeating every 2 TiB.
-func (f Format) PlainIVs() bool { return strings.HasSuffix(f.Cipher, "-plain") }
+func (f Format) PlainIVs() bool {
+	return strings.HasSuffix(f.Cipher, "-plain")
+}
 
 func (f Format) String() string {
 	return "LUKS" + strconv.Itoa(f.Version) + " " + f.Cipher + "-" + strconv.Itoa(f.KeyBits) + "/" + strconv.Itoa(f.EncSector())

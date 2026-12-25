@@ -36,39 +36,51 @@ if ($LASTEXITCODE) { throw "icacls: $LASTEXITCODE" }
 mkdir '%[1]s\usual' | Out-Null
 [IO.File]::WriteAllText('%[1]s\usual.txt', '')
 [IO.File]::WriteAllText('%[2]s', 'an ACL set twice')`, v.Path("acls"), v.Path("again.txt")), time.Minute)
+
 	btrtest(c, "mknod", v.Path("acls")+" asked d")
 	btrtest(c, "mknod", v.Path("acls")+" asked.txt f")
 	btrtest(c, "aclagain", v.Path("again.txt")+" O:BAG:BAD:P(A;;FA;;;BA)(A;;FA;;;SY)(A;;0x1200a9;;;BG)")
+
 	again := sddl("again.txt")
+
 	c.Expect(strings.Contains(again, "D:P") && strings.Contains(again, ";;;BG)"), "B26: the ACL isn't the one that was set: %s", again)
 
 	var wrong []string // (each is a fault of its own: all of them are told)
 	try := func(what, command, args string) {
 		out, ok := tryBtrtest(c, command, args)
+
 		c.Logf("B26, %s: %s", what, out)
+
 		if !ok {
 			wrong = append(wrong, what+": "+out)
 		}
 	}
+
 	try("one name, many threads", "mknods", v.Letter+" 5000")
+
 	kinds := filesOfEachKind(c, v)
+
 	for _, when := range []string{"", " after a remount"} {
 		if when != "" {
 			v.Remount()
 			try("opened by ID", "byid", kinds)
 		}
+
 		for _, ext := range []string{"", ".txt"} {
 			// (the owner may differ: the stream gives it to a received file)
 			_, usual, _ := strings.Cut(sddl(`acls\usual`+ext), "D:")
 			_, asked, _ := strings.Cut(sddl(`acls\asked`+ext), "D:")
+
 			if usual != asked {
 				wrong = append(wrong, fmt.Sprintf("ACLs inherited%s, usual%s and asked%s:\n%s\n%s", when, ext, ext, usual, asked))
 			}
 		}
+
 		if now := sddl("again.txt"); now != again {
 			wrong = append(wrong, fmt.Sprintf("the ACL set again%s:\n%s\nnot\n%s", when, now, again))
 		}
 	}
+
 	try("a name shorter than the padding of the request's structure", "mknod", v.Path("acls")+" a f")
 	// last: it crashed Windows
 	c.Logf("B26: %s", strings.TrimSpace(btrtest(c, "snapvolume", v.Letter)))
@@ -79,10 +91,13 @@ mkdir '%[1]s\usual' | Out-Null
 // filesOfEachKind makes them in a folder, for btrtest byid.
 func filesOfEachKind(c *harness.Ctx, v *harness.Volume) string {
 	dir := v.Path("kinds")
+
 	c.MustPS(fmt.Sprintf(`mkdir '%[1]s','%[1]s\dir' -ErrorAction Stop | Out-Null
 [IO.File]::WriteAllText('%[1]s\file', 'x'); cmd /c mklink '%[1]s\sym' file | Out-Null`, dir), time.Minute)
+
 	for _, node := range []string{"chr c 1 3", "blk b 8 1", "fifo p", "sock s"} {
 		btrtest(c, "mknod", dir+" "+node)
 	}
+
 	return dir
 }

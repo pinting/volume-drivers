@@ -39,9 +39,11 @@ var checks = map[string]func(t *testing.T, walker, img string){
 func checkNotData(t *testing.T, walker, img string) {
 	for _, p := range []string{"/short", "/fifo"} {
 		out, err := exec.Command(walker, img, "cat", p).CombinedOutput()
+
 		if err == nil && p == "/short" { // a FIFO has no data: size 0 reads nothing
 			t.Errorf("reading %s as data succeeded: %q", p, out)
 		}
+
 		if strings.Contains(string(out), "corrupt") {
 			t.Errorf("reading %s as data reports corruption:\n%s", p, out)
 		}
@@ -52,6 +54,7 @@ func checkHtreeDepth(dir string, levels int) func(t *testing.T, walker, img stri
 	return func(t *testing.T, walker, img string) {
 		out := run(t, "debugfs", "-R", "htree "+dir, img)
 		want := fmt.Sprintf("Indirect levels: %d", levels)
+
 		if !strings.Contains(out, want) {
 			t.Errorf("%s isn't an htree with %d index levels:\n%s", dir, levels, tail(out[:min(len(out), 600)]))
 		}
@@ -68,10 +71,12 @@ func checkCasefold(t *testing.T, walker, img string) {
 	} {
 		got := strings.TrimSpace(run(t, walker, img, "lookup", q.path))
 		exact := strings.TrimSpace(run(t, walker, img, "lookup", "/cf/"+q.want))
+
 		if got == "ENOENT" || got != exact {
 			t.Errorf("casefolded lookup %s: %s, want %s (%s)", q.path, got, exact, q.want)
 		}
 	}
+
 	// outside the casefolded directory lookups stay exact
 	if got := strings.TrimSpace(run(t, walker, img, "lookup", "/A.TXT")); got != "ENOENT" {
 		t.Errorf("lookup /A.TXT outside the casefolded directory: %s", got)
@@ -85,16 +90,22 @@ func checkJournalReplay(t *testing.T, walker, img string) {
 	if err := ext4img.DirtyJournal(img); err != nil {
 		t.Fatal(err)
 	}
+
 	got := run(t, walker, img, "cat", "/a.txt")
+
 	if got != "JJJJJJ" { // a.txt is 6 bytes
 		t.Errorf("a.txt after replay into memory: %q", got)
 	}
+
 	cp := img + ".fsck"
+
 	copyFile(t, img, cp)
 	exec.Command("e2fsck", "-fy", cp).Run()
+
 	if got := run(t, "debugfs", "-R", "cat /a.txt", cp); !strings.Contains(got, "JJJJJJ") {
 		t.Errorf("e2fsck's replay gives %q", got)
 	}
+
 	// the image wasn't written: still needs recovery
 	if !strings.Contains(run(t, "dumpe2fs", "-h", img), "needs_recovery") {
 		t.Error("the read-only mount wrote the image")

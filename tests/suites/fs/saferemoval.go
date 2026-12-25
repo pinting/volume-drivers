@@ -26,6 +26,7 @@ func init() {
 		Title: "\"Safely remove\" of a plain USB disk with the FS mounted: vetoed while a file is open, " +
 			"allowed when idle; what was written just before is on the disk; replug reads it back",
 	})
+
 	harness.Register(harness.Test{
 		ID:         "F23",
 		Name:       "polite-unplug",
@@ -42,17 +43,20 @@ func init() {
 func safeRemoval(c *harness.Ctx) {
 	files := image.Files{"a.bin": pattern.Bytes(c.Seed, 22, 777777)}
 	v := c.NewVolume(harness.VolumeSpec{ID: "f22", Size: 128 * MiB, Removable: true})
+
 	putFiles(c, v, files)
 
 	// vetoed while a file is open; the volume stays as it was
 	holder := c.HoldOpen(v.Path("held.txt"))
 	out := c.Eject("f22")
+
 	c.Expect(strings.Contains(out, "EJECT_VETOED"), "safe removal not vetoed with a file open:\n%s", out)
 	c.Expect(c.SHA(v.Path("a.bin")) == files.Tree()["a.bin"], "a.bin unreadable or wrong after the vetoed removal")
 	c.G.Kill(holder)
 
 	// idle: allowed, and a file written just before (not flushed) is on the disk
 	want := writeLate(c, v, files)
+
 	c.EjectIdle("f22")
 	v.Unplug()
 	v.HostVerify(want, "held.txt")
@@ -73,7 +77,9 @@ func safeRemoval(c *harness.Ctx) {
 func politeUnplug(c *harness.Ctx) {
 	files := image.Files{"a.bin": pattern.Bytes(c.Seed, 23, 555555)}
 	v := c.NewVolume(harness.VolumeSpec{ID: "f23", Size: 256 * MiB, NVMe: true})
+
 	putFiles(c, v, files)
+
 	want := writeLate(c, v, files)
 
 	// Explorer showing a folder doesn't stand in the way: told that the disk is to go, it closes its handles
@@ -83,6 +89,7 @@ func politeUnplug(c *harness.Ctx) {
 	if err := c.VM.Detach("f23"); err != nil {
 		c.Fatalf("the polite unplug of the disk, with Explorer showing its volume, failed (refused?): %v", err)
 	}
+
 	c.Must(c.G.WaitDriveGone(v.Letter, 30*time.Second), "after the unplug")
 
 	v.HostVerify(want)
@@ -96,7 +103,9 @@ func politeUnplug(c *harness.Ctx) {
 // has to hold then: it and files.
 func writeLate(c *harness.Ctx, v *harness.Volume, files image.Files) image.Tree {
 	late := strings.Repeat("written just before the disk goes. ", 300)
+
 	c.MustPS(fmt.Sprintf("[IO.File]::WriteAllText('%s', '%s')", v.Path("late.txt"), late), time.Minute)
+
 	return image.Merge(files.Tree(), image.Files{"late.txt": []byte(late)}.Tree())
 }
 
@@ -104,11 +113,15 @@ func writeLate(c *harness.Ctx, v *harness.Volume, files image.Files) image.Tree 
 func expectReadBack(c *harness.Ctx, v *harness.Volume, want image.Tree, when string) {
 	for _, name := range []string{"a.bin", "late.txt"} {
 		got := c.SHA(v.Path(name))
+
 		if got == want[name] {
 			continue
 		}
+
 		time.Sleep(5 * time.Second)
+
 		again := c.PS(fmt.Sprintf(`$p = '%s'; "LEN=$((Get-Item $p).Length)"; "HASH=$((Get-FileHash $p -Algorithm SHA256).Hash.ToLower())"`, v.Path(name)), 2*time.Minute)
+
 		c.Fatalf("%s wrong %s: read %q, want %s; 5 s later:\n%s\n%s", name, when, got, want[name], again.Stdout, again.Stderr)
 	}
 }

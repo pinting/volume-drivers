@@ -59,6 +59,7 @@ func anyRequest(c *harness.Ctx) {
 	seconds := harness.EnvInt("F45_SECONDS", 150)
 	user := c.StandardUser()
 	v := c.NewVolume(harness.VolumeSpec{ID: "f45", Size: 512 * MiB, NVMe: fsxOnNVMe(c)})
+
 	c.MustPS(harness.RenderPS(`
 New-Item -ItemType Directory '{{l}}:\any', '{{l}}:\kept' | Out-Null
 $r = New-Object Random 45
@@ -66,9 +67,11 @@ foreach ($n in 1..40) { $b = New-Object byte[] ($n * 7001); $r.NextBytes($b); [I
 icacls '{{l}}:\any' /grant 'Users:(OI)(CI)F' | Out-Null
 icacls '{{l}}:\kept' /inheritance:r /grant 'Administrators:(OI)(CI)F' 'SYSTEM:(OI)(CI)F' 'Users:(OI)(CI)RX' | Out-Null
 `, map[string]string{"l": v.Letter}), 5*time.Minute)
+
 	want := c.GuestTree(v.Path("kept"))
 
 	tried := strings.TrimSpace(user.Out(harness.RenderPS(lockAndDismount, map[string]string{"l": v.Letter}), 2*time.Minute))
+
 	c.Expect(strings.Count(tried, "\n") == 17 && !strings.Contains(tried, "done") && !strings.Contains(tried, "read 4096"),
 		"F45: a user may lock, dismount or read the volume:\n%s", tried)
 
@@ -76,23 +79,31 @@ icacls '{{l}}:\kept' /inheritance:r /grant 'Administrators:(OI)(CI)F' 'SYSTEM:(O
 	const log = `C:\Users\Public\anyreq.txt`
 	pid, err := user.Spawn(fmt.Sprintf(`cmd /c %s %s %d %d \Device\WinLUKS \Device\WinExt4 \Btrfs > %s 2>&1`,
 		c.Tool("anyreq.exe"), v.Path("any"), c.Seed, seconds, log))
+
 	c.Must(err, "sending random requests")
+
 	var out string
+
 	for deadline := time.Now().Add(10 * time.Minute); ; {
 		ended := c.G.WaitExit(pid, time.Second) == nil
 		out = strings.TrimSpace(c.MustPS("Get-Content -Raw "+log, time.Minute))
+
 		if ended {
 			break
 		}
+
 		if strings.Contains(out, "STUCK") || time.Now().After(deadline) {
 			c.G.Stuck()
+
 			break
 		}
 	}
+
 	c.Logf("F45: %s", out)
 	c.Expect(strings.Contains(out, "ANYREQ_DONE"), "F45: %s", out)
 
 	diffs := image.Compare(want, c.GuestTree(v.Path("kept")))
+
 	c.Expect(len(diffs) == 0, "F45: files that the user may only read changed: %s", report.Head(strings.Join(diffs, "; "), 1500))
 
 	// what the user made (in the root, too, by a rename to half a name) may have any owner, permissions and reparse
@@ -108,6 +119,7 @@ foreach ($i in Get-ChildItem -Force '{{l}}:\' | Where-Object Name -notin 'kept',
 }
 Get-ChildItem -Force -Name '{{l}}:\' | Where-Object { $_ -notin 'kept', 'System Volume Information', '$RECYCLE.BIN' }`,
 		map[string]string{"l": v.Letter}), 5*time.Minute).Stdout
+
 	c.Expect(strings.TrimSpace(left) == "", "F45: the user's files can't be deleted: %s", left)
 	settled(c, v)
 }

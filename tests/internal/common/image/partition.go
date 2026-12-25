@@ -27,33 +27,45 @@ func GPTDisk(path string, parts []Part, size int64) ([]int64, error) {
 	if err := Sparse(path, size); err != nil {
 		return nil, err
 	}
+
 	args := []string{"sgdisk", "-o"}
+
 	for i, p := range parts {
 		n := i + 1
 		args = append(args, fmt.Sprintf("-n%d:0:+%dK", n, p.Size/1024), fmt.Sprintf("-t%d:%s", n, p.GPT), fmt.Sprintf("-c%d:part%d", n, n))
 	}
+
 	if _, err := hostexec.Must(nil, append(args, path)...); err != nil {
 		return nil, err
 	}
+
 	first := regexp.MustCompile(`First sector: (\d+)`)
 	var offs []int64
+
 	for i, p := range parts {
 		r, err := hostexec.Must(nil, "sgdisk", "-i", strconv.Itoa(i+1), path)
+
 		if err != nil {
 			return nil, err
 		}
+
 		m := first.FindStringSubmatch(string(r.Stdout))
+
 		if m == nil {
 			return nil, fmt.Errorf("sgdisk -i %d: no first sector", i+1)
 		}
+
 		lba, _ := strconv.ParseInt(m[1], 10, 64)
+
 		if p.Source != "" {
 			if err := CopyRegion(p.Source, 0, path, lba*512, p.Size, false); err != nil {
 				return nil, err
 			}
 		}
+
 		offs = append(offs, lba*512)
 	}
+
 	return offs, nil
 }
 
@@ -63,18 +75,23 @@ func MBRDisk(path string, parts []Part, size int64, sector int) ([]int64, error)
 	if err := Sparse(path, size); err != nil {
 		return nil, err
 	}
+
 	mbr := partitionTable()
 	_, _ = rand.Read(mbr[440:444]) // disk signature
 	var offs []int64
 	pos := MiB
+
 	for i, p := range parts {
 		putEntry(mbr, i, p.MBR, pos/int64(sector), p.Size/int64(sector))
+
 		if err := CopyRegion(p.Source, 0, path, pos, p.Size, false); err != nil {
 			return nil, err
 		}
+
 		offs = append(offs, pos)
 		pos += (p.Size + MiB - 1) / MiB * MiB
 	}
+
 	return offs, WriteAt(path, 0, mbr)
 }
 
@@ -82,14 +99,18 @@ func MBRDisk(path string, parts []Part, size int64, sector int) ([]int64, error)
 func partitionTable() []byte {
 	b := make([]byte, 512)
 	b[510], b[511] = 0x55, 0xaa
+
 	return b
 }
 
 // putEntry fills in entry i of a partition table: n sectors from lba on.
 func putEntry(table []byte, i int, typ byte, lba, n int64) {
 	e := table[446+16*i:]
+
 	copy(e[1:4], []byte{0xfe, 0xff, 0xff}) // (the CHS addresses: none)
+
 	e[4] = typ
+
 	copy(e[5:8], []byte{0xfe, 0xff, 0xff})
 	binary.LittleEndian.PutUint32(e[8:], uint32(lba))
 	binary.LittleEndian.PutUint32(e[12:], uint32(n))
@@ -98,17 +119,22 @@ func putEntry(table []byte, i int, typ byte, lba, n int64) {
 // MBRPartition returns the byte offset and length of MBR partition n (1-based) of a disk image.
 func MBRPartition(path string, n, sector int) (int64, int64, error) {
 	b, err := ReadAt(path, 0, 512)
+
 	if err != nil {
 		return 0, 0, err
 	}
+
 	if b[510] != 0x55 || b[511] != 0xaa {
 		return 0, 0, fmt.Errorf("%s: no MBR", path)
 	}
+
 	e := b[446+16*(n-1):]
 	lba, cnt := int64(binary.LittleEndian.Uint32(e[8:])), int64(binary.LittleEndian.Uint32(e[12:]))
+
 	if e[4] == 0 || cnt == 0 {
 		return 0, 0, fmt.Errorf("%s: partition %d is empty", path, n)
 	}
+
 	return lba * int64(sector), cnt * int64(sector), nil
 }
 
@@ -119,35 +145,47 @@ func MBRLogicalDisk(path string, parts []Part, size int64, sector int) ([]int64,
 	if err := Sparse(path, size); err != nil {
 		return nil, err
 	}
+
 	s := int64(sector)
 	extStart := MiB
 	pos := extStart
 	var offs []int64
 	type ebr struct{ at, part, next int64 }
 	var ebrs []ebr
+
 	for _, p := range parts {
 		start := pos + MiB
 		offs = append(offs, start)
+
 		if err := CopyRegion(p.Source, 0, path, start, p.Size, false); err != nil {
 			return nil, err
 		}
+
 		ebrs = append(ebrs, ebr{at: pos, part: start})
 		pos = start + (p.Size+MiB-1)/MiB*MiB
 	}
+
 	for i, e := range ebrs {
 		b := partitionTable()
+
 		putEntry(b, 0, parts[i].MBR, (e.part-e.at)/s, parts[i].Size/s)
+
 		if i+1 < len(ebrs) {
 			next := ebrs[i+1]
 			end := next.part + (parts[i+1].Size+MiB-1)/MiB*MiB
+
 			putEntry(b, 1, 0x05, (next.at-extStart)/s, (end-next.at)/s)
 		}
+
 		if err := WriteAt(path, e.at, b); err != nil {
 			return nil, err
 		}
 	}
+
 	mbr := partitionTable()
 	_, _ = rand.Read(mbr[440:444])
+
 	putEntry(mbr, 0, 0x0F, extStart/s, (pos-extStart)/s)
+
 	return offs, WriteAt(path, 0, mbr)
 }

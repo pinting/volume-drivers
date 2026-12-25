@@ -29,11 +29,15 @@ var everydayScript string
 
 func everyday(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "f29", Size: 1536 * MiB, NVMe: fsxOnNVMe(c)})
+
 	c.PushTree()
+
 	out := c.PS(fmt.Sprintf("$V = '%s:'; $Tools = '%s'\n%s", v.Letter, strings.TrimSuffix(c.Tool(""), `\`), everydayScript), 30*time.Minute).Stdout
+
 	c.Logf("F29:\n%s", strings.TrimSpace(out))
 	c.Expect(strings.Contains(out, "EVERYDAY_DONE") && !strings.Contains(out, "FAIL"), "F29: %s", report.Tail(out, 4000))
 	settled(c, v)
+
 	if fsxOnNVMe(c) {
 		NVMeStarts(c)
 	}
@@ -44,6 +48,7 @@ func everyday(c *harness.Ctx) {
 // couldn't unload, and no NVMe disk started any more until a restart.
 func NVMeStarts(c *harness.Ctx) {
 	img := c.Path("next.img")
+
 	c.Must(image.Sparse(img, 64*MiB), "creating %s", img)
 	c.Attach("f29next", img, harness.DiskOpts{NVMe: true})
 	c.Detach("f29next")

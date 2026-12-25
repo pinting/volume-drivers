@@ -24,6 +24,7 @@ func init() {
 func kernelMemory(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "f44", Size: 512 * MiB, NVMe: fsxOnNVMe(c)})
 	out := c.PS(fmt.Sprintf("%s %s 300 2>&1 | Out-String -Width 400", c.Tool("pool.exe"), v.Path("pool")), 20*time.Minute).Stdout
+
 	c.Expect(strings.Contains(out, "POOL_DONE"), "F44: %s", out)
 	c.Logf("F44:\n%s", strings.TrimSpace(out))
 	c.Expect(!strings.Contains(out, "LEAK"), "F44: %s", out)

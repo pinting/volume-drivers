@@ -28,6 +28,7 @@ func (p Profile) SourceKey() string {
 	case p.O.BigXattr:
 		return "ea"
 	}
+
 	return "base"
 }
 
@@ -40,6 +41,7 @@ func Profiles() []Profile {
 	ea.BigXattr = true
 	cf := base
 	cf.Casefold = true
+
 	return []Profile{
 		{Name: "default", SizeMB: 128, O: base},
 		{Name: "4k-sectors", SizeMB: 128, Sector: 4096, O: base},

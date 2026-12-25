@@ -31,9 +31,11 @@ func readonlyTrimFS(c *harness.Ctx) {
 		"ro.txt":  []byte("read only\r\n"),
 		"big.bin": pattern.Bytes(c.Seed, 14, 3*MiB),
 	}
+
 	sums := files.Tree()
 
 	v := c.NewVolume(harness.VolumeSpec{ID: "f9", Size: 256 * MiB})
+
 	putFiles(c, v, files)
 	v.Eject()
 
@@ -45,6 +47,7 @@ func readonlyTrimFS(c *harness.Ctx) {
 
 func testReadOnlyMounts(c *harness.Ctx, v *harness.Volume, sums image.Tree) {
 	origHash, err := image.FileSHA256(v.Image)
+
 	c.Must(err, "hashing container image")
 
 	cases := []struct {
@@ -55,20 +58,26 @@ func testReadOnlyMounts(c *harness.Ctx, v *harness.Volume, sums image.Tree) {
 		{"--readonly", harness.DiskOpts{}, "--readonly"},
 		{"write-protected media", harness.DiskOpts{ReadOnly: true}, ""},
 	}
+
 	for _, tc := range cases {
 		diskNum := c.Attach("f9", v.Image, tc.diskOpts)
+
 		c.Open(fmt.Sprintf("disk%d", diskNum), pw, "--letter "+v.Letter+" "+tc.openArgs)
 		c.Expect(strings.Contains(c.Status(), "read-only"), "%s: status does not report read-only", tc.desc)
 
 		out := c.PS(fmt.Sprintf(`Set-Content %[1]s:\new.txt 'x' -ErrorAction SilentlyContinue; Test-Path %[1]s:\new.txt`, v.Letter), 0).Stdout
+
 		c.Expect(strings.Contains(out, "False"), "%s: allowed write to read-only volume", tc.desc)
+
 		for name, wantHash := range sums {
 			c.Expect(c.SHA(v.Path(name)) == wantHash, "%s: %s read back wrong", tc.desc, name)
 		}
+
 		c.Close(v.Letter + ":")
 		c.Detach("f9")
 
 		gotHash, err := image.FileSHA256(v.Image)
+
 		c.Must(err, "hashing container image")
 		c.Expect(gotHash == origHash, "%s: read-only container image was modified", tc.desc)
 	}
@@ -79,19 +88,26 @@ func testTrimPropagation(c *harness.Ctx, v *harness.Volume, sums image.Tree) {
 	for _, allow := range []bool{false, true} {
 		diskNum := c.Attach("f9", v.Image, harness.DiskOpts{NVMe: true})
 		args := "--letter " + v.Letter
+
 		if allow {
 			args += " --allow-discards"
 		}
+
 		c.Open(fmt.Sprintf("disk%d", diskNum), pw, args)
+
 		st := c.Status()
+
 		c.Expect(strings.Contains(st, "discards") == allow, "status discards mismatch (want %v):\n%s", allow, st)
 
 		unmaps, zeros, trims := trimmedByDelete(c, v, allow)
+
 		c.ExpectChkdsk(v.Letter)
 		c.Expect(c.SHA(v.Path("big.bin")) == sums["big.bin"], "big.bin damaged by TRIM")
 		c.Close(v.Letter + ":")
 		c.Detach("f9")
+
 		zeros = zeroBlocks(c, v) - zeros
+
 		c.Logf("TRIM allow=%v: %d requests passed down, %d unmaps, %d more zero blocks of 4 KiB", allow, trims, unmaps, zeros)
 
 		if !allow {
@@ -108,6 +124,7 @@ func testTrimPropagation(c *harness.Ctx, v *harness.Volume, sums image.Tree) {
 // blocks were zero before the delete, and how many requests WinLUKS passed down.
 func trimmedByDelete(c *harness.Ctx, v *harness.Volume, allow bool) (unmaps, zerosBefore int64, trims int) {
 	before, err := c.VM.BlockStats("f9")
+
 	c.Must(err, "block stats")
 	c.MustPS(harness.RenderPS(`
 $buf = New-Object byte[] 1048576
@@ -117,28 +134,39 @@ for ($i = 0; $i -lt 64; $i++) { $f.Write($buf, 0, $buf.Length) }
 $f.Flush($true)
 $f.Close()
 `, map[string]string{"path": v.Path("trimme.bin")}), 10*time.Minute)
+
 	zerosBefore = zeroBlocks(c, v)
+
 	c.MustPS(fmt.Sprintf(`Remove-Item %s`, v.Path("trimme.bin")), 2*time.Minute)
 
 	patience := 45 * time.Second
+
 	if allow && c.FS.Caps().Trim {
 		patience = 2 * time.Minute
 	}
+
 	if wait.Until(patience, 5*time.Second, func() bool {
 		trims = luks.TrimCount(c.Status())
+
 		return trims > 0
 	}) {
 		time.Sleep(10 * time.Second) // for the rest of them
+
 		trims = luks.TrimCount(c.Status())
 	}
+
 	after, err := c.VM.BlockStats("f9")
+
 	c.Must(err, "block stats")
+
 	return after.UnmapOperations - before.UnmapOperations, zerosBefore, trims
 }
 
 func zeroBlocks(c *harness.Ctx, v *harness.Volume) int64 {
 	n, err := image.ZeroBlocks(v.Image, luks.DataOffset)
+
 	c.Must(err, "counting zero blocks")
+
 	return int64(n)
 }
 
@@ -146,7 +174,9 @@ func testPersistentAllowDiscardsFlag(c *harness.Ctx, v *harness.Volume) {
 	c.RewriteHeader(v.Container, func(md map[string]any) {
 		luks.Obj(md, "config")["flags"] = []any{"allow-discards"}
 	})
+
 	diskNum := c.Attach("f9", v.Image, harness.DiskOpts{})
+
 	c.Open(fmt.Sprintf("disk%d", diskNum), pw, "--letter "+v.Letter)
 	c.Expect(strings.Contains(c.Status(), "discards"), "persistent allow-discards LUKS2 header flag was ignored")
 	c.Close(v.Letter + ":")

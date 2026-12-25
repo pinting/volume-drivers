@@ -34,11 +34,14 @@ func oldHandles(c *harness.Ctx) {
 	var wrong []string
 	try := func(command, args string) {
 		out, ok := tryBtrtest(c, command, args)
+
 		c.Logf("B27: %s", out)
+
 		if !ok {
 			wrong = append(wrong, out)
 		}
 	}
+
 	try("oldhandles", v.Letter)
 	try("streams", v.Letter)
 	v.Remount()
@@ -46,6 +49,7 @@ func oldHandles(c *harness.Ctx) {
 	btrtest(c, "compress", v.Path("plain.bin")) // sets the flags; the data still has no checksums
 	btrtest(c, "compress", v.Path("other.bin"))
 	v.Eject()
+
 	if ok, out := v.HostCheckResult(); !ok { // (it goes through the data, too)
 		wrong = append(wrong, "the host's check: "+out)
 	}
@@ -56,12 +60,14 @@ func oldHandles(c *harness.Ctx) {
 		c.MustPS(fmt.Sprintf(`$b = New-Object byte[] 1MB; (New-Object Random 1).NextBytes($b); $f = [IO.File]::Create('%s:\%s')
 for ($i = 0; $i -lt %d; $i++) { $f.Write($b, 0, $b.Length) }; $f.Close()`, a.letter, name, size), 5*time.Minute)
 	}
+
 	// Windows restarts a disk by itself, too, when it first sees it after a boot: it goes, and comes back at once
 	out := c.PS(fmt.Sprintf(`$id = @(Get-PnpDevice -PresentOnly | Where-Object InstanceId -like 'USBSTOR*WLB27RD1*').InstanceId
 pnputil /restart-device "$id" | Out-Null; "restarted: $LASTEXITCODE"
 $there = $false; $why = ''
 for ($i = 0; $i -lt 30 -and -not $there; $i++) { Start-Sleep 1; try { $there = Test-Path %s:\ } catch { $why = "$_" } }
 if ($there) { 'BACK' } else { "not there: $why" }`, a.letter), 5*time.Minute).Stdout
+
 	c.Logf("B27: a disk of the array restarted: %s", strings.Join(strings.Fields(out), " "))
 	c.Expect(strings.Contains(out, "BACK"), "B27: the array after one of its disks was restarted: %s", out)
 	fill("before", 20)

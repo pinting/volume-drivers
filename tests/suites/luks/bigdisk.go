@@ -46,6 +46,7 @@ func patternAt(seed uint64, off, n int64, gen uint64) []byte {
 
 func bigDisk(c *harness.Ctx) {
 	bigDiskOracle(c)
+
 	for i, cfg := range BigConfigs {
 		bigDiskConfig(c, cfg, c.Seed*100+20+uint64(i))
 	}
@@ -58,64 +59,91 @@ func bigDiskOracle(c *harness.Ctx) {
 		const size = 8 * MiB
 		seed := c.Seed + 2000 + uint64(i)
 		ct := c.PatternContainer("l11o_"+strings.ReplaceAll(cfg.Name, "-", "_"), cfg.Format, size, seed)
+
 		for _, r := range [][2]int64{{0, 64 << 10}, {3 * MiB, 128 << 10}, {size - 64<<10, 64 << 10}} {
 			got, err := ct.DecryptRegion(r[0], r[1], "", 0)
+
 			c.Must(err, "decrypting")
 			c.Expect(bytes.Equal(got, patternAt(seed, r[0], r[1], 0)), "oracle: the host's decryption disagrees with cryptsetup on %s at %d", cfg.Name, r[0])
 		}
+
 		got, err := ct.DecryptRegion(0, 64<<10, "", int64(ct.Sector))
+
 		c.Must(err, "decrypting")
 		c.Expect(!bytes.Equal(got, patternAt(seed, int64(ct.Sector), 64<<10, 0)), "oracle: blind on %s (wrong IVs still decrypt)", cfg.Name)
 		os.Remove(ct.Path)
 	}
+
 	c.Logf("oracle: the host's decryption agrees with cryptsetup on every configuration")
 }
 
 func bigDiskConfig(c *harness.Ctx, cfg BigConfig, seed uint64) {
 	const twoTiB = int64(1) << 41 // 2^32 512-byte units
 	ct := c.Container("l11_"+strings.ReplaceAll(cfg.Name, "-", "_"), cfg.Format, bigPayload, "")
+
 	c.ProtectHeader(ct)
+
 	sec := int64(ct.Sector)
 	var regions [][2]int64
+
 	for _, r := range [][2]int64{{0, 64 << 10}, {4*GiB - 32<<10, 64 << 10}, {twoTiB - 64<<10, 128 << 10},
 		{twoTiB + 5*MiB, 64 << 10}, {bigPayload - MiB, MiB}} {
 		regions = append(regions, [2]int64{r[0] - r[0]%sec, r[1]})
 	}
+
 	// the read path, independently of the write path: the host puts data far out first
 	hostOff, hostLen := int64(2*TiB+512*GiB), int64(256<<10)
+
 	c.Must(ct.EncryptRegion(hostOff, patternAt(seed+1, hostOff, hostLen, 0)), "encrypting far out")
+
 	n := c.Attach("l11", ct.Path, harness.DiskOpts{Sector: cfg.DiskSector})
 	o := c.Open(fmt.Sprintf("disk%d", n), pw, "--no-letter")
+
 	if cfg.Format.PlainIVs() {
 		c.Expect(strings.Contains(o.Output, "repeats its IVs every 2 TiB"), "%s: no warning about the IVs that repeat past 2 TiB:\n%s", cfg.Name, o.Output)
 	}
+
 	st := c.Status()
+
 	c.Expect(strings.Contains(st, fmt.Sprintf("(%d bytes", int64(bigPayload))), "%s: the volume should be %d bytes:\n%s", cfg.Name, int64(bigPayload), st)
+
 	dev := guesttools.VolumeDevice(o.Volume)
+
 	region(c, cfg.Name+": data the host encrypted", dev, seed+1, 0, "check", hostOff, hostLen)
+
 	for _, r := range regions {
 		for _, verb := range []string{"write", "check"} {
 			region(c, cfg.Name, dev, seed, 3, verb, r[0], r[1])
 		}
 	}
+
 	out := blktest(c, guesttools.Edge(dev), 10*time.Minute)
+
 	c.Expect(strings.Contains(out, "BLKTEST_OK"), "%s: bounds checks on the 3 TiB volume failed:\n%s", cfg.Name, out)
 	c.Close(fmt.Sprint(o.Volume))
 	c.Detach("l11")
+
 	got, err := ct.DecryptRegion(hostOff, hostLen, "", 0)
+
 	c.Must(err, "decrypting")
 	c.Expect(bytes.Equal(got, patternAt(seed+1, hostOff, hostLen, 0)), "%s: the host's data far out changed", cfg.Name)
+
 	for _, r := range regions {
 		want := patternAt(seed, r[0], r[1], 3)
 		got, err := ct.DecryptRegion(r[0], r[1], "", 0)
+
 		c.Must(err, "decrypting")
+
 		if !bytes.Equal(got, want) {
 			k := int64(0)
+
 			for ; k < r[1] && bytes.Equal(got[k:k+512], want[k:k+512]); k += 512 {
 			}
+
 			c.Fatalf("%s: region %d+%d isn't encrypted as cryptsetup would: first bad unit at byte %d (512-byte unit %d)",
 				cfg.Name, r[0], r[1], r[0]+k, (r[0]+k)/512)
 		}
 	}
+
 	c.DoneWith(ct.Path)
 }

@@ -70,6 +70,7 @@ func Register(t Test) {
 			panic("duplicate test registration: " + t.ID + " (" + t.Name + ")")
 		}
 	}
+
 	registry = append(registry, &t)
 }
 
@@ -87,22 +88,28 @@ func Tests() []*Test {
 			return 2
 		}
 	}
+
 	sort.SliceStable(out, func(i, j int) bool {
 		gi, gj := group(out[i]), group(out[j])
+
 		if gi != gj {
 			return gi < gj
 		}
+
 		if out[i].OnlyFS != out[j].OnlyFS {
 			return out[i].OnlyFS < out[j].OnlyFS
 		}
+
 		return idNum(out[i].ID) < idNum(out[j].ID)
 	})
+
 	return out
 }
 
 // idNum is the number in a test ID ("F12": 12).
 func idNum(id string) int {
 	n, _ := strconv.Atoi(strings.TrimLeft(id, "ABCDEFGHIJKLMNOPQRSTUVWXYZ"))
+
 	return n
 }
 
@@ -119,8 +126,10 @@ func (i Instance) Name() string {
 		if i.Test.OnlyEnc != "" {
 			return i.Test.ID
 		}
+
 		return fmt.Sprintf("%s[none@%s]", i.Test.ID, i.Enc.Name())
 	}
+
 	return fmt.Sprintf("%s[%s@%s]", i.Test.ID, i.FS.Name(), i.Enc.Name())
 }
 
@@ -129,6 +138,7 @@ func (i Instance) LayerLabel() string {
 	if i.FS == nil {
 		return "block"
 	}
+
 	return "fs"
 }
 
@@ -152,12 +162,15 @@ func (s Selection) VerifierDrivers() []string {
 			drivers = append(drivers, name)
 		}
 	}
+
 	for _, e := range s.Encs {
 		add(e.DriverName())
 	}
+
 	for _, f := range s.FS {
 		add(f.DriverName())
 	}
+
 	return drivers
 }
 
@@ -177,19 +190,23 @@ func matchesPattern(inst Instance, patterns []string) bool {
 // otherwise run nothing, or something that was meant to be left out.
 func (s Selection) Check() error {
 	var insts []Instance
+
 	for _, t := range Tests() {
 		for _, e := range enc.All() {
 			insts = append(insts, Instance{Test: t, Enc: e})
+
 			for _, f := range fs.All() {
 				insts = append(insts, Instance{Test: t, Enc: e, FS: f})
 			}
 		}
 	}
+
 	for _, p := range slices.Concat(s.Only, s.Skip) {
 		if !slices.ContainsFunc(insts, func(i Instance) bool { return matchesPattern(i, []string{p}) }) {
 			return fmt.Errorf("no test is called %q (wltest list --enc all --fs none,all)", p)
 		}
 	}
+
 	return nil
 }
 
@@ -202,15 +219,19 @@ func (s Selection) Expand(lowResources bool) ([]Instance, []Skipped) {
 		if t.LowResources != lowResources {
 			continue
 		}
+
 		var cands []Instance
+
 		if t.RawBlock {
 			if !s.IncludeRaw {
 				continue
 			}
+
 			for _, e := range s.Encs {
 				if t.OnlyEnc != "" && t.OnlyEnc != e.Name() {
 					continue
 				}
+
 				cands = append(cands, Instance{Test: t, Enc: e})
 			}
 		} else {
@@ -218,6 +239,7 @@ func (s Selection) Expand(lowResources bool) ([]Instance, []Skipped) {
 				if t.OnlyFS != "" && t.OnlyFS != f.Name() {
 					continue
 				}
+
 				for _, e := range s.Encs {
 					cands = append(cands, Instance{Test: t, Enc: e, FS: f})
 				}
@@ -228,23 +250,29 @@ func (s Selection) Expand(lowResources bool) ([]Instance, []Skipped) {
 			if (len(s.Only) > 0 && !matchesPattern(inst, s.Only)) || matchesPattern(inst, s.Skip) || (t.Bench && len(s.Only) == 0) {
 				continue
 			}
+
 			// FS-specific tests pinned to a single encryption layer (e.g. raw ext4 disk layouts)
 			// are silently omitted for other layers unless explicitly requested.
 			if t.OnlyFS != "" && t.OnlyEnc != "" && t.OnlyEnc != inst.Enc.Name() {
 				continue
 			}
+
 			why := ""
+
 			if t.SkipOn != nil && inst.FS != nil {
 				why = t.SkipOn(inst.FS.Name(), inst.Enc.Encrypted())
 			}
+
 			switch {
 			case why != "":
 				skipped = append(skipped, Skipped{inst, why})
 			case t.OnlyEnc != "" && t.OnlyEnc != inst.Enc.Name():
 				why := t.OnlyEncWhy
+
 				if why == "" {
 					why = "requires encryption layer " + t.OnlyEnc
 				}
+
 				skipped = append(skipped, Skipped{inst, why})
 			case inst.FS != nil && t.Needs != nil && !t.Needs(inst.FS.Caps()):
 				skipped = append(skipped, Skipped{inst, inst.FS.Windows() + " has no " + t.NeedsWhat})
@@ -255,11 +283,13 @@ func (s Selection) Expand(lowResources bool) ([]Instance, []Skipped) {
 			}
 		}
 	}
+
 	return run, skipped
 }
 
 // isOwnDriver reports whether a file system's driver is one of ours (one the harness deploys).
 func isOwnDriver(f fs.FileSystem) bool {
 	_, ok := f.(fs.Driver)
+
 	return ok
 }

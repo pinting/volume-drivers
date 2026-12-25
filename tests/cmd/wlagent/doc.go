@@ -7,4 +7,6 @@ package main
 
 import "fmt"
 
-func main() { fmt.Println("wlagent runs in the test VM: build it with GOOS=windows") }
+func main() {
+	fmt.Println("wlagent runs in the test VM: build it with GOOS=windows")
+}

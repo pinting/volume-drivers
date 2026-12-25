@@ -50,60 +50,87 @@ var oracleConfigs = []oracleConfig{
 
 func rawOracle(c *harness.Ctx) {
 	const payload, epochs, ios = 64 * MiB, 10, 200
+
 	for i, cfg := range oracleConfigs {
 		c.Logf("L3 %s", cfg.name)
+
 		seed := c.Seed*100 + uint64(i)
 		ct := c.PatternContainer("l3_"+strings.ReplaceAll(cfg.name, "-", "_"), cfg.format, payload, seed)
 		img, base := ct.Path, int64(0)
+
 		if cfg.layout != "whole" {
 			img = c.Path("l3_disk.img")
 			parts := []image.Part{{Source: ct.Path, Size: ct.TotalSize(), GPT: "8300", MBR: 0x83}}
 			var offs []int64
 			var err error
+
 			if cfg.layout == "gpt" {
 				offs, err = image.GPTDisk(img, parts, ct.TotalSize()+4*MiB)
 			} else {
 				offs, err = image.MBRDisk(img, parts, ct.TotalSize()+2*MiB, 512)
 			}
+
 			c.Must(err, "making the %s disk", cfg.layout)
+
 			base = offs[0]
 		}
+
 		c.Protect(cfg.name, img, base, luks.DataOffset)
+
 		id := fmt.Sprintf("l3%d", i)
 		n := c.Attach(id, img, harness.DiskOpts{Sector: cfg.diskSector})
 		dev := fmt.Sprintf("disk%d", n)
+
 		if cfg.layout != "whole" {
 			dev += "p1"
 		}
+
 		vol := c.Open(dev, pw, "--no-letter").Volume
 		sector := sectorOf(ct, cfg.diskSector)
 		st := c.Status()
+
 		c.Expect(strings.Contains(st, fmt.Sprintf("%d-byte sectors", sector)), "%s: the volume should have %d-byte sectors:\n%s", cfg.name, sector, st)
+
 		mapFile := c.Tool("l3_map.txt")
+
 		runBlk(c, cfg.name, guesttools.BlkRun{Device: guesttools.VolumeDevice(vol), Seed: seed, Epochs: epochs, IOs: ios,
 			Threads: cfg.threads, MaxSectors: cfg.maxSectors, MapOut: mapFile, Flags: guesttools.DefaultVerify})
+
 		eout := blktest(c, guesttools.Edge(guesttools.VolumeDevice(vol)), 10*time.Minute)
+
 		c.Expect(strings.Contains(eout, "BLKTEST_OK"), "%s: bounds/alignment checks failed:\n%s", cfg.name, eout)
+
 		odd := map[string]bool{}
+
 		for _, m := range regexp.MustCompile(`off alignment: (exact|refused)`).FindAllStringSubmatch(eout, -1) {
 			odd[m[1]] = true
 		}
+
 		var kinds []string
+
 		for k := range odd {
 			kinds = append(kinds, k)
 		}
+
 		sort.Strings(kinds)
+
 		big := len(regexp.MustCompile(`MiB transfer at \d+ \(not aligned to it\): exact`).FindAllString(eout, -1))
+
 		c.Logf("%s: edges fine; odd-address buffers %s, %d big transfer(s) exact", cfg.name, strings.Join(kinds, "/"), big)
+
 		mapText := c.Text(mapFile)
+
 		c.Close(fmt.Sprint(vol))
 		c.Detach(id)
+
 		if base != 0 {
 			c.Must(image.CopyRegion(img, base, ct.Path, 0, ct.TotalSize(), false), "copying the container out")
 		}
+
 		// edge wrote and restored the last sector: the content is unchanged
 		hostVerifyBlk(c, ct, pattern.NewSchedule(seed, payload, sector, ios, cfg.maxSectors, 0), epochs, mapText)
 		c.DoneWith(img)
+
 		if img != ct.Path {
 			_ = os.Remove(ct.Path)
 		}

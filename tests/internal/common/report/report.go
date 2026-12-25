@@ -17,6 +17,7 @@ var mu sync.Mutex
 func Logf(format string, args ...any) {
 	mu.Lock()
 	defer mu.Unlock()
+
 	fmt.Fprintf(os.Stdout, "%s %s\n", time.Now().Format("15:04:05"), fmt.Sprintf(format, args...))
 }
 
@@ -25,6 +26,7 @@ func Tail(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
+
 	return s[len(s)-n:]
 }
 
@@ -33,5 +35,6 @@ func Head(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
+
 	return s[:n]
 }

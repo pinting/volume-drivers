@@ -20,24 +20,30 @@ func (s *Server) failed(err error) error {
 	if err != nil && s.err == nil && s.f != nil { // (nil: stopped)
 		s.err = fmt.Errorf("the host can't store %s: %w", s.path, err)
 	}
+
 	return err
 }
 
 // durable reads what the medium holds (zeros past the image's end).
 func (s *Server) durable(off, n int64) ([]byte, error) {
 	b := make([]byte, n)
+
 	if _, err := s.f.ReadAt(b, off); err != nil && !errors.Is(err, io.EOF) {
 		return nil, s.failed(err)
 	}
+
 	return b, nil
 }
 
 func (s *Server) store(atom int64, b []byte) error {
 	_, err := s.f.WriteAt(b, atom*s.atom)
+
 	return s.failed(err)
 }
 
-func newest(versions [][]byte) []byte { return versions[len(versions)-1] }
+func newest(versions [][]byte) []byte {
+	return versions[len(versions)-1]
+}
 
 // unreadable tells whether a read hits one of the bad parts (see FailReads).
 func (s *Server) unreadable(off, n int64) bool {
@@ -48,6 +54,7 @@ func (s *Server) unreadable(off, n int64) bool {
 			}
 		}
 	}
+
 	return false
 }
 
@@ -57,25 +64,31 @@ func (s *Server) unwritable(off, n int64) bool {
 
 func (s *Server) read(off, n int64) ([]byte, error) {
 	out, err := s.durable(off, n)
+
 	if err != nil || len(s.pending) == 0 {
 		return out, err
 	}
+
 	for a := off / s.atom; a <= (off+n-1)/s.atom; a++ {
 		if v := s.pending[a]; len(v) > 0 {
 			st := a * s.atom
 			lo, hi := max(st, off), min(st+s.atom, off+n)
+
 			copy(out[lo-off:hi-off], newest(v)[lo-st:hi-st])
 		}
 	}
+
 	return out, nil
 }
 
 func (s *Server) write(off int64, data []byte, fua bool) error {
 	n := int64(len(data))
+
 	for a := off / s.atom; a <= (off+n-1)/s.atom; a++ {
 		st := a * s.atom
 		lo, hi := max(st, off), min(st+s.atom, off+n)
 		nv := make([]byte, s.atom)
+
 		if hi-lo < s.atom { // part of an atom: the rest stays as it is
 			if v := s.pending[a]; len(v) > 0 {
 				copy(nv, newest(v))
@@ -85,29 +98,36 @@ func (s *Server) write(off int64, data []byte, fua bool) error {
 				copy(nv, old)
 			}
 		}
+
 		copy(nv[lo-st:hi-st], data[lo-off:hi-off])
+
 		if len(s.bad) > 0 && hi-lo == s.atom {
 			s.healed[a] = true
 		}
+
 		if fua {
 			if err := s.store(a, nv); err != nil {
 				return err
 			}
+
 			s.forget(a)
 		} else {
 			if len(s.pending[a]) == 0 {
 				s.order = append(s.order, a)
 			}
+
 			s.pending[a] = append(s.pending[a], nv)
 			s.held += s.atom
 		}
 	}
+
 	return s.shrink()
 }
 
 // forget drops an atom from the cache.
 func (s *Server) forget(a int64) {
 	s.held -= int64(len(s.pending[a])) * s.atom
+
 	delete(s.pending, a)
 }
 
@@ -116,13 +136,16 @@ func (s *Server) shrink() error {
 	for s.held > maxCache && len(s.order) > 0 {
 		a := s.order[0]
 		s.order = s.order[1:]
+
 		if v := s.pending[a]; len(v) > 0 {
 			if err := s.store(a, newest(v)); err != nil {
 				return err
 			}
+
 			s.forget(a)
 		}
 	}
+
 	return nil
 }
 
@@ -135,8 +158,12 @@ func (s *Server) flush() error {
 			return err
 		}
 	}
+
 	s.empty()
+
 	return nil
 }
 
-func (s *Server) empty() { s.pending, s.order, s.held = map[int64][][]byte{}, nil, 0 }
+func (s *Server) empty() {
+	s.pending, s.order, s.held = map[int64][][]byte{}, nil, 0
+}

@@ -26,6 +26,7 @@ import (
 func register(t harness.Test) {
 	t.OnlyFS = "ext4"
 	t.OnlyEnc = "none"
+
 	harness.Register(t)
 }
 
@@ -40,8 +41,10 @@ type ext4Part struct {
 func e4walker(c *harness.Ctx) string {
 	return c.Cache("e4walk", func() any {
 		out := filepath.Join(c.Root, "build", "e4walk")
+
 		c.Must(os.MkdirAll(filepath.Dir(out), 0o755), "creating build dir for e4walk")
 		c.Must(ext4img.BuildWalker(c.Root, out, ""), "building e4walk")
+
 		return out
 	}).(string)
 }
@@ -49,8 +52,10 @@ func e4walker(c *harness.Ctx) string {
 func e4source(c *harness.Ctx, opts ext4img.Opts, key string) string {
 	return c.Cache("e4src-"+key, func() any {
 		dir := c.SharedRAMPath("e4src-" + key)
+
 		os.RemoveAll(dir)
 		c.Must(ext4img.MakeSource(dir, opts), "making ext4 source tree %s", key)
+
 		return dir
 	}).(string)
 }
@@ -58,34 +63,47 @@ func e4source(c *harness.Ctx, opts ext4img.Opts, key string) string {
 func buildProfile(c *harness.Ctx, p ext4img.Profile) ext4Part {
 	src := e4source(c, p.O, p.SourceKey())
 	img := c.Path("e4_" + p.Name + ".img")
+
 	c.Must(ext4img.Build(p, src, img), "building profile image %s", p.Name)
+
 	return ext4Part{name: p.Name, img: img, size: int64(p.SizeMB) << 20}
 }
 
 func mkfsExt4(c *harness.Ctx, name, srcDir string, sizeMB int, extra ...string) ext4Part {
 	img := c.Path("e4_" + name + ".img")
+
 	os.Remove(img)
 	c.Must(image.Sparse(img, int64(sizeMB)<<20), "creating sparse image %s", img)
+
 	args := append([]string{"mkfs.ext4", "-F", "-q", "-L", name}, extra...)
+
 	if srcDir != "" {
 		args = append(args, "-d", srcDir)
 	}
+
 	_, err := hostexec.Must(nil, append(args, img)...)
+
 	c.Must(err, "making %s", name)
+
 	return ext4Part{name: name, img: img, size: int64(sizeMB) << 20}
 }
 
 func runHostWalkScript(c *harness.Ctx, img, name, script string) {
 	path := c.Path(name + ".e4script")
+
 	c.Must(os.WriteFile(path, []byte(script), 0o644), "writing e4walk script %s", name)
+
 	defer os.Remove(path)
+
 	_, err := hostexec.Must(nil, e4walker(c), "-w", img, "run", path)
+
 	c.Must(err, "e4walk script %s", name)
 }
 
 func runDebugfs(c *harness.Ctx, img string, cmds ...string) {
 	for _, cmd := range cmds {
 		_, err := hostexec.Must(nil, "debugfs", "-w", "-R", cmd, img)
+
 		c.Must(err, "changing %s", img)
 	}
 }
@@ -93,6 +111,7 @@ func runDebugfs(c *harness.Ctx, img string, cmds ...string) {
 // expectClean checks a file system on the host: e2fsck -fn, which changes nothing.
 func expectClean(c *harness.Ctx, img, what string) {
 	ok, out, err := (ext4fs.Ext4{}).Check(img)
+
 	c.Must(err, "%s: e2fsck", what)
 	c.Expect(ok, "%s: e2fsck found problems:\n%s", what, report.Tail(out, 3000))
 }
@@ -101,55 +120,76 @@ func expectClean(c *harness.Ctx, img, what string) {
 // replay the journal.
 func e2fsck(c *harness.Ctx, img, options string) {
 	r, err := hostexec.Run(nil, 0, "e2fsck", options, img)
+
 	c.Must(err, "e2fsck %s", options)
 	c.Expect(r.Code&^3 == 0, "e2fsck %s %s: exit code %d:\n%s", options, img, r.Code, report.Tail(r.Output(), 3000)) // 1, 2: corrected
 }
 
 func diskSizeFor(parts []ext4Part) int64 {
 	total := 4 * image.MiB
+
 	for _, p := range parts {
 		total += (p.size+image.MiB-1)/image.MiB*image.MiB + image.MiB
 	}
+
 	return total
 }
 
 func wrapMBR(c *harness.Ctx, id string, part ext4Part, sector int) string {
 	disk := c.Path(id + ".disk")
+
 	os.Remove(disk)
+
 	_, err := image.MBRDisk(disk, []image.Part{{Source: part.img, Size: part.size, MBR: 0x83}}, diskSizeFor([]ext4Part{part}), sector)
+
 	c.Must(err, "creating MBR disk %s", disk)
+
 	return disk
 }
 
 func wrapGPT(c *harness.Ctx, id string, parts []ext4Part, gptType string) string {
 	disk := c.Path(id + ".disk")
+
 	os.Remove(disk)
+
 	ps := make([]image.Part, 0, len(parts))
+
 	for _, p := range parts {
 		ps = append(ps, image.Part{Source: p.img, Size: p.size, GPT: gptType})
 	}
+
 	_, err := image.GPTDisk(disk, ps, diskSizeFor(parts))
+
 	c.Must(err, "creating GPT disk %s", disk)
+
 	return disk
 }
 
 func hostManifest(c *harness.Ctx, img string, sector int) ext4img.Tree {
 	r, err := hostexec.Must(nil, e4walker(c), "-s", strconv.Itoa(sector), img, "walk")
+
 	c.Must(err, "walking %s on the host", img)
+
 	tree, err := ext4img.Parse(string(r.Stdout))
+
 	c.Must(err, "parsing e4walk manifest for %s", img)
+
 	return tree
 }
 
 func guestWalk(c *harness.Ctx, root string) ext4img.Tree {
 	tree, err := ext4fs.WalkTree(c.G, root)
+
 	c.Must(err, "walking %s in guest", root)
+
 	return tree
 }
 
 func imageHash(c *harness.Ctx, path string) string {
 	h, err := image.FileSHA256(path)
+
 	c.Must(err, "hashing %s", path)
+
 	return h
 }
 
@@ -165,59 +205,77 @@ func compareManifests(want, got ext4img.Tree) []string {
 
 	for path, w := range want {
 		g, ok := got[path]
+
 		if !ok {
 			diffs = append(diffs, "missing: "+path)
+
 			continue
 		}
+
 		var item []string
+
 		if g.Typ != w.Typ {
 			item = append(item, fmt.Sprintf("type %c != %c", g.Typ, w.Typ))
 		}
+
 		if g.Perm != w.Perm || g.UID != w.UID || g.GID != w.GID {
 			item = append(item, fmt.Sprintf("mode/owner %04o %d:%d != %04o %d:%d",
 				g.Perm, g.UID, g.GID, w.Perm, w.UID, w.GID))
 		}
+
 		if g.Ino != w.Ino {
 			item = append(item, fmt.Sprintf("inode %d != %d", g.Ino, w.Ino))
 		}
+
 		if w.Typ != 'd' {
 			if g.Size != w.Size {
 				item = append(item, fmt.Sprintf("size %d != %d", g.Size, w.Size))
 			}
+
 			if g.Links != w.Links {
 				item = append(item, fmt.Sprintf("links %d != %d", g.Links, w.Links))
 			}
 		}
+
 		if g.Content != w.Content {
 			item = append(item, fmt.Sprintf("content %s != %s", report.Head(g.Content, 80), report.Head(w.Content, 80)))
 		}
+
 		if g.Xattrs != w.Xattrs {
 			item = append(item, fmt.Sprintf("EAs %s != %s", report.Head(g.Xattrs, 200), report.Head(w.Xattrs, 200)))
 		}
+
 		// Windows cannot represent timestamps before 1601; WinExt4 clamps those.
 		if wt := toTicks(w.Mtime, w.Nsec); wt >= -116444736000000000 && toTicks(g.Mtime, g.Nsec) != wt {
 			item = append(item, fmt.Sprintf("mtime %d.%09d != %d.%09d", g.Mtime, g.Nsec, w.Mtime, w.Nsec))
 		}
+
 		if len(item) > 0 {
 			diffs = append(diffs, path+": "+strings.Join(item, ", "))
 		}
 	}
+
 	for path := range got {
 		if _, ok := want[path]; ok {
 			continue
 		}
+
 		if path == "lost+found" || strings.HasPrefix(path, "lost+found/") ||
 			path == "$RECYCLE.BIN" || strings.HasPrefix(path, "$RECYCLE.BIN/") {
 			continue
 		}
+
 		diffs = append(diffs, "extra: "+path)
 	}
+
 	sort.Strings(diffs)
+
 	return diffs
 }
 
 func expectManifest(c *harness.Ctx, what string, want, got ext4img.Tree) {
 	diffs := compareManifests(want, got)
+
 	c.Expect(len(diffs) == 0, "%s: %d manifest difference(s):\n%s",
 		what, len(diffs), report.Head(strings.Join(diffs, "\n"), 4000))
 }

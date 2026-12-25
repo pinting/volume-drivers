@@ -39,26 +39,34 @@ type movingArray struct {
 const addedDisk = 384 * mib // the size of the disks that are added
 
 // added is the image of the disk that is added as device i.
-func (a *array) added(i int) string { return a.c.Path(fmt.Sprintf("%s_added%d.img", a.id, i)) }
+func (a *array) added(i int) string {
+	return a.c.Path(fmt.Sprintf("%s_added%d.img", a.id, i))
+}
 
 // plugIn attaches a new, empty disk to be added as device i, and returns Windows' number of it.
 func (a *array) plugIn(i int) int {
 	a.c.Must(image.Sparse(a.added(i), addedDisk), "making a disk")
+
 	return a.c.Attach(fmt.Sprintf("%sa%d", a.id, i), a.added(i), harness.DiskOpts{})
 }
 
 func devices(c *harness.Ctx) {
 	a := &movingArray{array: newArray(c, "b18", "single", 1), want: image.Tree{}}
+
 	for i := range 6 {
 		a.add(fmt.Sprintf("old%d.bin", i), 20*mib+i*1001)
 	}
+
 	for i := 2; i <= 3; i++ {
 		btrtest(c, "adddev", fmt.Sprintf("%s %d", a.letter, a.plugIn(i)))
 	}
+
 	deviceIDs(c, a.array, 1, 2, 3)
+
 	for i := range 3 {
 		a.add(fmt.Sprintf("new%d.bin", i), 15*mib+i*1001)
 	}
+
 	a.balanced()
 
 	a.removeDevice(1, "00000000")
@@ -87,6 +95,7 @@ func devices(c *harness.Ctx) {
 
 func (a *movingArray) add(name string, size int) {
 	files := image.Files{name: pattern.Bytes(a.c.Seed, uint64(8100+len(a.want)), size)}
+
 	putFiles(a.c, a.letter, files, "")
 	maps.Copy(a.want, files.Tree())
 }
@@ -98,17 +107,20 @@ func (a *movingArray) whole(when string) {
 
 func (a *movingArray) removeDevice(id int, status string) {
 	got := field(btrtest(a.c, "rmdev", fmt.Sprintf("%s %d", a.letter, id)), `RMDEV status=(\w+)`)
+
 	a.c.Expect(got == status, "B18: removing disk %d ended with %s, not %s", id, got, status)
 }
 
 // balanced spreads the files over three disks, with balances and removals that are stopped half way.
 func (a *movingArray) balanced() {
 	c := a.c
+
 	btrtest(c, "balance", a.letter)
 	a.whole("after a balance over three disks")
 
 	// a balance of the chunks that are up to 100% full is one of all of them
 	n, _ := strconv.Atoi(field(btrtest(c, "balusage", a.letter+" 0 100"), `BALUSAGE chunks=(\d+)`))
+
 	c.Expect(n >= 3, "B18: a balance of all chunks by their usage took %d", n)
 
 	c.Logf("B18: %s", btrtest(c, "busy", a.letter+" 2"))
@@ -127,12 +139,16 @@ func (a *movingArray) balanced() {
 // firstDiskGone unplugs the removed disk: Windows and WinBtrfs have nothing to do with it any more.
 func (a *movingArray) firstDiskGone() {
 	img := a.medium(0)
+
 	defer os.Remove(img)
+
 	for _, at := range []int64{superblockAt, superblock2} {
 		magic, err := image.ReadAt(img, at+0x40, 8)
+
 		a.c.Must(err, "reading the removed disk")
 		a.c.Expect(string(magic) != "_BHRfS_M", "B18: the removed disk still has a superblock at %d", at)
 	}
+
 	a.remove(0)
 	a.whole("with the first disk unplugged")
 }
@@ -141,8 +157,11 @@ func (a *movingArray) firstDiskGone() {
 func (a *movingArray) resized() {
 	for _, r := range []struct{ to, size int }{{160 * mib, 160 * mib}, {0, addedDisk}} {
 		got := field(btrtest(a.c, "resize", fmt.Sprintf("%s 2 %d", a.letter, r.to)), `RESIZE status=(\w+)`)
+
 		a.c.Expect(got == "00000000", "B18: resizing disk 2 to %d ended with %s", r.to, got)
+
 		sizes := deviceIDs(a.c, a.array, 2, 3)
+
 		a.c.Expect(sizes[0] == r.size, "B18: disk 2 has %d bytes, not %d", sizes[0], r.size)
 		a.whole("with a disk resized")
 	}
@@ -151,13 +170,18 @@ func (a *movingArray) resized() {
 // deviceIDs expects the file system to be on these devices, and returns how big it takes them to be.
 func deviceIDs(c *harness.Ctx, a *array, want ...int) (sizes []int) {
 	out := btrtest(c, "devices", a.letter)
+
 	c.Logf("%s: %s", c.Test.ID, strings.TrimSpace(out))
+
 	var ids []int
+
 	for _, m := range regexp.MustCompile(`DEVICE id=(\d+) size=(\d+) max=\d+ disk=\d+ missing=0`).FindAllStringSubmatch(out, -1) {
 		id, _ := strconv.Atoi(m[1])
 		size, _ := strconv.Atoi(m[2])
 		ids, sizes = append(ids, id), append(sizes, size)
 	}
+
 	c.Expect(slices.Equal(ids, want), "%s: the devices are %v, not %v", c.Test.ID, ids, want)
+
 	return
 }

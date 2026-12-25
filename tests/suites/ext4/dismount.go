@@ -27,6 +27,7 @@ func testDismount(c *harness.Ctx) {
 	for _, opt := range []string{"orphan_file", "^orphan_file"} {
 		testDismountWithOpenUnlinkedFile(c, opt)
 	}
+
 	for _, how := range []string{"dismount", "close"} {
 		testRawWriteToLockedVolume(c, how)
 	}
@@ -38,12 +39,14 @@ func testDismountWithOpenUnlinkedFile(c *harness.Ctx, opt string) {
 	what := "E17 " + opt
 	part := mkfsExt4(c, "e17", "", 64, "-O", opt)
 	disk, _, letter := attachSingleExt4(c, "e17", part, harness.DiskOpts{}, what)
+
 	defer os.Remove(disk)
 
 	outFile := c.Tool("e17_hold.txt")
 	holder := holdUnlinked(c, letter, outFile)
 
 	rc, out := c.Run(fmt.Sprintf(`fsutil volume dismount %s: 2>&1 | Out-String`, letter), time.Minute)
+
 	c.Expect(rc == 0, "%s: fsutil volume dismount: %s", what, out)
 	// the disk goes before anything mounts the volume again and tidies up
 	c.Detach("e17")
@@ -58,6 +61,7 @@ func testRawWriteToLockedVolume(c *harness.Ctx, how string) {
 	what := "E17 raw write, " + how
 	part := mkfsExt4(c, "e17raw", "", 64)
 	disk, _, letter := attachSingleExt4(c, "e17raw", part, harness.DiskOpts{}, what)
+
 	defer os.Remove(disk)
 
 	// changes for the file system to write back
@@ -67,14 +71,22 @@ func testRawWriteToLockedVolume(c *harness.Ctx, how string) {
 	c.Must(c.G.WaitDiskGone(vm.SerialOf("e17raw"), time.Minute), "unplugging")
 
 	f, err := os.Open(disk)
+
 	c.Must(err, "opening %s", disk)
+
 	defer f.Close()
+
 	mbr := make([]byte, 512)
 	_, err = f.ReadAt(mbr, 0)
+
 	c.Must(err, "reading %s", disk)
+
 	got := make([]byte, 1<<20)
 	_, err = f.ReadAt(got, int64(binary.LittleEndian.Uint32(mbr[0x1be+8:]))*512)
+
 	c.Must(err, "reading %s", disk)
+
 	i := slices.IndexFunc(got, func(b byte) bool { return b != 0x5a })
+
 	c.Expect(i < 0, "%s: byte %d of the volume was overwritten", what, i)
 }

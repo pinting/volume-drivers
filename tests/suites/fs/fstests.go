@@ -49,73 +49,93 @@ func runSuiteScript(c *harness.Ctx, tmpl, letter string) string {
 	script := harness.RenderPS(tmpl, map[string]string{"dir": fstGuest, "letter": letter})
 	r := c.PS(script, 2*time.Hour)
 	out := strings.ReplaceAll(r.Stdout, "\r", "")
+
 	c.Expect(strings.Contains(out, "DONE"), "suite did not finish on %s::\n%s\n%s",
 		letter, report.Head(out, 2000), report.Head(r.Stderr, 1000))
+
 	return out
 }
 
 func runWinfspTests(c *harness.Ctx, v *harness.Volume) Outcomes {
 	res := Outcomes{}
+
 	for _, m := range resultRE.FindAllStringSubmatch(runSuiteScript(c, winfspTestsPS, v.Letter), -1) {
 		res[m[1]] = Outcome{OK: m[2] == "OK", State: m[2], Detail: strings.TrimSpace(m[3])}
 	}
+
 	return res
 }
 
 func runWinfstest(c *harness.Ctx, v *harness.Volume) Outcomes {
 	res := Outcomes{}
+
 	for _, m := range tapRE.FindAllStringSubmatch(runSuiteScript(c, winfstestPS, v.Letter), -1) {
 		res[m[1]+"#"+m[2]] = Outcome{OK: m[3] == "OK", State: m[3], Detail: strings.TrimSpace(m[4])}
 	}
+
 	return res
 }
 
 func runWinfspFsx(c *harness.Ctx, v *harness.Volume) Outcomes {
 	var b strings.Builder
+
 	fmt.Fprintf(&b, "$ErrorActionPreference = 'Continue'\n$work = '%s'\nNew-Item -ItemType Directory -Force $work | Out-Null\nSet-Location $work\n",
 		v.Path("fsx"))
+
 	for _, r := range fsxRuns {
 		args := r.args
+
 		if r.exfat != "" && c.FS.Name() == "exfat" {
 			args = r.exfat
 		}
+
 		fmt.Fprintf(&b, "Remove-Item -Force \"$work\\f_%[1]s*\" -ErrorAction SilentlyContinue\n"+
 			"$o = & '%[3]s\\fsx\\fsx.exe' -q %[2]s f_%[1]s 2>&1 | Select-Object -Last 15\n"+
 			"\"FSXRESULT %[1]s $LASTEXITCODE\"\n"+
 			"if ($LASTEXITCODE) { $o | ForEach-Object { \"FSXOUT %[1]s $_\" } }\n", r.name, args, fstGuest)
 	}
+
 	b.WriteString("\"DONE\"\n")
 
 	rr := c.PS(b.String(), 2*time.Hour)
 	out := strings.ReplaceAll(rr.Stdout, "\r", "")
+
 	c.Expect(strings.Contains(out, "DONE"), "fsx did not finish on %s::\n%s\n%s",
 		v.Letter, report.Head(out, 2000), report.Head(rr.Stderr, 1000))
 
 	res := Outcomes{}
+
 	for _, m := range fsxResRE.FindAllStringSubmatch(out, -1) {
 		var detail []string
 		prefix := "FSXOUT " + m[1] + " "
+
 		for _, line := range strings.Split(out, "\n") {
 			if strings.HasPrefix(line, prefix) {
 				detail = append(detail, line[len(prefix):])
 			}
 		}
+
 		ok := m[2] == "0"
 		state := "FAIL"
+
 		if ok {
 			state = "OK"
 		}
+
 		res[m[1]] = Outcome{OK: ok, State: state, Detail: strings.Join(detail, "\n")}
 	}
+
 	return res
 }
 
 func fstests(c *harness.Ctx) {
 	marker := c.FetchSuite("fetch-fstests.sh", "fstests/winfstest/winfstest.exe")
 	root := filepath.Dir(filepath.Dir(marker))
+
 	for _, sub := range []string{"winfsp", "winfstest", "python", "fsx"} {
 		c.Must(c.G.PushTree(filepath.Join(root, sub), fstGuest+`\`+sub), "pushing %s", sub)
 	}
+
 	// Configure embeddable Python's ._pth file so it can import winfstest.
 	c.MustPS(harness.RenderPS(`
 $pth = Get-ChildItem '{{dir}}\python\python3*._pth' | Select-Object -First 1
@@ -132,12 +152,15 @@ if (-not (Select-String -LiteralPath $pth.FullName -SimpleMatch '{{dir}}\winfste
 		{"winfstest", runWinfstest},
 		{"winfsp-fsx", runWinfspFsx},
 	}
+
 	var problems []string
+
 	for _, s := range suites {
 		problems = append(problems, differential(c, s.name, GiB, func(v *harness.Volume) Outcomes {
 			return s.run(c, v)
 		})...)
 	}
+
 	c.Expect(len(problems) == 0, "third-party tests passing on plain disk fail under %s:\n%s",
 		c.Enc.Name(), strings.Join(problems[:min(40, len(problems))], "\n"))
 }

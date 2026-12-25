@@ -28,14 +28,18 @@ func (c *Ctx) SetFastStartup(on bool) {
 // at its end. Hibernation is off afterwards. s3: the VM can sleep (S3) too.
 func (c *Ctx) NeedHibernation() (s3 bool) {
 	fast := strings.TrimSpace(c.PS(fmt.Sprintf("(Get-ItemProperty -LiteralPath '%s').HiberbootEnabled", powerKey), 0).Stdout) != "0"
+
 	c.Defer(func() {
 		c.SetHibernation(false)
 		c.SetFastStartup(fast)
 	})
+
 	out := c.PS("powercfg /hibernate on 2>&1 | Out-String; powercfg /a 2>&1 | Out-String -Width 200", 5*time.Minute).Stdout
 	offered, _, _ := strings.Cut(out, "not available")
+
 	c.Expect(strings.Contains(offered, "Hibernate"), "the VM offers no hibernation (make start enables S4 in QEMU):\n%s", out)
 	c.SetHibernation(false)
+
 	return strings.Contains(offered, "Standby (S3)")
 }
 

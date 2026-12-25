@@ -30,6 +30,7 @@ func init() {
 func sameName(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "f39", Size: 700 * MiB, NVMe: fsxOnNVMe(c)})
 	out := c.PS(fmt.Sprintf("%s %s 8 90 2>&1 | Out-String -Width 400", c.Tool("race.exe"), v.Path("race")), 10*time.Minute).Stdout
+
 	c.Logf("F39:\n%s", strings.TrimSpace(out))
 	c.Expect(strings.Contains(out, "RACE_OK"), "F39: %s", out)
 	settled(c, v)

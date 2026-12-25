@@ -20,13 +20,17 @@ import (
 // Restore extracts all files of all subvolumes into a new directory under work, which the caller deletes.
 func Restore(img, work string) (string, error) {
 	out, err := os.MkdirTemp(work, "btrfsx-")
+
 	if err != nil {
 		return "", err
 	}
+
 	if _, err := hostexec.Must(nil, "btrfs", "restore", "-S", "-s", img, out); err != nil {
 		os.RemoveAll(out)
+
 		return "", err
 	}
+
 	return out, nil
 }
 
@@ -42,6 +46,7 @@ var (
 // DumpTree returns the lines btrfs-progs prints of a tree ("chunk", "5") of a file system on these devices.
 func DumpTree(tree string, devices ...string) ([]string, error) {
 	r, err := hostexec.Must(nil, append([]string{"btrfs", "inspect-internal", "dump-tree", "-t", tree}, devices...)...)
+
 	return strings.Split(string(r.Stdout), "\n"), err
 }
 
@@ -53,6 +58,7 @@ type item struct {
 
 func dumpItems(tree string, devices ...string) (items []item, err error) {
 	lines, err := DumpTree(tree, devices...)
+
 	for _, l := range lines {
 		if m := itemRE.FindStringSubmatch(l); m != nil {
 			items = append(items, item{object: m[1], kind: m[2], offset: m[3]})
@@ -61,6 +67,7 @@ func dumpItems(tree string, devices ...string) (items []item, err error) {
 			last.lines = append(last.lines, l)
 		}
 	}
+
 	return items, err
 }
 
@@ -71,17 +78,22 @@ type root struct{ name, uuid, received, ctransid, rtransid string }
 func readRoots(img string) (map[string]*root, error) {
 	items, err := dumpItems("1", img)
 	roots := map[string]*root{}
+
 	for _, it := range items {
 		if it.kind != "ROOT_ITEM" && it.kind != "ROOT_BACKREF" {
 			continue
 		}
+
 		r := roots[it.object]
+
 		if r == nil {
 			r = &root{}
 			roots[it.object] = r
 		}
+
 		for _, l := range it.lines {
 			f := strings.Fields(l)
+
 			if m := backrefRE.FindStringSubmatch(l); m != nil {
 				r.name = unescape(m[1])
 			} else if len(f) == 2 && f[0] == "uuid" {
@@ -93,6 +105,7 @@ func readRoots(img string) (map[string]*root, error) {
 			}
 		}
 	}
+
 	return roots, err
 }
 
@@ -100,43 +113,57 @@ func readRoots(img string) (map[string]*root, error) {
 // btrfs-progs' dump of the trees, the files' contents from what Restore has made of the image.
 func ReadSubvolumes(img, restored string, names ...string) (map[string]*Subvolume, error) {
 	roots, err := readRoots(img)
+
 	if err != nil {
 		return nil, err
 	}
+
 	out := map[string]*Subvolume{}
+
 	for id, r := range roots {
 		if !slices.Contains(names, r.name) {
 			continue
 		}
+
 		s := &Subvolume{Name: r.name, UUID: strings.ReplaceAll(r.uuid, "-", "")}
+
 		if r.rtransid != "0" {
 			s.UUID = strings.ReplaceAll(r.received, "-", "")
 		}
+
 		if s.CTransID, err = strconv.ParseUint(r.ctransid, 10, 64); err == nil {
 			s.Root, err = readTree(img, id, filepath.Join(restored, r.name))
 		}
+
 		if err != nil {
 			return nil, fmt.Errorf("subvolume %s: %w", r.name, err)
 		}
+
 		out[r.name] = s
 	}
+
 	for _, name := range names {
 		if out[name] == nil {
 			return nil, fmt.Errorf("there's no subvolume %s", name)
 		}
 	}
+
 	return out, nil
 }
 
 // readTree reads a subvolume's tree, and the files' contents from the directory it was restored to.
 func readTree(img, id, restored string) (*Node, error) {
 	items, err := dumpItems(id, img)
+
 	if err != nil {
 		return nil, err
 	}
+
 	nodes := map[string]*Node{}
+
 	for _, it := range items {
 		n := nodes[it.object]
+
 		switch it.kind {
 		case "INODE_ITEM":
 			nodes[it.object], err = inode(it)
@@ -145,28 +172,36 @@ func readTree(img, id, restored string) (*Node, error) {
 		case "XATTR_ITEM":
 			err = n.readXattrs(it)
 		}
+
 		if err != nil {
 			return nil, fmt.Errorf("inode %s of tree %s: %w", it.object, id, err)
 		}
 	}
+
 	for _, it := range items {
 		if it.kind != "INODE_REF" || it.object == it.offset { // (the root directory is its own parent)
 			continue
 		}
+
 		dir := nodes[it.offset]
+
 		if dir == nil || dir.Entries == nil {
 			return nil, fmt.Errorf("inode %s of tree %s is in %s, which isn't a directory", it.object, id, it.offset)
 		}
+
 		for _, l := range it.lines {
 			if m := refRE.FindStringSubmatch(l); m != nil {
 				dir.Entries[unescape(m[1])] = nodes[it.object]
 			}
 		}
 	}
+
 	top := nodes["256"]
+
 	if top == nil {
 		return nil, fmt.Errorf("tree %s has no root directory", id)
 	}
+
 	return top, top.readContents(restored)
 }
 
@@ -178,8 +213,10 @@ func inode(it item) (n *Node, err error) {
 	num := func(s string, base int) uint64 {
 		v, e := strconv.ParseUint(s, base, 64)
 		err = errors.Join(err, e)
+
 		return v
 	}
+
 	for _, l := range it.lines {
 		if m := sizeRE.FindStringSubmatch(l); m != nil {
 			n.Size = int64(num(m[1], 10))
@@ -189,17 +226,20 @@ func inode(it item) (n *Node, err error) {
 			mode, rdev := num(m[1], 8), num(m[4], 10)
 			n.Type, n.Mode = nodeTypes[mode>>12], uint32(mode&0o7777)
 			n.UID, n.GID = num(m[2], 10), num(m[3], 10)
+
 			if n.Type == 'c' || n.Type == 'b' {
 				n.Major, n.Minor = rdev>>20, rdev&0xFFFFF
 			}
 		}
 	}
+
 	switch n.Type {
 	case 'd':
 		n.Entries = map[string]*Node{}
 	case 0:
 		err = errors.Join(err, errors.New("no mode, or an unknown one"))
 	}
+
 	return n, err
 }
 
@@ -207,7 +247,9 @@ func (n *Node) readXattrs(it item) error {
 	if n == nil {
 		return errors.New("an xattr, but no inode")
 	}
+
 	var name string
+
 	for _, l := range it.lines {
 		if v, ok := strings.CutPrefix(l, "\t\tname: "); ok {
 			name = unescape(v)
@@ -216,6 +258,7 @@ func (n *Node) readXattrs(it item) error {
 			n.Xattrs[name] = unescape(v)
 		}
 	}
+
 	return nil
 }
 
@@ -229,20 +272,24 @@ func (n *Node) readContents(path string) (err error) {
 	default:
 		n.Size = 0 // (a directory's is that of its names, and the receiver's business)
 	}
+
 	for name, e := range n.Entries {
 		if err == nil {
 			err = e.readContents(filepath.Join(path, name))
 		}
 	}
+
 	return err
 }
 
 // Find returns what's at a path, or nil.
 func (s *Subvolume) Find(path string) *Node {
 	n, err := s.find(path)
+
 	if err != nil {
 		return nil
 	}
+
 	return n
 }
 
@@ -251,22 +298,29 @@ func unescape(s string) string {
 	if !strings.Contains(s, `\`) {
 		return s
 	}
+
 	var b strings.Builder
+
 	for i := 0; i < len(s); i++ {
 		if s[i] != '\\' || i+1 == len(s) {
 			b.WriteByte(s[i])
+
 			continue
 		}
+
 		i++
+
 		if at := strings.IndexByte("abefnrtv", s[i]); at >= 0 {
 			b.WriteByte("\a\b\x1b\f\n\r\t\v"[at])
 		} else if v, err := strconv.ParseUint(s[i:min(i+3, len(s))], 8, 8); err == nil && i+3 <= len(s) {
 			b.WriteByte(byte(v))
+
 			i += 2
 		} else {
 			b.WriteByte(s[i])
 		}
 	}
+
 	return b.String()
 }
 
@@ -274,14 +328,18 @@ func unescape(s string) string {
 // of each kind it saw.
 func DumpStream(path string) (Commands, error) {
 	r, err := hostexec.Must(nil, "btrfs", "receive", "--dump", "-f", path)
+
 	if err != nil {
 		return nil, err
 	}
+
 	c := Commands{}
+
 	for _, l := range strings.Split(string(r.Stdout), "\n") {
 		if f := strings.Fields(l); len(f) > 0 {
 			c[f[0]]++
 		}
 	}
+
 	return c, nil
 }

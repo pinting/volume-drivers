@@ -24,9 +24,11 @@ type part struct {
 
 func (q queue) plan() ([]part, error) {
 	b, err := os.ReadFile(filepath.Join(q.root, "tests", "queue.txt"))
+
 	if err != nil {
 		return nil, err
 	}
+
 	return parsePlan(string(b))
 }
 
@@ -35,19 +37,26 @@ func parsePlan(text string) (parts []part, err error) {
 		if line = strings.TrimSpace(line); line == "" || line[0] == '#' {
 			continue
 		}
+
 		f := strings.Split(line, "|")
+
 		if len(f) != 4 {
 			return nil, fmt.Errorf("queue.txt:%d: not name | minutes | what | arguments", n+1)
 		}
+
 		p := part{name: strings.TrimSpace(f[0]), what: strings.TrimSpace(f[2]), args: strings.Fields(f[3])}
+
 		if p.minutes, err = strconv.Atoi(strings.TrimSpace(f[1])); err != nil {
 			return nil, fmt.Errorf("queue.txt:%d: %w", n+1, err)
 		}
+
 		if slices.ContainsFunc(parts, func(o part) bool { return o.name == p.name }) {
 			return nil, fmt.Errorf("queue.txt:%d: a second %s", n+1, p.name)
 		}
+
 		parts = append(parts, p)
 	}
+
 	return parts, nil
 }
 
@@ -55,6 +64,7 @@ func (p part) flag(name string) []string {
 	if i := slices.Index(p.args, name); i >= 0 && i+1 < len(p.args) {
 		return strings.Split(p.args[i+1], ",")
 	}
+
 	return nil
 }
 
@@ -67,7 +77,9 @@ func (p part) drivers() (d []string) {
 			}
 		}
 	}
+
 	slices.Sort(d)
+
 	return d
 }
 
@@ -76,12 +88,16 @@ func (p part) withSkip(tests []string) []string {
 	if len(tests) == 0 {
 		return p.args
 	}
+
 	args := slices.Clone(p.args)
 	more := strings.Join(tests, ",")
+
 	if i := slices.Index(args, "--skip"); i >= 0 {
 		args[i+1] += "," + more
+
 		return args
 	}
+
 	return append(args, "--skip", more)
 }
 
@@ -102,23 +118,28 @@ func parseResults(log string) (results []result) {
 	for _, m := range resultRE.FindAllStringSubmatch(log, -1) {
 		r := result{test: m[2], status: m[4], at: m[1]}
 		r.seconds, _ = strconv.Atoi(m[5])
+
 		if r.status != "PASS" {
 			r.failedAt = r.at
 		}
+
 		if i := slices.IndexFunc(results, func(o result) bool { return o.test == r.test }); i >= 0 {
 			if r.failedAt == "" {
 				r.failedAt = results[i].failedAt
 			}
+
 			results[i] = r
 		} else {
 			results = append(results, r)
 		}
 	}
+
 	return results
 }
 
 func (q queue) results(name string) []result {
 	b, _ := os.ReadFile(q.path(name + ".log"))
+
 	return parseResults(string(b))
 }
 
@@ -128,6 +149,7 @@ func passedTests(results []result) (tests []string) {
 			tests = append(tests, r.test)
 		}
 	}
+
 	return tests
 }
 
@@ -137,6 +159,7 @@ func testSeconds(log string) (sum int) {
 		s, _ := strconv.Atoi(m[5])
 		sum += s
 	}
+
 	return sum
 }
 
@@ -148,14 +171,18 @@ func (q queue) hours() float64 {
 		if err != nil || d.IsDir() || filepath.Ext(p) != ".log" {
 			return nil
 		}
+
 		b, _ := os.ReadFile(p)
+
 		for _, line := range resultRE.FindAllString(string(b), -1) {
 			if !seen[line] {
 				seen[line] = true
 				sum += testSeconds(line)
 			}
 		}
+
 		return nil
 	})
+
 	return float64(sum) / 3600
 }

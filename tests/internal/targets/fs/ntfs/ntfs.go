@@ -24,11 +24,19 @@ import (
 // independent of ntfs-3g).
 type NTFS struct{}
 
-func init() { fs.Register(NTFS{}) }
+func init() {
+	fs.Register(NTFS{})
+}
 
-func (NTFS) Name() string       { return "ntfs" }
-func (NTFS) Windows() string    { return "NTFS" }
-func (NTFS) DriverName() string { return "" }
+func (NTFS) Name() string {
+	return "ntfs"
+}
+func (NTFS) Windows() string {
+	return "NTFS"
+}
+func (NTFS) DriverName() string {
+	return ""
+}
 func (NTFS) Caps() fs.Caps {
 	return fs.Caps{Journaled: true, ACLs: true, Streams: true, Sparse: true, HostFiles: true, PagingFiles: true, Trim: true,
 		SplitReplace: true}
@@ -38,29 +46,39 @@ func (NTFS) Mkfs(img string, size int64, label string, sector int, files image.F
 	if err := image.Sparse(img, size); err != nil {
 		return err
 	}
+
 	if _, err := hostexec.Must(nil, "mkntfs", "-F", "-Q", "-q", "-s", strconv.Itoa(sector), "-L", label, img); err != nil {
 		return err
 	}
+
 	for name, data := range files {
 		tmp := img + ".src"
+
 		if err := os.WriteFile(tmp, data, 0o644); err != nil {
 			return err
 		}
+
 		_, err := hostexec.Must(nil, "ntfscp", "-f", img, tmp, name)
+
 		os.Remove(tmp)
+
 		if err != nil {
 			return err
 		}
 	}
+
 	return nil
 }
 
 func (NTFS) Check(img string) (bool, string, error) {
 	r, err := hostexec.Run(nil, 0, "ntfsfix", "-n", img)
+
 	if err != nil {
 		return false, "", err
 	}
+
 	out := r.Output()
+
 	return r.Code == 0 && !strings.Contains(strings.ToLower(out), "corrupt"), out, nil
 }
 
@@ -70,83 +88,114 @@ func (NTFS) Check(img string) (bool, string, error) {
 // such sectors is returned as it is.
 func as512(img string) (string, error) {
 	boot, err := image.ReadAt(img, 0, 512)
+
 	if err != nil {
 		return "", err
 	}
+
 	if string(boot[3:11]) != "NTFS    " {
 		return "", fmt.Errorf("%s: no NTFS boot sector", img)
 	}
+
 	le := binary.LittleEndian
 	k := int(le.Uint16(boot[11:])) / 512
+
 	if k == 1 {
 		return img, nil
 	}
+
 	perCluster := int(boot[13])
+
 	if perCluster > 0x80 {
 		perCluster = 1 << (256 - perCluster)
 	}
+
 	perCluster *= k
+
 	le.PutUint16(boot[11:], 512)
+
 	if perCluster <= 0x80 {
 		boot[13] = byte(perCluster)
 	} else {
 		boot[13] = byte(256 - bits.TrailingZeros(uint(perCluster)))
 	}
+
 	le.PutUint64(boot[40:], le.Uint64(boot[40:])*uint64(k))
+
 	tmp := img + ".512"
+
 	if _, err := hostexec.Must(nil, "cp", "--reflink=auto", "--sparse=always", img, tmp); err != nil {
 		return "", err
 	}
+
 	return tmp, image.WriteAt(tmp, 0, boot)
 }
 
 func (NTFS) Read(img, work string) (image.Tree, error) {
 	out, err := os.MkdirTemp(work, "ntfsx-")
+
 	if err != nil {
 		return nil, err
 	}
+
 	defer os.RemoveAll(out)
+
 	src, err := as512(img)
+
 	if err != nil {
 		return nil, err
 	}
+
 	if src != img {
 		defer os.Remove(src)
 	}
+
 	r, err := hostexec.Run(nil, 0, "7z", "x", "-y", "-snl", "-o"+out, src)
+
 	if err != nil {
 		return nil, err
 	}
+
 	if r.Code != 0 {
 		return nil, fmt.Errorf("7z couldn't extract %s: %s", img, report.Tail(r.Output(), 1500))
 	}
+
 	// 7-Zip shows NTFS metadata as [SYSTEM] and $-files; drop them
 	ents, _ := os.ReadDir(out)
+
 	for _, e := range ents {
 		n := e.Name()
+
 		if strings.HasPrefix(n, "$") || strings.HasPrefix(n, "[") || n == "System Volume Information" {
 			_ = os.RemoveAll(filepath.Join(out, n))
 		}
 	}
+
 	return image.ReadTree(out)
 }
 
 func (NTFS) VerifyLayout(read func(off, n int64) ([]byte, error), size int64, sector int) error {
 	boot, err := read(0, int64(sector))
+
 	if err != nil {
 		return err
 	}
+
 	if string(boot[3:11]) != "NTFS    " {
 		return fmt.Errorf("no NTFS boot sector at the start")
 	}
+
 	// NTFS keeps a copy of its boot sector in the volume's last sector
 	backup, err := read(size-int64(sector), int64(sector))
+
 	if err != nil {
 		return err
 	}
+
 	if !bytes.Equal(backup[:512], boot[:512]) {
 		return fmt.Errorf("the backup boot sector in the volume's last sector isn't the boot sector")
 	}
+
 	return nil
 }
 
@@ -175,14 +224,18 @@ func (NTFS) ChkdskTolerates(out string) (bool, string) {
 	if !strings.Contains(out, ntfsLogResize) || !strings.Contains(out, "CHKDSK_RC=3") {
 		return false, ""
 	}
+
 	var odd []string
+
 	for _, l := range strings.Split(out, "\n") {
 		if strings.TrimSpace(l) != "" && !fs.ChkdskNormalLine(l, ntfsChkdskNormal) {
 			odd = append(odd, l)
 		}
 	}
+
 	if len(odd) > 0 {
 		return false, fmt.Sprintf("unexpected lines: %q", odd[:min(len(odd), 10)])
 	}
+
 	return true, "only the $LogFile size differs (an ntfs-3g-made volume); accepted"
 }

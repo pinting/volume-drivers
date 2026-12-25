@@ -103,24 +103,31 @@ type Layer interface {
 
 var registry = map[string]Layer{}
 
-func register(l Layer) { registry[l.Name()] = l }
+func register(l Layer) {
+	registry[l.Name()] = l
+}
 
 // Lookup finds a registered encryption layer by name (case-insensitive).
 func Lookup(name string) (Layer, error) {
 	l, ok := registry[strings.ToLower(name)]
+
 	if !ok {
 		return nil, fmt.Errorf("unknown encryption layer %q (known: %s)", name, strings.Join(Names(), ", "))
 	}
+
 	return l, nil
 }
 
 // Names returns all registered encryption layer names in sorted order.
 func Names() []string {
 	out := make([]string, 0, len(registry))
+
 	for k := range registry {
 		out = append(out, k)
 	}
+
 	sort.Strings(out)
+
 	return out
 }
 
@@ -128,8 +135,10 @@ func Names() []string {
 func All() []Layer {
 	names := Names()
 	out := make([]Layer, 0, len(names))
+
 	for _, n := range names {
 		out = append(out, registry[n])
 	}
+
 	return out
 }

@@ -39,14 +39,19 @@ func databaseCut(c *harness.Ctx) {
 		pid      int
 		ack, out string
 	}
+
 	programs := make([]program, len(modes))
 	told := func(p program) int { n, _ := strconv.Atoi(strings.TrimSpace(c.Text(p.ack))); return n }
+
 	for i, mode := range modes {
 		p := program{ack: c.Tool("f40_" + mode + "_ack.txt"), out: c.Tool("f40_" + mode + "_out.txt")}
+
 		c.Remove(p.ack)
+
 		p.pid = c.Spawn(fmt.Sprintf("%s sqlite-ack %s %s %s", tool, v.Path(mode+".db"), mode, p.ack), p.out)
 		programs[i] = p
 	}
+
 	for i, p := range programs {
 		c.Expect(wait.Until(time.Minute, time.Second, func() bool { return told(p) > 0 }), "F40: %s: nothing committed: %s", modes[i], c.Text(p.out))
 	}
@@ -54,41 +59,55 @@ func databaseCut(c *harness.Ctx) {
 	r := rand.New(rand.NewPCG(c.Seed, 40))
 	var copies [cuts]string
 	var least [cuts][]int
+
 	for i := range copies {
 		time.Sleep(time.Duration(r.IntN(3000)) * time.Millisecond)
+
 		for _, p := range programs {
 			least[i] = append(least[i], told(p))
 		}
+
 		copies[i] = c.Path(fmt.Sprintf("f40_cut%d.img", i))
 		res, err := v.Cache.CutCopy(copies[i], r.Uint64(), []float64{0, 0.5, 0.9}[i%3])
+
 		c.Must(err, "copying the disk")
 		c.Logf("F40: cut %d: %v, told %v", i, res, least[i])
 	}
+
 	for i, p := range programs {
 		c.Expect(c.G.Alive(p.pid), "F40: %s: the program stopped: %s", modes[i], report.Tail(c.Text(p.out), 1500))
 		c.G.Kill(p.pid)
 	}
+
 	v.Eject()
 
 	v.Cache = nil // from here on the disk is the image file
 	var bad []string
+
 	for i := range copies {
 		c.Must(os.Rename(copies[i], v.Image), "bringing back the copy")
 		v.Insert()
+
 		for m, mode := range modes {
 			n := least[i][m]
+
 			if mode == "delete" {
 				// the commit is the journal's deletion, which SQLite doesn't flush on Windows: the last one can be undone
 				n--
 			}
+
 			out := strings.TrimSpace(c.PS(fmt.Sprintf("%s sqlite-check %s %d 2>&1 | Out-String", tool, v.Path(mode+".db"), n), 5*time.Minute).Stdout)
+
 			c.Logf("F40: cut %d: %s: %s", i, mode, out)
+
 			if !strings.Contains(out, "SQLITE_OK") {
 				bad = append(bad, fmt.Sprintf("cut %d, %s: %s", i, mode, out))
 			}
 		}
+
 		v.CheckOut()
 	}
+
 	c.Expect(len(bad) == 0, "F40: %s", strings.Join(bad, "\n"))
 	v.Done()
 }

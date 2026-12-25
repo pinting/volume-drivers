@@ -32,27 +32,36 @@ var ownResultRE = regexp.MustCompile(`^(.*), (PASS|FAIL)(?: \((.*)\))?$`)
 // name): "" for a pass.
 func WinBtrfsTests(c *harness.Ctx, test, dir string) map[string]string {
 	c.Push(filepath.Join(c.Root, "btrfs", "build", "Release", "tools", "test.exe")) // (run make build)
+
 	rc, out := c.Run(fmt.Sprintf(`cmd /c "%s %s %s 2>&1"`, c.Tool("test.exe"), test, dir), 40*time.Minute)
+
 	c.Expect(rc == 0, "WinBtrfs' test program (%s) didn't finish in %s (%d):\n%s", test, dir, rc, report.Tail(out, 2000))
+
 	res := map[string]string{}
 	seen := map[string]int{}
 	group := ""
+
 	for _, l := range strings.Split(out, "\n") {
 		if g, ok := strings.CutPrefix(l, "Running test "); ok {
 			group = g
 		}
+
 		if m := ownResultRE.FindStringSubmatch(l); m != nil {
 			key := group + ": " + m[1]
 			seen[key]++
+
 			if n := seen[key]; n > 1 {
 				key += fmt.Sprintf(" #%d", n)
 			}
+
 			res[key] = ""
+
 			if m[2] == "FAIL" {
 				res[key] = "FAIL " + m[3]
 			}
 		}
 	}
+
 	return res
 }
 
@@ -71,40 +80,49 @@ const oplockRuns = 6
 func oplocks(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "f35", Size: 256 * MiB, NVMe: fsxOnNVMe(c)})
 	const ref = `C:\opt\oplocks`
+
 	c.Defer(func() { c.PS("Remove-Item -Recurse -Force "+ref, time.Minute) })
 
 	// run returns what failed in every run of a kind's tests, and how many tests there are
 	run := func(root, kind string) (failed map[string]string, total int) {
 		for i := range oplockRuns {
 			dir := fmt.Sprintf(`%s\%s%d`, root, kind, i) // (the program's own directory is named after the second)
+
 			c.MustPS(fmt.Sprintf("New-Item -ItemType Directory -Force '%s' | Out-Null", dir), time.Minute)
+
 			res := WinBtrfsTests(c, "oplock_"+kind, dir)
 			total = max(total, len(res))
 			again := map[string]string{}
+
 			for t, r := range res {
 				if _, before := failed[t]; r != "" && (i == 0 || before) {
 					again[t] = r
 				}
 			}
+
 			if failed = again; len(failed) == 0 {
 				break
 			}
 		}
+
 		return
 	}
 
 	var worse []string
 	total := 0
+
 	for _, kind := range []string{"i", "ii", "batch", "filter", "r", "rw", "rh", "rwh", "share"} {
 		onNTFS, _ := run(ref, kind)
 		failed, n := run(v.Letter+":", kind)
 		total += n
+
 		for t, r := range failed {
 			if _, ntfsToo := onNTFS[t]; !ntfsToo && (v.FS.Name() == "ntfs" || noOplocksOnDirs[t] != r) {
 				worse = append(worse, t+": "+r)
 			}
 		}
 	}
+
 	slices.Sort(worse)
 	c.Logf("F35: %d tests, %d fail that pass on C:", total, len(worse))
 	c.Expect(total > 700, "F35: only %d results", total)

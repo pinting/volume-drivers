@@ -21,11 +21,14 @@ const (
 func (c *Ctx) StandardUser() *vm.Guest {
 	c.PS(fmt.Sprintf("net user %s '%s' /add /y 2>&1 | Out-Null", stdUser, stdPass), 2*time.Minute)
 	c.Defer(func() { c.PS("net user "+stdUser+" /delete", time.Minute) })
+
 	u := c.G.As(stdUser, stdPass)
 	r, err := u.PS("whoami; ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent())"+
 		".IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)", 2*time.Minute)
+
 	c.Must(err, "running as a standard user")
 	c.Expect(strings.Contains(r.Stdout, stdUser) && strings.Contains(r.Stdout, "False"), "couldn't run as a standard user: %s %s", r.Stdout, r.Stderr)
+
 	return u
 }
 
@@ -33,6 +36,8 @@ func (c *Ctx) StandardUser() *vm.Guest {
 func (c *Ctx) TryOpen(g *vm.Guest, path, access string) string {
 	r, err := g.PS(fmt.Sprintf("try { $f = [IO.File]::Open('%s', 'Open', '%s', 'ReadWrite'); $b = New-Object byte[] 4096; "+
 		"[void]$f.Read($b, 0, 4096); $f.Close(); 'OPENED' } catch { 'DENIED ' + $_.Exception.Message }", path, access), 2*time.Minute)
+
 	c.Must(err, "opening %s", path)
+
 	return r.Stdout
 }

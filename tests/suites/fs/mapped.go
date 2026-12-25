@@ -22,6 +22,7 @@ func init() {
 		Run:   mappedDeleted,
 		Title: "a file that a program has mapped is deleted or replaced: the program still sees its data, and the space is free again once it's done",
 	})
+
 	harness.Register(harness.Test{
 		ID:    "F32",
 		Name:  "pulled-while-read",
@@ -36,34 +37,45 @@ func mappedDeleted(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "f31", Size: 700 * MiB, NVMe: fsxOnNVMe(c)})
 	before := freeSpace(c, v)
 	out := c.PS(fmt.Sprintf("%s mapped %s 2>&1 | Out-String", c.Tool("shared.exe"), v.Path("")), 10*time.Minute).Stdout
+
 	c.Logf("F31:\n%s", strings.TrimSpace(out))
+
 	steps := mappedStep.FindAllStringSubmatch(out, -1)
+
 	c.Expect(len(steps) == 3 && strings.Contains(out, "MAPPED_DONE"), "F31: %s", out)
+
 	for _, s := range steps {
 		what, code, view, others := s[1], s[2], s[3], s[4]
+
 		switch {
 		case c.FS.Name() == "exfat" && code != "0":
 			continue // no POSIX semantics there: a mapped file can't be deleted
 		case c.FS.Name() == "ntfs" && what == "replace":
 			view = "0" // NTFS shows zeros after a replacement
 		}
+
 		c.Expect(code == "0" && view == "0" && others == "0", "F31: %s", s[0])
 	}
 
 	// Windows keeps the pages of a file nobody uses any more; our file systems don't wait for it to need the memory
 	// (NTFS does)
 	patience := 3 * time.Minute
+
 	if c.FS.Name() == "ntfs" {
 		patience = time.Second
 	}
+
 	freed := wait.Until(patience, 5*time.Second, func() bool { return freeSpace(c, v) > before-8*MiB })
+
 	c.Expect(freed || c.FS.Name() == "ntfs", "F31: %d MiB of the deleted files' space aren't free after 3 minutes", (before-freeSpace(c, v))/MiB)
 	settled(c, v)
 }
 
 func freeSpace(c *harness.Ctx, v *harness.Volume) int64 {
 	n, err := strconv.ParseInt(strings.TrimSpace(c.MustPS(fmt.Sprintf("([IO.DriveInfo]'%s:').AvailableFreeSpace", v.Letter), time.Minute)), 10, 64)
+
 	c.Must(err, "reading the free space")
+
 	return n
 }
 
@@ -74,9 +86,11 @@ func pulledWhileRead(c *harness.Ctx) {
 	const files, rounds = 200, 12
 	rng := rand.New(rand.NewPCG(c.Seed, 32))
 	v := c.NewVolume(harness.VolumeSpec{ID: "f32", Size: 512 * MiB})
+
 	c.MustPS(fmt.Sprintf(`for ($i = 0; $i -lt %d; $i++) { [IO.File]::WriteAllText("%s:\f$i", "file $i".PadRight(5000)) }`, files, v.Letter), 2*time.Minute)
 	v.Remount()
 	c.Spawn(fmt.Sprintf(`%s readers %s %d 1 %d`, c.Tool("shared.exe"), v.Path(""), files, rounds*30), c.Tool("readers.txt"))
+
 	defer c.PS("Stop-Process -Name shared -Force -ErrorAction SilentlyContinue", time.Minute)
 
 	for round := 0; round < rounds; round++ {
@@ -85,10 +99,13 @@ func pulledWhileRead(c *harness.Ctx) {
 		c.MustPS("'still there'", time.Minute)
 		v.Insert()
 	}
+
 	c.PS("Stop-Process -Name shared -Force", time.Minute)
+
 	out := strings.TrimSpace(c.MustPS(fmt.Sprintf(`$lost = 0
 for ($i = 0; $i -lt %d; $i++) { try { if ([IO.File]::ReadAllText("%s:\f$i") -ne "file $i".PadRight(5000)) { $lost++ } } catch { $lost++ } }
 "lost $lost"`, files, v.Letter), 2*time.Minute))
+
 	c.Expect(out == "lost 0", "F32: after %d removals (of %d files): %s", rounds, files, out)
 	settled(c, v)
 }

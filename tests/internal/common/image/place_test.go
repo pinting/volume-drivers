@@ -9,6 +9,7 @@ func TestInMemory(t *testing.T) {
 	if ok, what := InMemory("/dev/shm"); !ok {
 		t.Errorf("/dev/shm: %s", what)
 	}
+
 	if ok, what := InMemory("/usr"); ok {
 		t.Errorf("/usr: %s", what)
 	}

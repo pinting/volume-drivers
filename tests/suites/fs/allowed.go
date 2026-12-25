@@ -31,7 +31,9 @@ func (a allowed) add(step, text string) {
 
 func (a allowed) log(c *harness.Ctx) {
 	reasons := slices.Collect(maps.Keys(a))
+
 	slices.SortFunc(reasons, func(x, y string) int { return a[y] - a[x] })
+
 	for _, r := range reasons {
 		c.Logf("low resources: %d x %s", a[r], r)
 	}
@@ -48,15 +50,18 @@ type lowresContainer struct {
 
 func newLowresContainer(c *harness.Ctx, name string, ct *luks.Container) *lowresContainer {
 	c.ProtectHeader(ct)
+
 	return &lowresContainer{c: c, ct: ct, dev: fmt.Sprintf("disk%d", c.Attach(name, ct.Path, harness.DiskOpts{})),
 		letter: c.Letter(), failures: allowed{}}
 }
 
 func (l *lowresContainer) winluks(args string, o vm.WinluksOpts) error {
 	o.Timeout = 5 * time.Minute
+
 	if rc, out := l.c.Winluks(args, o); rc != 0 {
 		return errors.New(out)
 	}
+
 	return nil
 }
 
@@ -64,20 +69,26 @@ func (l *lowresContainer) open() error {
 	return l.winluks(fmt.Sprintf("open %s --letter %s", l.dev, l.letter), vm.WinluksOpts{Passphrase: harness.Pass(pw)})
 }
 
-func (l *lowresContainer) close() error { return l.winluks("close "+l.letter+":", vm.WinluksOpts{}) }
+func (l *lowresContainer) close() error {
+	return l.winluks("close "+l.letter+":", vm.WinluksOpts{})
+}
 
 // forceClose closes the container even with files open, in 30 attempts at most.
 func (l *lowresContainer) forceClose(round int) {
 	err := wait.Tries(30, 0, func() error {
 		err := l.winluks("close "+l.letter+": --force", vm.WinluksOpts{})
+
 		if err != nil && l.c.NoneOpen() {
 			return nil
 		}
+
 		if err != nil {
 			l.failures.add("close", err.Error())
 		}
+
 		return err
 	})
+
 	l.c.Expect(err == nil, "round %d: container could not be closed in 30 attempts:\n%v", round, err)
 }
 
@@ -86,9 +97,12 @@ func (l *lowresContainer) forceClose(round int) {
 func (l *lowresContainer) finish(name string, check func()) {
 	c := l.c
 	err := wait.Tries(20, 0, l.open)
+
 	c.Expect(err == nil, "opening the container at the end:\n%v", err)
 	check()
+
 	err = wait.Tries(20, 0, l.close)
+
 	c.Expect(err == nil, "closing the container at the end:\n%v", err)
 	c.Detach(name)
 	c.HostCheckFS(c.Decrypt(l.ct), "the file system after the failures")

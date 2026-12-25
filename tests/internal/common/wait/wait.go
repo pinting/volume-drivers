@@ -14,6 +14,7 @@ func Until(timeout, interval time.Duration, done func() bool) bool {
 		if done() {
 			return true
 		}
+
 		if !time.Now().Add(interval).Before(deadline) {
 			return false
 		}
@@ -26,9 +27,11 @@ func Tries(n int, interval time.Duration, try func() error) (err error) {
 		if i > 0 {
 			time.Sleep(interval)
 		}
+
 		if err = try(); err == nil {
 			return nil
 		}
 	}
+
 	return err
 }

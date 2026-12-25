@@ -15,11 +15,15 @@ import (
 // is collected before the heap gets large.
 func TestMain(m *testing.M) {
 	flag.Parse()
+
 	given := false
+
 	flag.Visit(func(f *flag.Flag) { given = given || f.Name == "test.parallel" })
+
 	if !given {
 		flag.Set("test.parallel", "4")
 	}
+
 	debug.SetMemoryLimit(384 << 20)
 	os.Exit(m.Run())
 }

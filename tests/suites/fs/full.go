@@ -26,6 +26,7 @@ func init() {
 func FullDisk(c *harness.Ctx, id string, preallocates bool) {
 	v := c.NewVolume(harness.VolumeSpec{ID: id, Size: 512 * MiB, NVMe: fsxOnNVMe(c)})
 	out := c.PS(fmt.Sprintf("%s %s 4 %d 2>&1 | Out-String -Width 400", c.Tool("full.exe"), v.Path("full"), c.Seed), 15*time.Minute).Stdout
+
 	c.Logf("%s: %s", id, strings.TrimSpace(out))
 	c.Expect(strings.Contains(out, "FULL_OK"), "%s: %s", id, out)
 	c.Expect(!preallocates || strings.Contains(out, " 0 refused"), "%s: a file that has its space can't be written: %s", id, out)

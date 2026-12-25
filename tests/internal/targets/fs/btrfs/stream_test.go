@@ -21,21 +21,26 @@ type attr struct {
 // cmd encodes a command as WinBtrfs and Linux do.
 func cmd(id int, attrs ...attr) []byte {
 	b := make([]byte, 10)
+
 	for _, a := range attrs {
 		var v []byte
+
 		switch x := a.value.(type) {
 		case string:
 			v = []byte(x)
 		case int:
 			v = binary.LittleEndian.AppendUint64(nil, uint64(x))
 		}
+
 		b = binary.LittleEndian.AppendUint16(b, uint16(a.id))
 		b = binary.LittleEndian.AppendUint16(b, uint16(len(v)))
 		b = append(b, v...)
 	}
+
 	binary.LittleEndian.PutUint32(b, uint32(len(b)-10))
 	binary.LittleEndian.PutUint16(b[4:], uint16(id))
 	binary.LittleEndian.PutUint32(b[6:], crc32c(b))
+
 	return b
 }
 
@@ -68,38 +73,49 @@ func base() [][]byte {
 func TestReceive(t *testing.T) {
 	var r Receiver
 	s, n, err := r.Receive(full(base()...))
+
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	f := s.Root.Entries["name"]
+
 	if f == nil || f != s.Root.Entries["dir"].Entries["file"] || f.Size != 9096 || f.Mtime != "" || n["rename"] != 2 {
 		t.Fatalf("%+v %v", f, n)
 	}
+
 	if d := s.Root.Entries["dev"]; d.Type != 'b' || d.Major != 8 || d.Minor != 17 {
 		t.Fatalf("%+v", d)
 	}
+
 	if p := s.Compare(s); len(p) != 0 {
 		t.Fatal(p)
 	}
+
 	from := attr{aCloneUUID, id1}
 	snap := func(cmds ...[]byte) []byte {
 		return stream(append([][]byte{cmd(cSnapshot, attr{aPath, "t"}, attr{aUUID, id2}, attr{aCTransID, 6}, from, attr{aCloneCTransID, 5})}, cmds...)...)
 	}
+
 	u, _, err := r.Receive(snap(
 		cmd(cUnlink, attr{aPath, "name"}),
 		cmd(cMkfile, ino, attr{aPath, "name"}),
 		cmd(cClone, attr{aPath, "name"}, attr{aFileOffset, 0}, attr{aCloneLen, 904 + 4096}, from, attr{aCloneCTransID, 5},
 			attr{aClonePath, "dir/file"}, attr{aCloneOffset, 4096}),
 		cmd(cUtimes, attr{aPath, "name"}, at, attr{aAtime, at.value}, attr{aCtime, at.value})))
+
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	if n := u.Root.Entries["name"]; n.Size != 5000 || n.Mtime != "7.9" || string(n.data) != strings.Repeat("x", 5000) {
 		t.Fatalf("%+v", n)
 	}
+
 	if s.Root.Entries["name"] != f || f.Size != 9096 {
 		t.Fatal("the parent has changed")
 	}
+
 	if p := s.Compare(u); len(p) == 0 {
 		t.Fatal("different subvolumes compare equal")
 	}
@@ -132,21 +148,28 @@ func TestAgainstBtrfsProgs(t *testing.T) {
 	if _, err := exec.LookPath("mkfs.btrfs"); err != nil {
 		t.Skip("no btrfs-progs")
 	}
+
 	dir := t.TempDir()
 	p := filepath.Join(dir, "stream")
 	b := full(base()...)
+
 	if err := os.WriteFile(p, b, 0o644); err != nil {
 		t.Fatal(err)
 	}
+
 	var r Receiver
 	_, want, err := r.Receive(b)
+
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	got, err := DumpStream(p)
+
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	for k, n := range want {
 		if got[k] != n && k != "end" {
 			t.Errorf("%s: %d, btrfs receive saw %d", k, n, got[k])
@@ -155,6 +178,7 @@ func TestAgainstBtrfsProgs(t *testing.T) {
 
 	src := filepath.Join(dir, "src", "sub")
 	name := "ünicöde with space"
+
 	for _, err := range []error{
 		os.MkdirAll(filepath.Join(src, "a", "b"), 0o750),
 		os.WriteFile(filepath.Join(src, "a", "b", name), []byte("content"), 0o640),
@@ -165,20 +189,28 @@ func TestAgainstBtrfsProgs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+
 	img := filepath.Join(dir, "img")
+
 	if err := With("--rootdir", filepath.Dir(src), "--subvol", "rw:sub").Mkfs(img, 128<<20, "T", 512, nil); err != nil {
 		t.Fatal(err)
 	}
+
 	out, err := Restore(img, dir)
+
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	subs, err := ReadSubvolumes(img, out, "sub")
+
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	root := subs["sub"].Root
 	f := root.Entries["link"]
+
 	if f == nil || f != root.Entries["a"].Entries["b"].Entries[name] || f.Size != 7 || f.Type != 'f' || f.Mode != 0o640 ||
 		root.Entries["a"].Mode != 0o750 || root.Entries["sym"].Target != "a/b" || len(root.Entries) != 3 {
 		t.Fatalf("%+v %+v", root, f)

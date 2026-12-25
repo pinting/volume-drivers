@@ -25,7 +25,9 @@ func init() {
 // machine, which says little about bugs that depend on when the lazy writer gets to a page.
 func fsxMany(c *harness.Ctx) {
 	rounds := harness.EnvInt("FSX_ROUNDS", 4)
+
 	c.PushTree()
+
 	vols := []*harness.Volume{
 		c.NewVolume(harness.VolumeSpec{ID: "f19n", Size: 384 * MiB, NVMe: fsxOnNVMe(c)}),
 		c.NewVolume(harness.VolumeSpec{ID: "f19u", Size: 384 * MiB}),
@@ -33,37 +35,50 @@ func fsxMany(c *harness.Ctx) {
 
 	var bad []string
 	runs := 0
+
 	for round := 0; round < rounds; round++ {
 		for _, v := range vols {
 			c.CopyTree(v.Letter, fmt.Sprintf("tree%d", round%2))
 		}
+
 		type job struct{ out, what string }
 		var jobs []job
 		var pids []int
+
 		for vi, v := range vols {
 			for k := 0; k < 3; k++ {
 				seed := c.Seed + uint64(round*100+vi*10+k)
 				name := fmt.Sprintf("f19_%s_%d", v.Letter, k)
 				out := c.Tool(name + ".txt")
+
 				c.Remove(out)
+
 				ops, size := 3000, 8*MiB
+
 				if k == 2 { // (see F2)
 					ops, size = 20000, 12<<10
 				}
+
 				pids = append(pids, c.Spawn(fmt.Sprintf("%s fsx %s %d %d %d %s", c.Tool("fsx.exe"),
 					v.Path(fmt.Sprintf("fsx%d.bin", k)), seed, ops, size, c.Tool(name+".bin")), out))
+
 				jobs = append(jobs, job{out, fmt.Sprintf("round %d, %s, seed %d", round, v.Spec.ID, seed)})
 			}
 		}
+
 		c.WaitPIDs(pids, 30*time.Minute)
+
 		for _, j := range jobs {
 			runs++
+
 			if text := c.Text(j.out); !strings.Contains(text, "FSX_OK") {
 				bad = append(bad, j.what+": "+FsxVerdict(text)+"\n"+report.Tail(text, 1200))
+
 				c.Logf("F19 %s: %s", j.what, FsxVerdict(text))
 			}
 		}
 	}
+
 	c.Logf("F19: %d of %d fsx runs failed", len(bad), runs)
 	c.Expect(len(bad) == 0, "%d of %d fsx runs failed:\n%s", len(bad), runs, strings.Join(bad, "\n"))
 

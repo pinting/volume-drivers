@@ -22,6 +22,7 @@ func init() {
 		Run:   testXattrs,
 		Title: "xattrs: user.* EAs round-trip, large 48 KiB ea_inode values, shared xattr block COW, WSL $LXUID/$LXGID/$LXMOD attributes",
 	})
+
 	register(harness.Test{
 		ID:    "E10",
 		Name:  "ext4-timestamps",
@@ -36,11 +37,14 @@ func testXattrs(c *harness.Ctx) {
 	// 128-byte inodes force xattrs into external xattr blocks so we can construct a true
 	// shared xattr block (h_refcount=2) to exercise copy-on-write from Windows.
 	part := mkfsExt4(c, "e7", "", 128, "-O", "ea_inode", "-I", "128")
+
 	runHostWalkScript(c, part.img, "e7_shared",
 		"create shared1 644\ncreate shared2 644\nsetxattr shared1 user.same 200 11\nsetxattr shared2 user.same 200 11\ncommit\n")
+
 	linkSharedXattrBlock(c, part.img)
 
 	disk, diskNum, letter := attachSingleExt4(c, "e7", part, harness.DiskOpts{NVMe: true}, "E7 xattrs")
+
 	defer os.Remove(disk)
 
 	e4test(c, "XATTRS_OK", fmt.Sprintf(`xattrs %s:\ big`, letter), 5*time.Minute)
@@ -50,24 +54,38 @@ func testXattrs(c *harness.Ctx) {
 func linkSharedXattrBlock(c *harness.Ctx, img string) {
 	aclBlock := func(path string) int64 {
 		out, err := exec.Command("debugfs", "-R", "stat "+path, img).CombinedOutput()
+
 		c.Must(err, "debugfs stat %s", path)
+
 		m := regexp.MustCompile(`File ACL:\s+(\d+)`).FindSubmatch(out)
+
 		if m == nil {
 			c.Fatalf("debugfs stat %s shows no block of attributes:\n%s", path, out)
 		}
+
 		b, err := strconv.ParseInt(string(m[1]), 10, 64)
+
 		c.Must(err, "the attributes' block of %s", path)
+
 		return b
 	}
+
 	b1, b2 := aclBlock("/shared1"), aclBlock("/shared2")
+
 	c.Expect(b1 != 0 && b2 != 0 && b1 != b2, "the attributes of the two files should be in a block each: %d, %d", b1, b2)
+
 	f, err := os.OpenFile(img, os.O_RDWR, 0)
+
 	c.Must(err, "opening %s to share xattr block", img)
+
 	var hdr [8]byte
 	_, err = f.ReadAt(hdr[:], b1*4096)
+
 	c.Must(err, "reading xattr block header")
 	binary.LittleEndian.PutUint32(hdr[4:], 2) // h_refcount = 2
+
 	_, err = f.WriteAt(hdr[:], b1*4096)
+
 	c.Must(err, "writing xattr block h_refcount")
 	c.Must(f.Close(), "writing xattr block h_refcount")
 
@@ -92,6 +110,7 @@ func testTimestamps(c *harness.Ctx) {
 [IO.File]::WriteAllText('%[1]s:\t128.txt', 'x')
 [IO.File]::SetLastWriteTimeUtc('%[1]s:\t128.txt', [DateTime]::new(2025, 6, 15, 12, 0, 0, [DateTimeKind]::Utc))
 `, letter)
+
 			c.MustPS(script, time.Minute)
 		}
 

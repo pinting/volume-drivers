@@ -34,20 +34,24 @@ func remount(c *harness.Ctx) {
 	// (WinLUKS once reused device names across driver loads, and a reopened volume had none)
 	guid := func(when string) {
 		out := strings.TrimSpace(c.PS(fmt.Sprintf(`mountvol %s:\ /L`, v.Letter), time.Minute).Stdout)
+
 		c.Expect(strings.HasPrefix(out, `\\?\Volume{`), "%s: %s: has no volume GUID name: %q", when, v.Letter, out)
 	}
+
 	guid("mounted")
 
 	for i := 0; i < rounds; i++ {
 		rc, out := c.Run(fmt.Sprintf(`$ErrorActionPreference = 'Stop'
 Set-Content -LiteralPath '%s' -Value 'round %d' -NoNewline
 fsutil volume dismount %s: 2>&1 | Out-String`, v.Path(fmt.Sprintf("r%02d.txt", i)), i, v.Letter), 2*time.Minute)
+
 		c.Expect(rc == 0, "round %d: fsutil volume dismount failed (%d):\n%s", i, rc, report.Tail(out, 1000))
 
 		// the next access mounts the volume again; everything written so far is there
 		got := c.PS(fmt.Sprintf(`
 foreach ($j in 0..%d) { $p = '%s:\r{0:D2}.txt' -f $j; if (Test-Path -LiteralPath $p) { "$j=" + (Get-Content -LiteralPath $p -Raw) } else { "$j=MISSING" } }`,
 			i, v.Letter), 2*time.Minute).Stdout
+
 		for j := 0; j <= i; j++ {
 			c.Expect(strings.Contains(got, fmt.Sprintf("%d=round %d", j, j)), "round %d: r%02d.txt after the remount:\n%s", i, j, report.Tail(got, 1000))
 		}
