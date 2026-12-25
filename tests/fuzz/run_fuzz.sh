@@ -83,6 +83,14 @@ for o in "" "-O inline_data" "-O ^metadata_csum" "-t ext2" "-O ^has_journal" "-O
     e2fsck -fyD "$img" >/dev/null 2>&1 || true
     truncate -s 1M "$img"
 done
+# a superblock that a power cut has left half written: with backups in the first MiB to go by, and with one group
+for g in 256 512 8192; do
+    img="$SEEDS/ext4/torn$g.img"
+    truncate -s 4M "$img"
+    mkfs.ext4 -q -F -b 1024 -g $g -N 128 -J size=1 -O metadata_csum,^resize_inode -d "$E4SRC" "$img"
+    truncate -s 1M "$img"
+    printf '\377\377' | dd of="$img" bs=1 seek=$((1024 + 12)) conv=notrunc status=none # (the number of free blocks)
+done
 rm -rf "$E4SRC"
 # btrfs: tree blocks that the unit test has picked
 mkdir -p "$SEEDS/btrfs"
