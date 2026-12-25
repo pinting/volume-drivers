@@ -112,7 +112,8 @@ func (s *Server) countDown() {
 	cut.done <- s.cutPower(cut.seed, cut.p)
 }
 
-// CopyAfterCut copies the disk to dst as a power cut at this moment might leave it (see Crash); the disk itself goes on.
+// CopyAfterCut copies the disk to dst as a power cut at this moment might leave it (see Crash); the disk itself goes
+// on.
 func (s *Server) CopyAfterCut(dst string, seed uint64, p float64) (CrashResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

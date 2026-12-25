@@ -49,8 +49,8 @@ func findQEMU(dir string) (int, bool) {
 	return pid, strings.Contains(string(cmdline), pidFile(dir))
 }
 
-// isEnding reports whether a process without memory may still have its ports and files: until its last thread has ended.
-// The first one is a zombie before that, if it ended earlier than the others.
+// isEnding reports whether a process without memory may still have its ports and files: until its last thread has
+// ended. The first one is a zombie before that, if it ended earlier than the others.
 func isEnding(pid int) bool {
 	threads, _ := filepath.Glob(fmt.Sprintf("/proc/%d/task/*/stat", pid))
 

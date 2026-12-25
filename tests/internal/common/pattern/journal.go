@@ -13,7 +13,7 @@ import (
 	"strings"
 )
 
-// The model of "fsx journal" (must match fsx.c): a deterministic sequence of durable file
+// The model of "fsx journal" (must match fsx/journal.c): a deterministic sequence of durable file
 // operations, each acknowledged in a log only once it is durable.
 
 type journalOp struct {

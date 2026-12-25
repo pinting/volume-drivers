@@ -25,8 +25,8 @@ func (g *Guest) CrashDump(commands ...string) (string, error) {
 	return g.m.CrashDump(commands...)
 }
 
-// MarkStuck notes that a request in the guest doesn't end, as a test has found out: Responds says so from now on, and whoever
-// asks takes a dump, to see who holds what.
+// MarkStuck notes that a request in the guest doesn't end, as a test has found out: Responds says so from now on, and
+// whoever asks takes a dump, to see who holds what.
 func (g *Guest) MarkStuck() {
 	g.m.stuck.Store(true)
 }

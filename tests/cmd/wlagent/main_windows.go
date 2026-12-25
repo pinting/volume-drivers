@@ -77,4 +77,3 @@ func logSerial(line string) {
 
 	fmt.Fprintf(f, "\r\nWLAGENT %s %s\r\n", time.Now().UTC().Format("15:04:05"), line)
 }
-

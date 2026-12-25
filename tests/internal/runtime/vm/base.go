@@ -15,7 +15,8 @@ import (
 	"volume-drivers.test/internal/common/report"
 )
 
-// debuggerURL is Microsoft's WinDbg package, for the command line debugger in it (and Sysinternals' Handle, which goes with it).
+// debuggerURL is Microsoft's WinDbg package, for the command line debugger in it (and Sysinternals' Handle, which goes
+// with it).
 const debuggerURL = "https://windbg.download.prss.microsoft.com/dbazure/prod/1-2612-1001-0/windbg.msixbundle"
 
 const measureScript = `$os = Get-CimInstance Win32_OperatingSystem

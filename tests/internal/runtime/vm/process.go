@@ -68,11 +68,13 @@ func (g *Guest) WaitExit(pid int, limit time.Duration) error {
 }
 
 // Hold starts a program that keeps something open for up to an hour, as the PowerShell statements in script do (which
-// have single quotes only), and returns its pid once it does. (.NET Framework's File.Open refuses device paths: raw
-// volumes are held with blktest hold.)
+// have single quotes only), one a line, and returns its pid once it does. (.NET Framework's File.Open refuses device
+// paths: raw volumes are held with blktest hold.)
 func (g *Guest) Hold(script string) (int, error) {
 	said := fmt.Sprintf(`%s\held-%d.txt`, g.ToolDir, time.Now().UnixNano())
-	pid, err := g.Spawn(fmt.Sprintf(`cmd /c powershell -NoProfile -Command "$ErrorActionPreference = 'Stop'; %s; 'HELD'; Start-Sleep 3600" > %s 2>&1`, script, said))
+	// (a line break would end the command)
+	statements := strings.ReplaceAll(strings.TrimSpace(script), "\n", "; ")
+	pid, err := g.Spawn(fmt.Sprintf(`cmd /c powershell -NoProfile -Command "$ErrorActionPreference = 'Stop'; %s; 'HELD'; Start-Sleep 3600" > %s 2>&1`, statements, said))
 
 	if err != nil {
 		return 0, err

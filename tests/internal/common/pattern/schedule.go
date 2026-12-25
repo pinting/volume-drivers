@@ -14,7 +14,7 @@ type Extent struct {
 }
 
 // Schedule recomputes what "blktest run" writes and trims in each epoch (plan_epoch in
-// blktest.c): it depends only on the seed and the device geometry.
+// guest/blktest): it depends only on the seed and the device geometry.
 type Schedule struct {
 	seed           uint64
 	ios            int

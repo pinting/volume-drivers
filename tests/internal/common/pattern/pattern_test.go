@@ -14,7 +14,7 @@ import (
 )
 
 // The expected values come from the suite's earlier Python implementation, which was
-// checked against the guest tools (blktest.c, fsx.c) in VM runs: the host's model must
+// checked against the guest tools (blktest, fsx) in VM runs: the host's model must
 // produce exactly what the tools write.
 
 func sum(b []byte) string {

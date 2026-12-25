@@ -121,7 +121,8 @@ func (q queue) run() error {
 	}
 }
 
-// runRound runs every part that has not passed yet, and what failed once more at the end. It returns whether all passed.
+// runRound runs every part that has not passed yet, and what failed once more at the end. It returns whether all
+// passed.
 func (q queue) runRound(stop <-chan os.Signal) (bool, error) {
 	for range 2 {
 		if err := q.runWaiting(stop); err != nil {

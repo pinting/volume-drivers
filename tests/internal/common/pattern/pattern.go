@@ -2,13 +2,13 @@
 // Copyright (C) 2026 Dénes Tornyi
 
 // Package pattern holds the deterministic content shared with the guest tools
-// (tests/guest/blktest.c and fsx.c): the generators must stay bit-for-bit identical, since
+// (tests/guest: blktest and fsx): the generators must stay bit-for-bit identical, since
 // the host recomputes what the guest wrote and compares it with what it finds on the disk.
 package pattern
 
 import "encoding/binary"
 
-// Rng is xorshift64* (as in fsx.c).
+// Rng is xorshift64* (as in guest/rng.h).
 type Rng struct{ x uint64 }
 
 // NewRng seeds a generator for one stream.
@@ -62,7 +62,7 @@ const UnitSize = 512
 const Trimmed = 0xFFFFFFFF
 
 // FillUnit writes the content of unit u at generation g into dst (512 bytes): word w is
-// splitmix64(seed*K1 + u*K2 + g*K3 + w), as blktest.c writes it.
+// splitmix64(seed*K1 + u*K2 + g*K3 + w), as guest/blktest writes it.
 func FillUnit(dst []byte, seed, u, g uint64) {
 	base := seed*0x9E3779B97F4A7C15 + u*0xD1B54A32D192ED03 + g*0x94D049BB133111EB
 

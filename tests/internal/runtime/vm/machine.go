@@ -150,7 +150,8 @@ func (m *Machine) Status() string {
 	return m.q.status()
 }
 
-// Responds checks that Windows runs, its agent answers within limit and no process is stuck; else it says what is wrong.
+// Responds checks that Windows runs, its agent answers within limit and no process is stuck; else it says what is
+// wrong.
 func (m *Machine) Responds(limit time.Duration) error {
 	if m.stuck.Load() && m.Up() == nil {
 		return agent.ErrStuck

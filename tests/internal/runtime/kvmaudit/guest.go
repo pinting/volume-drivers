@@ -207,7 +207,8 @@ func (t *testVM) execute() (string, bool, error) {
 	return out.String(), false, nil
 }
 
-// readPort returns what the guest has written to port 0xE9 (struct kvm_run.io: direction, size, port, count, data_offset).
+// readPort returns what the guest has written to port 0xE9 (struct kvm_run.io: direction, size, port, count,
+// data_offset).
 func (t *testVM) readPort() string {
 	direction, port, offset := t.run[32], le.Uint16(t.run[34:]), le.Uint64(t.run[40:])
 

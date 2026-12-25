@@ -66,8 +66,8 @@ type Opts struct {
 	SmallFiles int  // files in "big/"
 }
 
-// CreateSourceRoot makes a temporary directory for source trees. Their large xattrs fit into an ext4 only with ea_inode, which
-// is seldom on: without it they fail with "no space left on device". A tmpfs takes them.
+// CreateSourceRoot makes a temporary directory for source trees. Their large xattrs fit into an ext4 only with
+// ea_inode, which is seldom on: without it they fail with "no space left on device". A tmpfs takes them.
 func CreateSourceRoot() (string, error) {
 	var failed error
 
