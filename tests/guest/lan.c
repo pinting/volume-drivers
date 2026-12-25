@@ -18,7 +18,8 @@
  *   lan oplocks <file>
  *       What a background program does that wants to give way to others: an oplock on the file is
  *       granted, and broken by another program that opens, replaces or deletes the file, which
- *       waits until the holder has closed its handle, and then succeeds. Prints OPLOCKS_OK, or
+ *       waits until the holder has closed its handle, and then succeeds. A file that's open twice
+ *       gets no oplock that lets one side cache writes. Prints OPLOCKS_OK, or
  *       OPLOCKS_NONE if the file system grants none.
  */
 
@@ -335,6 +336,55 @@ static int broken_by(const char* name, HANDLE h, OVERLAPPED* o, LPTHREAD_START_R
     return 0;
 }
 
+/* asks for an oplock for the only handle there may be: 0 if it's granted, else the error */
+static DWORD ask(HANDLE h, DWORD level) {
+    REQUEST_OPLOCK_INPUT_BUFFER in = { REQUEST_OPLOCK_CURRENT_VERSION, sizeof(in), level, REQUEST_OPLOCK_INPUT_FLAG_REQUEST };
+    REQUEST_OPLOCK_OUTPUT_BUFFER out = { .StructureVersion = REQUEST_OPLOCK_CURRENT_VERSION, .StructureLength = sizeof(out) };
+    OVERLAPPED o = { .hEvent = CreateEventW(NULL, TRUE, FALSE, NULL) };
+    DWORD err = DeviceIoControl(h, FSCTL_REQUEST_OPLOCK, &in, sizeof(in), &out, sizeof(out), NULL, &o) ? ERROR_SUCCESS : GetLastError(), n;
+
+    if (err == ERROR_IO_PENDING) {
+        CancelIoEx(h, &o);
+        GetOverlappedResult(h, &o, &n, TRUE);
+        err = ERROR_SUCCESS;
+    } else if (err == ERROR_SUCCESS)
+        err = ERROR_INVALID_DATA; /* (broken at once) */
+    CloseHandle(o.hEvent);
+    return err;
+}
+
+/* Nobody may cache writes of a file that somebody else has open, whatever the name it was opened by. */
+static int not_alone(wchar_t* path) {
+    wchar_t link[MAX_PATH];
+    HANDLE a, b, m;
+    void* view;
+    DWORD alone, by_name, by_link, mapped;
+
+    swprintf(link, MAX_PATH, L"%ls.link", path);
+    DeleteFileW(link);
+    a = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, SHARE_ALL, NULL, CREATE_ALWAYS, FILE_FLAG_OVERLAPPED, NULL);
+    if (a == INVALID_HANDLE_VALUE || !CreateHardLinkW(link, path, NULL)) {
+        printf("FAIL making a hard link: error %lu\n", GetLastError());
+        return 1;
+    }
+    alone = ask(a, RWH);
+    b = CreateFileW(path, GENERIC_READ, SHARE_ALL, NULL, OPEN_EXISTING, 0, NULL);
+    by_name = ask(a, RWH);
+    CloseHandle(b);
+    b = CreateFileW(link, GENERIC_READ, SHARE_ALL, NULL, OPEN_EXISTING, 0, NULL);
+    by_link = ask(a, RWH);
+    CloseHandle(b);
+    m = CreateFileMappingW(a, NULL, PAGE_READWRITE, 0, 4096, NULL);
+    view = MapViewOfFile(m, FILE_MAP_WRITE, 0, 0, 0);
+    mapped = ask(a, RH);
+    UnmapViewOfFile(view);
+    CloseHandle(m);
+    CloseHandle(a);
+    DeleteFileW(link);
+    printf("an oplock for the only handle: %lu; opened twice: %lu; opened by another name: %lu; mapped: %lu\n", alone, by_name, by_link, mapped);
+    return alone || !by_name || !by_link;
+}
+
 static int oplocks(wchar_t* path) {
     static const struct { DWORD level; LPTHREAD_START_ROUTINE other; const char* name; } kinds[] = {
         { RH, excluding, "RH, opened exclusively" }, { RWH, excluding, "RWH, opened exclusively" }, { RWH, sharing, "RWH, opened" },
@@ -382,6 +432,8 @@ static int oplocks(wchar_t* path) {
             return 1;
         CloseHandle(o.hEvent);
     }
+    if (not_alone(path))
+        return 1;
     printf("OPLOCKS_OK\n");
     return 0;
 }

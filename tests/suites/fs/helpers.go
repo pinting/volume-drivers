@@ -65,13 +65,24 @@ func expectTree(c *harness.Ctx, root string, want image.Tree, what string, ignor
 	c.Expect(len(p) == 0, "%s: the files differ: %s", what, report.Head(strings.Join(p, "; "), 1500))
 }
 
-// fsx runs the suite's fsx (random reads, writes, truncations, mapped and unbuffered I/O
-// against a model file) on a volume; returns the model's path.
-func fsx(c *harness.Ctx, v *harness.Volume, file string, seed uint64, ops int) string {
-	model := c.Tool(fmt.Sprintf("%s_model_%s.bin", strings.ToLower(c.Test.ID), v.Spec.ID))
-	rc, out := c.Run(fmt.Sprintf(`& %s fsx %s %d %d 16777216 %s`, c.Tool("fsx.exe"), v.Path(file), seed, ops, model), time.Hour)
-	c.Expect(rc == 0, "fsx on %s failed: %s\n%s", c.FS.Windows(), FsxVerdict(out), report.Tail(out, 3000))
+// Fsx runs the suite's fsx (random reads, writes, truncations, mapped and unbuffered I/O
+// against a model file) on a file of up to size bytes; returns the model's path.
+func Fsx(c *harness.Ctx, path string, seed uint64, ops, size int) string {
+	model := c.Tool(fmt.Sprintf("%s_model_%s", strings.ToLower(c.Test.ID), strings.NewReplacer(":", "", `\`, "_").Replace(path)))
+	rc, out := c.Run(fmt.Sprintf(`& %s fsx %s %d %d %d %s`, c.Tool("fsx.exe"), path, seed, ops, size, model), time.Hour)
+	c.Expect(rc == 0, "fsx on %s (%s, up to %d bytes) failed: %s\n%s", c.FS.Windows(), path, size, FsxVerdict(out), report.Tail(out, 3000))
 	return model
+}
+
+// FsxSmall runs fsx on files of a few KiB in a folder: how those are stored (in the metadata, compressed,
+// in a block of their own) changes with every other operation.
+func FsxSmall(c *harness.Ctx, folder string) map[string]string {
+	models := map[string]string{}
+	for i, size := range []int{8 << 10, 12 << 10, 40 << 10} {
+		file := fmt.Sprintf("small%d.bin", i)
+		models[file] = Fsx(c, strings.TrimSuffix(folder, `\`)+`\`+file, c.Seed+uint64(i), 25000, size)
+	}
+	return models
 }
 
 // fsxOnNVMe: whether fsx can be expected to pass on an NVMe disk. Windows' exFAT shows stale
@@ -84,7 +95,7 @@ func fsxOnNVMe(c *harness.Ctx) bool { return c.FS.Name() != "exfat" }
 func FsxVerdict(out string) string {
 	for _, l := range strings.Split(out, "\n") {
 		l = strings.TrimSpace(l)
-		for _, p := range []string{"MISMATCH", "FAIL", "SHORT READ", "UNBUFFERED READ"} {
+		for _, p := range []string{"MISMATCH", "SIZE MISMATCH", "FAIL", "SHORT", "UNBUFFERED READ", "final unbuffered"} {
 			if strings.HasPrefix(l, p) {
 				return l
 			}

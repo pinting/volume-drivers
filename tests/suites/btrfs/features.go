@@ -420,7 +420,7 @@ func stress(c *harness.Ctx) {
 // compression writes into free space that's all in 128 KiB pieces, without a chunk left to allocate: each part
 // needs one piece, not the whole write one run (flag). By the btrfs.compression property alone, the file is
 // compressed, although its first 128 KiB isn't compressible (prop). The retrieval pointers of a compressed file
-// and of a fragmented one hold together.
+// and of a fragmented one hold together. Then fsx in a compressed folder.
 func compression(c *harness.Ctx) {
 	for _, mode := range []string{"flag", "prop"} {
 		v := c.NewVolume(harness.VolumeSpec{ID: "b11" + mode[:1], Size: 512 * mib})
@@ -430,6 +430,12 @@ func compression(c *harness.Ctx) {
 		}
 		btrtest(c, "rpointers", v.Path(`packed\big.bin`))
 		btrtest(c, "rpointers", v.Path(`frag\000001`))
+		if mode == "flag" {
+			c.MustPS(harness.RenderPS(`New-Item -ItemType Directory '{{d}}' | Out-Null; & C:\opt\bin\btrfs.exe property set '{{d}}' compression zstd
+if ($LASTEXITCODE) { throw 'setting the property failed' }`, map[string]string{"d": v.Path("fsx")}), time.Minute)
+			fs.FsxSmall(c, v.Path("fsx"))
+			fs.Fsx(c, v.Path(`fsx\large.bin`), c.Seed, 10000, 4*mib)
+		}
 		verify(c, v, c.GuestTree(v.Letter+`:\`), "B11 "+mode)
 	}
 }

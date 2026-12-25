@@ -7,7 +7,8 @@
  *       Random operations on one file through a buffered, an unbuffered (FILE_FLAG_NO_BUFFERING)
  *       and a write-through handle, memory mappings, truncation/extension and FSCTL_SET_ZERO_DATA,
  *       checked against an in-memory model after every read. Writes the model to model_out at
- *       the end (on another volume) so the file can be compared again after a remount.
+ *       the end (on another volume) so the file can be compared again after a remount. A maxsize
+ *       of a few KiB (8192 at least) is for how small files are stored, within their metadata say.
  *
  *   fsx journal <dir> <acklog> <seed> <seconds>
  *       A deterministic sequence of durable operations (create+flush, in-place overwrite+flush,
@@ -252,10 +253,17 @@ static void close_handles(void) {
     CloseHandle(hw);
 }
 
+/* what fsx writes: random bytes, or some that a file system can compress */
+static void fill(uint64_t seed, uint64_t stream, uint8_t* out, size_t len, bool compressible) {
+    gen_bytes(seed, stream, out, len);
+    for (size_t k = 0; compressible && k < len; k++)
+        out[k] = (uint8_t)(k % 64 ? 'a' + (stream & 15) : out[k]);
+}
+
 static int do_fsx(const wchar_t* path, uint64_t seed, unsigned long ops, uint64_t maxsize, const wchar_t* model_out) {
     uint8_t* model = calloc(1, (size_t)maxsize + ALIGN);
-    uint8_t* buf = VirtualAlloc(NULL, (size_t)maxsize + 2 * ALIGN, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-    uint64_t size = 0;
+    uint8_t* buf = VirtualAlloc(NULL, (size_t)maxsize + 16 * ALIGN, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    uint64_t size = 0, maxwrite;
     bool zero_fsctl = true;
     rng_t r;
     unsigned long i;
@@ -265,6 +273,9 @@ static int do_fsx(const wchar_t* path, uint64_t seed, unsigned long ops, uint64_
         die("alloc");
 
     maxsize &= ~(uint64_t)(ALIGN - 1);
+    maxwrite = maxsize / 2 < 65536 ? maxsize / 2 : 65536;
+    if (maxwrite < ALIGN)
+        die("the size is too small");
     rng_init(&r, seed, 0xf5f5);
     open_handles(path, CREATE_ALWAYS);
 
@@ -275,9 +286,9 @@ static int do_fsx(const wchar_t* path, uint64_t seed, unsigned long ops, uint64_
         switch (op) {
             case 0: /* buffered write */
             case 4: /* write-through write */
-                len = 1 + rng_next(&r) % 65536;
+                len = 1 + rng_next(&r) % maxwrite;
                 off = rng_next(&r) % (maxsize - len);
-                gen_bytes(seed, rng_next(&r), buf, (size_t)len);
+                fill(seed, rng_next(&r), buf, (size_t)len, i & 1);
                 pwrite_all(op == 0 ? hb : hw, off, buf, (size_t)len, opnames[op]);
                 memcpy(model + off, buf, (size_t)len);
                 if (off + len > size)
@@ -313,9 +324,9 @@ static int do_fsx(const wchar_t* path, uint64_t seed, unsigned long ops, uint64_
                 break;
 
             case 2: /* unbuffered write: sector aligned */
-                len = ALIGN * (1 + rng_next(&r) % 16);
+                len = ALIGN * (1 + rng_next(&r) % (maxwrite / ALIGN));
                 off = ALIGN * (rng_next(&r) % ((maxsize - len) / ALIGN));
-                gen_bytes(seed, rng_next(&r), buf, (size_t)len);
+                fill(seed, rng_next(&r), buf, (size_t)len, i & 1);
                 pwrite_all(hd, off, buf, (size_t)len, "dwrite");
                 memcpy(model + off, buf, (size_t)len);
                 if (off + len > size)
@@ -359,7 +370,7 @@ static int do_fsx(const wchar_t* path, uint64_t seed, unsigned long ops, uint64_
                     continue;
                 off = rng_next(&r) % size;
                 len = 1 + rng_next(&r) % (size - off < 65536 ? size - off : 65536);
-                gen_bytes(seed, rng_next(&r), buf, (size_t)len);
+                fill(seed, rng_next(&r), buf, (size_t)len, i & 1);
                 m = CreateFileMappingW(hb, NULL, PAGE_READWRITE, 0, 0, NULL);
                 if (!m)
                     die("CreateFileMapping");

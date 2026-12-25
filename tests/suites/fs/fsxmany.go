@@ -46,8 +46,12 @@ func fsxMany(c *harness.Ctx) {
 				name := fmt.Sprintf("f19_%s_%d", v.Letter, k)
 				out := c.Tool(name + ".txt")
 				c.Remove(out)
-				pids = append(pids, c.Spawn(fmt.Sprintf("%s fsx %s %d 3000 8388608 %s", c.Tool("fsx.exe"),
-					v.Path(fmt.Sprintf("fsx%d.bin", k)), seed, c.Tool(name+".bin")), out))
+				ops, size := 3000, 8*MiB
+				if k == 2 { // (see F2)
+					ops, size = 20000, 12<<10
+				}
+				pids = append(pids, c.Spawn(fmt.Sprintf("%s fsx %s %d %d %d %s", c.Tool("fsx.exe"),
+					v.Path(fmt.Sprintf("fsx%d.bin", k)), seed, ops, size, c.Tool(name+".bin")), out))
 				jobs = append(jobs, job{out, fmt.Sprintf("round %d, %s, seed %d", round, v.Spec.ID, seed)})
 			}
 		}

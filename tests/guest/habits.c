@@ -1453,7 +1453,45 @@ static void space_allocated(void) {
     }
 }
 
-/* the same of a stream */
+static void cut_to(HANDLE h, LONGLONG size) {
+    LARGE_INTEGER to = { .QuadPart = size };
+
+    if (!SetFilePointerEx(h, to, NULL, FILE_BEGIN) || !SetEndOfFile(h))
+        wrong("setting the size to %lld: error %lu", size, GetLastError());
+}
+
+/* a small file that's on the disk, made longer, and cut to a size in between before that's there too */
+static void cut_after_growing(void) {
+    static const struct { DWORD small, longer, cut; } sizes[] = { { 1000, 3858, 2452 }, { 2000, 4096, 2049 }, { 100, 1500, 700 }, { 1500, 9000, 3000 }, { 3000, 6000, 5000 } };
+
+    for (int i = 0; i < 5; i++) {
+        LARGE_INTEGER size = { 0 };
+        char data[9000];
+        HANDLE h = open_as(L"cut", GENERIC_READ | GENERIC_WRITE, SHARE_ALL, CREATE_ALWAYS, 0);
+
+        for (int k = 0; k < 9000; k++)
+            data[k] = (char)('A' + k % 53);
+        put(h, 0, data, sizes[i].small + 50);
+        cut_to(h, sizes[i].small);
+        FlushFileBuffers(h);
+        put(h, 0, data, sizes[i].longer);
+        cut_to(h, sizes[i].cut);
+        GetFileSizeEx(h, &size);
+        if (size.QuadPart != sizes[i].cut)
+            wrong("of %lu bytes, then %lu, cut to %lu: it has %lld", sizes[i].small, sizes[i].longer, sizes[i].cut, size.QuadPart);
+        else if (!holds(h, 0, data, sizes[i].cut))
+            wrong("cut to %lu bytes it has other contents", sizes[i].cut);
+        /* what was cut off doesn't come back */
+        cut_to(h, 9000);
+        memset(data + sizes[i].cut, 0, 9000 - sizes[i].cut);
+        if (!holds(h, 0, data, 9000))
+            wrong("cut to %lu bytes and made longer again it has other contents", sizes[i].cut);
+        CloseHandle(h);
+        DeleteFileW(in_dir(L"cut"));
+    }
+}
+
+/* space allocated for a stream, as above for a file */
 static void space_allocated_for_a_stream(void) {
     static const ULONG dispositions[] = { FILE_CREATE, FILE_OVERWRITE_IF };
     LARGE_INTEGER space = { .QuadPart = 100 }, size;
@@ -1712,6 +1750,7 @@ int wmain(int argc, wchar_t** argv) {
         { "the length of a name", NULL, length_of_a_name },
         { "the length of a stream's name", L"streams", length_of_a_streams_name },
         { "space allocated for a file", NULL, space_allocated },
+        { "cut after growing", NULL, cut_after_growing },
         { "space allocated for a stream", L"streams", space_allocated_for_a_stream },
         { "a file deleted by both its names", L"posix", deleted_by_both_names },
         { "the size of a folder", NULL, size_of_a_folder },

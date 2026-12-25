@@ -89,11 +89,15 @@ func interop(c *harness.Ctx) {
 
 func fsxTest(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "f2", Size: 256 * MiB})
-	model := fsx(c, v, "fsx.bin", c.Seed, 25000)
+	models := FsxSmall(c, v.Letter+":")
+	models["fsx.bin"] = Fsx(c, v.Path("fsx.bin"), c.Seed, 25000, 16*MiB)
 
 	v.Remount()
-	wantHash := c.SHA(model)
-	c.Expect(c.SHA(v.Path("fsx.bin")) == wantHash, "fsx.bin differs from model after remount")
+	want := map[string]string{}
+	for file, model := range models {
+		want[file] = c.SHA(model)
+		c.Expect(c.SHA(v.Path(file)) == want[file], "%s differs from its model after a remount", file)
+	}
 	c.ExpectChkdsk(v.Letter)
 
 	v.Unmount()
@@ -102,7 +106,9 @@ func fsxTest(c *harness.Ctx) {
 	defer os.Remove(img)
 	c.HostCheckFS(img, "f2")
 	got := c.HostReadFS(img)
-	c.Expect(got["fsx.bin"] == wantHash, "fsx.bin read on host differs from model")
+	for file, hash := range want {
+		c.Expect(got[file] == hash, "%s read on the host differs from its model", file)
+	}
 	v.Done()
 }
 
