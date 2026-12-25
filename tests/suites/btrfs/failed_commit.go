@@ -77,24 +77,14 @@ $n = (Get-ChildItem %[1]s:\ -Recurse -Force -ErrorAction SilentlyContinue -Error
 $e | Where-Object { "$($_.TargetObject)" -notmatch '\\(new|late|sub|snap|gone)' } | ForEach-Object { "LISTERR $($_.TargetObject): $_" }`, v.Letter), 10*time.Minute).Stdout
 		c.Expect(!strings.Contains(list, "LISTERR"), "B13, %s: folders can't be listed after a failed commit:\n%s", change.name, report.Head(list, 2000))
 		c.Logf("B13, %s: %s", change.name, strings.TrimSpace(report.Head(list, 200)))
-		var bad []string
-		for n, h := range read(c, v, want) {
-			if h != want[n] {
-				bad = append(bad, n+": "+h)
-			}
-		}
-		c.Expect(len(bad) == 0, "B13, %s: %d of %d files can't be read after a failed commit: %s",
-			change.name, len(bad), len(want), report.Head(strings.Join(bad, "; "), 1000))
+		expectFiles(c, v.Letter, want, change.name+", after a failed commit")
 
 		v.Cache.RefuseWrites(false)
 		v.Remount()
-		for n, h := range read(c, v, want) {
-			c.Expect(h == want[n], "B13, %s: %s reads as %s after the next mount", change.name, n, h)
-		}
+		expectFiles(c, v.Letter, want, change.name+", after the next mount")
 		c.MustPS(fmt.Sprintf(`[IO.File]::WriteAllText('%[1]s:\round%[2]d.txt', 'works again'); Write-VolumeCache %[1]s`, v.Letter, i), time.Minute)
 	}
-	v.Unmount()
-	v.Unplug()
+	v.Eject()
 	v.Cache.Stop()
 	v.LastCheck()
 }

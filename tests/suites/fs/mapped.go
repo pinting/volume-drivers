@@ -83,8 +83,7 @@ func pulledWhileRead(c *harness.Ctx) {
 		time.Sleep(time.Duration(rng.IntN(1200)) * time.Millisecond)
 		v.Unplug()
 		c.MustPS("'still there'", time.Minute)
-		v.Plug()
-		v.Mount()
+		v.Insert()
 	}
 	c.PS("Stop-Process -Name shared -Force", time.Minute)
 	out := strings.TrimSpace(c.MustPS(fmt.Sprintf(`$lost = 0

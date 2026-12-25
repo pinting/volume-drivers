@@ -160,6 +160,18 @@ func (v *Volume) Plug() {
 // Unplug detaches the volume's disk from the guest VM (surprise removal if mounted).
 func (v *Volume) Unplug() { v.c.Detach(v.Spec.ID) }
 
+// Insert plugs the volume's disk in and mounts it.
+func (v *Volume) Insert() {
+	v.Plug()
+	v.Mount()
+}
+
+// Eject dismounts the volume and unplugs its disk.
+func (v *Volume) Eject() {
+	v.Unmount()
+	v.Unplug()
+}
+
 // Rediscover locates the volume's disk number again after a VM reboot or power cut.
 func (v *Volume) Rediscover() { v.Disk = v.c.DiskNumber(v.Spec.ID) }
 
@@ -268,8 +280,7 @@ func (v *Volume) CheckOut() {
 
 func (v *Volume) putAway() {
 	v.c.ExpectChkdsk(v.Letter)
-	v.Unmount()
-	v.Unplug()
+	v.Eject()
 }
 
 // Finish is how most tests end: CheckOut and Done, with the data moved as in LastCheck.

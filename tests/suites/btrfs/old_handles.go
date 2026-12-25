@@ -5,6 +5,7 @@ package btrfs
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -32,9 +33,9 @@ func oldHandles(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "b27", Size: 400 * mib, HostFiles: files})
 	var wrong []string
 	try := func(command, args string) {
-		out := strings.TrimSpace(c.PS(fmt.Sprintf(`cmd /c "%s %s %s 2>&1"`, c.Tool("btrtest.exe"), command, args), 5*time.Minute).Stdout)
+		out, ok := tryBtrtest(c, command, args)
 		c.Logf("B27: %s", out)
-		if !strings.Contains(out, strings.ToUpper(command)+"_OK") {
+		if !ok {
 			wrong = append(wrong, out)
 		}
 	}
@@ -44,8 +45,7 @@ func oldHandles(c *harness.Ctx) {
 	try("streamsagain", v.Letter)
 	btrtest(c, "compress", v.Path("plain.bin")) // sets the flags; the data still has no checksums
 	btrtest(c, "compress", v.Path("other.bin"))
-	v.Unmount()
-	v.Unplug()
+	v.Eject()
 	if ok, out := v.HostCheckResult(); !ok { // (it goes through the data, too)
 		wrong = append(wrong, "the host's check: "+out)
 	}
@@ -65,12 +65,11 @@ if ($there) { 'BACK' } else { "not there: $why" }`, a.letter), 5*time.Minute).St
 	c.Logf("B27: a disk of the array restarted: %s", strings.Join(strings.Fields(out), " "))
 	c.Expect(strings.Contains(out, "BACK"), "B27: the array after one of its disks was restarted: %s", out)
 	fill("before", 20)
-	third := c.Path("b27_added.img")
-	c.Must(image.Sparse(third, 384*mib), "making a disk")
-	btrtest(c, "adddev", fmt.Sprintf("%s %d", a.letter, c.Attach("b27a", third, harness.DiskOpts{})))
+	btrtest(c, "adddev", fmt.Sprintf("%s %d", a.letter, a.plugIn(3)))
 	fill("after", 600)
 	try("usage", a.letter)
-	a.dismount()
-	c.Detach("b27a")
+	a.done()
+	c.Detach("b27ra3")
+	c.Must(os.Remove(a.added(3)), "removing an image")
 	c.Expect(len(wrong) == 0, "B27: %s", strings.Join(wrong, "\n"))
 }

@@ -6,12 +6,11 @@ package btrfs
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
+	btrfsfs "volume-drivers.test/internal/targets/fs/btrfs"
 
-	"volume-drivers.test/internal/common/hostexec"
-	"volume-drivers.test/internal/common/image"
-	"volume-drivers.test/internal/common/report"
 	"volume-drivers.test/internal/harness"
 	"volume-drivers.test/internal/runtime/nbdcache"
 )
@@ -28,8 +27,6 @@ func init() {
 	})
 }
 
-const nodeSize = 16384
-
 // leaf is a block at the lowest level of a tree: which items it has, and where it is on the disk.
 type leaf struct {
 	disk  int64
@@ -38,55 +35,34 @@ type leaf struct {
 }
 
 // leaves returns those of a tree, in their order, of a file system on one disk with one copy of everything.
-func leaves(c *harness.Ctx, a *array, tree string) (all []*leaf) {
-	disk, fs := c.Path("leaves_disk.img"), c.Path("leaves_fs.img")
-	defer os.Remove(disk)
+func (a *array) leaves(tree string) (all []*leaf) {
+	c, fs := a.c, a.medium(0)
 	defer os.Remove(fs)
-	c.Must(a.disks[0].Medium(disk), "copying the disk")
-	c.Must(image.CopyRegion(disk, partOf, fs, 0, arrayDisk, true), "copying the file system")
-	dump := func(tree string) []string {
-		r, err := hostexec.Run(nil, 0, "btrfs", "inspect-internal", "dump-tree", "-t", tree, fs)
-		c.Must(err, "reading tree %s", tree)
-		c.Expect(r.Code == 0, "reading tree %s: %s", tree, report.Tail(r.Output(), 1000))
-		return strings.Split(r.Output(), "\n")
-	}
-	type chunk struct{ logical, length, disk int64 }
-	var chunks []chunk
-	for _, l := range dump("chunk") {
+	chunks := chunkTree(c, fs)
+	lines, err := btrfsfs.DumpTree(tree, fs)
+	c.Must(err, "reading tree %s", tree)
+	for _, l := range lines {
 		var n int
-		var v int64
+		var at int64
 		l = strings.TrimSpace(l)
-		if _, err := fmt.Sscanf(l, "item %d key (FIRST_CHUNK_TREE CHUNK_ITEM %d)", &n, &v); err == nil {
-			chunks = append(chunks, chunk{logical: v})
-		} else if _, err := fmt.Sscanf(l, "length %d", &v); err == nil && len(chunks) > 0 {
-			chunks[len(chunks)-1].length = v
-		} else if _, err := fmt.Sscanf(l, "stripe 0 devid 1 offset %d", &v); err == nil && len(chunks) > 0 {
-			chunks[len(chunks)-1].disk = v
-		}
-	}
-	var last *leaf
-	for _, l := range dump(tree) {
-		var n int
-		var v int64
-		l = strings.TrimSpace(l)
-		if _, err := fmt.Sscanf(l, "leaf %d items %d", &v, &n); err == nil {
-			last = &leaf{items: map[string]int{}}
-			for _, k := range chunks {
-				if k.logical <= v && v < k.logical+k.length {
-					last.disk = partOf + k.disk + v - k.logical
-				}
-			}
-			c.Expect(last.disk != 0, "no chunk has the block at %d", v)
-			all = append(all, last)
-		} else if strings.HasPrefix(l, "item ") && last != nil {
+		if _, err := fmt.Sscanf(l, "leaf %d items %d", &at, &n); err == nil {
+			i := slices.IndexFunc(chunks, func(k btrfsfs.Chunk) bool { return k.Logical <= at && at < k.Logical+k.Length })
+			c.Expect(i >= 0, "no chunk has the block at %d", at)
+			all = append(all, &leaf{disk: partOf + chunks[i].Stripes[0].Start + at - chunks[i].Logical, items: map[string]int{}})
+		} else if strings.HasPrefix(l, "item ") && len(all) > 0 {
 			_, key, _ := strings.Cut(l, "(")
 			if f := strings.Fields(key); len(f) >= 3 {
+				last := all[len(all)-1]
 				last.items[f[0]+" "+f[1]]++
 				last.total++
 			}
 		}
 	}
 	return
+}
+
+func (a *array) failLeaf(l *leaf) {
+	a.disks[0].FailReads(nbdcache.Range{Start: l.disk, End: l.disk + nodeSize})
 }
 
 // fullLeaf returns the leaf in the middle of those that have nothing but items of one file and one kind.
@@ -103,9 +79,15 @@ func fullLeaf(c *harness.Ctx, all []*leaf, kind string) *leaf {
 	return found[len(found)/2]
 }
 
+// leafTest is a file system with a file in many extents and a folder of many files.
+type leafTest struct {
+	*array
+	hash, count string // of the file, and how many files the folder has
+}
+
 func unreadableLeaf(c *harness.Ctx) {
 	const blocks, names = 1500, 900
-	a := newArray(c, "b22", "single", 1)
+	a := &leafTest{array: newArray(c, "b22", "single", 1), count: fmt.Sprint(names)}
 	c.MustPS(fmt.Sprintf(`$ErrorActionPreference = 'Stop'
 $f = [IO.File]::Create('%[1]s:\many.bin'); fsutil sparse setflag %[1]s:\many.bin | Out-Null
 $b = New-Object byte[] 4096; $r = New-Object Random %[2]d
@@ -114,86 +96,90 @@ $f.Close()
 New-Item -ItemType Directory %[1]s:\names | Out-Null
 for ($i = 0; $i -lt %[4]d; $i++) { [IO.File]::WriteAllText(('%[1]s:\names\a file with a rather long name, number {0:d4}.txt' -f $i), "$i") }`,
 		a.letter, c.Seed&0xffffff, blocks, names), 10*time.Minute)
-
-	hash := func() string {
-		return strings.TrimSpace(c.PS(fmt.Sprintf(`try { $s = [IO.File]::OpenRead('%[1]s:\many.bin'); (([Security.Cryptography.SHA256]::Create().ComputeHash($s)) | ForEach-Object { $_.ToString('x2') }) -join ''; $s.Close() } catch { 'ERROR' }`,
-			a.letter), 5*time.Minute).Stdout)
-	}
-	list := func() string {
-		return strings.TrimSpace(c.PS(fmt.Sprintf(`try { "$([IO.Directory]::GetFiles('%[1]s:\names').Count)" } catch { 'ERROR' }`, a.letter), 5*time.Minute).Stdout)
-	}
-	// whatever has failed: what the disk holds is a whole file system
-	check := func(when string) {
-		disk, fs := c.Path("b22_medium.img"), c.Path("b22_fs.img")
-		defer os.Remove(disk)
-		defer os.Remove(fs)
-		c.Must(a.disks[0].Medium(disk), "copying the disk")
-		c.Must(image.CopyRegion(disk, partOf, fs, 0, arrayDisk, true), "copying the file system")
-		c.HostCheckFS(fs, "B22, "+when)
-	}
 	a.forget()
-	want, count := hash(), fmt.Sprint(names)
-	c.Expect(len(want) == 64 && list() == count, "B22: before anything fails: %q, %s files", want, list())
-	all := leaves(c, a, "5")
-	c.Logf("B22: the tree has %d leaves", len(all))
+	a.hash, _ = a.look()
+	c.Expect(len(a.hash) == 64, "B22: before anything fails, the file reads as %q", a.hash)
+	a.whole("before anything fails")
 
-	for _, p := range []struct {
-		what string
-		leaf *leaf
-	}{
-		{"a file's extents", fullLeaf(c, all, "EXTENT_DATA")},
-		{"a folder's names", fullLeaf(c, all, "DIR_INDEX")},
-		{"the end of the tree", all[len(all)-1]},
-	} {
-		before := a.failed()
-		a.disks[0].FailReads(nbdcache.Range{Start: p.leaf.disk, End: p.leaf.disk + nodeSize})
-		a.forget()
-		// twice: what has failed once mustn't be there in part the second time
-		for i := range 2 {
-			h, n := hash(), list()
-			c.Logf("B22, %s: the file: %.16s, the folder: %s", p.what, h, n)
-			c.Expect(h == "ERROR" || h == want, "B22, %s, reading %d: the file has other contents: %s, not %s", p.what, i+1, h, want)
-			c.Expect(n == "ERROR" || n == count, "B22, %s, reading %d: %s of the folder's %s files are listed", p.what, i+1, n, count)
-			c.Expect(p.what != "a file's extents" || h == "ERROR", "B22: the file is read, though its extents are unknown")
-			c.Expect((n == "ERROR") == (p.what == "a folder's names"), "B22, %s, reading %d: listing the folder: %s", p.what, i+1, n)
-		}
-		if p.what == "the end of the tree" {
-			out := strings.TrimSpace(c.PS(fmt.Sprintf(`try { [IO.File]::WriteAllText('%s:\new.txt', 'x'); 'written' } catch { 'refused' }`, a.letter), time.Minute).Stdout)
-			c.Expect(out == "refused", "B22: a file is made, though it isn't known which numbers are free: %s", out)
-		}
-		c.Expect(a.failed() > before, "B22, %s: no read failed", p.what)
-		a.works()
-		a.forget()
-		h, n := hash(), list()
-		c.Expect(h == want && n == count, "B22, %s can be read again: %s, not %s; %s files, not %s", p.what, h, want, n, count)
-		c.MustPS(fmt.Sprintf(`[IO.File]::WriteAllText('%[1]s:\after.txt', 'x'); Remove-Item %[1]s:\after.txt; Write-VolumeCache %[1]s`, a.letter), time.Minute)
-		check(p.what)
-	}
+	all := a.leaves("5")
+	c.Logf("B22: the tree has %d leaves", len(all))
+	a.withoutLeaf("a file's extents", fullLeaf(c, all, "EXTENT_DATA"), "ERROR", a.count)
+	a.withoutLeaf("a folder's names", fullLeaf(c, all, "DIR_INDEX"), "", "ERROR")
+	a.withoutLeaf("the end of the tree", all[len(all)-1], "", a.count)
 
 	// Nor may anything be moved whose users can't all be found.
-	extents := leaves(c, a, "2")
+	extents := a.leaves("2")
 	c.Expect(len(extents) > 4, "B22: the tree of the extents has only %d leaves", len(extents))
 	for _, i := range []int{len(extents) / 3, len(extents) - 1} {
-		at := fmt.Sprintf("block %d of %d of the list of extents", i+1, len(extents))
-		before := a.failed()
-		a.forget() // (it couldn't be mounted later: what's used of each chunk is in this tree, too)
-		a.disks[0].FailReads(nbdcache.Range{Start: extents[i].disk, End: extents[i].disk + nodeSize})
-		out := c.PS(fmt.Sprintf(`cmd /c "%s balance %s 2>&1"`, c.Tool("btrtest.exe"), a.letter), 10*time.Minute).Stdout
-		c.Logf("B22, %s: %s", at, lastLines(out, 1))
-		c.Expect(!strings.Contains(out, "BALANCE_OK"), "B22, %s: the balance says that all went well", at)
-		c.Expect(a.failed() > before, "B22, %s: no read failed", at)
-		a.works()
-		c.PS(fmt.Sprintf(`fsutil volume dismount %[1]s:; for ($i = 0; $i -lt 30 -and -not (Test-Path %[1]s:\); $i++) { Start-Sleep 1 }`, a.letter), 2*time.Minute)
-		h, n := hash(), list()
-		c.Expect(h == want && n == count, "B22, %s can be read again: %s, not %s; %s files, not %s", at, h, want, n, count)
-		check(at)
+		a.balanceWithout(extents[i], fmt.Sprintf("block %d of %d of the list of extents", i+1, len(extents)))
 	}
 	btrtest(c, "balance", a.letter)
 	a.forget()
-	h, n := hash(), list()
-	c.Expect(h == want && n == count, "B22, after a balance: %s, not %s; %s files, not %s", h, want, n, count)
+	a.whole("after a balance")
 	a.dismount()
-	check("in the end")
-	c.Detach(a.disk(0))
-	a.disks[0].Stop()
+	a.checkMedium("in the end")
+	a.remove(0)
+}
+
+// look reads the file and lists the folder: the hash and the number of files, or "ERROR".
+func (a *leafTest) look() (hash, count string) {
+	out := a.c.PS(fmt.Sprintf(`try { $s = [IO.File]::OpenRead('%[1]s:\many.bin'); (([Security.Cryptography.SHA256]::Create().ComputeHash($s)) | ForEach-Object { $_.ToString('x2') }) -join ''; $s.Close() } catch { 'ERROR' }
+try { "$([IO.Directory]::GetFiles('%[1]s:\names').Count)" } catch { 'ERROR' }`, a.letter), 5*time.Minute).Stdout
+	f := strings.Fields(out)
+	a.c.Expect(len(f) == 2, "B22: looking at the files: %s", out)
+	return f[0], f[1]
+}
+
+func (a *leafTest) whole(when string) {
+	h, n := a.look()
+	a.c.Expect(h == a.hash && n == a.count, "B22, %s: %s, not %s; %s files, not %s", when, h, a.hash, n, a.count)
+}
+
+// checkMedium expects the disk to hold a whole file system, whatever has failed.
+func (a *leafTest) checkMedium(when string) {
+	fs := a.medium(0)
+	defer os.Remove(fs)
+	a.c.HostCheckFS(fs, "B22, "+when)
+}
+
+// withoutLeaf makes a block of the file system's tree unreadable. What the file reads as and how many files the folder
+// has must be right or an error; hash ("": either of them) and count say which.
+func (a *leafTest) withoutLeaf(what string, l *leaf, hash, count string) {
+	c := a.c
+	before := a.failed()
+	a.failLeaf(l)
+	a.forget()
+	// twice: what has failed once mustn't be there in part the second time
+	for i := range 2 {
+		h, n := a.look()
+		c.Logf("B22, %s: the file: %.16s, the folder: %s", what, h, n)
+		c.Expect(h == "ERROR" || h == a.hash, "B22, %s, reading %d: the file has other contents: %s, not %s", what, i+1, h, a.hash)
+		c.Expect(hash == "" || h == hash, "B22, %s, reading %d: the file reads as %s", what, i+1, h)
+		c.Expect(n == count, "B22, %s, reading %d: listing the folder: %s, not %s", what, i+1, n, count)
+	}
+	if what == "the end of the tree" {
+		out := strings.TrimSpace(c.PS(fmt.Sprintf(`try { [IO.File]::WriteAllText('%s:\new.txt', 'x'); 'written' } catch { 'refused' }`, a.letter), time.Minute).Stdout)
+		c.Expect(out == "refused", "B22: a file is made, though it isn't known which numbers are free: %s", out)
+	}
+	c.Expect(a.failed() > before, "B22, %s: no read failed", what)
+	a.works()
+	a.forget()
+	a.whole(what + " can be read again")
+	c.MustPS(fmt.Sprintf(`[IO.File]::WriteAllText('%[1]s:\after.txt', 'x'); Remove-Item %[1]s:\after.txt; Write-VolumeCache %[1]s`, a.letter), time.Minute)
+	a.checkMedium(what)
+}
+
+// balanceWithout runs a balance that can't read a block of the list of extents, and must stop.
+func (a *leafTest) balanceWithout(l *leaf, what string) {
+	before := a.failed()
+	a.forget() // (it couldn't be mounted later: what's used of each chunk is in this tree, too)
+	a.failLeaf(l)
+	out, ok := tryBtrtest(a.c, "balance", a.letter)
+	a.c.Logf("B22, %s: %s", what, lastLines(out, 1))
+	a.c.Expect(!ok, "B22, %s: the balance says that all went well", what)
+	a.c.Expect(a.failed() > before, "B22, %s: no read failed", what)
+	a.works()
+	a.forgetFailed()
+	a.whole(what + " can be read again")
+	a.checkMedium(what)
 }

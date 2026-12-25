@@ -58,8 +58,7 @@ func safeRemoval(c *harness.Ctx) {
 	v.HostVerify(want, "held.txt")
 
 	// replugged, it mounts and reads back
-	v.Plug()
-	v.Mount()
+	v.Insert()
 	expectReadBack(c, v, want, "after the replug")
 
 	// and is safely removed again (removable media can't be taken offline, the harness's unmount)
@@ -88,8 +87,7 @@ func politeUnplug(c *harness.Ctx) {
 
 	v.HostVerify(want)
 
-	v.Plug()
-	v.Mount()
+	v.Insert()
 	expectReadBack(c, v, want, "after the replug")
 	v.Unmount()
 }

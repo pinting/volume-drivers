@@ -91,10 +91,8 @@ func mediumCheck(c *harness.Ctx) {
 
 	// the first one is intact
 	c.PS("sc.exe stop wlverify", 0)
-	v.Plug()
-	v.Mount()
+	v.Insert()
 	c.Expect(c.SHA(v.Path("a.bin")) == hashA, "a file damaged by the change of the medium")
-	v.Unmount()
-	v.Unplug()
+	v.Eject()
 	v.LastCheck()
 }

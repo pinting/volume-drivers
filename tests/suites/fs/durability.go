@@ -58,15 +58,13 @@ func throughFS(c *harness.Ctx) {
 		run(change, v)
 		c.Must(v.Cache.Medium(copies[i]), "copying the disk")
 	}
-	v.Unmount()
-	v.Unplug()
+	v.Eject()
 
 	v.Cache = nil // from here on the disk is the image file
 	var lost []string
 	for i, change := range changes {
 		c.Must(os.Rename(copies[i], v.Image), "bringing back the copy")
-		v.Plug()
-		v.Mount()
+		v.Insert()
 		state := map[string]string{}
 		for _, l := range strings.Split(run("check", v), "\n") {
 			name, s, _ := strings.Cut(strings.TrimSpace(l), ": ")
@@ -161,8 +159,7 @@ func powerCutFS(c *harness.Ctx) {
 	}
 
 	c.ExpectChkdsk(v.Letter)
-	v.Unmount()
-	v.Unplug()
+	v.Eject()
 	v.Cache.Stop()
 	v.LastCheck()
 }

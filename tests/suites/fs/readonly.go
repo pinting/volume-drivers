@@ -35,8 +35,7 @@ func readonlyTrimFS(c *harness.Ctx) {
 
 	v := c.NewVolume(harness.VolumeSpec{ID: "f9", Size: 256 * MiB})
 	putFiles(c, v, files)
-	v.Unmount()
-	v.Unplug()
+	v.Eject()
 
 	testReadOnlyMounts(c, v, sums)
 	testTrimPropagation(c, v, sums)

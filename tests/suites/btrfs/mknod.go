@@ -43,18 +43,19 @@ mkdir '%[1]s\usual' | Out-Null
 	c.Expect(strings.Contains(again, "D:P") && strings.Contains(again, ";;;BG)"), "B26: the ACL isn't the one that was set: %s", again)
 
 	var wrong []string // (each is a fault of its own: all of them are told)
-	out := c.PS(fmt.Sprintf(`cmd /c "%s mknods %s 5000 2>&1"`, c.Tool("btrtest.exe"), v.Letter), 20*time.Minute).Stdout
-	c.Logf("B26: %s", strings.TrimSpace(out))
-	if !strings.Contains(out, "MKNODS_OK") {
-		wrong = append(wrong, strings.TrimSpace(out))
+	try := func(what, command, args string) {
+		out, ok := tryBtrtest(c, command, args)
+		c.Logf("B26, %s: %s", what, out)
+		if !ok {
+			wrong = append(wrong, what+": "+out)
+		}
 	}
+	try("one name, many threads", "mknods", v.Letter+" 5000")
 	kinds := filesOfEachKind(c, v)
 	for _, when := range []string{"", " after a remount"} {
 		if when != "" {
 			v.Remount()
-			if out := c.PS(fmt.Sprintf(`cmd /c "%s byid %s 2>&1"`, c.Tool("btrtest.exe"), kinds), time.Minute).Stdout; !strings.Contains(out, "BYID_OK") {
-				wrong = append(wrong, "opened by ID: "+strings.TrimSpace(out))
-			}
+			try("opened by ID", "byid", kinds)
 		}
 		for _, ext := range []string{"", ".txt"} {
 			// (the owner may differ: the stream gives it to a received file)
@@ -68,10 +69,7 @@ mkdir '%[1]s\usual' | Out-Null
 			wrong = append(wrong, fmt.Sprintf("the ACL set again%s:\n%s\nnot\n%s", when, now, again))
 		}
 	}
-	// a name shorter than the padding of the request's structure
-	if out := c.PS(fmt.Sprintf(`cmd /c "%s mknod %s a f 2>&1"`, c.Tool("btrtest.exe"), v.Path("acls")), time.Minute).Stdout; !strings.Contains(out, "MKNOD_OK") {
-		wrong = append(wrong, "a file called a: "+strings.TrimSpace(out))
-	}
+	try("a name shorter than the padding of the request's structure", "mknod", v.Path("acls")+" a f")
 	// last: it crashed Windows
 	c.Logf("B26: %s", strings.TrimSpace(btrtest(c, "snapvolume", v.Letter)))
 	c.Expect(len(wrong) == 0, "B26: %s", strings.Join(wrong, "\n"))

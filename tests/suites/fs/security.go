@@ -55,7 +55,6 @@ Set-Content '{{l}}:\private\secret.txt' 'classified-4711'
 	out = c.TryOpen(user, `\\.\`+letter+":", "Read")
 	c.Expect(strings.Contains(out, "DENIED"), "standard user opened volume raw: %s", out)
 
-	v.Unmount()
-	v.Unplug()
+	v.Eject()
 	v.LastCheck()
 }

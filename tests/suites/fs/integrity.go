@@ -100,8 +100,7 @@ func fsxTest(c *harness.Ctx) {
 	}
 	c.ExpectChkdsk(v.Letter)
 
-	v.Unmount()
-	v.Unplug()
+	v.Eject()
 	img := v.PlainImage()
 	defer os.Remove(img)
 	c.HostCheckFS(img, "f2")
@@ -136,8 +135,7 @@ func reboot(c *harness.Ctx) {
 		c.ExpectChkdsk(v.Letter)
 	}
 	for _, v := range vols {
-		v.Unmount()
-		v.Unplug()
+		v.Eject()
 		v.LastVerify(tree.Prefixed("tree"))
 	}
 }

@@ -74,8 +74,7 @@ func bench(c *harness.Ctx) {
 	}
 	v := c.NewVolume(harness.VolumeSpec{ID: "p1", Size: benchDisk, NVMe: nvme, Label: "BENCH", Preallocate: true})
 	benchSave(c, column, benchRun(c, v.Letter+":", runs))
-	v.Unmount()
-	v.Unplug()
+	v.Eject()
 	c.DoneWith(v.Image)
 
 	if c.FS.Name() != "ntfs" || c.Enc.Encrypted() || !nvme {

@@ -154,7 +154,30 @@ func (c *changes) make(n int) string {
 	return strings.Join(c.script, "\n")
 }
 
+// sentStream is a snapshot that is sent; from are the parent ("-": none) and the subvolumes to clone from.
+type sentStream struct{ of, from string }
+
+var sentStreams = []sentStream{
+	{"s1", ""}, {"s2", "s1"}, {"s3", "s2"}, {"s4", "s3"}, {"s4b", ""}, {"s4c", "s1 s2 s3"}, {"s1b", "s4"}, {"s3b", "- s1"}}
+
+// sendTest is the volume whose subvolume "work" is changed, snapshotted and sent.
+type sendTest struct {
+	c    *harness.Ctx
+	v    *harness.Volume
+	rnd  *changes
+	want map[string]*btrfsfs.Subvolume // the snapshots, as Linux's tools find them
+}
+
 func send(c *harness.Ctx) {
+	s := newSendTest(c)
+	s.makeSnapshots()
+	s.stoppedSends()
+	files := s.checkStreams(s.sendAll())
+	s.v.Done()
+	s.receivedByWindows(files)
+}
+
+func newSendTest(c *harness.Ctx) *sendTest {
 	text := bytes.Repeat([]byte("the same line again and again, which compresses well\n"), 6000)
 	c.FS = btrfsfs.With("--compress", "zstd", "--subvol", "rw:work")
 	v := c.NewVolume(harness.VolumeSpec{ID: "b17", Size: 1 << 30, HostFiles: image.Files{
@@ -171,14 +194,23 @@ func send(c *harness.Ctx) {
 		"work/replaced/old.txt": []byte("old"),
 		"work/moved/in/it.txt":  text[:10000],
 	}})
-	l := v.Letter
-	rnd := &changes{rng: pattern.NewRng(c.Seed, 7902), dirs: []string{"rnd"}}
-	do := func(script string) {
-		c.MustPS(fmt.Sprintf(sendPS, l, c.Tool("btrtest.exe"))+script, 20*time.Minute)
-	}
-	snapshot := func(name string) { btrtest(c, "snapshot", fmt.Sprintf(`%[1]s:\work %[1]s:\ %[2]s ro`, l, name)) }
+	return &sendTest{c: c, v: v, rnd: &changes{rng: pattern.NewRng(c.Seed, 7902), dirs: []string{"rnd"}}}
+}
 
-	do(`
+func (s *sendTest) do(script string) {
+	s.c.MustPS(fmt.Sprintf(sendPS, s.v.Letter, s.c.Tool("btrtest.exe"))+script, 20*time.Minute)
+}
+
+// snapshotOf makes a read-only snapshot of a subvolume.
+func (s *sendTest) snapshotOf(of, name string) {
+	btrtest(s.c, "snapshot", fmt.Sprintf(`%[1]s:\%[2]s %[1]s:\ %[3]s ro`, s.v.Letter, of, name))
+}
+
+func (s *sendTest) snapshot(name string) { s.snapshotOf("work", name) }
+
+// makeSnapshots changes the subvolume in every way, and makes a snapshot after each step.
+func (s *sendTest) makeSnapshots() {
+	s.do(`
 NewFolder 'rnd'; NewFolder 'empty'
 PutData 'big.bin' 0 1000000 0; PutData 'big.bin' 1000000 900001 50000
 PutData 'holes.bin' 0 5000 100; Fsutil sparse setflag "$w\holes.bin"; PutData 'holes.bin' 1500000 70001 7
@@ -188,9 +220,9 @@ SymLink 'sym' 'linux\text.txt'; SymLink 'dangling' 'no\such\file'
 SetStream 'big.bin' 'first' 'a stream'; SetStream 'one' 'ondir' 'a stream of a directory'
 Tool mknod $w fifo p; Tool mknod $w sock s; Tool mknod $w chr c 5 1; Tool mknod $w blk b 259 70000
 Tool inode "$w\linux\small.txt" 2755 1000 1001; Tool inode "$w\one" 750 1000 1001
-` + rnd.make(200))
-	snapshot("s1")
-	do(`
+` + s.rnd.make(200))
+	s.snapshot("s1")
+	s.do(`
 PutData 'big.bin' 500000 100000 12345; SetSize 'clone.bin' 600001; Fsutil file setzerodata offset=200704 length=300000 "$w\big.bin"
 PutData 'holes.bin' 700000 10 5; CloneTo 'linux\large.bin' 'linux\copy.bin'
 MoveTo 'one' 'three'; MoveTo 'two' 'one'; MoveTo 'three' 'two'
@@ -201,98 +233,119 @@ DeleteAll 'link2'; HardLink 'link3' 'two\link'; DeleteAll 'two\link'
 DeleteAll 'sym'; SymLink 'sym' 'linux'; DeleteAll 'fifo'; Tool mknod $w fifo c 1 3
 SetStream 'big.bin' 'first' 'changed'; DropStream 'two' 'ondir'; SetStream 'linux\text.txt' 'new' 'x'
 Tool inode "$w\linux\small.txt" 2755 1002 1001; Tool inode "$w\deep" 700 0 5
-` + rnd.make(200))
-	snapshot("s2")
-	do(`PutData 'deep\a\b\c.txt' 4 10 0`) // (nothing else, not even the root directory)
-	snapshot("s3")
-	do(`
+` + s.rnd.make(200))
+	s.snapshot("s2")
+	s.do(`PutData 'deep\a\b\c.txt' 4 10 0`) // (nothing else, not even the root directory)
+	s.snapshot("s3")
+	s.do(`
 MoveTo 'deep\a\b' 'b'; DeleteAll 'deep'; MoveTo 'b' 'deep'; MoveTo 'linux' 'deep\linux'
 MoveTo 'in\it.txt' 'moved\it.txt'; DeleteAll 'in'; SetSize 'big.bin' 0; PutData 'clone.bin' 600001 200000 4
-` + rnd.make(200))
-	snapshot("s4")
+` + s.rnd.make(200))
+	s.snapshot("s4")
 	// the same once more, to be sent in other ways: names and subvolumes are received once each
-	for name, of := range map[string]string{"s1b": "s1", "s3b": "s3", "s4b": "s4", "s4c": "s4"} {
-		btrtest(c, "snapshot", fmt.Sprintf(`%[1]s:\%[3]s %[1]s:\ %[2]s ro`, l, name, of))
+	for _, again := range [][2]string{{"s1", "s1b"}, {"s3", "s3b"}, {"s4", "s4b"}, {"s4", "s4c"}} {
+		s.snapshotOf(again[0], again[1])
 	}
+}
 
-	// stopped sends first: that snapshot is deleted afterwards
-	btrtest(c, "snapshot", fmt.Sprintf(`%[1]s:\work %[1]s:\ spare ro`, l))
-	c.Logf("B17: %s", strings.TrimSpace(btrtest(c, "sendcancel", l+`:\spare 60`)))
-	c.Logf("B17: %s", strings.TrimSpace(btrtest(c, "senddismount", fmt.Sprintf(`%[1]s %[1]s:\s1`, l))))
-	c.MustPS(fmt.Sprintf(`for ($i = 0; $i -lt 30 -and -not (Test-Path %[1]s:\); $i++) { Start-Sleep 1 }`, l), 2*time.Minute)
+// stoppedSends sends a snapshot that is deleted afterwards, and stops half way, and dismounts the volume under a send.
+func (s *sendTest) stoppedSends() {
+	c, l := s.c, s.v.Letter
+	s.snapshot("spare")
+	c.Logf("B17: %s", btrtest(c, "sendcancel", l+`:\spare 60`))
+	c.Logf("B17: %s", btrtest(c, "senddismount", fmt.Sprintf(`%[1]s %[1]s:\s1`, l)))
+	awaitVolume(c, l)
 	c.MustPS(fmt.Sprintf(`[IO.Directory]::Delete('%[1]s:\spare', $true); [void](mkdir %[1]s:\streams, %[1]s:\churn)`, l), 5*time.Minute)
+}
 
-	streams := []struct{ of, from string }{ // from: the parent, and the subvolumes to clone from
-		{"s1", ""}, {"s2", "s1"}, {"s3", "s2"}, {"s4", "s3"}, {"s4b", ""}, {"s4c", "s1 s2 s3"}, {"s1b", "s4"}, {"s3b", "- s1"}}
-	for i, s := range streams {
-		args := fmt.Sprintf(`%[1]s:\streams\%[2]d %[1]s:\churn %[1]s:\%[3]s`, l, i, s.of)
-		for _, f := range strings.Fields(s.from) {
+// sendAll sends the streams into files on the volume, which is written to meanwhile.
+func (s *sendTest) sendAll() (names []string) {
+	l := s.v.Letter
+	for i, x := range sentStreams {
+		args := fmt.Sprintf(`%[1]s:\streams\%[2]d %[1]s:\churn %[1]s:\%[3]s`, l, i, x.of)
+		for _, f := range strings.Fields(x.from) {
 			if f != "-" {
 				f = l + `:\` + f
 			}
 			args += " " + f
 		}
-		c.Logf("B17: %s from %q: %s", s.of, s.from, strings.Fields(btrtest(c, "send", args))[1:3])
+		s.c.Logf("B17: %s from %q: %s", x.of, x.from, strings.Fields(btrtest(s.c, "send", args))[1:3])
+		names = append(names, x.of)
 	}
+	return
+}
 
-	read := func(v *harness.Volume, names []string) (string, map[string]*btrfsfs.Subvolume) {
-		v.Unmount()
-		v.Unplug()
-		img := v.PlainImage()
-		defer os.Remove(img)
-		c.HostCheckFS(img, v.Spec.ID)
-		restored, err := btrfsfs.Restore(img, c.Work)
-		c.Must(err, "restoring the files of %s", v.Spec.ID)
-		c.Defer(func() { os.RemoveAll(restored) })
-		subs, err := btrfsfs.ReadSubvolumes(img, restored, names...)
-		c.Must(err, "reading the snapshots of %s", v.Spec.ID)
-		return restored, subs
-	}
-	var names []string
-	for _, s := range streams {
-		names = append(names, s.of)
-	}
-	restored, want := read(v, names)
+// readSnapshots ejects a volume and reads its snapshots, and restores its files into a folder of the host.
+func readSnapshots(c *harness.Ctx, v *harness.Volume, names []string) (string, map[string]*btrfsfs.Subvolume) {
+	v.Eject()
+	img := v.PlainImage()
+	defer os.Remove(img)
+	c.HostCheckFS(img, v.Spec.ID)
+	restored, err := btrfsfs.Restore(img, c.Work)
+	c.Must(err, "restoring the files of %s", v.Spec.ID)
+	c.Defer(func() { os.RemoveAll(restored) })
+	subs, err := btrfsfs.ReadSubvolumes(img, restored, names...)
+	c.Must(err, "reading the snapshots of %s", v.Spec.ID)
+	return restored, subs
+}
+
+// checkStreams receives the streams here, and compares what they make with the snapshots. It returns the files for the
+// disk that Windows is to receive them on.
+func (s *sendTest) checkStreams(names []string) image.Files {
+	c := s.c
+	var restored string
+	restored, s.want = readSnapshots(c, s.v, names)
+	defer os.RemoveAll(restored)
 	// the comparison would be empty if this weren't there
 	for name, there := range map[string]bool{"big.bin": true, "sym": true, "blk": true, "gone/x/y/z.txt": true, "no": false} {
-		c.Expect((want["s1"].Find(name) != nil) == there, "B17: the snapshot s1 as Linux's tools read it: %s", name)
+		c.Expect((s.want["s1"].Find(name) != nil) == there, "B17: the snapshot s1 as Linux's tools read it: %s", name)
 	}
 	var rcv btrfsfs.Receiver
 	var bad []string
 	files := image.Files{"other": []byte("there before")}
-	for i, s := range streams {
+	for i, x := range sentStreams {
 		p := filepath.Join(restored, "streams", fmt.Sprint(i))
-		what := fmt.Sprintf("stream %d, %s from %q", i, s.of, s.from)
+		what := fmt.Sprintf("stream %d, %s from %q", i, x.of, x.from)
 		b, err := os.ReadFile(p)
 		c.Must(err, "%s", what)
 		files[fmt.Sprintf("streams/%d", i)] = b
-		got, n, err := rcv.Receive(b)
-		if err != nil {
-			bad = append(bad, fmt.Sprintf("%s: %v", what, err))
-			continue
-		}
-		c.Logf("B17: %s: %d bytes, %v", what, len(b), n)
-		linux, err := btrfsfs.DumpStream(p)
-		if err != nil {
-			bad = append(bad, fmt.Sprintf("%s: %v", what, err))
-		}
-		for k, x := range n {
-			if err == nil && k != "end" && linux[k] != x {
-				bad = append(bad, fmt.Sprintf("%s: btrfs receive sees %d commands %s of %d", what, linux[k], k, x))
-			}
-		}
-		if got.Name != s.of || got.UUID != want[s.of].UUID || got.CTransID != want[s.of].CTransID {
-			bad = append(bad, fmt.Sprintf("%s: it says it's %s %s/%d, should be %s/%d", what, got.Name, got.UUID, got.CTransID, want[s.of].UUID, want[s.of].CTransID))
-		}
-		if d := want[s.of].Compare(got); len(d) > 0 {
-			bad = append(bad, fmt.Sprintf("%s: %d differences: %s", what, len(d), report.Head(strings.Join(d, "; "), 1500)))
+		for _, problem := range s.checkStream(&rcv, x.of, p, b, what) {
+			bad = append(bad, what+": "+problem)
 		}
 	}
-	os.RemoveAll(restored)
 	c.Expect(len(bad) == 0, "B17: %s", strings.Join(bad, "\n"))
-	v.Done()
+	return files
+}
 
-	// Windows receives them on another disk; first one that's cut short, which leaves nothing behind
+// checkStream receives one stream, which is in a file, and compares it with the snapshot it was made of.
+func (s *sendTest) checkStream(rcv *btrfsfs.Receiver, of, path string, stream []byte, what string) (bad []string) {
+	got, n, err := rcv.Receive(stream)
+	if err != nil {
+		return []string{err.Error()}
+	}
+	s.c.Logf("B17: %s: %d bytes, %v", what, len(stream), n)
+	linux, err := btrfsfs.DumpStream(path)
+	if err != nil {
+		bad = append(bad, err.Error())
+	}
+	for k, x := range n {
+		if err == nil && k != "end" && linux[k] != x {
+			bad = append(bad, fmt.Sprintf("btrfs receive sees %d commands %s of %d", linux[k], k, x))
+		}
+	}
+	want := s.want[of]
+	if got.Name != of || got.UUID != want.UUID || got.CTransID != want.CTransID {
+		bad = append(bad, fmt.Sprintf("it says it's %s %s/%d, should be %s/%d", got.Name, got.UUID, got.CTransID, want.UUID, want.CTransID))
+	}
+	if d := want.Compare(got); len(d) > 0 {
+		bad = append(bad, fmt.Sprintf("%d differences: %s", len(d), report.Head(strings.Join(d, "; "), 1500)))
+	}
+	return
+}
+
+// receivedByWindows receives the streams on another disk; first one that's cut short, which leaves nothing behind.
+func (s *sendTest) receivedByWindows(files image.Files) {
+	c := s.c
 	whole := files["streams/4"]
 	files["streams/cut"] = whole[:len(whole)*6/10]
 	c.FS = btrfsfs.Btrfs{}
@@ -306,24 +359,22 @@ Get-Content $e -Raw; Remove-Item $e`, t.Letter, file), 20*time.Minute))
 	out := receive("cut")
 	left := strings.TrimSpace(c.MustPS(fmt.Sprintf(`@(Get-ChildItem %s:\ -Force -Name | Where-Object { $_ -notmatch 'System Volume|RECYCLE' } | Sort-Object) -join ' '`, t.Letter), time.Minute))
 	c.Expect(out != "" && left == "other streams", "B17: receiving a stream that was cut short said %q and left %q", out, left)
-	for i, s := range streams {
+	var bad, names []string
+	for i, x := range sentStreams {
 		if out := receive(fmt.Sprint(i)); out != "" {
-			bad = append(bad, fmt.Sprintf("Windows receiving stream %d, %s from %q: %s", i, s.of, s.from, out))
-			names = names[:i]
+			bad = append(bad, fmt.Sprintf("Windows receiving stream %d, %s from %q: %s", i, x.of, x.from, out))
 			break
 		}
+		names = append(names, x.of)
 	}
 
-	_, received := read(t, names)
+	_, received := readSnapshots(c, t, names)
 	for _, n := range names {
-		var d []string
-		for _, p := range want[n].Compare(received[n]) {
-			// (what Linux made has no ACL; made in Windows, it gets one)
-			if !strings.HasSuffix(p, `unexpected xattr "security.NTACL"`) {
-				d = append(d, p)
-			}
-		}
-		if received[n].UUID != want[n].UUID {
+		// (what Linux made has no ACL; made in Windows, it gets one)
+		d := slices.DeleteFunc(s.want[n].Compare(received[n]), func(p string) bool {
+			return strings.HasSuffix(p, `unexpected xattr "security.NTACL"`)
+		})
+		if received[n].UUID != s.want[n].UUID {
 			d = append(d, "it isn't marked as received")
 		}
 		if len(d) > 0 {

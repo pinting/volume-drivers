@@ -10,6 +10,7 @@ import (
 
 	"volume-drivers.test/internal/common/image"
 	"volume-drivers.test/internal/common/pattern"
+	"volume-drivers.test/internal/common/wait"
 	"volume-drivers.test/internal/harness"
 	"volume-drivers.test/internal/targets/enc"
 	"volume-drivers.test/suites/fs"
@@ -47,18 +48,16 @@ func swapCards(c *harness.Ctx, what string, quiet time.Duration) {
 
 	c.MustPS(fmt.Sprintf(`[IO.File]::WriteAllText('%[1]s:\kept.txt', 'kept'); Write-VolumeCache %[1]s`, first.Letter), time.Minute)
 	// a handle that stays open over the swap, and data and metadata nobody flushed
-	holder := c.Spawn(fmt.Sprintf(`powershell -NoProfile -Command "$f = [IO.File]::Open('%s', 'Open', 'Read', 'ReadWrite'); Start-Sleep 600"`,
-		first.Path("big.bin")), c.Tool("b12_holder.txt"))
-	time.Sleep(3 * time.Second)
+	holder := c.HoldFile(first.Path("big.bin"))
 	c.MustPS(fmt.Sprintf(`[IO.File]::WriteAllBytes('%[1]s:\later.bin', (New-Object byte[] 3000000)); mkdir %[1]s:\late | Out-Null`, first.Letter), time.Minute)
 	c.Must(c.VM.ChangeMedium("b12", second.Image), "swapping the card")
 	time.Sleep(quiet)
 
 	var list string
-	for i := 0; i < 20 && !strings.Contains(list, "only1"); i++ {
-		time.Sleep(3 * time.Second)
+	wait.Until(time.Minute, 3*time.Second, func() bool {
 		list = c.PS(fmt.Sprintf(`cmd /c dir /b %s:\ 2>&1 | Out-String`, first.Letter), time.Minute).Stdout
-	}
+		return strings.Contains(list, "only1")
+	})
 	c.G.Kill(holder)
 	// (removable media can't be taken offline, as Unmount does)
 	c.PS(fmt.Sprintf(`fsutil volume dismount %s: 2>&1 | Out-String`, first.Letter), time.Minute)

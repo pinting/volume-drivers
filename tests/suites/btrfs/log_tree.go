@@ -6,7 +6,6 @@ package btrfs
 import (
 	"encoding/binary"
 	"fmt"
-	"hash/crc32"
 	"os"
 	"strings"
 	"time"
@@ -34,13 +33,13 @@ func setLogRoot(c *harness.Ctx, img string, off int64, root uint64) {
 	f, err := os.OpenFile(img, os.O_RDWR, 0)
 	c.Must(err, "opening the file system")
 	defer f.Close()
-	for _, at := range []int64{64 << 10, 64 << 20} {
+	for _, at := range []int64{superblockAt, superblock2} {
 		sb := make([]byte, 4096)
 		_, err := f.ReadAt(sb, off+at)
 		c.Must(err, "reading a superblock")
 		c.Expect(string(sb[0x40:0x48]) == "_BHRfS_M", "no superblock at %d", at)
 		binary.LittleEndian.PutUint64(sb[0x60:], root)
-		binary.LittleEndian.PutUint32(sb, crc32.Checksum(sb[0x20:], crc32.MakeTable(crc32.Castagnoli)))
+		sign(sb)
 		_, err = f.WriteAt(sb, off+at)
 		c.Must(err, "writing a superblock")
 	}
@@ -74,9 +73,7 @@ func logTree(c *harness.Ctx) {
 $r -join ' '`, letter)
 
 	mount()
-	for name, h := range files.Tree() {
-		c.Expect(c.SHA(letter+`:\`+strings.ReplaceAll(name, "/", `\`)) == h, "B23: %s reads wrong", name)
-	}
+	expectFiles(c, letter, files.Tree(), "with a log tree")
 	out := strings.TrimSpace(c.PS(try, time.Minute).Stdout)
 	c.Expect(out == "refused refused refused refused", "B23: changes to a volume with a log tree: %s", out)
 	unmount()

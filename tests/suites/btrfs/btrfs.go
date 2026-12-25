@@ -48,8 +48,7 @@ func verify(c *harness.Ctx, v *harness.Volume, want image.Tree, what string) {
 	check("as written")
 	v.Remount()
 	check("reopened")
-	v.Unmount()
-	v.Unplug()
+	v.Eject()
 	v.LastVerify(want)
 }
 
@@ -75,9 +74,7 @@ func linuxMade(c *harness.Ctx) {
 		}
 		c.FS = btrfsfs.With(p.opts...)
 		v := c.NewVolume(harness.VolumeSpec{ID: "b1" + p.id, Size: 400 * mib, HostFiles: files})
-		for name, h := range files.Tree() {
-			c.Expect(c.SHA(v.Path(strings.ReplaceAll(name, "/", `\`))) == h, "B1 %s: %s reads wrong", p.id, name)
-		}
+		expectFiles(c, v.Letter, files.Tree(), p.id)
 		c.Logf("B1 %s: %s", p.id, strings.TrimSpace(btrtest(c, "reread", v.Path("text.txt")+" 20")))
 
 		// changes in the middle of (compressed) files, in the root and in the subvolumes
@@ -117,9 +114,7 @@ func formatted(c *harness.Ctx) {
 		v := c.NewVolume(harness.VolumeSpec{ID: "b2" + p.id[:2], Size: 400 * mib, HostFiles: image.Files{"old.txt": []byte("old")}})
 		rc, out := c.Run(fmt.Sprintf(p.cmd, v.Letter), 10*time.Minute)
 		c.Expect(rc == 0, "B2 %s failed:\n%s", p.id, report.Tail(out, 2000))
-		c.MustPS(fmt.Sprintf(`
-for ($i = 0; $i -lt 30 -and -not (Test-Path %[1]s:\); $i++) { Start-Sleep 1 }
-if (-not (Test-Path %[1]s:\)) { throw 'no volume after formatting' }`, v.Letter), 2*time.Minute)
+		awaitVolume(c, v.Letter)
 		c.CopyTree(v.Letter, "tree")
 		verify(c, v, tree.Prefixed("tree"), "B2 "+p.id)
 	}

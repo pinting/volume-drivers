@@ -68,15 +68,13 @@ func databaseCut(c *harness.Ctx) {
 		c.Expect(c.G.Alive(p.pid), "F40: %s: the program stopped: %s", modes[i], report.Tail(c.Text(p.out), 1500))
 		c.G.Kill(p.pid)
 	}
-	v.Unmount()
-	v.Unplug()
+	v.Eject()
 
 	v.Cache = nil // from here on the disk is the image file
 	var bad []string
 	for i := range copies {
 		c.Must(os.Rename(copies[i], v.Image), "bringing back the copy")
-		v.Plug()
-		v.Mount()
+		v.Insert()
 		for m, mode := range modes {
 			n := least[i][m]
 			if mode == "delete" {

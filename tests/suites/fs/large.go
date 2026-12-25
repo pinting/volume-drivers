@@ -31,8 +31,7 @@ func largeVolume(c *harness.Ctx) {
 	c.MustPS("Set-Content -LiteralPath "+v.Path("big.txt")+" -Value 'on a 3 TiB volume'", 2*time.Minute)
 	c.ExpectChkdsk(v.Letter)
 
-	v.Unmount()
-	v.Unplug()
+	v.Eject()
 	c.Must(c.FS.VerifyLayout(v.HostRead, size, v.Container.Sector), "%s layout on 3 TiB volume", c.FS.Windows())
 	v.Done()
 }

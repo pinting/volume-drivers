@@ -28,8 +28,7 @@ func failedAppend(c *harness.Ctx) {
 	const whole = 2 * mib // the last block has 1000 bytes: an append to it reads it first
 	files := image.Files{"tail.bin": pattern.Bytes(c.Seed, 2800, whole+1000), "other.bin": pattern.Bytes(c.Seed, 2801, mib)}
 	v := c.NewVolume(harness.VolumeSpec{ID: "b28", Size: 400 * mib, HostFiles: files})
-	v.Unmount()
-	v.Unplug()
+	v.Eject()
 	last := append(bytes.Clone(files["tail.bin"][whole:]), make([]byte, 4096-1000)...)
 	at := int64(-1)
 	for off := int64(0); off < v.Size() && at < 0; off += 16 * mib {
@@ -45,8 +44,7 @@ func failedAppend(c *harness.Ctx) {
 	c.Must(err, "reading the block")
 	c.Must(image.WriteAt(v.Image, at, pattern.Bytes(c.Seed, 2802, 4096)), "damaging the block")
 
-	v.Plug()
-	v.Mount()
+	v.Insert()
 	size := func() string {
 		return strings.TrimSpace(c.PS(fmt.Sprintf(`(Get-Item '%s').Length`, v.Path("tail.bin")), time.Minute).Stdout)
 	}
@@ -67,8 +65,7 @@ try { $f.Close() } catch { }; "LENGTH $((Get-Item '%[1]s').Length)"`, v.Path("ta
 	}
 	v.Remount()
 	c.Expect(size() == want, "B28: after a remount the file has %s bytes, had %s", size(), want)
-	v.Unmount()
-	v.Unplug()
+	v.Eject()
 	c.Must(image.WriteAt(v.Image, at, good), "repairing the block")
 	v.HostCheck()
 	v.HostVerify(files.Tree())

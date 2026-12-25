@@ -168,18 +168,15 @@ func removal(c *harness.Ctx) {
 	v.HostCheck()
 
 	// Surprise removal with an open handle, then replug and verify data intact.
-	v.Plug()
-	v.Mount()
+	v.Insert()
 	holder = c.HoldOpen(v.Path("held2.txt"))
 	v.Unplug()
 	c.WaitNoneOpen(30*time.Second, "mounted volume not torn down after surprise removal")
 	c.G.Kill(holder)
 
-	v.Plug()
-	v.Mount()
+	v.Insert()
 	c.Expect(c.SHA(v.Path("a.bin")) == hashA, "data damaged after surprise removal and replug")
-	v.Unmount()
-	v.Unplug()
+	v.Eject()
 
 	testRemovalRacingForcedClose(c, v)
 	v.Done()
@@ -190,8 +187,7 @@ func removal(c *harness.Ctx) {
 // deleted volume all the same (the runner checks that the driver unloads afterwards).
 func testRemovalRacingForcedClose(c *harness.Ctx, v *harness.Volume) {
 	for round := 0; round < 9; round++ {
-		v.Plug()
-		v.Mount()
+		v.Insert()
 		writer := c.Spawn(fmt.Sprintf("%s fsx %s %d 1000000 8388608 %s", c.Tool("fsx.exe"), v.Path("race.bin"),
 			c.Seed+uint64(round), c.Tool("f6_model.bin")), c.Tool("f6_fsx.txt"))
 		time.Sleep(4 * time.Second)

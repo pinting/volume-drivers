@@ -53,8 +53,7 @@ if ($r -eq 1) { [IO.File]::Move("$v\before.txt", "$v\after.txt") }
 if ($r -eq 2) { [IO.Directory]::Move("$v\old", "$v\new") }
 Start-Sleep 1`, v.Letter, round, files), 2*time.Minute)
 		v.Unplug()
-		v.Plug()
-		v.Mount()
+		v.Insert()
 		out := c.MustPS(fmt.Sprintf(`$v = '%s:'; $r = %d; $lost = 0
 for ($i = 0; $i -lt %d; $i++) {
     try { if ([IO.File]::ReadAllText("$v\copy$r\f$i.txt") -ne "round $r, file $i") { $lost++ } } catch { $lost++ }
@@ -96,8 +95,7 @@ Start-Sleep 3
 Set-Content C:\f43.pid $p.Id`, v.Letter, round), 2*time.Minute)
 		v.Unplug()
 		c.PS(`Stop-Process -Force (Get-Content C:\f43.pid) -ErrorAction SilentlyContinue; Remove-Item C:\f43.*`, time.Minute)
-		v.Plug()
-		v.Mount()
+		v.Insert()
 		out := strings.TrimSpace(c.MustPS(fmt.Sprintf(`$r = %[2]d
 $t = ''; for ($i = 0; $i -lt 100; $i++) { $t += ('round {0}, line {1:d4}' -f $r, $i) + "`+"`n"+`" }
 function Is($what, $ok) { if (-not $ok) { "$what isn't what was written" } }

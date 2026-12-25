@@ -121,7 +121,6 @@ foreach ($i in 0..49) { [IO.File]::WriteAllText("%[3]s:\after\late$i.txt", "late
 		files[fmt.Sprintf("after/late%d.txt", i)] = []byte(fmt.Sprintf("late %d", i))
 	}
 	check("most of them deleted")
-	v.Unmount()
-	v.Unplug()
+	v.Eject()
 	v.LastVerify(files.Tree())
 }

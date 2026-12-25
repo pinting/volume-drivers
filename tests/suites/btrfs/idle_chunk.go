@@ -5,11 +5,10 @@ package btrfs
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
-	"volume-drivers.test/internal/common/hostexec"
-	"volume-drivers.test/internal/common/report"
 	"volume-drivers.test/internal/harness"
 )
 
@@ -29,21 +28,18 @@ func init() {
 // all files after it are so small that they are in the metadata.
 func newChunk(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "b24", Size: 900 * mib, NVMe: true})
-	chunks := func() (types []string) { // in the order of their addresses
-		r, err := hostexec.Run(nil, 0, "btrfs", "inspect-internal", "dump-tree", "-t", "chunk", v.PlainImage())
-		c.Must(err, "reading the chunk tree")
-		c.Expect(r.Code == 0, "reading the chunk tree: %s", report.Tail(r.Output(), 1000))
-		for _, l := range strings.Split(r.Output(), "\n") {
-			if _, t, ok := strings.Cut(l, " stripe_len "); ok && strings.Contains(l, "length ") {
-				_, t, _ = strings.Cut(t, " type ")
-				types = append(types, strings.Split(t, "|")[0])
-			}
+	kinds := func() (kinds []string) { // of the chunks, in the order of their addresses
+		img := v.PlainImage()
+		defer os.Remove(img)
+		for _, k := range chunkTree(c, img) {
+			kind, _, _ := strings.Cut(k.Kind, "|")
+			kinds = append(kinds, kind)
 		}
 		return
 	}
 	c.MustPS(fmt.Sprintf(`$b = New-Object byte[] 1MB; $f = [IO.File]::Create('%[1]s:\data.bin'); for ($i = 0; $i -lt 40; $i++) { $f.Write($b, 0, $b.Length) }; $f.Close()
 Write-VolumeCache %[1]s`, v.Letter), 2*time.Minute)
-	before := chunks()
+	before := kinds()
 	c.Expect(len(before) > 0 && before[len(before)-1] == "DATA", "B24: the last chunk isn't one for data: %v", before)
 	const round = 15000
 	for i := 0; ; i++ {
@@ -51,7 +47,7 @@ Write-VolumeCache %[1]s`, v.Letter), 2*time.Minute)
 		c.MustPS(fmt.Sprintf(`$d = '%[1]s:\d%[2]d'; [IO.Directory]::CreateDirectory($d) | Out-Null; $s = 'x' * 2000
 for ($i = 0; $i -lt %[3]d; $i++) { [IO.File]::WriteAllText("$d\f$i", $s) }
 Write-VolumeCache %[1]s`, v.Letter, i, round), 10*time.Minute)
-		if now := chunks(); len(now) > len(before) {
+		if now := kinds(); len(now) > len(before) {
 			c.Logf("B24: chunks %v after %d files, %v before", now, (i+1)*round, before)
 			c.Expect(now[len(before)] == "METADATA", "B24: the new chunk isn't one for metadata")
 			break

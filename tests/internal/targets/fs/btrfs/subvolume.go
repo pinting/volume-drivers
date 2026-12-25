@@ -38,15 +38,16 @@ var (
 	backrefRE = regexp.MustCompile(`^\t\troot backref key dirid \d+ sequence \d+ name (.*)$`)
 )
 
-func dumpTree(img, tree string) ([]string, error) {
-	r, err := hostexec.Must(nil, "btrfs", "inspect-internal", "dump-tree", "-t", tree, img)
+// DumpTree returns the lines btrfs-progs prints of a tree ("chunk", "5") of a file system on these devices.
+func DumpTree(tree string, devices ...string) ([]string, error) {
+	r, err := hostexec.Must(nil, append([]string{"btrfs", "inspect-internal", "dump-tree", "-t", tree}, devices...)...)
 	return strings.Split(string(r.Stdout), "\n"), err
 }
 
 // ReadSubvolumes reads everything there is to know about the subvolumes of an image: names, links and metadata from
 // btrfs-progs' dump of the trees, the files' contents from what Restore has made of the image.
 func ReadSubvolumes(img, restored string, names ...string) (map[string]*Subvolume, error) {
-	lines, err := dumpTree(img, "1")
+	lines, err := DumpTree("1", img)
 	if err != nil {
 		return nil, err
 	}
@@ -106,7 +107,7 @@ func ReadSubvolumes(img, restored string, names ...string) (map[string]*Subvolum
 }
 
 func (s *Subvolume) read(img, id, restored string) error {
-	lines, err := dumpTree(img, id)
+	lines, err := DumpTree(id, img)
 	if err != nil {
 		return err
 	}
