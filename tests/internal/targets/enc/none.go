@@ -98,6 +98,9 @@ if ($part.DriveLetter -ne '%[2]s') {
 	return &MountResult{}, nil
 }
 
+// exfatTimer is how long exFAT needs after the last write until it has no timer any more.
+const exfatTimer = 7 * time.Second
+
 func (None) Unmount(g *vm.Guest, target MountTarget) error {
 	if target.FS != nil && target.FS.Caps().OwnVolumes {
 		if drv, ok := target.FS.(fs.Driver); ok {
@@ -105,9 +108,10 @@ func (None) Unmount(g *vm.Guest, target MountTarget) error {
 		}
 	}
 	if target.FS != nil && target.FS.Name() == "exfat" && target.Letter != "" {
-		// Windows' exFAT driver bugchecks (0xA in nt!KiTimerExpiration: a timer in a freed block) when the disk
-		// of a volume that winfsp-tests has just used is taken offline under it (F15's plain baseline, 2 of 2
-		// times, no driver of ours below it). Dismount it first, as a user's "eject" does.
+		// Windows' exFAT driver sets a timer when it writes, to mark the volume clean a few seconds later, and doesn't
+		// cancel it when the volume goes: Windows crashes (0xA in nt!KiTimerExpiration, a timer in a freed block), also
+		// without any driver of ours. So let it go off first, then dismount the volume, as a user's "eject" does.
+		time.Sleep(exfatTimer)
 		if _, err := g.MustPS(fmt.Sprintf("fsutil volume dismount %s: | Out-Null", target.Letter), 5*time.Minute); err != nil {
 			return err
 		}
