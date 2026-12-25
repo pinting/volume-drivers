@@ -21,10 +21,22 @@ type journalOp struct {
 
 func journalSize(seed uint64, k int) int {
 	limit := uint64(200 << 10)
-	if k%7 == 0 {
+	switch k % 7 {
+	case 0:
 		limit = 3 << 20
+	case 2, 5:
+		limit = 5000
 	}
 	return int(1 + U64(seed, uint64(2000000+k))%limit)
+}
+
+// journalConfig is what operation k makes of config.dat.
+func journalConfig(seed uint64, k int) []byte {
+	size := 300 + k%40*100
+	if k%10 == 4 {
+		size = 100000 + k
+	}
+	return Bytes(seed, uint64(4000000+k), size)
 }
 
 // journalSchedule lists the operations of step k in order.
@@ -112,7 +124,7 @@ func JournalCheck(seed uint64, ackText string, got map[string]string, splitRepla
 			uncertain[journalName(k-10)] = true
 		case 'R':
 			uncertain["config.dat"] = true
-			pending := hexSHA(Bytes(seed, uint64(4000000+k), 100000+k))
+			pending := hexSHA(journalConfig(seed, k))
 			configAllowed[pending] = true
 			if splitReplace && got["config.tmp"] == pending {
 				configAllowed[""] = true // the new version is whole, under its temporary name
@@ -179,7 +191,7 @@ func journalReplay(seed uint64, acks []journalOp) (map[string]string, []byte) {
 				copy(cur[off:off+ln], Bytes(seed, uint64(3000000+k+900000), ln))
 			}
 		case 'R':
-			config = Bytes(seed, uint64(4000000+k), 100000+k)
+			config = journalConfig(seed, k)
 		case 'T':
 			if cur, ok := files[k-6]; ok {
 				files[k-6] = cur[:len(cur)/2]

@@ -33,7 +33,7 @@ func TestJournalCheckSplitReplace(t *testing.T) {
 	}
 	got := map[string]string{}
 	maps.Copy(got, files)
-	got["config.tmp"] = hexSHA(Bytes(seed, 4000000+9, 100000+9))
+	got["config.tmp"] = hexSHA(journalConfig(seed, 9))
 
 	check := func(split bool, want int) {
 		t.Helper()

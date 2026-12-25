@@ -471,7 +471,12 @@ static int do_fsx(const wchar_t* path, uint64_t seed, unsigned long ops, uint64_
 #define J_CONFIG_STREAM(k) (4000000ULL + (k))
 
 static uint64_t j_size(uint64_t seed, uint64_t k) {
-    return 1 + gen_u64(seed, J_SIZE_STREAM(k)) % (k % 7 == 0 ? (3u << 20) : (200u << 10));
+    /* (some as small as most files are, which may be stored within the metadata) */
+    return 1 + gen_u64(seed, J_SIZE_STREAM(k)) % (k % 7 == 0 ? (3u << 20) : k % 7 % 3 == 2 ? 5000 : (200u << 10));
+}
+
+static size_t j_config_size(uint64_t k) {
+    return k % 10 == 4 ? 100000 + (size_t)k : 300 + (size_t)k % 40 * 100;
 }
 
 static HANDLE acklog;
@@ -572,7 +577,7 @@ static int do_journal(const wchar_t* dir, const wchar_t* acklog_path, uint64_t s
 
         /* R: atomic replace of config.dat */
         if (k % 5 == 4) {
-            size_t clen = (size_t)(100000 + k);
+            size_t clen = j_config_size(k);
             gen_bytes(seed, J_CONFIG_STREAM(k), buf, clen);
             h = j_open(tmp, GENERIC_WRITE, CREATE_ALWAYS);
             if (h == INVALID_HANDLE_VALUE)
