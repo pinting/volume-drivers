@@ -37,6 +37,7 @@
 #define RENAME_POSIX 0x02
 #define REPARSE_HEADER 8 /* of the tags that are Microsoft's own */
 #define INFO_EXTD_DIRECTORY 19
+#define NT_NAME 9
 #define NT_RENAME 10
 #define NT_LINK 11
 #define NT_LINKS 46
@@ -1352,6 +1353,47 @@ static void ids_in_a_listing(void) {
     CloseHandle(h);
 }
 
+/* how long a name is, and as much of it as fits, whatever the buffer's size */
+static void length_of(const wchar_t* name) {
+    HANDLE h = open_as(name, GENERIC_READ, SHARE_ALL, OPEN_ALWAYS, 0);
+    static const ULONG large[] = { 0xfffe, 0x10000, 0x10002, 0x10010, 0x20000 };
+    uint8_t *whole, *part;
+    IO_STATUS_BLOCK io;
+    NTSTATUS st;
+    ULONG len;
+
+    if (h == INVALID_HANDLE_VALUE)
+        return;
+    whole = calloc(1, 0x20000);
+    part = malloc(0x20000);
+    st = NtQueryInformationFile(h, &io, whole, 0x1000, (FILE_INFORMATION_CLASS)NT_NAME);
+    len = *(ULONG*)whole;
+    if (st || io.Information != 4 + len || len / sizeof(WCHAR) < wcslen(name) ||
+        memcmp(whole + 4 + len - wcslen(name) * sizeof(WCHAR), name, wcslen(name) * sizeof(WCHAR)))
+        wrong("the name: %08lx, %lu bytes", st, len);
+    else {
+        for (ULONG n = 8; n < 4 + len; n += 2) {
+            memset(part, 0xee, 0x1000);
+            st = NtQueryInformationFile(h, &io, part, n, (FILE_INFORMATION_CLASS)NT_NAME);
+            if (st != (NTSTATUS)0x80000005 || *(ULONG*)part != len || memcmp(part + 4, whole + 4, n - 4) || part[n] != 0xee)
+                wrong("with %lu bytes of %lu: %08lx, a length of %lu", n, 4 + len, st, *(ULONG*)part);
+        }
+        for (int i = 0; i < 5; i++) {
+            st = NtQueryInformationFile(h, &io, part, large[i], (FILE_INFORMATION_CLASS)NT_NAME);
+            if (st || memcmp(part, whole, 4 + len))
+                wrong("with %lx bytes: %08lx, a length of %lu", large[i], st, *(ULONG*)part);
+        }
+    }
+    free(whole);
+    free(part);
+    CloseHandle(h);
+}
+static void length_of_a_name(void) { length_of(L"how long is this name"); }
+static void length_of_a_streams_name(void) {
+    length_of(L"how long:is the stream's");
+    DeleteFileW(in_dir(L"how long:is the stream's")); /* (the harness doesn't compare streams) */
+}
+
 int wmain(int argc, wchar_t** argv) {
     static const struct {
         const char* name;
@@ -1393,7 +1435,9 @@ int wmain(int argc, wchar_t** argv) {
         { "IDs after a move", L"posix", ids_after_a_move },
         { "IDs in a listing", L"posix", ids_in_a_listing },
         { "the time after a stream was written", L"streams", time_after_a_stream },
-        { "the caller's list of attributes", NULL, callers_eas },
+        { "the caller's list of attributes", L"posix", callers_eas },
+        { "the length of a name", NULL, length_of_a_name },
+        { "the length of a stream's name", L"streams", length_of_a_streams_name },
     };
 
     setvbuf(stdout, NULL, _IONBF, 0);

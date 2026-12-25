@@ -243,5 +243,20 @@ Write-VolumeCache %[1]s -ErrorAction SilentlyContinue`, v.Letter), 3*time.Minute
 		v.Unplug()
 	}
 	c.Logf("B30: %d of %d damaged volumes could be read", mounted, rounds)
+
+	// a volume whose mount fails late, tried again and again: that must cost no memory
+	const devTree = 4
+	c.Must(image.CopyRegion(keep, 0, v.Image, 0, fileSize(c, keep), true), "restoring the disk")
+	for _, t := range trees[devTree] {
+		for _, at := range t.at {
+			write(at, make([]byte, nodeSize))
+		}
+	}
+	v.Plug()
+	v.Mount()
+	out := c.PS(fmt.Sprintf("%s %s 100 open_root 2>&1 | Out-String -Width 400", c.Tool("pool.exe"), v.Path("pool")), 20*time.Minute).Stdout
+	c.Expect(strings.Contains(out, "POOL_DONE") && !strings.Contains(out, "LEAK"), "B30: a volume that can't be mounted, tried again and again: %s", out)
+	v.Unmount()
+	v.Unplug()
 	v.Done()
 }

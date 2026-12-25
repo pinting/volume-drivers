@@ -75,6 +75,13 @@ static void done(HANDLE h) {
 /* ---- the requests; i is the how manieth ---- */
 
 static void open_close(int i) { done(rw(L"a")); }
+/* (each try to open something on a volume that can't be mounted has Windows try to mount it again: test B30) */
+static void open_root(int i) {
+    wchar_t root[8];
+
+    _snwprintf(root, 8, L"%lc:\\", dir[0]);
+    done(CreateFileW(root, GENERIC_READ, ALL, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL));
+}
 static void open_missing(int i) { done(file(L"missing", GENERIC_READ, ALL, OPEN_EXISTING, 0)); }
 static void open_missing_folder(int i) { done(file(L"missing\\x", GENERIC_READ, ALL, OPEN_EXISTING, 0)); }
 static void open_below_file(int i) { done(file(L"a\\x", GENERIC_READ, ALL, OPEN_EXISTING, 0)); }
@@ -520,8 +527,8 @@ static const struct {
     void (*run)(int);
 } requests[] = {
 #define R(f) { #f, f }
-    R(open_close), R(open_missing), R(open_missing_folder), R(open_below_file), R(open_bad_name), R(open_long_name), R(create_existing),
-    R(create_folder_existing), R(open_folder_as_file), R(open_hidden_wrongly), R(open_readonly), R(sharing_violation), R(overwrite),
+    R(open_close), R(open_root), R(open_missing), R(open_missing_folder), R(open_below_file), R(open_bad_name), R(open_long_name),
+    R(create_existing), R(create_folder_existing), R(open_folder_as_file), R(open_hidden_wrongly), R(open_readonly), R(sharing_violation), R(overwrite),
     R(create_delete), R(delete_on_close), R(folder), R(delete_full_folder), R(small_write), R(large_write), R(flushed_write), R(unbuffered),
     R(read_small), R(overlapped), R(resize), R(allocate), R(map), R(rename_there_and_back), R(rename_across), R(rename_folder),
     R(rename_onto), R(rename_below_itself), R(rename_replacing), R(replace_file), R(posix_rename), R(posix_delete), R(link_unlink),
