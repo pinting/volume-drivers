@@ -56,16 +56,20 @@ static void test_hashes(void) {
     } v[] = {
         { LUKS_HASH_SHA1, "abc", "a9993e364706816aba3e25717850c26c9cd0d89d" },
         { LUKS_HASH_SHA1, "", "da39a3ee5e6b4b0d3255bfef95601890afd80709" },
-        { LUKS_HASH_SHA1, "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", "84983e441c3bd26ebaae4aa1f95129e5e54670f1" },
+        { LUKS_HASH_SHA1, "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq",
+          "84983e441c3bd26ebaae4aa1f95129e5e54670f1" },
         { LUKS_HASH_SHA256, "abc", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" },
         { LUKS_HASH_SHA256, "", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
         { LUKS_HASH_SHA256, "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq",
           "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1" },
-        { LUKS_HASH_SHA512, "abc", "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd"
+        { LUKS_HASH_SHA512, "abc",
+          "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd"
                                    "454d4423643ce80e2a9ac94fa54ca49f" },
-        { LUKS_HASH_SHA512, "", "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f"
+        { LUKS_HASH_SHA512, "",
+          "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f"
                                 "63b931bd47417a81a538327af927da3e" },
-        { LUKS_HASH_SHA512, "abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu",
+        { LUKS_HASH_SHA512,
+          "abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu",
           "8e959b75dae313da8cf4f72814fc143f8f7779c6eb9f7fa17299aeadb6889018501d289e4900f7e4331b99dec4b5433ac7d329eeb6dd26545e96e55b874be909" },
     };
 
@@ -139,7 +143,8 @@ static void test_pbkdf2(void) {
         // RFC 7914 section 11 / common SHA-256 vectors
         { LUKS_HASH_SHA256, "passwd", 6, "salt", 4, 1,
           "55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc49ca9cccf179b645991664b39d77ef317c71b845b1e30bd509112041d3a19783" },
-        { LUKS_HASH_SHA256, "password", 8, "salt", 4, 4096, "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a" },
+        { LUKS_HASH_SHA256, "password", 8, "salt", 4, 4096,
+          "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a" },
         // SHA-512
         { LUKS_HASH_SHA512, "password", 8, "salt", 4, 1,
           "867f70cf1ade02cff3752599a3a53dc4af34c7a669815ae5d513554e1c8cf252c02d470a285a0501bad999bfe943c08f050235d7d68b1da55e63f73b60a57fce" },
@@ -166,9 +171,15 @@ static void test_base64(void) {
     uint8_t out[64];
     size_t len;
 
-    CHECK(luks_base64_decode("Zm9vYmFy", out, sizeof(out), &len) == 0 && len == 6 && !memcmp(out, "foobar", 6), "b64 foobar");
-    CHECK(luks_base64_decode("Zm9vYg==", out, sizeof(out), &len) == 0 && len == 4 && !memcmp(out, "foob", 4), "b64 foob");
-    CHECK(luks_base64_decode("Zm9vYmE=", out, sizeof(out), &len) == 0 && len == 5 && !memcmp(out, "fooba", 5), "b64 fooba");
+    CHECK(luks_base64_decode("Zm9vYmFy", out, sizeof(out), &len) == 0 && len == 6 && !memcmp(out, "foobar", 6),
+          "b64 foobar");
+
+    CHECK(luks_base64_decode("Zm9vYg==", out, sizeof(out), &len) == 0 && len == 4 && !memcmp(out, "foob", 4),
+          "b64 foob");
+
+    CHECK(luks_base64_decode("Zm9vYmE=", out, sizeof(out), &len) == 0 && len == 5 && !memcmp(out, "fooba", 5),
+          "b64 fooba");
+
     CHECK(luks_base64_decode("", out, sizeof(out), &len) == 0 && len == 0, "b64 empty");
     CHECK(luks_base64_decode("Zm9vYmF", out, sizeof(out), &len) != 0, "b64 bad length accepted");
     CHECK(luks_base64_decode("Zm=vYmFy", out, sizeof(out), &len) != 0, "b64 inner padding accepted");
@@ -252,7 +263,8 @@ static void test_af(void) {
 
         for (ks = 16; ks <= 64; ks += 8) {
             CHECK(luks_af_split(key, split, ks, 4000, h, rnd) == 0, "af split");
-            CHECK(luks_af_merge(split, merged, ks, 4000, h) == 0 && !memcmp(merged, key, ks), "af roundtrip %s ks=%zu", luks_hash_name(h), ks);
+            CHECK(luks_af_merge(split, merged, ks, 4000, h) == 0 && !memcmp(merged, key, ks), "af roundtrip %s ks=%zu",
+                  luks_hash_name(h), ks);
         }
     }
 
@@ -304,13 +316,15 @@ static const char* kv(const char* line, const char* key, char* out, size_t outle
     return NULL;
 }
 
-static void check_payload(file_ctx* fc, const luks_header* hdr, const uint8_t* key, uint32_t key_len, const char* ptsha, size_t ptlen,
-                          const char* name) {
+static void check_payload(file_ctx* fc, const luks_header* hdr, const uint8_t* key, uint32_t key_len, const char* ptsha,
+                          size_t ptlen, const char* name) {
     luks_crypto_ctx cctx;
     uint8_t* buf = malloc(ptlen);
     uint8_t hash[32], expect[32];
 
-    CHECK(luks_crypto_init(&cctx, hdr->cipher, hdr->mode, hdr->sector_size, key, key_len) == 0, "%s: crypto init", name);
+    CHECK(luks_crypto_init(&cctx, hdr->cipher, hdr->mode, hdr->sector_size, key, key_len) == 0, "%s: crypto init",
+          name);
+
     CHECK(file_read(fc, hdr->payload_offset, buf, ptlen) == 0, "%s: payload read", name);
 
     luks_crypto_decrypt_sectors(&cctx, hdr->iv_tweak, buf, buf, ptlen, luks_crypto_have_hw());
@@ -366,7 +380,8 @@ static void check_unlocked(file_ctx* fc, const luks_header* hdr, const uint8_t* 
         CHECK(slot_used == atoi(val), "%s: opened with slot %d, expected %s", name, slot_used, val);
 
     if (kv(line, "ptsha", val, sizeof(val)))
-        check_payload(fc, hdr, key, key_len, val, kv(line, "ptlen", lenv, sizeof(lenv)) ? strtoul(lenv, NULL, 10) : 65536, name);
+        check_payload(fc, hdr, key, key_len, val,
+                      kv(line, "ptlen", lenv, sizeof(lenv)) ? strtoul(lenv, NULL, 10) : 65536, name);
 }
 
 // opens the image as its line of the manifest says, and expects what that says

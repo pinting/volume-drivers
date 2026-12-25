@@ -280,7 +280,8 @@ static void time_given_while_open(void) {
     got = written(reader);
 
     if (llabs(got - want) > 2 * SECOND)
-        wrong("the file's time is %lld s from the one it was given, with the writer's handle open", (got - want) / SECOND);
+        wrong("the file's time is %lld s from the one it was given, with the writer's handle open",
+              (got - want) / SECOND);
 
     CloseHandle(h);
     CloseHandle(reader);
@@ -288,7 +289,8 @@ static void time_given_while_open(void) {
     got = written_by_name(L"time4");
 
     if (llabs(got - want) > 2 * SECOND)
-        wrong("the file's time is %lld s from the one it was given, after the writer closed the file", (got - want) / SECOND);
+        wrong("the file's time is %lld s from the one it was given, after the writer closed the file",
+              (got - want) / SECOND);
 }
 
 /* a file that stays open long after its last write (a log) was written then, not when it was closed */
@@ -339,11 +341,13 @@ static void times_by_the_clock(void) {
 
         from = ((LONGLONG)before.dwHighDateTime << 32) | before.dwLowDateTime;
         to = ((LONGLONG)after.dwHighDateTime << 32) | after.dwLowDateTime;
-        LONGLONG times[] = { b.CreationTime.QuadPart, b.LastAccessTime.QuadPart, b.LastWriteTime.QuadPart, b.ChangeTime.QuadPart };
+        LONGLONG times[] = { b.CreationTime.QuadPart, b.LastAccessTime.QuadPart, b.LastWriteTime.QuadPart,
+                             b.ChangeTime.QuadPart };
 
         for (int k = 0; k < 4; k++)
             if (times[k] < from || times[k] > to) {
-                wrong("file %d: the %s time is %lld us %s", i, names[k], (times[k] > to ? times[k] - to : from - times[k]) / 10,
+                wrong("file %d: the %s time is %lld us %s", i, names[k],
+                      (times[k] > to ? times[k] - to : from - times[k]) / 10,
                       times[k] > to ? "ahead of the clock" : "before the file was made");
 
                 return;
@@ -453,7 +457,9 @@ static void overwrite_hidden(void) {
 
 /* Windows sets these two itself: from a caller they mean nothing, and a plain file must stay readable */
 static void attributes_of_others(void) {
-    FILE_BASIC_INFO b = { .FileAttributes = FILE_ATTRIBUTE_ARCHIVE | FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_SPARSE_FILE };
+    FILE_BASIC_INFO b = { .FileAttributes = FILE_ATTRIBUTE_ARCHIVE | FILE_ATTRIBUTE_REPARSE_POINT |
+                          FILE_ATTRIBUTE_SPARSE_FILE };
+
     HANDLE h;
     DWORD atts;
 
@@ -592,7 +598,8 @@ static void ranges_of_a_sparse_file(void) {
 
         if (n) {
             for (size_t i = 0; i < 5; i++)
-                if (r.FileOffset.QuadPart <= (LONGLONG)at[i] && r.FileOffset.QuadPart + r.Length.QuadPart >= (LONGLONG)(at[i] + sizeof(page)))
+                if (r.FileOffset.QuadPart <= (LONGLONG)at[i] &&
+                    r.FileOffset.QuadPart + r.Length.QuadPart >= (LONGLONG)(at[i] + sizeof(page)))
                     seen |= 1u << i;
 
             q.FileOffset.QuadPart = r.FileOffset.QuadPart + r.Length.QuadPart;
@@ -636,7 +643,9 @@ static void zero_past_the_end(void) {
     char* data = malloc(3 * MB + 100);
 
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
-        FILE_ZERO_DATA_INFORMATION zi = { { .QuadPart = (LONGLONG)cases[i].from }, { .QuadPart = (LONGLONG)cases[i].to } };
+        FILE_ZERO_DATA_INFORMATION zi = { { .QuadPart = (LONGLONG)cases[i].from },
+                                          { .QuadPart = (LONGLONG)cases[i].to } };
+
         USHORT format = COMPRESSION_FORMAT_DEFAULT;
         LARGE_INTEGER size = { 0 };
         DWORD n;
@@ -677,7 +686,9 @@ static void zero_past_the_end(void) {
 }
 
 static void wild_pointers(void) {
-    static const uintptr_t addr[] = { 0x10, 0x7FFF00000000, 0xFFFFF78000000000, 0xFFFF800000000000, 0xFFFFFFFFFFFFF000 };
+    static const uintptr_t addr[] = { 0x10, 0x7FFF00000000, 0xFFFFF78000000000, 0xFFFF800000000000,
+                                      0xFFFFFFFFFFFFF000 };
+
     FILE_ALLOCATED_RANGE_BUFFER q = { .Length.QuadPart = MB };
     STARTING_VCN_INPUT_BUFFER vcn = { 0 };
     char out[512];
@@ -756,7 +767,8 @@ static void copy_of_a_file_being_written(void) {
     GetVolumeInformationW(root, NULL, 0, NULL, NULL, &flags, NULL, 0);
 
     if (flags & FILE_SUPPORTS_BLOCK_REFCOUNTING) {
-        DUPLICATE_EXTENTS_DATA d = { .FileHandle = src, .SourceFileOffset.QuadPart = 0, .TargetFileOffset.QuadPart = 8 * 4096,
+        DUPLICATE_EXTENTS_DATA d = { .FileHandle = src, .SourceFileOffset.QuadPart = 0,
+                                     .TargetFileOffset.QuadPart = 8 * 4096,
                                      .ByteCount.QuadPart = 32 * 4096 };
 
         DWORD n;
@@ -829,7 +841,8 @@ static int streams_seen(HANDLE h, const wchar_t* name) {
     }
 
     for (;;) {
-        if (!name || (s->StreamNameLength == wcslen(name) * sizeof(WCHAR) && !memcmp(s->StreamName, name, s->StreamNameLength)))
+        if (!name ||
+            (s->StreamNameLength == wcslen(name) * sizeof(WCHAR) && !memcmp(s->StreamName, name, s->StreamNameLength)))
             n++;
 
         if (!s->NextEntryOffset)
@@ -918,8 +931,7 @@ static void time_after_a_stream(void) {
     }
 
     if (times || sizes)
-        wrong("seconds after a stream was written, %u of %u files have another write time than was set, %u streams another size",
-              times, FILES, sizes);
+        wrong("seconds after a stream was written, %u of %u files have another write time than was set, %u streams another size", times, FILES, sizes);
 }
 
 static void stream_names(void) {
@@ -1225,7 +1237,9 @@ static void short_symlink(void) {
 
         make(L"short link", "x");
 
-        h = open_as(L"short link", GENERIC_READ | GENERIC_WRITE, SHARE_ALL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT);
+        h = open_as(L"short link", GENERIC_READ | GENERIC_WRITE, SHARE_ALL, OPEN_EXISTING,
+                    FILE_FLAG_OPEN_REPARSE_POINT);
+
         link.ReparseDataLength = len;
 
         DeviceIoControl(h, FSCTL_SET_REPARSE_POINT, &link, REPARSE_HEADER + len, NULL, 0, &got, NULL);
@@ -1253,7 +1267,9 @@ static void reparse_through_a_stream(void) {
     make(L"has a stream:s", "in a stream");
     memcpy(&link.ReparseGuid, "\2\0\0\0target", 10); /* (a tag of Microsoft's has no GUID: the data is there) */
 
-    h = open_as(L"has a stream:s", GENERIC_READ | GENERIC_WRITE, SHARE_ALL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT);
+    h = open_as(L"has a stream:s", GENERIC_READ | GENERIC_WRITE, SHARE_ALL, OPEN_EXISTING,
+                FILE_FLAG_OPEN_REPARSE_POINT);
+
     set = DeviceIoControl(h, FSCTL_SET_REPARSE_POINT, &link, REPARSE_HEADER + 10, NULL, 0, &n, NULL);
 
     CloseHandle(h);
@@ -1272,7 +1288,8 @@ static void reparse_through_a_stream(void) {
         BYTE through[2][512] = { 0 };
 
         for (int i = 0; i < 2; i++) {
-            h = open_as(i ? L"has a stream:s" : L"has a stream", GENERIC_READ, SHARE_ALL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT);
+            h = open_as(i ? L"has a stream:s" : L"has a stream", GENERIC_READ, SHARE_ALL, OPEN_EXISTING,
+                        FILE_FLAG_OPEN_REPARSE_POINT);
 
             if (!DeviceIoControl(h, FSCTL_GET_REPARSE_POINT, NULL, 0, through[i], sizeof(through[i]), &n, NULL))
                 wrong("reading it through the %s: error %lu", i ? "stream" : "file", GetLastError());
@@ -1607,8 +1624,8 @@ static void large_eas(void) {
             st = NtQueryEaFile(h, &iosb, got, 200000, FALSE, NULL, 0, NULL, TRUE);
 
             if (st < 0 || iosb.Information != len || memcmp(got, buf, len))
-                wrong("%u + %u bytes: read back otherwise: %08lx, %lu bytes", sizes[i][0], sizes[i][1], (unsigned long)st,
-                      (unsigned long)iosb.Information);
+                wrong("%u + %u bytes: read back otherwise: %08lx, %lu bytes", sizes[i][0], sizes[i][1],
+                      (unsigned long)st, (unsigned long)iosb.Information);
         } else if (st != (NTSTATUS)0xC000004F && st != (NTSTATUS)0xC0000050 && st != (NTSTATUS)0x80000014)
             printf("EAs of %u + %u bytes: %08lx\n", sizes[i][0], sizes[i][1], (unsigned long)st);
 
@@ -1758,7 +1775,8 @@ static void length_of(const wchar_t* name) {
 
             st = NtQueryInformationFile(h, &io, part, n, (FILE_INFORMATION_CLASS)NT_NAME);
 
-            if (st != (NTSTATUS)0x80000005 || *(ULONG*)part != len || memcmp(part + 4, whole + 4, n - 4) || part[n] != 0xee)
+            if (st != (NTSTATUS)0x80000005 || *(ULONG*)part != len || memcmp(part + 4, whole + 4, n - 4) ||
+                part[n] != 0xee)
                 wrong("with %lu bytes of %lu: %08lx, a length of %lu", n, 4 + len, st, *(ULONG*)part);
         }
 
@@ -1774,7 +1792,11 @@ static void length_of(const wchar_t* name) {
     free(part);
     CloseHandle(h);
 }
-static void length_of_a_name(void) { length_of(L"how long is this name"); }
+
+static void length_of_a_name(void) {
+    length_of(L"how long is this name");
+}
+
 static void length_of_a_streams_name(void) {
     length_of(L"how long:is the stream's");
     DeleteFileW(in_dir(L"how long:is the stream's")); /* (the harness doesn't compare streams) */
@@ -1822,8 +1844,8 @@ static void space_allocated(void) {
 
         h = open_as(L"allocated", GENERIC_READ | GENERIC_WRITE, SHARE_ALL, OPEN_EXISTING, 0);
 
-        if (!holds(h, 0, "begINNing", 9) || !holds(h, 9, zeros, sizeof(zeros)) || !holds(h, 900000 - 4096, zeros, sizeof(zeros)) ||
-            !holds(h, 900000, "end", 3))
+        if (!holds(h, 0, "begINNing", 9) || !holds(h, 9, zeros, sizeof(zeros)) ||
+            !holds(h, 900000 - 4096, zeros, sizeof(zeros)) || !holds(h, 900000, "end", 3))
             wrong("with %lu bytes allocated it has other contents", allocated[i]);
 
         size.QuadPart = 5;
@@ -1849,7 +1871,9 @@ static void cut_to(HANDLE h, LONGLONG size) {
 
 /* a small file that's on the disk, made longer, and cut to a size in between before that's there too */
 static void cut_after_growing(void) {
-    static const struct { DWORD small, longer, cut; } sizes[] = { { 1000, 3858, 2452 }, { 2000, 4096, 2049 }, { 100, 1500, 700 }, { 1500, 9000, 3000 }, { 3000, 6000, 5000 } };
+    static const struct { DWORD small, longer, cut; } sizes[] = {
+        { 1000, 3858, 2452 }, { 2000, 4096, 2049 }, { 100, 1500, 700 }, { 1500, 9000, 3000 }, { 3000, 6000, 5000 }
+    };
 
     for (int i = 0; i < 5; i++) {
         LARGE_INTEGER size = { 0 };
@@ -1867,7 +1891,8 @@ static void cut_after_growing(void) {
         GetFileSizeEx(h, &size);
 
         if (size.QuadPart != sizes[i].cut)
-            wrong("of %lu bytes, then %lu, cut to %lu: it has %lld", sizes[i].small, sizes[i].longer, sizes[i].cut, size.QuadPart);
+            wrong("of %lu bytes, then %lu, cut to %lu: it has %lld", sizes[i].small, sizes[i].longer, sizes[i].cut,
+                  size.QuadPart);
         else if (!holds(h, 0, data, sizes[i].cut))
             wrong("cut to %lu bytes it has other contents", sizes[i].cut);
 
@@ -1900,8 +1925,8 @@ static void space_allocated_for_a_stream(void) {
     InitializeObjectAttributes(&oa, &us, OBJ_CASE_INSENSITIVE, NULL, NULL);
 
     for (int i = 0; i < 2; i++) {
-        NTSTATUS st = NtCreateFile(&h, GENERIC_READ | GENERIC_WRITE | SYNCHRONIZE, &oa, &iosb, &space, 0, SHARE_ALL, dispositions[i],
-                                   FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE, NULL, 0);
+        NTSTATUS st = NtCreateFile(&h, GENERIC_READ | GENERIC_WRITE | SYNCHRONIZE, &oa, &iosb, &space, 0, SHARE_ALL,
+                                   dispositions[i], FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE, NULL, 0);
 
         if (st < 0) {
             wrong("%s it with 100 bytes allocated: %08lx", i ? "overwriting" : "creating", (unsigned long)st);
@@ -2051,7 +2076,8 @@ static void stream_deleted_and_made_again(void) {
 
 /* the file is made for the stream: that it's read-only from then on doesn't keep the stream from being written */
 static void read_only_from_the_start(void) {
-    HANDLE h = CreateFileW(in_dir(L"born read-only:stream"), GENERIC_WRITE, SHARE_ALL, NULL, CREATE_NEW, FILE_ATTRIBUTE_READONLY, NULL);
+    HANDLE h = CreateFileW(in_dir(L"born read-only:stream"), GENERIC_WRITE, SHARE_ALL, NULL, CREATE_NEW,
+                           FILE_ATTRIBUTE_READONLY, NULL);
 
     if (h == INVALID_HANDLE_VALUE)
         wrong("creating it: error %lu", GetLastError());
@@ -2092,7 +2118,8 @@ static void stream_of_a_folder(void) {
     RtlInitUnicodeString(&us, L"file");
     InitializeObjectAttributes(&oa, &us, OBJ_CASE_INSENSITIVE, h, NULL);
 
-    st = NtCreateFile(&h2, GENERIC_WRITE | SYNCHRONIZE, &oa, &iosb, NULL, 0, SHARE_ALL, FILE_OPEN_IF, FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0);
+    st = NtCreateFile(&h2, GENERIC_WRITE | SYNCHRONIZE, &oa, &iosb, NULL, 0, SHARE_ALL, FILE_OPEN_IF,
+                      FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0);
 
     if (st >= 0) {
         wrong("a file was created in it");

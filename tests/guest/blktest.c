@@ -159,14 +159,15 @@ static bool io(bool write, uint64_t off, void* buf, DWORD len, HANDLE ev) {
     ok = write ? WriteFile(dev, buf, len, NULL, &ov) : ReadFile(dev, buf, len, NULL, &ov);
 
     if (!ok && GetLastError() != ERROR_IO_PENDING) {
-        fail("%s at %llu (%lu bytes): error %lu\n", write ? "write" : "read", (unsigned long long)off, len, GetLastError());
+        fail("%s at %llu (%lu bytes): error %lu\n", write ? "write" : "read", (unsigned long long)off, len,
+             GetLastError());
 
         return false;
     }
 
     if (!GetOverlappedResult(dev, &ov, &done, TRUE) || done != len) {
-        fail("%s at %llu (%lu bytes): error %lu, %lu bytes done\n", write ? "write" : "read", (unsigned long long)off, len,
-             GetLastError(), done);
+        fail("%s at %llu (%lu bytes): error %lu, %lu bytes done\n", write ? "write" : "read", (unsigned long long)off,
+             len, GetLastError(), done);
 
         return false;
     }
@@ -200,8 +201,9 @@ static void check_units(const uint8_t* buf, uint64_t first, uint64_t n, const ch
             }
 
             if (reported++ < 4)
-                fail("%s: unit %llu (byte %llu) has %s%ld, expected generation %u\n", when, (unsigned long long)(first + i),
-                     (unsigned long long)((first + i) * UNIT), found >= 0 ? "generation " : "unknown content ", found, g);
+                fail("%s: unit %llu (byte %llu) has %s%ld, expected generation %u\n", when,
+                     (unsigned long long)(first + i), (unsigned long long)((first + i) * UNIT),
+                     found >= 0 ? "generation " : "unknown content ", found, g);
             else
                 InterlockedIncrement(&failures);
         }
@@ -626,9 +628,9 @@ static int do_run(int argc, wchar_t** argv) {
             ack(ackh, e);
 
         if (e % 10 == 0 || e == epochs)
-            report("EPOCH %u done: %ld writes, %ld trims, %lld MiB written, %lld MiB verified (%lld reads), %llu s\n", e, plan_len,
-                   ntrims, (long long)(bytes_written >> 20), (long long)(bytes_read >> 20), (long long)verify_reads,
-                   (unsigned long long)((GetTickCount64() - t0) / 1000));
+            report("EPOCH %u done: %ld writes, %ld trims, %lld MiB written, %lld MiB verified (%lld reads), %llu s\n",
+                   e, plan_len, ntrims, (long long)(bytes_written >> 20), (long long)(bytes_read >> 20),
+                   (long long)verify_reads, (unsigned long long)((GetTickCount64() - t0) / 1000));
     }
 
     for (int i = 0; i < nthreads; i++) {
@@ -653,7 +655,8 @@ static int do_run(int argc, wchar_t** argv) {
     return failures ? 1 : 0;
 }
 
-static int edge_expect(const char* what, bool write, uint64_t off, DWORD len, uint8_t* buf, HANDLE ev, bool should_work) {
+static int edge_expect(const char* what, bool write, uint64_t off, DWORD len, uint8_t* buf, HANDLE ev,
+                       bool should_work) {
     OVERLAPPED ov;
     DWORD done = 0;
     BOOL ok;
@@ -1007,7 +1010,8 @@ static double bench_pass(bool write, uint64_t total, DWORD bs, int qd, bool rand
 
                 ResetEvent(evs[i]);
 
-                ok = write ? WriteFile(dev, buf + (size_t)i * bs, bs, NULL, &ov[i]) : ReadFile(dev, buf + (size_t)i * bs, bs, NULL, &ov[i]);
+                ok = write ? WriteFile(dev, buf + (size_t)i * bs, bs, NULL, &ov[i])
+                    : ReadFile(dev, buf + (size_t)i * bs, bs, NULL, &ov[i]);
 
                 if (!ok && GetLastError() != ERROR_IO_PENDING)
                     die(write ? "bench write" : "bench read");
@@ -1061,7 +1065,8 @@ static int do_bench(const wchar_t* path, uint64_t mib, DWORD kib, int qd, bool r
     w = bench_pass(true, total, bs, qd, random, buf);
     rd = bench_pass(false, total, bs, qd, random, buf);
 
-    printf("BENCH %s %lu KiB QD%d: write %.0f MB/s, read %.0f MB/s\n", random ? "random" : "sequential", kib, qd, w, rd);
+    printf("BENCH %s %lu KiB QD%d: write %.0f MB/s, read %.0f MB/s\n", random ? "random" : "sequential", kib, qd, w,
+           rd);
 
     return 0;
 }
@@ -1127,7 +1132,8 @@ int wmain(int argc, wchar_t** argv) {
         } in;
 
         DWORD ret;
-        HANDLE h = CreateFileW(argv[2], GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+        HANDLE h = CreateFileW(argv[2], GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                               OPEN_EXISTING, 0, NULL);
 
         if (h == INVALID_HANDLE_VALUE) {
             printf("TRIM_FAILED open %lu\n", GetLastError());
@@ -1157,8 +1163,8 @@ int wmain(int argc, wchar_t** argv) {
 
     if ((argc == 4 || argc == 5) && !wcscmp(argv[1], L"hold")) {
         bool ro = argc == 5 && !wcscmp(argv[4], L"ro");
-        HANDLE h = CreateFileW(argv[2], GENERIC_READ | (ro ? 0 : GENERIC_WRITE), FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
-                               OPEN_EXISTING, 0, NULL);
+        HANDLE h = CreateFileW(argv[2], GENERIC_READ | (ro ? 0 : GENERIC_WRITE), FILE_SHARE_READ | FILE_SHARE_WRITE,
+                               NULL, OPEN_EXISTING, 0, NULL);
 
         if (h == INVALID_HANDLE_VALUE) {
             printf("HOLD_FAILED %lu\n", GetLastError());
@@ -1175,14 +1181,14 @@ int wmain(int argc, wchar_t** argv) {
     }
 
     if ((argc == 6 || argc == 7) && !wcscmp(argv[1], L"bench"))
-        return do_bench(argv[2], _wcstoui64(argv[3], NULL, 10), (DWORD)wcstoul(argv[4], NULL, 10), (int)wcstol(argv[5], NULL, 10),
-                        argc == 7 && !wcscmp(argv[6], L"random"));
+        return do_bench(argv[2], _wcstoui64(argv[3], NULL, 10), (DWORD)wcstoul(argv[4], NULL, 10),
+                        (int)wcstol(argv[5], NULL, 10), argc == 7 && !wcscmp(argv[6], L"random"));
 
     if (argc == 8 && !wcscmp(argv[1], L"region") && (!wcscmp(argv[5], L"write") || !wcscmp(argv[5], L"check"))) {
         seed = _wcstoui64(argv[3], NULL, 10);
 
-        return do_region(argv[2], _wcstoui64(argv[4], NULL, 10), !wcscmp(argv[5], L"write"), _wcstoui64(argv[6], NULL, 10),
-                         _wcstoui64(argv[7], NULL, 10));
+        return do_region(argv[2], _wcstoui64(argv[4], NULL, 10), !wcscmp(argv[5], L"write"),
+                         _wcstoui64(argv[6], NULL, 10), _wcstoui64(argv[7], NULL, 10));
     }
 
     printf("usage: see the comment at the top of blktest.c\n");

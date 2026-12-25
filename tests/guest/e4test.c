@@ -15,7 +15,8 @@
 
 typedef NTSTATUS(NTAPI* fn_NtQueryInformationFile)(HANDLE, PIO_STATUS_BLOCK, PVOID, ULONG, ULONG);
 typedef NTSTATUS(NTAPI* fn_NtSetInformationFile)(HANDLE, PIO_STATUS_BLOCK, PVOID, ULONG, ULONG);
-typedef NTSTATUS(NTAPI* fn_NtQueryEaFile)(HANDLE, PIO_STATUS_BLOCK, PVOID, ULONG, BOOLEAN, PVOID, ULONG, PULONG, BOOLEAN);
+typedef NTSTATUS(NTAPI* fn_NtQueryEaFile)(HANDLE, PIO_STATUS_BLOCK, PVOID, ULONG, BOOLEAN, PVOID, ULONG, PULONG,
+                                          BOOLEAN);
 typedef NTSTATUS(NTAPI* fn_NtSetEaFile)(HANDLE, PIO_STATUS_BLOCK, PVOID, ULONG);
 typedef NTSTATUS(NTAPI* fn_NtCreateFile)(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, PIO_STATUS_BLOCK, PLARGE_INTEGER,
                                          ULONG, ULONG, ULONG, ULONG, PVOID, ULONG);
@@ -355,7 +356,10 @@ static void check_rmdir(void) {
 
     write_file_str(file, "1", 0);
 
-    if (RemoveDirectoryW(sub)) { fprintf(stderr, "FAIL rmdir non-empty sub\n"); exit(2); }
+    if (RemoveDirectoryW(sub)) {
+        fprintf(stderr, "FAIL rmdir non-empty sub\n");
+        exit(2);
+    }
 
     if (!DeleteFileW(file)) die("DeleteFile one");
 
@@ -390,7 +394,8 @@ static int cmd_dirs(const wchar_t* dir, int count, bool long_names) {
     }
 
     if (GetLastError() != ERROR_DIR_NOT_EMPTY) {
-        fprintf(stderr, "FAIL non-empty rmdir error %lu (want %lu)\n", GetLastError(), (unsigned long)ERROR_DIR_NOT_EMPTY);
+        fprintf(stderr, "FAIL non-empty rmdir error %lu (want %lu)\n", GetLastError(),
+                (unsigned long)ERROR_DIR_NOT_EMPTY);
 
         return 2;
     }
@@ -463,7 +468,9 @@ static void expect_at(HANDLE h, uint64_t off, const void* want, DWORD len, const
 
     for (DWORD i = 0; i < len; i++)
         if (got[i] != ((const uint8_t*)want)[i]) {
-            fprintf(stderr, "FAIL %s: at %llu there is %02x, not %02x\n", what, (unsigned long long)(off + i), got[i], ((const uint8_t*)want)[i]);
+            fprintf(stderr, "FAIL %s: at %llu there is %02x, not %02x\n", what, (unsigned long long)(off + i), got[i],
+                    ((const uint8_t*)want)[i]);
+
             exit(2);
         }
 
@@ -483,7 +490,8 @@ static void set_size(HANDLE h, LONGLONG size, const char* what) {
     if (!SetFilePointerEx(h, li, NULL, FILE_BEGIN) || !SetEndOfFile(h)) die(what);
 }
 
-static void control(HANDLE h, DWORD code, void* in, DWORD inlen, void* out, DWORD outlen, DWORD* ret, const char* what) {
+static void control(HANDLE h, DWORD code, void* in, DWORD inlen, void* out, DWORD outlen, DWORD* ret,
+                    const char* what) {
     if (!DeviceIoControl(h, code, in, inlen, out, outlen, ret, NULL)) die(what);
 }
 
@@ -492,7 +500,8 @@ static int allocated(HANDLE h, LONGLONG size, FILE_ALLOCATED_RANGE_BUFFER* range
     FILE_ALLOCATED_RANGE_BUFFER q = { .FileOffset.QuadPart = 0, .Length.QuadPart = size };
     DWORD ret;
 
-    control(h, FSCTL_QUERY_ALLOCATED_RANGES, &q, sizeof(q), ranges, max * sizeof(*ranges), &ret, "FSCTL_QUERY_ALLOCATED_RANGES");
+    control(h, FSCTL_QUERY_ALLOCATED_RANGES, &q, sizeof(q), ranges, max * sizeof(*ranges), &ret,
+            "FSCTL_QUERY_ALLOCATED_RANGES");
 
     return (int)(ret / sizeof(*ranges));
 }
@@ -513,7 +522,8 @@ static void files_holes(HANDLE h) {
     pwrite_at(h, 0, model, total, "write punched.bin");
 
     for (int i = 0; i < 3; i++) {
-        FILE_ZERO_DATA_INFORMATION z = { .FileOffset.QuadPart = (LONGLONG)holes[i].a, .BeyondFinalZero.QuadPart = (LONGLONG)holes[i].b };
+        FILE_ZERO_DATA_INFORMATION z = { .FileOffset.QuadPart = (LONGLONG)holes[i].a,
+                                         .BeyondFinalZero.QuadPart = (LONGLONG)holes[i].b };
 
         control(h, FSCTL_SET_ZERO_DATA, &z, sizeof(z), NULL, 0, &ret, "FSCTL_SET_ZERO_DATA");
         memset(model + holes[i].a, 0, holes[i].b - holes[i].a);
@@ -566,7 +576,10 @@ static void files_truncate(HANDLE h) {
 
     SetFilePointerEx(h, li, NULL, FILE_BEGIN);
 
-    if (SetEndOfFile(h)) { fprintf(stderr, "FAIL truncated while user-mapped\n"); exit(2); }
+    if (SetEndOfFile(h)) {
+        fprintf(stderr, "FAIL truncated while user-mapped\n");
+        exit(2);
+    }
 
     UnmapViewOfFile(view);
     CloseHandle(mh);
@@ -649,7 +662,9 @@ static void files_16t(HANDLE h) {
     DWORD ret;
 
     DeviceIoControl(h, FSCTL_SET_SPARSE, NULL, 0, NULL, 0, &ret, NULL);
-    files_far(h, (const uint64_t[]){ 0, 8ULL << 40, (1ULL << 44) - (64ULL << 10) }, (const char* const[]){ "HEAD16T", "MID08TB", "TAIL16T" }, 3);
+    files_far(h, (const uint64_t[]){ 0, 8ULL << 40, (1ULL << 44) - (64ULL << 10) },
+              (const char* const[]){ "HEAD16T", "MID08TB", "TAIL16T" }, 3);
+
     printf("FILES_16T_OK\n");
 }
 
@@ -692,8 +707,11 @@ static int cmd_links(const wchar_t* dir) {
     if (!CreateHardLinkW(p2, p1, NULL)) die("CreateHardLinkW");
 
     BY_HANDLE_FILE_INFORMATION i1, i2;
-    HANDLE h1 = CreateFileW(p1, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
-    HANDLE h2 = CreateFileW(p2, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+    HANDLE h1 = CreateFileW(p1, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                            OPEN_EXISTING, 0, NULL);
+
+    HANDLE h2 = CreateFileW(p2, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                            OPEN_EXISTING, 0, NULL);
 
     if (h1 == INVALID_HANDLE_VALUE || h2 == INVALID_HANDLE_VALUE) die("open hard links");
 
@@ -742,7 +760,9 @@ static int cmd_links(const wchar_t* dir) {
     /* slow symlink (> 60 bytes) */
     wchar_t long_target[200];
 
-    wcscpy(long_target, L"a\\b\\c\\d\\e\\f\\g\\h\\i\\j\\k\\l\\m\\n\\o\\p\\q\\r\\s\\t\\u\\v\\w\\x\\y\\z\\long_target_name_beyond_60_bytes.txt");
+    wcscpy(long_target,
+           L"a\\b\\c\\d\\e\\f\\g\\h\\i\\j\\k\\l\\m\\n\\o\\p\\q\\r\\s\\t\\u\\v\\w\\x\\y\\z\\long_target_name_beyond_60_bytes.txt");
+
     swprintf(p1, 512, L"%ls\\sym_slow", dir);
 
     if (!CreateSymbolicLinkW(p1, long_target, 0)) die("CreateSymbolicLinkW slow");
@@ -849,7 +869,8 @@ static int cmd_xattrs(const wchar_t* dir, bool big) {
 
     swprintf(p, 512, L"%ls\\ea_file.txt", dir);
 
-    HANDLE h = CreateFileW(p, GENERIC_READ | GENERIC_WRITE | FILE_READ_EA | FILE_WRITE_EA, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    HANDLE h = CreateFileW(p, GENERIC_READ | GENERIC_WRITE | FILE_READ_EA | FILE_WRITE_EA, 0, NULL, CREATE_ALWAYS, 0,
+                           NULL);
 
     if (h == INVALID_HANDLE_VALUE) die("create ea_file.txt");
 
@@ -861,11 +882,19 @@ static int cmd_xattrs(const wchar_t* dir, bool big) {
 
     int l = get_one_ea(h, "alpha", got, sizeof(got));
 
-    if (l != 5 || memcmp(got, "hello", 5) != 0) { fprintf(stderr, "FAIL ea alpha\n"); return 2; }
+    if (l != 5 || memcmp(got, "hello", 5) != 0) {
+        fprintf(stderr, "FAIL ea alpha\n");
+
+        return 2;
+    }
 
     l = get_one_ea(h, "beta", got, sizeof(got));
 
-    if (l != sizeof(med) || memcmp(got, med, sizeof(med)) != 0) { fprintf(stderr, "FAIL ea beta\n"); return 2; }
+    if (l != sizeof(med) || memcmp(got, med, sizeof(med)) != 0) {
+        fprintf(stderr, "FAIL ea beta\n");
+
+        return 2;
+    }
 
     /* update alpha, delete beta */
     set_one_ea(h, "alpha", "world!", 6);
@@ -873,11 +902,19 @@ static int cmd_xattrs(const wchar_t* dir, bool big) {
 
     l = get_one_ea(h, "alpha", got, sizeof(got));
 
-    if (l != 6 || memcmp(got, "world!", 6) != 0) { fprintf(stderr, "FAIL ea alpha updated\n"); return 2; }
+    if (l != 6 || memcmp(got, "world!", 6) != 0) {
+        fprintf(stderr, "FAIL ea alpha updated\n");
+
+        return 2;
+    }
 
     l = get_one_ea(h, "beta", got, sizeof(got));
 
-    if (l != 0) { fprintf(stderr, "FAIL ea beta not deleted (len=%d)\n", l); return 2; }
+    if (l != 0) {
+        fprintf(stderr, "FAIL ea beta not deleted (len=%d)\n", l);
+
+        return 2;
+    }
 
     if (big) {
         uint8_t* bigv = malloc(48000);
@@ -905,11 +942,23 @@ static int cmd_xattrs(const wchar_t* dir, bool big) {
 
     ULONG gu = 0, gg = 0, gm = 0;
 
-    if (get_one_ea(h, "$LXUID", (uint8_t*)&gu, 4) != 4 || gu != 1234) { fprintf(stderr, "FAIL $LXUID %lu\n", gu); return 2; }
+    if (get_one_ea(h, "$LXUID", (uint8_t*)&gu, 4) != 4 || gu != 1234) {
+        fprintf(stderr, "FAIL $LXUID %lu\n", gu);
 
-    if (get_one_ea(h, "$LXGID", (uint8_t*)&gg, 4) != 4 || gg != 5678) { fprintf(stderr, "FAIL $LXGID %lu\n", gg); return 2; }
+        return 2;
+    }
 
-    if (get_one_ea(h, "$LXMOD", (uint8_t*)&gm, 4) != 4 || (gm & 07777) != 0751) { fprintf(stderr, "FAIL $LXMOD %lo\n", gm); return 2; }
+    if (get_one_ea(h, "$LXGID", (uint8_t*)&gg, 4) != 4 || gg != 5678) {
+        fprintf(stderr, "FAIL $LXGID %lu\n", gg);
+
+        return 2;
+    }
+
+    if (get_one_ea(h, "$LXMOD", (uint8_t*)&gm, 4) != 4 || (gm & 07777) != 0751) {
+        fprintf(stderr, "FAIL $LXMOD %lo\n", gm);
+
+        return 2;
+    }
 
     CloseHandle(h);
 
@@ -976,17 +1025,31 @@ static int cmd_orphans(const wchar_t* dir) {
     CloseHandle(h1);
 
     /* new opens must see DELETE_PENDING (ACCESS_DENIED in Win32) */
-    HANDLE h3 = CreateFileW(p, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+    HANDLE h3 = CreateFileW(p, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                            OPEN_EXISTING, 0, NULL);
 
-    if (h3 != INVALID_HANDLE_VALUE) { CloseHandle(h3); fprintf(stderr, "FAIL opened delete-pending file\n"); return 2; }
+    if (h3 != INVALID_HANDLE_VALUE) {
+        CloseHandle(h3);
+        fprintf(stderr, "FAIL opened delete-pending file\n");
+
+        return 2;
+    }
 
     pread_at(h2, 0, got, sz, "read doc.bin while pending");
 
-    if (memcmp(pat, got, sz) != 0) { fprintf(stderr, "FAIL doc.bin content\n"); return 2; }
+    if (memcmp(pat, got, sz) != 0) {
+        fprintf(stderr, "FAIL doc.bin content\n");
+
+        return 2;
+    }
 
     CloseHandle(h2);
 
-    if (GetFileAttributesW(p) != INVALID_FILE_ATTRIBUTES) { fprintf(stderr, "FAIL doc.bin still exists\n"); return 2; }
+    if (GetFileAttributesW(p) != INVALID_FILE_ATTRIBUTES) {
+        fprintf(stderr, "FAIL doc.bin still exists\n");
+
+        return 2;
+    }
 
     /* 2. POSIX delete while held open */
     swprintf(p, 512, L"%ls\\posix.bin", dir);
@@ -1013,7 +1076,11 @@ static int cmd_orphans(const wchar_t* dir) {
     /* original open handle still reads original 1 MiB */
     pread_at(h2, 0, got, sz, "read unlinked posix.bin");
 
-    if (memcmp(pat, got, sz) != 0) { fprintf(stderr, "FAIL unlinked posix.bin content\n"); return 2; }
+    if (memcmp(pat, got, sz) != 0) {
+        fprintf(stderr, "FAIL unlinked posix.bin content\n");
+
+        return 2;
+    }
 
     CloseHandle(h2);
     check_file_str(p, "replacement", 0);
@@ -1093,7 +1160,8 @@ static int cmd_times(const wchar_t* dir) {
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         swprintf(p, 512, L"%ls\\%ls", dir, cases[i].name);
 
-        HANDLE h = CreateFileW(p, GENERIC_READ | GENERIC_WRITE | FILE_WRITE_ATTRIBUTES, 0, NULL, CREATE_ALWAYS, 0, NULL);
+        HANDLE h = CreateFileW(p, GENERIC_READ | GENERIC_WRITE | FILE_WRITE_ATTRIBUTES, 0, NULL, CREATE_ALWAYS, 0,
+                               NULL);
 
         if (h == INVALID_HANDLE_VALUE) die("create time file");
 
@@ -1119,7 +1187,8 @@ static int cmd_times(const wchar_t* dir) {
             return 2;
         }
 
-        printf("TIME %ls mtime=%lld crtime=%lld\n", cases[i].name, got.LastWriteTime.QuadPart, got.CreationTime.QuadPart);
+        printf("TIME %ls mtime=%lld crtime=%lld\n", cases[i].name, got.LastWriteTime.QuadPart,
+               got.CreationTime.QuadPart);
     }
 
     printf("TIMES_OK\n");
@@ -1187,7 +1256,11 @@ static int cmd_casefold(const wchar_t* root) {
 
     st = pNtQueryInfo(hd, &iosb, &cs, sizeof(cs), 71);
 
-    if (st < 0 || cs != 1) { fprintf(stderr, "FAIL win_cf initial cs=%lu want 1\n", cs); return 2; }
+    if (st < 0 || cs != 1) {
+        fprintf(stderr, "FAIL win_cf initial cs=%lu want 1\n", cs);
+
+        return 2;
+    }
 
     cs = 0; /* make case-insensitive (+F) */
     st = pNtSetInfo(hd, &iosb, &cs, sizeof(cs), 71);
@@ -1196,7 +1269,11 @@ static int cmd_casefold(const wchar_t* root) {
 
     st = pNtQueryInfo(hd, &iosb, &cs, sizeof(cs), 71);
 
-    if (st < 0 || cs != 0) { fprintf(stderr, "FAIL win_cf after set cs=%lu want 0\n", cs); return 2; }
+    if (st < 0 || cs != 0) {
+        fprintf(stderr, "FAIL win_cf after set cs=%lu want 0\n", cs);
+
+        return 2;
+    }
 
     /* write a file inside, then verify toggling back fails with DIRECTORY_NOT_EMPTY */
     swprintf(p2, 512, L"%ls\\win_cf\\FooBar.txt", root);
@@ -1209,7 +1286,11 @@ static int cmd_casefold(const wchar_t* root) {
 
     CloseHandle(hd);
 
-    if (st >= 0) { fprintf(stderr, "FAIL toggled casefold on non-empty dir\n"); return 2; }
+    if (st >= 0) {
+        fprintf(stderr, "FAIL toggled casefold on non-empty dir\n");
+
+        return 2;
+    }
 
     printf("CASEFOLD_OK\n");
 
@@ -1305,7 +1386,10 @@ static int cmd_storm(const wchar_t* dir, const wchar_t* ackpath, uint64_t seed, 
             HANDLE hd = CreateFileW(dir, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
                                     FILE_FLAG_BACKUP_SEMANTICS, NULL);
 
-            if (hd != INVALID_HANDLE_VALUE) { FlushFileBuffers(hd); CloseHandle(hd); }
+            if (hd != INVALID_HANDLE_VALUE) {
+                FlushFileBuffers(hd);
+                CloseHandle(hd);
+            }
 
             int n = snprintf(line, sizeof(line), "CREATE hl_a_%d hl\nCREATE hl_b_%d hl\n", k, k);
 
@@ -1331,7 +1415,10 @@ static int cmd_storm(const wchar_t* dir, const wchar_t* ackpath, uint64_t seed, 
             HANDLE hd = CreateFileW(dir, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
                                     FILE_FLAG_BACKUP_SEMANTICS, NULL);
 
-            if (hd != INVALID_HANDLE_VALUE) { FlushFileBuffers(hd); CloseHandle(hd); }
+            if (hd != INVALID_HANDLE_VALUE) {
+                FlushFileBuffers(hd);
+                CloseHandle(hd);
+            }
 
             int n = snprintf(line, sizeof(line), "CREATE ren_%d rn\n", k);
 
@@ -1401,7 +1488,11 @@ static int cmd_large(const wchar_t* root) {
     FlushFileBuffers(h);
     pread_at(h, 0, got, 1 << 20, "read win_large.bin");
 
-    if (memcmp(pat, got, 1 << 20) != 0) { fprintf(stderr, "FAIL win_large.bin mismatch\n"); return 2; }
+    if (memcmp(pat, got, 1 << 20) != 0) {
+        fprintf(stderr, "FAIL win_large.bin mismatch\n");
+
+        return 2;
+    }
 
     CloseHandle(h);
     free(pat);
@@ -1560,7 +1651,8 @@ int wmain(int argc, wchar_t** argv) {
     if (argc >= 3 && !wcscmp(argv[1], L"rawwrite"))
         return cmd_rawwrite(argv[2], argc >= 4 && !wcscmp(argv[3], L"dismount"));
 
-    fprintf(stderr, "usage: e4test names|dirs|files|links|xattrs|orphans|holdunlink|times|casefold|storm|large|rawwrite ...\n");
+    fprintf(stderr,
+            "usage: e4test names|dirs|files|links|xattrs|orphans|holdunlink|times|casefold|storm|large|rawwrite ...\n");
 
     return 1;
 }

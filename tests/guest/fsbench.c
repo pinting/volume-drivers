@@ -429,7 +429,8 @@ static int one_phase(const wchar_t* dir, const wchar_t* phase) {
 
             _snwprintf(p, MAX_PATH, L"%ls\\*", dir);
 
-            HANDLE f = FindFirstFileExW(p, FindExInfoBasic, &fd, FindExSearchNameMatch, NULL, FIND_FIRST_EX_LARGE_FETCH);
+            HANDLE f = FindFirstFileExW(p, FindExInfoBasic, &fd, FindExSearchNameMatch, NULL,
+                                        FIND_FIRST_EX_LARGE_FETCH);
 
             if (f == INVALID_HANDLE_VALUE)
                 fail("FindFirstFile");

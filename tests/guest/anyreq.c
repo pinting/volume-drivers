@@ -37,18 +37,21 @@
 
 NTSTATUS NTAPI NtQueryEaFile(HANDLE, PIO_STATUS_BLOCK, PVOID, ULONG, BOOLEAN, PVOID, ULONG, PULONG, BOOLEAN);
 NTSTATUS NTAPI NtSetEaFile(HANDLE, PIO_STATUS_BLOCK, PVOID, ULONG);
-NTSTATUS NTAPI NtQueryDirectoryFile(HANDLE, HANDLE, PIO_APC_ROUTINE, PVOID, PIO_STATUS_BLOCK, PVOID, ULONG, ULONG, BOOLEAN,
-                                    PUNICODE_STRING, BOOLEAN);
+NTSTATUS NTAPI NtQueryDirectoryFile(HANDLE, HANDLE, PIO_APC_ROUTINE, PVOID, PIO_STATUS_BLOCK, PVOID, ULONG, ULONG,
+                                    BOOLEAN, PUNICODE_STRING, BOOLEAN);
 NTSTATUS NTAPI NtQuerySecurityObject(HANDLE, SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, ULONG, PULONG);
 NTSTATUS NTAPI NtSetSecurityObject(HANDLE, SECURITY_INFORMATION, PSECURITY_DESCRIPTOR);
-NTSTATUS NTAPI NtNotifyChangeDirectoryFile(HANDLE, HANDLE, PIO_APC_ROUTINE, PVOID, PIO_STATUS_BLOCK, PVOID, ULONG, ULONG,
-                                           BOOLEAN);
-NTSTATUS NTAPI NtLockFile(HANDLE, HANDLE, PIO_APC_ROUTINE, PVOID, PIO_STATUS_BLOCK, PLARGE_INTEGER, PLARGE_INTEGER, ULONG,
-                          BOOLEAN, BOOLEAN);
+NTSTATUS NTAPI NtNotifyChangeDirectoryFile(HANDLE, HANDLE, PIO_APC_ROUTINE, PVOID, PIO_STATUS_BLOCK, PVOID, ULONG,
+                                           ULONG, BOOLEAN);
+NTSTATUS NTAPI NtLockFile(HANDLE, HANDLE, PIO_APC_ROUTINE, PVOID, PIO_STATUS_BLOCK, PLARGE_INTEGER, PLARGE_INTEGER,
+                          ULONG, BOOLEAN, BOOLEAN);
 NTSTATUS NTAPI NtUnlockFile(HANDLE, PIO_STATUS_BLOCK, PLARGE_INTEGER, PLARGE_INTEGER, ULONG);
-NTSTATUS NTAPI NtReadFile(HANDLE, HANDLE, PIO_APC_ROUTINE, PVOID, PIO_STATUS_BLOCK, PVOID, ULONG, PLARGE_INTEGER, PULONG);
-NTSTATUS NTAPI NtWriteFile(HANDLE, HANDLE, PIO_APC_ROUTINE, PVOID, PIO_STATUS_BLOCK, PVOID, ULONG, PLARGE_INTEGER, PULONG);
-NTSTATUS NTAPI NtFsControlFile(HANDLE, HANDLE, PIO_APC_ROUTINE, PVOID, PIO_STATUS_BLOCK, ULONG, PVOID, ULONG, PVOID, ULONG);
+NTSTATUS NTAPI NtReadFile(HANDLE, HANDLE, PIO_APC_ROUTINE, PVOID, PIO_STATUS_BLOCK, PVOID, ULONG, PLARGE_INTEGER,
+                          PULONG);
+NTSTATUS NTAPI NtWriteFile(HANDLE, HANDLE, PIO_APC_ROUTINE, PVOID, PIO_STATUS_BLOCK, PVOID, ULONG, PLARGE_INTEGER,
+                           PULONG);
+NTSTATUS NTAPI NtFsControlFile(HANDLE, HANDLE, PIO_APC_ROUTINE, PVOID, PIO_STATUS_BLOCK, ULONG, PVOID, ULONG, PVOID,
+                               ULONG);
 NTSTATUS NTAPI NtCancelIoFile(HANDLE, PIO_STATUS_BLOCK);
 NTSTATUS NTAPI NtFlushBuffersFile(HANDLE, PIO_STATUS_BLOCK);
 
@@ -117,7 +120,8 @@ static uint32_t below(worker* w, uint32_t n) {
 }
 
 static uint64_t number(worker* w) {
-    static const uint64_t special[] = {0, 1, 2, 8, 0x1000, 0xffff, 0x10000, 0x7fffffff, 0x80000000, 0xffffffff, 0x100000000,
+    static const uint64_t special[] = {0, 1, 2, 8, 0x1000, 0xffff, 0x10000, 0x7fffffff, 0x80000000, 0xffffffff,
+                                       0x100000000,
                                        0x10000000000, 0x7ffffffffffff000, INT64_MAX, 0x8000000000000000, UINT64_MAX - 0xfff,
                                        UINT64_MAX - 1, UINT64_MAX};
 
@@ -203,7 +207,8 @@ static uint8_t* buffer(worker* w, ULONG size) {
 }
 
 static const wchar_t* any_name(worker* w) {
-    static const wchar_t* names[] = {L"file1", L"file2", L"file3", L"file4", L"sparse", L"folder", L"folder\\inner", L"file1:stream",
+    static const wchar_t* names[] = {L"file1", L"file2", L"file3", L"file4", L"sparse", L"folder", L"folder\\inner",
+                                     L"file1:stream",
                                      L"file2:other", L"folder:stream", L"file3:DOSATTRIB", L"file4:EA", L"file5:a"};
 
     return names[below(w, COUNT(names))];
@@ -238,7 +243,8 @@ static void unicode(UNICODE_STRING* us, wchar_t* s) {
 }
 
 static HANDLE open_any(worker* w, bool* folder, bool* main) {
-    static const ACCESS_MASK access[] = {MAXIMUM_ALLOWED, GENERIC_READ, GENERIC_READ | GENERIC_WRITE | DELETE, FILE_READ_ATTRIBUTES, 0,
+    static const ACCESS_MASK access[] = {MAXIMUM_ALLOWED, GENERIC_READ, GENERIC_READ | GENERIC_WRITE | DELETE,
+                                         FILE_READ_ATTRIBUTES, 0,
                                          FILE_WRITE_ATTRIBUTES, FILE_READ_EA | FILE_WRITE_EA};
 
     HANDLE h = NULL;
@@ -294,8 +300,9 @@ static HANDLE open_any(worker* w, bool* folder, bool* main) {
 
     size.QuadPart = below(w, 8) ? 0 : (LONGLONG)number(w);
 
-    Status = NtCreateFile(&h, access[below(w, COUNT(access))] | (options & FILE_DELETE_ON_CLOSE ? DELETE : 0), &oa, &iosb, &size,
-                          FILE_ATTRIBUTE_NORMAL, below(w, 10) ? ALL : below(w, 8), disposition, options, NULL, 0);
+    Status = NtCreateFile(&h, access[below(w, COUNT(access))] | (options & FILE_DELETE_ON_CLOSE ? DELETE : 0), &oa,
+                          &iosb, &size, FILE_ATTRIBUTE_NORMAL, below(w, 10) ? ALL : below(w, 8), disposition, options,
+                          NULL, 0);
 
     return NT_SUCCESS(Status) ? h : NULL;
 }
@@ -319,12 +326,14 @@ static void request(worker* w, HANDLE h, bool folder, bool main) {
     if (kind < 8) {
         switch (below(w, 8)) {
             case 0: /* any at all */
-                code = CTL_CODE(below(w, 2) ? FILE_DEVICE_FILE_SYSTEM : FILE_DEVICE_UNKNOWN, below(w, 0x200), below(w, 4), below(w, 4));
+                code = CTL_CODE(below(w, 2) ? FILE_DEVICE_FILE_SYSTEM : FILE_DEVICE_UNKNOWN, below(w, 0x200),
+                                below(w, 4), below(w, 4));
 
                 break;
             case 1:
             case 2: /* WinBtrfs' own: the methods they have, and others */
-                code = CTL_CODE(FILE_DEVICE_UNKNOWN, 0x829 + below(w, 0x24), below(w, 4), below(w, 4) ? 0 : FILE_READ_ACCESS);
+                code = CTL_CODE(FILE_DEVICE_UNKNOWN, 0x829 + below(w, 0x24), below(w, 4),
+                                below(w, 4) ? 0 : FILE_READ_ACCESS);
 
                 break;
             default:
@@ -336,7 +345,9 @@ static void request(worker* w, HANDLE h, bool folder, bool main) {
         if (code == FSCTL_REQUEST_OPLOCK) {
             /* only requests, no acknowledgements: some of those crash Windows' own FsRtlpAcknowledgeOplockBreakByCacheFlags,
              * on NTFS, too */
-            w->oplock = (REQUEST_OPLOCK_INPUT_BUFFER){1, sizeof(w->oplock), below(w, 8), REQUEST_OPLOCK_INPUT_FLAG_REQUEST};
+            w->oplock = (REQUEST_OPLOCK_INPUT_BUFFER){1, sizeof(w->oplock), below(w, 8),
+                                                      REQUEST_OPLOCK_INPUT_FLAG_REQUEST};
+
             p = (uint8_t*)&w->oplock;
             in = below(w, 4) ? sizeof(w->oplock) : below(w, sizeof(w->oplock));
         }
@@ -346,7 +357,8 @@ static void request(worker* w, HANDLE h, bool folder, bool main) {
         Status = NtFsControlFile(h, w->event, NULL, NULL, &w->iosb, code, p, in, buffer(w, out), out);
     } else if (kind < 10) {
         code = below(w, 4) ? io_codes[below(w, COUNT(io_codes))]
-                           : CTL_CODE(below(w, 2) ? FILE_DEVICE_UNKNOWN : FILE_DEVICE_DISK, 0x800 * below(w, 2) + below(w, 0x60), below(w, 4), 0);
+                           : CTL_CODE(below(w, 2) ? FILE_DEVICE_UNKNOWN : FILE_DEVICE_DISK,
+                                      0x800 * below(w, 2) + below(w, 0x60), below(w, 4), 0);
 
         NOW("ioctl");
 
@@ -358,7 +370,9 @@ static void request(worker* w, HANDLE h, bool folder, bool main) {
 
         Status = NtQueryInformationFile(h, &w->iosb, buffer(w, out), out, (FILE_INFORMATION_CLASS)code);
     } else if (kind < 16) {
-        code = below(w, 4) ? below(w, 85) : (ULONG[]){INFO_RENAME, INFO_LINK, INFO_RENAME_EX, INFO_LINK_EX}[below(w, 4)];
+        code = below(w, 4) ? below(w, 85)
+            : (ULONG[]){INFO_RENAME, INFO_LINK, INFO_RENAME_EX, INFO_LINK_EX}[below(w, 4)];
+
         p = (code == INFO_RENAME || code == INFO_LINK || code == INFO_RENAME_EX || code == INFO_LINK_EX) && below(w, 4)
                 ? new_name(w, &in) : buffer(w, in);
 
@@ -375,15 +389,17 @@ static void request(worker* w, HANDLE h, bool folder, bool main) {
 
         NOW("volume information");
 
-        Status = below(w, 4) ? NtQueryVolumeInformationFile(h, &w->iosb, buffer(w, out), out, (FS_INFORMATION_CLASS)code)
+        Status = below(w, 4)
+            ? NtQueryVolumeInformationFile(h, &w->iosb, buffer(w, out), out, (FS_INFORMATION_CLASS)code)
                              : NtSetVolumeInformationFile(h, &w->iosb, buffer(w, in), in, (FILE_INFORMATION_CLASS)code);
     } else if (kind == 17) {
         in %= 1024;
 
         NOW("EAs");
 
-        Status = below(w, 2) ? NtQueryEaFile(h, &w->iosb, buffer(w, out), out, below(w, 2), below(w, 2) ? NULL : buffer(w, in), in,
-                                             below(w, 2) ? NULL : (ULONG*)w->good, below(w, 2))
+        Status = below(w, 2)
+            ? NtQueryEaFile(h, &w->iosb, buffer(w, out), out, below(w, 2), below(w, 2) ? NULL : buffer(w, in), in,
+                            below(w, 2) ? NULL : (ULONG*)w->good, below(w, 2))
                              : NtSetEaFile(h, &w->iosb, buffer(w, in), in);
     } else if (kind == 18) {
         code = below(w, 0x200);
@@ -419,19 +435,21 @@ static void request(worker* w, HANDLE h, bool folder, bool main) {
 
             NOW("list");
 
-            Status = NtQueryDirectoryFile(h, w->event, NULL, NULL, &w->iosb, buffer(w, out), out, code, below(w, 2), below(w, 2) ? NULL : &us,
-                                          below(w, 2));
+            Status = NtQueryDirectoryFile(h, w->event, NULL, NULL, &w->iosb, buffer(w, out), out, code, below(w, 2),
+                                          below(w, 2) ? NULL : &us, below(w, 2));
         } else {
             code = below(w, 0x1000);
 
             NOW("notify");
 
-            Status = NtNotifyChangeDirectoryFile(h, w->event, NULL, NULL, &w->iosb, buffer(w, out), out, code, below(w, 2));
+            Status = NtNotifyChangeDirectoryFile(h, w->event, NULL, NULL, &w->iosb, buffer(w, out), out, code,
+                                                 below(w, 2));
         }
     } else if (kind == 21) {
         NOW("lock");
 
-        Status = below(w, 3) ? NtLockFile(h, w->event, NULL, NULL, &w->iosb, &at, &len, (ULONG)rnd(w), below(w, 2), below(w, 2))
+        Status = below(w, 3)
+            ? NtLockFile(h, w->event, NULL, NULL, &w->iosb, &at, &len, (ULONG)rnd(w), below(w, 2), below(w, 2))
                              : NtUnlockFile(h, &w->iosb, &at, &len, (ULONG)rnd(w));
     } else if (kind == 22) {
         out %= ROOM + 1;
@@ -527,7 +545,8 @@ static DWORD WINAPI take_away(void* param) {
 
     while (!over) {
         for (int i = 0; i < THREADS; i++)
-            VirtualProtect(workers[i].going, ROOM, n % 3 == 0 ? PAGE_NOACCESS : n % 3 == 1 ? PAGE_READONLY : PAGE_READWRITE, &old);
+            VirtualProtect(workers[i].going, ROOM,
+                           n % 3 == 0 ? PAGE_NOACCESS : n % 3 == 1 ? PAGE_READONLY : PAGE_READWRITE, &old);
 
         if (++n % 16 == 0)
             Sleep(0);

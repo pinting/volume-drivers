@@ -138,7 +138,8 @@ int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
 #ifndef PARSE_ONLY
         cap_costs(hdr);
 
-        if (luks_unlock(hdr, mem_read, NULL, (const uint8_t*)pass, sizeof(pass) - 1, -1, key, &key_len, &slot_used) == 0) {
+        if (luks_unlock(hdr, mem_read, NULL, (const uint8_t*)pass, sizeof(pass) - 1, -1, key, &key_len,
+                        &slot_used) == 0) {
             if (key_len == 0 || key_len > LUKS_MAX_KEY || luks_verify_key(hdr, key, key_len) != 0)
                 abort(); /* an unlock that succeeded must give a key the header accepts */
         }

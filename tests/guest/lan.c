@@ -62,7 +62,9 @@ static ULONGLONG latest;
 static __declspec(noreturn) void die(const struct file* f, const char* what, int side) {
     DWORD err = GetLastError();
 
-    printf("FAIL step %lu, file %d, %s %s: error %lu; last change: %s\n", steps, (int)(f - files), what, sides[side], err, f->last);
+    printf("FAIL step %lu, file %d, %s %s: error %lu; last change: %s\n", steps, (int)(f - files), what, sides[side],
+           err, f->last);
+
     exit(1);
 }
 
@@ -168,7 +170,9 @@ static void verify(struct file* f, HANDLE h, int side, uint32_t off, uint32_t le
         }
     }
 
-    printf("FAIL step %lu, file %d, read %s: %s (size %u); last change: %s\n", steps, (int)(f - files), sides[side], why, f->size, f->last);
+    printf("FAIL step %lu, file %d, read %s: %s (size %u); last change: %s\n", steps, (int)(f - files), sides[side],
+           why, f->size, f->last);
+
     exit(1);
 }
 
@@ -227,7 +231,8 @@ static int coherent(uint64_t seed, DWORD seconds) {
 
             f->size = max(f->size, off + len);
 
-            sprintf(f->last, "step %lu wrote %u+%u %s, %s handle", steps, off, len, sides[side], fresh ? "a new" : "the open");
+            sprintf(f->last, "step %lu wrote %u+%u %s, %s handle", steps, off, len, sides[side],
+                    fresh ? "a new" : "the open");
 
             if (rnd(8) == 0 && !FlushFileBuffers(h))
                 die(f, "flushing", side);
@@ -244,7 +249,8 @@ static int coherent(uint64_t seed, DWORD seconds) {
 
             f->size = (uint32_t)to.QuadPart;
 
-            sprintf(f->last, "step %lu set the size to %u %s, %s handle", steps, f->size, sides[side], fresh ? "a new" : "the open");
+            sprintf(f->last, "step %lu set the size to %u %s, %s handle", steps, f->size, sides[side],
+                    fresh ? "a new" : "the open");
         } else if (op < 50) { /* deleted */
             wchar_t path[MAX_PATH];
 
@@ -387,7 +393,9 @@ static DWORD WINAPI replacing(void* path) {
     return MoveFileExW(tmp, path, MOVEFILE_REPLACE_EXISTING) ? 0 : GetLastError();
 }
 
-static DWORD WINAPI deleting(void* path) { return DeleteFileW(path) ? 0 : GetLastError(); }
+static DWORD WINAPI deleting(void* path) {
+    return DeleteFileW(path) ? 0 : GetLastError();
+}
 
 #ifndef FILE_FLAG_OPEN_REQUIRING_OPLOCK
 #define FILE_FLAG_OPEN_REQUIRING_OPLOCK 0x00040000
@@ -396,7 +404,8 @@ static DWORD WINAPI deleting(void* path) { return DeleteFileW(path) ? 0 : GetLas
 #define RWH (RH | OPLOCK_LEVEL_CACHE_WRITE)
 
 /* breaks the oplock the holder h has asked for with o, and has h closed as the answer */
-static int broken_by(const char* name, HANDLE h, OVERLAPPED* o, LPTHREAD_START_ROUTINE other, wchar_t* path, DWORD wait) {
+static int broken_by(const char* name, HANDLE h, OVERLAPPED* o, LPTHREAD_START_ROUTINE other, wchar_t* path,
+                     DWORD wait) {
     HANDLE t = CreateThread(NULL, 0, other, path, 0, NULL);
     DWORD err = 0;
 
@@ -428,10 +437,15 @@ static int broken_by(const char* name, HANDLE h, OVERLAPPED* o, LPTHREAD_START_R
 
 /* asks for an oplock for the only handle there may be: 0 if it's granted, else the error */
 static DWORD ask(HANDLE h, DWORD level) {
-    REQUEST_OPLOCK_INPUT_BUFFER in = { REQUEST_OPLOCK_CURRENT_VERSION, sizeof(in), level, REQUEST_OPLOCK_INPUT_FLAG_REQUEST };
-    REQUEST_OPLOCK_OUTPUT_BUFFER out = { .StructureVersion = REQUEST_OPLOCK_CURRENT_VERSION, .StructureLength = sizeof(out) };
+    REQUEST_OPLOCK_INPUT_BUFFER in = { REQUEST_OPLOCK_CURRENT_VERSION, sizeof(in), level,
+                                       REQUEST_OPLOCK_INPUT_FLAG_REQUEST };
+
+    REQUEST_OPLOCK_OUTPUT_BUFFER out = { .StructureVersion = REQUEST_OPLOCK_CURRENT_VERSION,
+                                         .StructureLength = sizeof(out) };
+
     OVERLAPPED o = { .hEvent = CreateEventW(NULL, TRUE, FALSE, NULL) };
-    DWORD err = DeviceIoControl(h, FSCTL_REQUEST_OPLOCK, &in, sizeof(in), &out, sizeof(out), NULL, &o) ? ERROR_SUCCESS : GetLastError(), n;
+    DWORD err = DeviceIoControl(h, FSCTL_REQUEST_OPLOCK, &in, sizeof(in), &out, sizeof(out), NULL, &o) ? ERROR_SUCCESS
+        : GetLastError(), n;
 
     if (err == ERROR_IO_PENDING) {
         CancelIoEx(h, &o);
@@ -483,14 +497,16 @@ static int not_alone(wchar_t* path) {
     CloseHandle(m);
     CloseHandle(a);
     DeleteFileW(link);
-    printf("an oplock for the only handle: %lu; opened twice: %lu; opened by another name: %lu; mapped: %lu\n", alone, by_name, by_link, mapped);
+    printf("an oplock for the only handle: %lu; opened twice: %lu; opened by another name: %lu; mapped: %lu\n", alone,
+           by_name, by_link, mapped);
 
     return alone || !by_name || !by_link;
 }
 
 static int oplocks(wchar_t* path) {
     static const struct { DWORD level; LPTHREAD_START_ROUTINE other; const char* name; } kinds[] = {
-        { RH, excluding, "RH, opened exclusively" }, { RWH, excluding, "RWH, opened exclusively" }, { RWH, sharing, "RWH, opened" },
+        { RH, excluding, "RH, opened exclusively" }, { RWH, excluding, "RWH, opened exclusively" }, { RWH, sharing,
+                                                                                                      "RWH, opened" },
         { RH, replacing, "RH, replaced" }, { RH, deleting, "RH, deleted" },
         { 0, excluding, "filter, opened exclusively" }, { 1, sharing, "batch, opened" },
     };
@@ -501,8 +517,12 @@ static int oplocks(wchar_t* path) {
     /* often: whether the other program finds the handle gone, once it's told so, is a matter of microseconds */
     for (int i = 0; i < KINDS * ROUNDS; i++) {
         int k = i % KINDS;
-        REQUEST_OPLOCK_INPUT_BUFFER in = { REQUEST_OPLOCK_CURRENT_VERSION, sizeof(in), kinds[k / 2].level, REQUEST_OPLOCK_INPUT_FLAG_REQUEST };
-        REQUEST_OPLOCK_OUTPUT_BUFFER out = { .StructureVersion = REQUEST_OPLOCK_CURRENT_VERSION, .StructureLength = sizeof(out) };
+        REQUEST_OPLOCK_INPUT_BUFFER in = { REQUEST_OPLOCK_CURRENT_VERSION, sizeof(in), kinds[k / 2].level,
+                                           REQUEST_OPLOCK_INPUT_FLAG_REQUEST };
+
+        REQUEST_OPLOCK_OUTPUT_BUFFER out = { .StructureVersion = REQUEST_OPLOCK_CURRENT_VERSION,
+                                             .StructureLength = sizeof(out) };
+
         const char* name = kinds[k / 2].name;
         bool old = kinds[k / 2].level <= 1;
         OVERLAPPED o = { 0 };
@@ -528,8 +548,10 @@ static int oplocks(wchar_t* path) {
             return 1;
         }
 
-        if (old ? DeviceIoControl(h, kinds[k / 2].level ? FSCTL_REQUEST_BATCH_OPLOCK : FSCTL_REQUEST_FILTER_OPLOCK, NULL, 0, NULL, 0, NULL, &o)
-                : DeviceIoControl(h, FSCTL_REQUEST_OPLOCK, &in, sizeof(in), &out, sizeof(out), NULL, &o)) {
+        if (old
+            ? DeviceIoControl(h, kinds[k / 2].level ? FSCTL_REQUEST_BATCH_OPLOCK : FSCTL_REQUEST_FILTER_OPLOCK, NULL, 0,
+                              NULL, 0, NULL, &o)
+            : DeviceIoControl(h, FSCTL_REQUEST_OPLOCK, &in, sizeof(in), &out, sizeof(out), NULL, &o)) {
             printf("FAIL %s: the oplock was broken at once\n", name);
 
             return 1;
@@ -538,7 +560,8 @@ static int oplocks(wchar_t* path) {
         err = GetLastError();
 
         if (err != ERROR_IO_PENDING) {
-            printf(err == ERROR_INVALID_FUNCTION || err == ERROR_NOT_SUPPORTED ? "OPLOCKS_NONE %s: error %lu\n" : "FAIL %s: error %lu\n", name, err);
+            printf(err == ERROR_INVALID_FUNCTION ||
+                   err == ERROR_NOT_SUPPORTED ? "OPLOCKS_NONE %s: error %lu\n" : "FAIL %s: error %lu\n", name, err);
 
             return 1;
         }

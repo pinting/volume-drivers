@@ -81,10 +81,21 @@ static void new_file(const wchar_t* name, uint32_t len, DWORD flags, bool flush)
 
 /* ---- the changes ---- */
 
-static void do_flush(void) { new_file(L"flush", 300000, 0, true); }
-static void do_create(void) { new_file(L"create", 300000, FILE_FLAG_WRITE_THROUGH, false); }
-static void do_direct(void) { new_file(L"direct", 262144, FILE_FLAG_WRITE_THROUGH | FILE_FLAG_NO_BUFFERING, false); }
-static void do_empty(void) { new_file(L"empty", 0, FILE_FLAG_WRITE_THROUGH, false); }
+static void do_flush(void) {
+    new_file(L"flush", 300000, 0, true);
+}
+
+static void do_create(void) {
+    new_file(L"create", 300000, FILE_FLAG_WRITE_THROUGH, false);
+}
+
+static void do_direct(void) {
+    new_file(L"direct", 262144, FILE_FLAG_WRITE_THROUGH | FILE_FLAG_NO_BUFFERING, false);
+}
+
+static void do_empty(void) {
+    new_file(L"empty", 0, FILE_FLAG_WRITE_THROUGH, false);
+}
 
 static void do_overwrite(void) {
     HANDLE h = open_file(L"overwrite", GENERIC_WRITE, OPEN_EXISTING, FILE_FLAG_WRITE_THROUGH);
@@ -143,7 +154,9 @@ static void do_time(void) {
 
 enum { NOT_DONE, DONE, DAMAGED };
 
-static bool there(const wchar_t* name) { return GetFileAttributesW(in_dir(name)) != INVALID_FILE_ATTRIBUTES; }
+static bool there(const wchar_t* name) {
+    return GetFileAttributesW(in_dir(name)) != INVALID_FILE_ATTRIBUTES;
+}
 
 /* the file has len bytes of version ver, but for those from lo to hi, which are of version 1 */
 static bool holds(const wchar_t* path, const wchar_t* name, int ver, uint32_t len, uint32_t lo, uint32_t hi) {
@@ -168,13 +181,33 @@ static int changed(const wchar_t* name, bool now) {
     return now ? DONE : holds(name, name, 0, OLD_LEN, 0, 0) ? NOT_DONE : DAMAGED;
 }
 
-static int is_flush(void) { return created(L"flush", 300000); }
-static int is_create(void) { return created(L"create", 300000); }
-static int is_direct(void) { return created(L"direct", 262144); }
-static int is_empty(void) { return created(L"empty", 0); }
-static int is_overwrite(void) { return changed(L"overwrite", holds(L"overwrite", L"overwrite", 0, OLD_LEN, 4000, 104000)); }
-static int is_append(void) { return changed(L"append", holds(L"append", L"append", 0, OLD_LEN + 777, 0, 0)); }
-static int is_truncate(void) { return changed(L"truncate", holds(L"truncate", L"truncate", 0, 5000, 0, 0)); }
+static int is_flush(void) {
+    return created(L"flush", 300000);
+}
+
+static int is_create(void) {
+    return created(L"create", 300000);
+}
+
+static int is_direct(void) {
+    return created(L"direct", 262144);
+}
+
+static int is_empty(void) {
+    return created(L"empty", 0);
+}
+
+static int is_overwrite(void) {
+    return changed(L"overwrite", holds(L"overwrite", L"overwrite", 0, OLD_LEN, 4000, 104000));
+}
+
+static int is_append(void) {
+    return changed(L"append", holds(L"append", L"append", 0, OLD_LEN + 777, 0, 0));
+}
+
+static int is_truncate(void) {
+    return changed(L"truncate", holds(L"truncate", L"truncate", 0, 5000, 0, 0));
+}
 
 static int is_rename(void) {
     return there(L"renamed") ? !there(L"rename") && holds(L"renamed", L"rename", 0, OLD_LEN, 0, 0) ? DONE : DAMAGED
@@ -186,15 +219,18 @@ static int is_replace(void) {
                           : changed(L"tmp", false) == NOT_DONE ? changed(L"replace", false) : DAMAGED;
 }
 
-static int is_delete(void) { return changed(L"delete", !there(L"delete")); }
+static int is_delete(void) {
+    return changed(L"delete", !there(L"delete"));
+}
 
 static int is_time(void) {
     WIN32_FILE_ATTRIBUTE_DATA a = { 0 };
 
     GetFileAttributesExW(in_dir(L"time"), GetFileExInfoStandard, &a);
 
-    return changed(L"time", ((uint64_t)a.ftLastWriteTime.dwHighDateTime << 32 | a.ftLastWriteTime.dwLowDateTime) == SOME_TIME &&
-                            holds(L"time", L"time", 0, OLD_LEN, 0, 0));
+    return changed(L"time",
+                   ((uint64_t)a.ftLastWriteTime.dwHighDateTime << 32 | a.ftLastWriteTime.dwLowDateTime) == SOME_TIME &&
+                   holds(L"time", L"time", 0, OLD_LEN, 0, 0));
 }
 
 static const struct {
@@ -212,7 +248,9 @@ static const struct {
 #define CHANGES (sizeof(changes) / sizeof(changes[0]))
 
 static int prepare(void) {
-    static const wchar_t* const names[] = { L"overwrite", L"append", L"truncate", L"rename", L"tmp", L"replace", L"delete", L"time" };
+    static const wchar_t* const names[] = { L"overwrite", L"append", L"truncate", L"rename", L"tmp", L"replace",
+                                            L"delete", L"time" };
+
     wchar_t volume[] = L"\\\\.\\X:";
     HANDLE h;
 
@@ -228,7 +266,8 @@ static int prepare(void) {
     }
 
     volume[4] = dir[0];
-    h = CreateFileW(volume, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    h = CreateFileW(volume, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0,
+                    NULL);
 
     if (h == INVALID_HANDLE_VALUE || !FlushFileBuffers(h))
         fail("flushing the volume");

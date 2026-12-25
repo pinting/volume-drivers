@@ -29,7 +29,8 @@
 #include "../../ext4/src/include/winext4_ioctl.h"
 
 static HANDLE open_driver(void) {
-    HANDLE h = CreateFileW(L"\\\\.\\WinExt4", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    HANDLE h = CreateFileW(L"\\\\.\\WinExt4", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0,
+                           NULL);
 
     if (h == INVALID_HANDLE_VALUE) {
         fprintf(stderr, "can't open \\\\.\\WinExt4: error %lu (is winext4 loaded?)\n", GetLastError());
@@ -193,7 +194,9 @@ static char type_char(ULONG mode) {
     return '?';
 }
 
-static int cmp_str(const void* a, const void* b) { return strcmp(*(char* const*)a, *(char* const*)b); }
+static int cmp_str(const void* a, const void* b) {
+    return strcmp(*(char* const*)a, *(char* const*)b);
+}
 
 /* user.NAME=size:crc;... sorted, or - */
 static void xattrs(HANDLE h, char* out, size_t outlen) {
@@ -343,8 +346,9 @@ static void walk_dir(const wchar_t* full, const char* rel) {
 
         swprintf(child, clen, L"%ls\\%ls", full, fd.cFileName);
 
-        h = CreateFileW(child, FILE_READ_ATTRIBUTES | FILE_READ_EA | SYNCHRONIZE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                        NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+        h = CreateFileW(child, FILE_READ_ATTRIBUTES | FILE_READ_EA | SYNCHRONIZE,
+                        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
 
         if (h == INVALID_HANDLE_VALUE) {
             fprintf(stderr, "opening %s: error %lu\n", path, GetLastError());
@@ -374,8 +378,8 @@ static void walk_dir(const wchar_t* full, const char* rel) {
         strcpy(content, "-");
 
         if (t == 'f') {
-            HANDLE d = CreateFileW(child, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
-                                   FILE_FLAG_SEQUENTIAL_SCAN, NULL);
+            HANDLE d = CreateFileW(child, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                                   OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
 
             if (d == INVALID_HANDLE_VALUE)
                 snprintf(content, sizeof(content), "!%lu", GetLastError());
@@ -406,8 +410,8 @@ static void walk_dir(const wchar_t* full, const char* rel) {
         }
 
         printf("%s\t%c\t%04lo\t%lu\t%lu\t%llu\t%lld\t%s\t%s\t%lld.%09u\t%lu\n", path, t, lx.LxMode & 07777, lx.LxUid,
-               lx.LxGid, (unsigned long long)lx.FileId.QuadPart, (long long)lx.EndOfFile.QuadPart, content, xa, sec, nsec,
-               lx.NumberOfLinks);
+               lx.LxGid, (unsigned long long)lx.FileId.QuadPart, (long long)lx.EndOfFile.QuadPart, content, xa, sec,
+               nsec, lx.NumberOfLinks);
 
         if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
             walk_dir(child, path);
@@ -472,7 +476,8 @@ static int volumes(void) {
         HANDLE h;
         size_t n = wcslen(name);
 
-        if (!GetVolumeInformationW(name, label, MAX_PATH + 1, &serial, &maxlen, &flags, fsname, 64) || wcscmp(fsname, L"ext4"))
+        if (!GetVolumeInformationW(name, label, MAX_PATH + 1, &serial, &maxlen, &flags, fsname, 64) ||
+            wcscmp(fsname, L"ext4"))
             continue;
 
         wcscpy(dev, name);
@@ -518,7 +523,8 @@ static int get_stats(HANDLE h, winext4_stats* st) {
 
 static void perf_line(const char* what, uint64_t n, uint64_t ticks, double freq) {
     if (n)
-        printf("%-24s %10llu %10.1f ms %9.1f us\n", what, (unsigned long long)n, ticks * 1e3 / freq, ticks * 1e6 / freq / n);
+        printf("%-24s %10llu %10.1f ms %9.1f us\n", what, (unsigned long long)n, ticks * 1e3 / freq,
+               ticks * 1e6 / freq / n);
 }
 
 /* runs the rest of the command line and prints the counters' deltas */

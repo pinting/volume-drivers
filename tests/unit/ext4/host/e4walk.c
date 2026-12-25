@@ -54,7 +54,9 @@ static bool fuzz;
         errors++;                                                                                                      \
     } while (0)
 
-static uint32_t crc(uint32_t c, const void *p, size_t n) { return e4_crc32c(c, p, n); }
+static uint32_t crc(uint32_t c, const void *p, size_t n) {
+    return e4_crc32c(c, p, n);
+}
 
 struct line {
     char *path;
@@ -74,7 +76,9 @@ static void emit(const char *path, char *text) {
     nlines++;
 }
 
-static int cmp_lines(const void *a, const void *b) { return strcmp(((const struct line *)a)->path, ((const struct line *)b)->path); }
+static int cmp_lines(const void *a, const void *b) {
+    return strcmp(((const struct line *)a)->path, ((const struct line *)b)->path);
+}
 
 /* ------------------------------------------------------------------------ */
 
@@ -195,7 +199,8 @@ static int xa_one(void *ctx, int index, const char *name, unsigned len, uint32_t
 
     char *s;
 
-    if (asprintf(&s, "%s%.*s=%u:%08x", xprefix(index), (int)len, name, vsize, crc(~0u, buf, vsize) ^ ~0u) > 0 && x->n < 512)
+    if (asprintf(&s, "%s%.*s=%u:%08x", xprefix(index), (int)len, name, vsize, crc(~0u, buf, vsize) ^ ~0u) > 0 &&
+        x->n < 512)
         x->names[x->n++] = s;
 
     free(buf);
@@ -203,7 +208,9 @@ static int xa_one(void *ctx, int index, const char *name, unsigned len, uint32_t
     return 0;
 }
 
-static int cmp_str(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
+static int cmp_str(const void *a, const void *b) {
+    return strcmp(*(char *const *)a, *(char *const *)b);
+}
 
 /* crc32c of len zero bytes appended to crc state c (zlib's crc32_combine method: the
  * operator for one zero byte, squared up as needed) */
@@ -387,9 +394,9 @@ static void visit(struct e4_inode *parent_dir, const char *path, const struct en
 
     char *text;
 
-    if (asprintf(&text, "%s\t%c\t%04o\t%u\t%u\t%u\t%llu\t%s\t%s\t%lld.%09u\t%u", path, type_char(a.mode), a.mode & 07777, a.uid,
-             a.gid, a.ino, (unsigned long long)a.size, content, x.n ? xs : "-", (long long)a.mtime.sec, a.mtime.nsec,
-             a.links) < 0)
+    if (asprintf(&text, "%s\t%c\t%04o\t%u\t%u\t%u\t%llu\t%s\t%s\t%lld.%09u\t%u", path, type_char(a.mode),
+                 a.mode & 07777, a.uid, a.gid, a.ino, (unsigned long long)a.size, content, x.n ? xs : "-",
+                 (long long)a.mtime.sec, a.mtime.nsec, a.links) < 0)
         abort();
 
     emit(path, text);
@@ -756,7 +763,9 @@ static int run_line(char *line) {
     } else if (!strcmp(op, "mknod")) {
         NEED(4);
 
-        uint16_t t = v[2][0] == 'c' ? E4_S_IFCHR : v[2][0] == 'b' ? E4_S_IFBLK : v[2][0] == 'p' ? E4_S_IFIFO : E4_S_IFSOCK;
+        uint16_t t = v[2][0] == 'c' ? E4_S_IFCHR : v[2][0] == 'b' ? E4_S_IFBLK : v[2][0] == 'p' ? E4_S_IFIFO
+            : E4_S_IFSOCK;
+
         err = op_create(v[1], t | 0644, NULL, (uint32_t)atoi(v[3]), (uint32_t)atoi(v[4]));
     } else if (!strcmp(op, "write")) {
         NEED(4);
@@ -1230,11 +1239,7 @@ int main(int argc, char **argv) {
         struct e4_statfs s;
 
         e4_statfs(fs, &s);
-        printf("block_size %u\ncluster_size %u\nblocks %llu\nfree_blocks %llu\navail_blocks %llu\ninodes %llu\nfree_inodes %llu\n"
-               "label %s\nreadonly %d\ncasefold %d\n",
-               s.block_size, s.cluster_size, (unsigned long long)s.blocks, (unsigned long long)s.free_blocks,
-               (unsigned long long)s.avail_blocks, (unsigned long long)s.inodes, (unsigned long long)s.free_inodes, s.label,
-               s.readonly, s.casefold);
+        printf("block_size %u\ncluster_size %u\nblocks %llu\nfree_blocks %llu\navail_blocks %llu\ninodes %llu\nfree_inodes %llu\n" "label %s\nreadonly %d\ncasefold %d\n", s.block_size, s.cluster_size, (unsigned long long)s.blocks, (unsigned long long)s.free_blocks, (unsigned long long)s.avail_blocks, (unsigned long long)s.inodes, (unsigned long long)s.free_inodes, s.label, s.readonly, s.casefold);
     } else {
         fprintf(stderr, "e4walk: unknown command %s\n", cmd);
 

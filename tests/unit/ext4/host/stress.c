@@ -408,7 +408,9 @@ static void op_meta(struct thread *t) {
 
         break;
     default: {
-        struct e4_setattr sa = {.mask = E4_SET_MODE | E4_SET_UID | E4_SET_MTIME, .mode = 0600 | (rnd(t) & 077), .uid = rnd(t) % 3};
+        struct e4_setattr sa = {.mask = E4_SET_MODE | E4_SET_UID | E4_SET_MTIME, .mode = 0600 | (rnd(t) & 077),
+                                .uid = rnd(t) % 3};
+
         sa.mtime.sec = rnd(t);
 
         e4_ilock_excl(in);
@@ -455,7 +457,8 @@ static void op_list(struct thread *t) {
 static void *worker(void *ctx) {
     struct thread *t = ctx;
 
-    while (e4_os_ticks_ms() < __atomic_load_n(&deadline, __ATOMIC_RELAXED) && !__atomic_load_n(&bad, __ATOMIC_RELAXED)) {
+    while (e4_os_ticks_ms() < __atomic_load_n(&deadline, __ATOMIC_RELAXED) &&
+           !__atomic_load_n(&bad, __ATOMIC_RELAXED)) {
         unsigned k = rnd(t) % 100;
         t->ops++;
 
@@ -502,7 +505,8 @@ static void *worker(void *ctx) {
 
 /* the driver's tick: once a second there, often here */
 static void *ticker(void *ctx) {
-    while (e4_os_ticks_ms() < __atomic_load_n(&deadline, __ATOMIC_RELAXED) && !__atomic_load_n(&bad, __ATOMIC_RELAXED)) {
+    while (e4_os_ticks_ms() < __atomic_load_n(&deadline, __ATOMIC_RELAXED) &&
+           !__atomic_load_n(&bad, __ATOMIC_RELAXED)) {
         check("tick", e4_tick(fs));
 
         if (e4_commit_due(fs))

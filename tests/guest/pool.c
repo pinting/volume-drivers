@@ -32,8 +32,8 @@
 
 NTSTATUS NTAPI NtSetEaFile(HANDLE, PIO_STATUS_BLOCK, PVOID, ULONG);
 NTSTATUS NTAPI NtQueryEaFile(HANDLE, PIO_STATUS_BLOCK, PVOID, ULONG, BOOLEAN, PVOID, ULONG, PULONG, BOOLEAN);
-NTSTATUS NTAPI NtQueryDirectoryFile(HANDLE, HANDLE, PIO_APC_ROUTINE, PVOID, PIO_STATUS_BLOCK, PVOID, ULONG, ULONG, BOOLEAN,
-                                    PUNICODE_STRING, BOOLEAN);
+NTSTATUS NTAPI NtQueryDirectoryFile(HANDLE, HANDLE, PIO_APC_ROUTINE, PVOID, PIO_STATUS_BLOCK, PVOID, ULONG, ULONG,
+                                    BOOLEAN, PUNICODE_STRING, BOOLEAN);
 
 typedef struct {
     char tag[4];
@@ -67,7 +67,9 @@ static HANDLE file(const wchar_t* name, DWORD access, DWORD share, DWORD disposi
     return CreateFileW(at(name), access, share, NULL, disposition, flags, NULL);
 }
 
-static HANDLE rw(const wchar_t* name) { return file(name, GENERIC_READ | GENERIC_WRITE | DELETE, ALL, OPEN_ALWAYS, 0); }
+static HANDLE rw(const wchar_t* name) {
+    return file(name, GENERIC_READ | GENERIC_WRITE | DELETE, ALL, OPEN_ALWAYS, 0);
+}
 
 static void done(HANDLE h) {
     if (h != INVALID_HANDLE_VALUE)
@@ -76,7 +78,10 @@ static void done(HANDLE h) {
 
 /* ---- the requests; i is the how manieth ---- */
 
-static void open_close(int i) { done(rw(L"a")); }
+static void open_close(int i) {
+    done(rw(L"a"));
+}
+
 /* (each try to open something on a volume that can't be mounted has Windows try to mount it again: test B30) */
 static void open_root(int i) {
     wchar_t root[8];
@@ -84,40 +89,79 @@ static void open_root(int i) {
     _snwprintf(root, 8, L"%lc:\\", dir[0]);
     done(CreateFileW(root, GENERIC_READ, ALL, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL));
 }
-static void open_missing(int i) { done(file(L"missing", GENERIC_READ, ALL, OPEN_EXISTING, 0)); }
-static void open_missing_folder(int i) { done(file(L"missing\\x", GENERIC_READ, ALL, OPEN_EXISTING, 0)); }
-static void open_below_file(int i) { done(file(L"a\\x", GENERIC_READ, ALL, OPEN_EXISTING, 0)); }
-static void open_bad_name(int i) { done(file(L"b*d?", GENERIC_WRITE, ALL, CREATE_ALWAYS, 0)); }
+
+static void open_missing(int i) {
+    done(file(L"missing", GENERIC_READ, ALL, OPEN_EXISTING, 0));
+}
+
+static void open_missing_folder(int i) {
+    done(file(L"missing\\x", GENERIC_READ, ALL, OPEN_EXISTING, 0));
+}
+
+static void open_below_file(int i) {
+    done(file(L"a\\x", GENERIC_READ, ALL, OPEN_EXISTING, 0));
+}
+
+static void open_bad_name(int i) {
+    done(file(L"b*d?", GENERIC_WRITE, ALL, CREATE_ALWAYS, 0));
+}
+
 static void open_long_name(int i) {
     wchar_t n[262] = { 0 };
 
     wmemset(n, L'x', 256);
     done(CreateFileW(at(n), GENERIC_WRITE, ALL, NULL, CREATE_ALWAYS, 0, NULL));
 }
-static void create_existing(int i) { done(file(L"a", GENERIC_WRITE, ALL, CREATE_NEW, 0)); }
-static void create_folder_existing(int i) { CreateDirectoryW(at(L"folder"), NULL); }
-static void open_folder_as_file(int i) { done(file(L"folder", GENERIC_READ, ALL, OPEN_EXISTING, 0)); }
-static void open_hidden_wrongly(int i) { done(file(L"hidden", GENERIC_WRITE, ALL, CREATE_ALWAYS, 0)); }
-static void open_readonly(int i) { done(file(L"readonly", GENERIC_WRITE, ALL, OPEN_EXISTING, 0)); }
+
+static void create_existing(int i) {
+    done(file(L"a", GENERIC_WRITE, ALL, CREATE_NEW, 0));
+}
+
+static void create_folder_existing(int i) {
+    CreateDirectoryW(at(L"folder"), NULL);
+}
+
+static void open_folder_as_file(int i) {
+    done(file(L"folder", GENERIC_READ, ALL, OPEN_EXISTING, 0));
+}
+
+static void open_hidden_wrongly(int i) {
+    done(file(L"hidden", GENERIC_WRITE, ALL, CREATE_ALWAYS, 0));
+}
+
+static void open_readonly(int i) {
+    done(file(L"readonly", GENERIC_WRITE, ALL, OPEN_EXISTING, 0));
+}
+
 static void sharing_violation(int i) {
     HANDLE h = file(L"a", GENERIC_READ, 0, OPEN_EXISTING, 0);
 
     done(file(L"a", GENERIC_READ, ALL, OPEN_EXISTING, 0));
     done(h);
 }
-static void overwrite(int i) { done(file(L"over", GENERIC_WRITE, ALL, CREATE_ALWAYS, 0)); }
+
+static void overwrite(int i) {
+    done(file(L"over", GENERIC_WRITE, ALL, CREATE_ALWAYS, 0));
+}
+
 static void create_delete(int i) {
     done(file(L"new", GENERIC_WRITE, ALL, CREATE_ALWAYS, 0));
     DeleteFileW(at(L"new"));
 }
+
 static void delete_on_close(int i) {
     done(file(L"new", GENERIC_WRITE | DELETE, ALL, CREATE_ALWAYS, FILE_FLAG_DELETE_ON_CLOSE));
 }
+
 static void folder(int i) {
     CreateDirectoryW(at(L"new folder"), NULL);
     RemoveDirectoryW(at(L"new folder"));
 }
-static void delete_full_folder(int i) { RemoveDirectoryW(at(L"folder")); }
+
+static void delete_full_folder(int i) {
+    RemoveDirectoryW(at(L"folder"));
+}
+
 static void small_write(int i) {
     HANDLE h = rw(L"small");
     DWORD n;
@@ -125,6 +169,7 @@ static void small_write(int i) {
     WriteFile(h, buf, 100 + i % 50, &n, NULL);
     done(h);
 }
+
 static void large_write(int i) {
     HANDLE h = rw(L"large");
     DWORD n;
@@ -132,6 +177,7 @@ static void large_write(int i) {
     WriteFile(h, buf, sizeof(buf), &n, NULL);
     done(h);
 }
+
 static void flushed_write(int i) {
     HANDLE h = rw(L"flushed");
     DWORD n;
@@ -140,9 +186,12 @@ static void flushed_write(int i) {
     FlushFileBuffers(h);
     done(h);
 }
+
 static void unbuffered(int i) {
     static _Alignas(4096) char b[8192];
-    HANDLE h = file(L"unbuffered", GENERIC_READ | GENERIC_WRITE, ALL, OPEN_ALWAYS, FILE_FLAG_NO_BUFFERING | FILE_FLAG_WRITE_THROUGH);
+    HANDLE h = file(L"unbuffered", GENERIC_READ | GENERIC_WRITE, ALL, OPEN_ALWAYS,
+                    FILE_FLAG_NO_BUFFERING | FILE_FLAG_WRITE_THROUGH);
+
     DWORD n;
 
     WriteFile(h, b, sizeof(b), &n, NULL);
@@ -151,6 +200,7 @@ static void unbuffered(int i) {
     ReadFile(h, b, sizeof(b), &n, NULL); /* past the end */
     done(h);
 }
+
 static void read_small(int i) {
     HANDLE h = rw(L"a");
     char b[64];
@@ -159,8 +209,11 @@ static void read_small(int i) {
     ReadFile(h, b, sizeof(b), &n, NULL);
     done(h);
 }
+
 static void overlapped(int i) {
-    HANDLE h = file(L"large", GENERIC_READ, ALL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED), e = CreateEventW(NULL, TRUE, FALSE, NULL);
+    HANDLE h = file(L"large", GENERIC_READ, ALL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED), e = CreateEventW(NULL, TRUE,
+                                                                                                        FALSE, NULL);
+
     OVERLAPPED ov = { .hEvent = e };
     DWORD n;
 
@@ -170,6 +223,7 @@ static void overlapped(int i) {
     CloseHandle(e);
     done(h);
 }
+
 static void resize(int i) {
     HANDLE h = rw(L"sized");
 
@@ -177,6 +231,7 @@ static void resize(int i) {
     SetEndOfFile(h);
     done(h);
 }
+
 static void allocate(int i) {
     HANDLE h = rw(L"allocated");
     FILE_ALLOCATION_INFO a = { .AllocationSize.QuadPart = (i % 3) * 100000 };
@@ -184,6 +239,7 @@ static void allocate(int i) {
     SetFileInformationByHandle(h, FileAllocationInfo, &a, sizeof(a));
     done(h);
 }
+
 static void map(int i) {
     HANDLE h = rw(L"mapped"), m = CreateFileMappingW(h, NULL, PAGE_READWRITE, 0, 65536, NULL);
     char* p = m ? MapViewOfFile(m, FILE_MAP_WRITE, 0, 0, 0) : NULL;
@@ -199,28 +255,40 @@ static void map(int i) {
 
     done(h);
 }
+
 static void rename_there_and_back(int i) {
     MoveFileW(at(L"small"), at(L"moved"));
     MoveFileW(at(L"moved"), at(L"small"));
 }
+
 static void rename_across(int i) {
     MoveFileW(at(L"small"), at(L"folder\\moved"));
     MoveFileW(at(L"folder\\moved"), at(L"small"));
 }
+
 static void rename_folder(int i) {
     MoveFileW(at(L"folder"), at(L"folder2"));
     MoveFileW(at(L"folder2"), at(L"folder"));
 }
-static void rename_onto(int i) { MoveFileW(at(L"small"), at(L"a")); }
-static void rename_below_itself(int i) { MoveFileW(at(L"folder"), at(L"folder\\x")); }
+
+static void rename_onto(int i) {
+    MoveFileW(at(L"small"), at(L"a"));
+}
+
+static void rename_below_itself(int i) {
+    MoveFileW(at(L"folder"), at(L"folder\\x"));
+}
+
 static void rename_replacing(int i) {
     done(rw(L"source"));
     MoveFileExW(at(L"source"), at(L"over"), MOVEFILE_REPLACE_EXISTING);
 }
+
 static void replace_file(int i) {
     done(rw(L"source"));
     ReplaceFileW(at(L"over"), at(L"source"), at(L"backup"), 0, NULL, NULL);
 }
+
 static void posix_rename(int i) {
     HANDLE h = rw(L"source"), t = rw(L"over");
     struct {
@@ -238,6 +306,7 @@ static void posix_rename(int i) {
     done(t);
     done(h);
 }
+
 static void posix_delete(int i) {
     HANDLE h = rw(L"gone"), h2 = rw(L"gone");
     DWORD flags = 3;
@@ -246,11 +315,16 @@ static void posix_delete(int i) {
     done(h);
     done(h2);
 }
+
 static void link_unlink(int i) {
     CreateHardLinkW(at(L"another name"), at(L"a"), NULL);
     DeleteFileW(at(L"another name"));
 }
-static void link_existing(int i) { CreateHardLinkW(at(L"small"), at(L"a"), NULL); }
+
+static void link_existing(int i) {
+    CreateHardLinkW(at(L"small"), at(L"a"), NULL);
+}
+
 static void link_names(int i) {
     wchar_t n[MAX_PATH];
     DWORD len = MAX_PATH;
@@ -259,6 +333,7 @@ static void link_names(int i) {
     if (f != INVALID_HANDLE_VALUE)
         FindClose(f);
 }
+
 static void stream(int i) {
     HANDLE h = rw(L"a:stream");
     DWORD n;
@@ -266,11 +341,16 @@ static void stream(int i) {
     WriteFile(h, buf, 50, &n, NULL);
     done(h);
 }
+
 static void stream_delete(int i) {
     done(rw(L"a:gone"));
     DeleteFileW(at(L"a:gone"));
 }
-static void stream_missing(int i) { done(file(L"a:missing", GENERIC_READ, ALL, OPEN_EXISTING, 0)); }
+
+static void stream_missing(int i) {
+    done(file(L"a:missing", GENERIC_READ, ALL, OPEN_EXISTING, 0));
+}
+
 static void streams(int i) {
     WIN32_FIND_STREAM_DATA d;
     HANDLE f = FindFirstStreamW(at(L"a"), FindStreamInfoStandard, &d, 0);
@@ -282,6 +362,7 @@ static void streams(int i) {
         FindClose(f);
     }
 }
+
 static void list(const wchar_t* pattern) {
     WIN32_FIND_DATAW d;
     HANDLE f = FindFirstFileW(at(pattern), &d);
@@ -293,9 +374,19 @@ static void list(const wchar_t* pattern) {
         FindClose(f);
     }
 }
-static void list_all(int i) { list(L"*"); }
-static void list_some(int i) { list(L"s*l?"); }
-static void list_none(int i) { list(L"no such*"); }
+
+static void list_all(int i) {
+    list(L"*");
+}
+
+static void list_some(int i) {
+    list(L"s*l?");
+}
+
+static void list_none(int i) {
+    list(L"no such*");
+}
+
 static void list_classes(int i) {
     static const ULONG classes[] = { 1, 2, 3, 12, 37, 38, 60, 63, 99 };
     HANDLE h = file(L"", GENERIC_READ, ALL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS);
@@ -306,6 +397,7 @@ static void list_classes(int i) {
 
     done(h);
 }
+
 static void query_all(int i) {
     HANDLE h = rw(L"a");
     IO_STATUS_BLOCK io;
@@ -315,6 +407,7 @@ static void query_all(int i) {
 
     done(h);
 }
+
 static void query_folder(int i) {
     HANDLE h = file(L"folder", GENERIC_READ, ALL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS);
     IO_STATUS_BLOCK io;
@@ -324,6 +417,7 @@ static void query_folder(int i) {
 
     done(h);
 }
+
 static void query_volume(int i) {
     HANDLE h = rw(L"a");
     IO_STATUS_BLOCK io;
@@ -333,6 +427,7 @@ static void query_volume(int i) {
 
     done(h);
 }
+
 static void set_wrongly(int i) { /* what's refused, as the buffer is too small */
     HANDLE h = rw(L"a");
     IO_STATUS_BLOCK io;
@@ -345,6 +440,7 @@ static void set_wrongly(int i) { /* what's refused, as the buffer is too small *
 
     done(h);
 }
+
 static void times(int i) {
     HANDLE h = rw(L"a");
     FILE_BASIC_INFO b;
@@ -356,18 +452,25 @@ static void times(int i) {
     SetFileInformationByHandle(h, FileBasicInfo, &b, sizeof(b));
     done(h);
 }
-static void attributes(int i) { SetFileAttributesW(at(L"small"), i % 2 ? FILE_ATTRIBUTE_HIDDEN : FILE_ATTRIBUTE_NORMAL); }
+
+static void attributes(int i) {
+    SetFileAttributesW(at(L"small"), i % 2 ? FILE_ATTRIBUTE_HIDDEN : FILE_ATTRIBUTE_NORMAL);
+}
+
 static void security(int i) {
     PSECURITY_DESCRIPTOR sd = NULL;
     PACL dacl = NULL;
 
-    if (!GetNamedSecurityInfoW((LPWSTR)at(L"small"), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL, &dacl, NULL, &sd))
+    if (!GetNamedSecurityInfoW((LPWSTR)at(L"small"), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL, &dacl, NULL,
+                               &sd))
         SetNamedSecurityInfoW((LPWSTR)at(L"small"), SE_FILE_OBJECT,
-                              DACL_SECURITY_INFORMATION | (i % 2 ? PROTECTED_DACL_SECURITY_INFORMATION : UNPROTECTED_DACL_SECURITY_INFORMATION),
+                              DACL_SECURITY_INFORMATION |
+                              (i % 2 ? PROTECTED_DACL_SECURITY_INFORMATION : UNPROTECTED_DACL_SECURITY_INFORMATION),
                               NULL, NULL, dacl, NULL);
 
     LocalFree(sd);
 }
+
 static void eas(int i) {
     struct {
         ULONG next;
@@ -386,6 +489,7 @@ static void eas(int i) {
     NtQueryEaFile(h, &io, buf, 8, FALSE, NULL, 0, NULL, TRUE);
     done(h);
 }
+
 static void by_id(int i) {
     HANDLE v = CreateFileW(dir, 0, ALL, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL), h = rw(L"a");
     BY_HANDLE_FILE_INFORMATION b;
@@ -405,6 +509,7 @@ static void by_id(int i) {
     done(h);
     done(v);
 }
+
 static void reparse(int i) {
     REPARSE_GUID_DATA_BUFFER r = { .ReparseTag = 0x80000023, .ReparseDataLength = 0 }; /* a socket */
     HANDLE h = file(L"reparse", GENERIC_READ | GENERIC_WRITE, ALL, OPEN_ALWAYS, FILE_FLAG_OPEN_REPARSE_POINT);
@@ -422,12 +527,17 @@ static void reparse(int i) {
     DeviceIoControl(h, FSCTL_DELETE_REPARSE_POINT, &r, REPARSE_HEADER, NULL, 0, &n, NULL);
     done(h);
 }
+
 static void symlink(int i) {
     CreateSymbolicLinkW(at(L"link"), L"a", 0);
     done(file(L"link", GENERIC_READ, ALL, OPEN_EXISTING, 0));
     DeleteFileW(at(L"link"));
 }
-static void through_link(int i) { done(file(L"to folder\\in folder", GENERIC_READ, ALL, OPEN_EXISTING, 0)); }
+
+static void through_link(int i) {
+    done(file(L"to folder\\in folder", GENERIC_READ, ALL, OPEN_EXISTING, 0));
+}
+
 static void byte_locks(int i) {
     HANDLE h = rw(L"a"), h2 = rw(L"a");
     DWORD n;
@@ -440,9 +550,14 @@ static void byte_locks(int i) {
     done(h2);
     done(h); /* with a lock left */
 }
+
 static void oplock(int i) {
-    static const DWORD kinds[] = { FSCTL_REQUEST_BATCH_OPLOCK, FSCTL_REQUEST_OPLOCK_LEVEL_1, FSCTL_REQUEST_OPLOCK_LEVEL_2, FSCTL_REQUEST_FILTER_OPLOCK };
-    HANDLE h = file(L"oplock", GENERIC_READ, ALL, OPEN_ALWAYS, FILE_FLAG_OVERLAPPED), e = CreateEventW(NULL, TRUE, FALSE, NULL);
+    static const DWORD kinds[] = { FSCTL_REQUEST_BATCH_OPLOCK, FSCTL_REQUEST_OPLOCK_LEVEL_1,
+                                   FSCTL_REQUEST_OPLOCK_LEVEL_2, FSCTL_REQUEST_FILTER_OPLOCK };
+
+    HANDLE h = file(L"oplock", GENERIC_READ, ALL, OPEN_ALWAYS, FILE_FLAG_OVERLAPPED), e = CreateEventW(NULL, TRUE,
+                                                                                                       FALSE, NULL);
+
     OVERLAPPED ov = { .hEvent = e };
     DWORD n;
 
@@ -458,6 +573,7 @@ static void oplock(int i) {
 
     CloseHandle(e);
 }
+
 static void notify(int i) {
     HANDLE h = file(L"folder", GENERIC_READ, ALL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED);
     HANDLE e = CreateEventW(NULL, TRUE, FALSE, NULL);
@@ -477,6 +593,7 @@ static void notify(int i) {
     WaitForSingleObject(e, 5000);
     CloseHandle(e);
 }
+
 static void controls(int i) { /* every control code of file systems without what it needs */
     HANDLE h = rw(L"a");
     DWORD n;
@@ -492,6 +609,7 @@ static void controls(int i) { /* every control code of file systems without what
 
     done(h);
 }
+
 static void sparse(int i) {
     HANDLE h = rw(L"sparse");
     FILE_ZERO_DATA_INFORMATION z = { .FileOffset.QuadPart = 0, .BeyondFinalZero.QuadPart = 65536 };
@@ -506,6 +624,7 @@ static void sparse(int i) {
     DeviceIoControl(h, FSCTL_GET_RETRIEVAL_POINTERS, &s, sizeof(s), buf, 4096, &n, NULL);
     done(h);
 }
+
 static void object_id(int i) {
     HANDLE h = rw(L"a");
     DWORD n;
@@ -513,6 +632,7 @@ static void object_id(int i) {
     DeviceIoControl(h, FSCTL_CREATE_OR_GET_OBJECT_ID, NULL, 0, buf, sizeof(FILE_OBJECTID_BUFFER), &n, NULL);
     done(h);
 }
+
 static void compression(int i) {
     HANDLE h = rw(L"compressed");
     USHORT c = i % 2 ? COMPRESSION_FORMAT_DEFAULT : COMPRESSION_FORMAT_NONE;
@@ -524,6 +644,7 @@ static void compression(int i) {
     FlushFileBuffers(h);
     done(h);
 }
+
 static void clone(int i) {
     HANDLE s = rw(L"large"), h = rw(L"clone");
     DUPLICATE_EXTENTS_DATA d = { .FileHandle = s, .ByteCount.QuadPart = 65536 };
@@ -535,6 +656,7 @@ static void clone(int i) {
     done(h);
     done(s);
 }
+
 static void volume_handle(int i) {
     HANDLE v = CreateFileW(volume, GENERIC_READ, ALL, NULL, OPEN_EXISTING, 0, NULL);
     DWORD n;
@@ -546,6 +668,7 @@ static void volume_handle(int i) {
     DeviceIoControl(v, 0x2d1400, buf, 12, buf + 64, 1024, &n, NULL);
     done(v);
 }
+
 static void flush_volume(int i) {
     HANDLE v = CreateFileW(volume, GENERIC_READ | GENERIC_WRITE, ALL, NULL, OPEN_EXISTING, 0, NULL);
 
@@ -580,7 +703,8 @@ static pool_tags* snapshot(void) {
     ULONG size = 1 << 20, got;
     pool_tags* t = malloc(size);
 
-    while (NtQuerySystemInformation((SYSTEM_INFORMATION_CLASS)POOL_TAG_INFORMATION, t, size, &got) == (NTSTATUS)0xc0000004) {
+    while (NtQuerySystemInformation((SYSTEM_INFORMATION_CLASS)POOL_TAG_INFORMATION, t, size,
+                                    &got) == (NTSTATUS)0xc0000004) {
         size *= 2;
         t = realloc(t, size);
     }
@@ -588,7 +712,9 @@ static pool_tags* snapshot(void) {
     return t;
 }
 
-static LONG alive(const pool_tag* t) { return (LONG)(t->paged_allocs - t->paged_frees + t->nonpaged_allocs - t->nonpaged_frees); }
+static LONG alive(const pool_tag* t) {
+    return (LONG)(t->paged_allocs - t->paged_frees + t->nonpaged_allocs - t->nonpaged_frees);
+}
 
 static const pool_tag* find(const pool_tags* t, const char* tag) {
     for (ULONG i = 0; i < t->count; i++)
@@ -599,7 +725,8 @@ static const pool_tag* find(const pool_tags* t, const char* tag) {
 }
 
 /* the tag that has grown the most, by at least the limit (NULL: none) */
-static const pool_tag* grown(const pool_tags* before, const pool_tags* after, const char* only, LONG limit, LONG* by, SSIZE_T* bytes) {
+static const pool_tag* grown(const pool_tags* before, const pool_tags* after, const char* only, LONG limit, LONG* by,
+                             SSIZE_T* bytes) {
     const pool_tag* worst = NULL;
 
     *by = limit - 1;
@@ -614,7 +741,8 @@ static const pool_tag* grown(const pool_tags* before, const pool_tags* after, co
         if ((!only || !memcmp(a->tag, only, 4)) && d > *by) {
             worst = a;
             *by = d;
-            *bytes = (SSIZE_T)(a->paged_used + a->nonpaged_used) - (b ? (SSIZE_T)(b->paged_used + b->nonpaged_used) : 0);
+            *bytes = (SSIZE_T)(a->paged_used + a->nonpaged_used) - (b ? (SSIZE_T)(b->paged_used + b->nonpaged_used)
+                                                                    : 0);
         }
     }
 

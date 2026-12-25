@@ -275,7 +275,9 @@ typedef struct {
     uint64_t off, len;
 } span;
 
-static uint64_t below(uint64_t n) { return rng_next(&x.rng) % n; }
+static uint64_t below(uint64_t n) {
+    return rng_next(&x.rng) % n;
+}
 
 /* gives buf what the model has at a place from now on */
 static void new_data(span at) {
@@ -341,7 +343,9 @@ static void truncate_op(uint64_t size) {
 }
 
 static void zero_op(span at) {
-    FILE_ZERO_DATA_INFORMATION z = { .FileOffset.QuadPart = (LONGLONG)at.off, .BeyondFinalZero.QuadPart = (LONGLONG)(at.off + at.len) };
+    FILE_ZERO_DATA_INFORMATION z = { .FileOffset.QuadPart = (LONGLONG)at.off,
+                                     .BeyondFinalZero.QuadPart = (LONGLONG)(at.off + at.len) };
+
     DWORD ret;
 
     memset(x.model + at.off, 0, (size_t)at.len);
@@ -455,7 +459,9 @@ static void fsx_op(const wchar_t* path) {
     log_op(op, at.off, at.len, x.size);
 
     if (file_size(hb) != x.size) {
-        printf("SIZE MISMATCH after %s: file %llu, model %llu\n", opnames[op], (unsigned long long)file_size(hb), (unsigned long long)x.size);
+        printf("SIZE MISMATCH after %s: file %llu, model %llu\n", opnames[op], (unsigned long long)file_size(hb),
+               (unsigned long long)x.size);
+
         dump_history();
         fflush(stdout);
         exit(1);
@@ -542,7 +548,8 @@ static void j_path(wchar_t* out, const wchar_t* dir, uint64_t k) {
 }
 
 static HANDLE j_open(const wchar_t* path, DWORD access, DWORD disposition) {
-    return CreateFileW(path, access, 0, NULL, disposition, j_through ? FILE_FLAG_WRITE_THROUGH : FILE_ATTRIBUTE_NORMAL, NULL);
+    return CreateFileW(path, access, 0, NULL, disposition, j_through ? FILE_FLAG_WRITE_THROUGH : FILE_ATTRIBUTE_NORMAL,
+                       NULL);
 }
 
 static void j_flush(HANDLE h, const char* what) {
@@ -551,8 +558,8 @@ static void j_flush(HANDLE h, const char* what) {
 }
 
 static void flush_path(const wchar_t* path, bool dir) {
-    HANDLE h = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
-                           dir ? FILE_FLAG_BACKUP_SEMANTICS : 0, NULL);
+    HANDLE h = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                           OPEN_EXISTING, dir ? FILE_FLAG_BACKUP_SEMANTICS : 0, NULL);
 
     if (h == INVALID_HANDLE_VALUE)
         die("open for flush");
@@ -572,7 +579,8 @@ static int do_journal(const wchar_t* dir, const wchar_t* acklog_path, uint64_t s
     if (!buf)
         die("alloc");
 
-    acklog = CreateFileW(acklog_path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, FILE_FLAG_WRITE_THROUGH, NULL);
+    acklog = CreateFileW(acklog_path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, FILE_FLAG_WRITE_THROUGH,
+                         NULL);
 
     if (acklog == INVALID_HANDLE_VALUE)
         die("create acklog");
@@ -683,7 +691,8 @@ static int do_journal(const wchar_t* dir, const wchar_t* acklog_path, uint64_t s
                 FILE_DISPOSITION_INFO gone = { TRUE };
                 h = j_open(path, DELETE, OPEN_EXISTING);
 
-                if (h == INVALID_HANDLE_VALUE || !SetFileInformationByHandle(h, FileDispositionInfo, &gone, sizeof(gone)))
+                if (h == INVALID_HANDLE_VALUE ||
+                    !SetFileInformationByHandle(h, FileDispositionInfo, &gone, sizeof(gone)))
                     die("delete");
 
                 CloseHandle(h);
@@ -709,7 +718,8 @@ static int do_journal(const wchar_t* dir, const wchar_t* acklog_path, uint64_t s
 
 #define FILL_CHUNK (4u << 20)
 
-static int verify_fill_file(const wchar_t* path, uint64_t seed, uint64_t i, uint8_t* buf, uint8_t* exp, uint64_t expect_len) {
+static int verify_fill_file(const wchar_t* path, uint64_t seed, uint64_t i, uint8_t* buf, uint8_t* exp,
+                            uint64_t expect_len) {
     HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     size_t got;
 
@@ -858,7 +868,9 @@ static int do_pagefile(const wchar_t* path, unsigned long mib) {
     wchar_t nt[MAX_PATH + 8];
     ustr_t us;
     LARGE_INTEGER mn, mx;
-    nt_create_paging_file fn = (nt_create_paging_file)(void*)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtCreatePagingFile");
+    nt_create_paging_file fn = (nt_create_paging_file)(void*)GetProcAddress(GetModuleHandleW(L"ntdll.dll"),
+                                                                            "NtCreatePagingFile");
+
     LONG st;
 
     if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &token))
@@ -993,7 +1005,8 @@ static int do_handles(const wchar_t* image, const wchar_t* drive) {
     }
 
     for (ULONG_PTR i = 0; i < info->NumberOfHandles; i++) {
-        if (info->Handles[i].UniqueProcessId == GetCurrentProcessId() && (HANDLE)info->Handles[i].HandleValue == self_file)
+        if (info->Handles[i].UniqueProcessId == GetCurrentProcessId() &&
+            (HANDLE)info->Handles[i].HandleValue == self_file)
             file_type = info->Handles[i].ObjectTypeIndex;
     }
 
@@ -1018,7 +1031,8 @@ static int do_handles(const wchar_t* image, const wchar_t* drive) {
             if (e->UniqueProcessId != pids[p] || e->ObjectTypeIndex != file_type)
                 continue;
 
-            if (!DuplicateHandle(proc, (HANDLE)e->HandleValue, GetCurrentProcess(), &q.h, 0, FALSE, DUPLICATE_SAME_ACCESS))
+            if (!DuplicateHandle(proc, (HANDLE)e->HandleValue, GetCurrentProcess(), &q.h, 0, FALSE,
+                                 DUPLICATE_SAME_ACCESS))
                 continue;
 
             q.len = 0;
@@ -1073,7 +1087,8 @@ static DWORD WINAPI append_thread(void* arg) {
     /* cached: a handle that can only append; direct: "at the end" as the offset (Windows refuses the
      * other on an unbuffered handle, on NTFS too) */
     bool direct = (j->flags & FILE_FLAG_NO_BUFFERING) != 0;
-    HANDLE h = CreateFileW(j->path, direct ? GENERIC_WRITE : FILE_APPEND_DATA | SYNCHRONIZE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, j->flags, NULL);
+    HANDLE h = CreateFileW(j->path, direct ? GENERIC_WRITE : FILE_APPEND_DATA | SYNCHRONIZE,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, j->flags, NULL);
 
     if (h == INVALID_HANDLE_VALUE) {
         j->error = GetLastError();
@@ -1112,7 +1127,8 @@ static int do_append(const wchar_t* path, uint32_t threads, uint32_t records, co
     uint64_t want = 0, at = 0, size;
     LARGE_INTEGER li;
     uint8_t* data;
-    DWORD flags = !wcscmp(mode, L"direct") ? FILE_FLAG_NO_BUFFERING : !wcscmp(mode, L"through") ? FILE_FLAG_WRITE_THROUGH : 0;
+    DWORD flags = !wcscmp(mode, L"direct") ? FILE_FLAG_NO_BUFFERING : !wcscmp(mode, L"through")
+        ? FILE_FLAG_WRITE_THROUGH : 0;
 
     if (!threads || threads > 64)
         return 2;
@@ -1179,7 +1195,8 @@ static int do_append(const wchar_t* path, uint32_t threads, uint32_t records, co
             ok = data[at + k] == (uint8_t)(r->thread * 7 + r->seq);
 
         if (!ok) {
-            printf("FAIL at %llu: magic %08x thread %u seq %u len %u\n", (unsigned long long)at, r->magic, r->thread, r->seq, r->len);
+            printf("FAIL at %llu: magic %08x thread %u seq %u len %u\n", (unsigned long long)at, r->magic, r->thread,
+                   r->seq, r->len);
 
             bad = 1;
 
@@ -1191,7 +1208,8 @@ static int do_append(const wchar_t* path, uint32_t threads, uint32_t records, co
     }
 
     if (size != want) {
-        printf("FAIL the file has %llu bytes, %llu were appended\n", (unsigned long long)size, (unsigned long long)want);
+        printf("FAIL the file has %llu bytes, %llu were appended\n", (unsigned long long)size,
+               (unsigned long long)want);
 
         bad = 1;
     }
@@ -1209,7 +1227,9 @@ static int do_append(const wchar_t* path, uint32_t threads, uint32_t records, co
 /* ---- tail: garbage past the end of a file ---- */
 
 static int do_tail(const wchar_t* path) {
-    static const char* const how[] = { "SetEndOfFile", "a write further on", "an unbuffered write further on", "a short append, then SetEndOfFile" };
+    static const char* const how[] = { "SetEndOfFile", "a write further on", "an unbuffered write further on",
+                                       "a short append, then SetEndOfFile" };
+
     uint8_t *page = VirtualAlloc(NULL, 8192, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE), want[8192];
     int bad = 0;
 
@@ -1291,8 +1311,9 @@ static int do_tail(const wchar_t* path) {
 
         for (uint32_t i = 0; i < end; i++)
             if (page[i] != want[i]) {
-                printf("FAIL %s, %s%s: byte %u is %02x, not %02x\n", how[grow], appended ? "after an append" : "with no append",
-                       closed ? ", reopened" : "", i, page[i], want[i]);
+                printf("FAIL %s, %s%s: byte %u is %02x, not %02x\n", how[grow],
+                       appended ? "after an append" : "with no append", closed ? ", reopened" : "", i, page[i],
+                       want[i]);
 
                 bad = 1;
 
@@ -1314,7 +1335,8 @@ int wmain(int argc, wchar_t** argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
 
     if (argc == 7 && !wcscmp(argv[1], L"fsx"))
-        return do_fsx(argv[2], _wcstoui64(argv[3], NULL, 10), wcstoul(argv[4], NULL, 10), _wcstoui64(argv[5], NULL, 10), argv[6]);
+        return do_fsx(argv[2], _wcstoui64(argv[3], NULL, 10), wcstoul(argv[4], NULL, 10), _wcstoui64(argv[5], NULL, 10),
+                      argv[6]);
 
     j_through = argc == 6 && !wcscmp(argv[1], L"through");
 

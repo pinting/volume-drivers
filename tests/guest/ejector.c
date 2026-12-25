@@ -39,7 +39,8 @@ static void print_holders(wchar_t* id) {
     NTSTATUS st;
     HANDLE h;
 
-    if (CM_Get_Device_Interface_ListW(&volume_guid, id, path, 1024, CM_GET_DEVICE_INTERFACE_LIST_PRESENT) != CR_SUCCESS || !path[0])
+    if (CM_Get_Device_Interface_ListW(&volume_guid, id, path, 1024,
+                                      CM_GET_DEVICE_INTERFACE_LIST_PRESENT) != CR_SUCCESS || !path[0])
         return;
 
     h = CreateFileW(path, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
@@ -85,8 +86,8 @@ int wmain(int argc, wchar_t** argv) {
         return 64;
     }
 
-    if (CM_Get_Device_ID_List_SizeW(&len, L"{4d36e967-e325-11ce-bfc1-08002be10318}", CM_GETIDLIST_FILTER_CLASS | CM_GETIDLIST_FILTER_PRESENT) !=
-        CR_SUCCESS)
+    if (CM_Get_Device_ID_List_SizeW(&len, L"{4d36e967-e325-11ce-bfc1-08002be10318}",
+                                    CM_GETIDLIST_FILTER_CLASS | CM_GETIDLIST_FILTER_PRESENT) != CR_SUCCESS)
         return 2;
 
     list = calloc(len + 1, sizeof(wchar_t));
@@ -150,7 +151,8 @@ int wmain(int argc, wchar_t** argv) {
         }
 
         if (veto != PNP_VetoTypeUnknown || cr == CR_REMOVE_VETOED) {
-            printf("EJECT_VETOED %ls %ls\n", (unsigned)veto < sizeof(veto_names) / sizeof(veto_names[0]) ? veto_names[veto] : L"?",
+            printf("EJECT_VETOED %ls %ls\n",
+                   (unsigned)veto < sizeof(veto_names) / sizeof(veto_names[0]) ? veto_names[veto] : L"?",
                    veto_name[0] ? veto_name : L"-");
 
             print_holders(veto_name);

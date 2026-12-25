@@ -98,9 +98,8 @@ static int scan(const char* path, const char* seeds) {
         if ((wrong = check_tree_block(&p, block, &item))) {
             const struct btrfs_item* it = (const struct btrfs_item*)(block + sizeof(*h)) + item;
 
-            fprintf(stderr, "%s: at %llx (tree %llu, level %u, generation %llu) item %u (%llx,%x,%llx), size %u: %s is refused\n", path,
-                (long long)here, (long long)h->owner, h->level, (long long)h->generation, item, (long long)it->key.objectid, it->key.type,
-                (long long)it->key.offset, it->size, wrong);
+            fprintf(stderr,
+                    "%s: at %llx (tree %llu, level %u, generation %llu) item %u (%llx,%x,%llx), size %u: %s is refused\n", path, (long long)here, (long long)h->owner, h->level, (long long)h->generation, item, (long long)it->key.objectid, it->key.type, (long long)it->key.offset, it->size, wrong);
 
             bad++;
         } else if (h->level == 0) {
@@ -120,8 +119,8 @@ static int scan(const char* path, const char* seeds) {
                 file = it->key.objectid;
 
                 if ((wrong = check_file_extent(&p, it->key.offset, block + sizeof(*h) + it->offset, it->size, &end))) {
-                    fprintf(stderr, "%s: at %llx: the extent of file %llu at %llx: %s is refused\n", path, (long long)here, (long long)file,
-                        (long long)it->key.offset, wrong);
+                    fprintf(stderr, "%s: at %llx: the extent of file %llu at %llx: %s is refused\n", path,
+                            (long long)here, (long long)file, (long long)it->key.offset, wrong);
 
                     bad++;
                 }

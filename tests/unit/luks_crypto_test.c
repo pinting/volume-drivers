@@ -246,17 +246,20 @@ static int run_vectors(const char* path) {
         }
 
         CHECK(ptlen == ctlen && ptlen % ss == 0, "vector length");
-        CHECK(luks_crypto_init(&ctx, LUKS_CIPHER_AES, m, ss, key, (uint32_t)keylen) == LUKS_CRYPTO_OK, "init %s keylen %zu", mode, keylen);
+        CHECK(luks_crypto_init(&ctx, LUKS_CIPHER_AES, m, ss, key, (uint32_t)keylen) == LUKS_CRYPTO_OK,
+              "init %s keylen %zu", mode, keylen);
 
         // hw 0: software; 1: AES-NI; 2: AES-NI with the VAES path for XTS
         for (hw = 0; hw <= (have_aesni ? (wide ? 2 : 1) : 0); hw++) {
             have_vaes = hw == 2;
 
             luks_crypto_encrypt_sectors(&ctx, start_iv, pt, buf, ptlen, hw);
-            CHECK(memcmp(buf, ct, ctlen) == 0, "encrypt %s ss=%u iv=%" PRIu64 " keylen=%zu hw=%d", mode, ss, start_iv, keylen, hw);
+            CHECK(memcmp(buf, ct, ctlen) == 0, "encrypt %s ss=%u iv=%" PRIu64 " keylen=%zu hw=%d", mode, ss, start_iv,
+                  keylen, hw);
 
             luks_crypto_decrypt_sectors(&ctx, start_iv, ct, buf, ctlen, hw);
-            CHECK(memcmp(buf, pt, ptlen) == 0, "decrypt %s ss=%u iv=%" PRIu64 " keylen=%zu hw=%d", mode, ss, start_iv, keylen, hw);
+            CHECK(memcmp(buf, pt, ptlen) == 0, "decrypt %s ss=%u iv=%" PRIu64 " keylen=%zu hw=%d", mode, ss, start_iv,
+                  keylen, hw);
 
             // in-place
             memcpy(buf, pt, ptlen);
@@ -286,11 +289,17 @@ static void test_init_rejects(void) {
 
     CHECK(luks_crypto_init(&ctx, 2, LUKS_MODE_XTS_PLAIN64, 512, key, 64) != 0, "bad cipher accepted");
     CHECK(luks_crypto_init(&ctx, LUKS_CIPHER_AES, 9, 512, key, 32) != 0, "bad mode accepted");
-    CHECK(luks_crypto_init(&ctx, LUKS_CIPHER_AES, LUKS_MODE_XTS_PLAIN64, 256, key, 64) != 0, "bad sector size accepted");
-    CHECK(luks_crypto_init(&ctx, LUKS_CIPHER_AES, LUKS_MODE_XTS_PLAIN64, 8192, key, 64) != 0, "bad sector size accepted");
+    CHECK(luks_crypto_init(&ctx, LUKS_CIPHER_AES, LUKS_MODE_XTS_PLAIN64, 256, key, 64) != 0,
+          "bad sector size accepted");
+
+    CHECK(luks_crypto_init(&ctx, LUKS_CIPHER_AES, LUKS_MODE_XTS_PLAIN64, 8192, key, 64) != 0,
+          "bad sector size accepted");
+
     CHECK(luks_crypto_init(&ctx, LUKS_CIPHER_AES, LUKS_MODE_XTS_PLAIN64, 512, key, 16) != 0, "bad xts key accepted");
     CHECK(luks_crypto_init(&ctx, LUKS_CIPHER_AES, LUKS_MODE_CBC_PLAIN64, 512, key, 64) != 0, "bad cbc key accepted");
-    CHECK(luks_crypto_init(&ctx, LUKS_CIPHER_AES, LUKS_MODE_CBC_ESSIV_SHA256, 4096, key, 32) == 0, "good essiv rejected");
+    CHECK(luks_crypto_init(&ctx, LUKS_CIPHER_AES, LUKS_MODE_CBC_ESSIV_SHA256, 4096, key, 32) == 0,
+          "good essiv rejected");
+
     CHECK(ctx.iv_step == 8, "iv_step");
 }
 

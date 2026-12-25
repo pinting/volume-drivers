@@ -54,7 +54,8 @@ static const struct {
     /* (a virus scanner may have the file open: then nobody gets it) */
     { "opened alone", OPEN_EXISTING, 0, AT_MOST_ONE, ERROR_SHARING_VIOLATION, .exists = true },
     { "created alone", OPEN_ALWAYS, 0, AT_MOST_ONE, ERROR_SHARING_VIOLATION, .exists = false },
-    { "opened alone by two names", OPEN_EXISTING, 0, AT_MOST_ONE, ERROR_SHARING_VIOLATION, .exists = true, .linked = true },
+    { "opened alone by two names", OPEN_EXISTING, 0, AT_MOST_ONE, ERROR_SHARING_VIOLATION, .exists = true,
+      .linked = true },
 };
 #define KINDS (int)(sizeof(kind) / sizeof(kind[0]))
 
@@ -112,7 +113,9 @@ static DWORD WINAPI take(void* arg) {
             t->created = CreateDirectoryW(name, NULL);
             t->error = GetLastError();
         } else {
-            t->h = CreateFileW(name, GENERIC_READ | GENERIC_WRITE, kind[now].share, NULL, kind[now].disposition, 0, NULL);
+            t->h = CreateFileW(name, GENERIC_READ | GENERIC_WRITE, kind[now].share, NULL, kind[now].disposition, 0,
+                               NULL);
+
             t->error = GetLastError();
             t->created = t->h != INVALID_HANDLE_VALUE && !t->error && kind[now].disposition != OPEN_EXISTING;
 
@@ -265,7 +268,8 @@ static DWORD WINAPI churn(void* arg) {
         const wchar_t* name = what == REPLACE_IT ? mine : path;
 
         if (what != DELETE_IT) {
-            h = CreateFileW(name, GENERIC_READ | GENERIC_WRITE, ALL, NULL, what == OPEN_IT ? OPEN_ALWAYS : CREATE_ALWAYS, 0, NULL);
+            h = CreateFileW(name, GENERIC_READ | GENERIC_WRITE, ALL, NULL,
+                            what == OPEN_IT ? OPEN_ALWAYS : CREATE_ALWAYS, 0, NULL);
 
             if (h == INVALID_HANDLE_VALUE)
                 error = GetLastError();
@@ -317,7 +321,8 @@ static void all_at_once(int threads, DWORD milliseconds) {
         printf("\n");
 
         for (int e = 1; e < ERRORS; e++)
-            if (outcome[i][e] && e != ERROR_ACCESS_DENIED && e != ERROR_SHARING_VIOLATION && !(i == DELETE_IT && e == ERROR_FILE_NOT_FOUND)) {
+            if (outcome[i][e] && e != ERROR_ACCESS_DENIED && e != ERROR_SHARING_VIOLATION &&
+                !(i == DELETE_IT && e == ERROR_FILE_NOT_FOUND)) {
                 printf("FAIL all at once, %s: error %d\n", doing[i], e);
 
                 failures++;
@@ -362,7 +367,8 @@ static DWORD WINAPI own_page(void* arg) {
 
         h = CreateFileW(path, GENERIC_READ, ALL, NULL, OPEN_EXISTING, 0, NULL);
 
-        if (h == INVALID_HANDLE_VALUE || !ReadFile(h, &found, sizeof(found), &got, &at) || got != sizeof(found) || found != mine)
+        if (h == INVALID_HANDLE_VALUE || !ReadFile(h, &found, sizeof(found), &got, &at) || got != sizeof(found) ||
+            found != mine)
             lost("written and closed", "is gone", n);
 
         CloseHandle(h);
@@ -522,7 +528,9 @@ static DWORD WINAPI ask_for_name(void* arg) {
             /* (without the drive's letter and colon) */
             if ((length != wcslen(called[0] + 2) || memcmp(name.i.FileName, called[0] + 2, name.i.FileNameLength)) &&
                 (length != wcslen(called[1] + 2) || memcmp(name.i.FileName, called[1] + 2, name.i.FileNameLength))) {
-                printf("FAIL a file's name, while it's renamed: \"%ls\" (%lu bytes)\n", name.i.FileName, name.i.FileNameLength);
+                printf("FAIL a file's name, while it's renamed: \"%ls\" (%lu bytes)\n", name.i.FileName,
+                       name.i.FileNameLength);
+
                 InterlockedIncrement(&failures);
 
                 break;
@@ -602,7 +610,8 @@ static void mapped_for(DWORD milliseconds, bool can_be_cut) {
         LARGE_INTEGER size = { 0 };
         DWORD n, error = 0;
         BOOL done_it;
-        HANDLE h = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, ALL, NULL, CREATE_ALWAYS, 0, NULL), mapper, again = NULL;
+        HANDLE h = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, ALL, NULL, CREATE_ALWAYS, 0,
+                               NULL), mapper, again = NULL;
 
         if (h == INVALID_HANDLE_VALUE || !WriteFile(h, block, sizeof(block), &n, NULL)) {
             printf("FAIL making a file to map: error %lu\n", GetLastError());
@@ -631,8 +640,8 @@ static void mapped_for(DWORD milliseconds, bool can_be_cut) {
         GetFileSizeEx(h, &size);
 
         if (!done_it != !can_be_cut || size.QuadPart != (!can_be_cut ? (LONGLONG)sizeof(block) : i == 2 ? 0 : 4096)) {
-            printf("FAIL %s a file that's mapped for %lu ms: error %lu, its size is %lld\n", how[i], milliseconds, error,
-                   size.QuadPart);
+            printf("FAIL %s a file that's mapped for %lu ms: error %lu, its size is %lld\n", how[i], milliseconds,
+                   error, size.QuadPart);
 
             failures++;
         }
@@ -688,7 +697,8 @@ int wmain(int argc, wchar_t** argv) {
 
         now = r % KINDS;
 
-        if ((kind[now].stream && !(can & FILE_NAMED_STREAMS)) || (kind[now].linked && !(can & FILE_SUPPORTS_HARD_LINKS)))
+        if ((kind[now].stream && !(can & FILE_NAMED_STREAMS)) ||
+            (kind[now].linked && !(can & FILE_SUPPORTS_HARD_LINKS)))
             continue;
 
         _snwprintf(name, 40, L"Name %u.tmp", r);

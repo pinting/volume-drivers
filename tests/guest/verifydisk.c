@@ -82,13 +82,15 @@ static NTSTATUS NTAPI dispatch(PDEVICE_OBJECT DeviceObject, PIRP Irp) {
             if (p)
                 RtlZeroMemory(p, sl->Parameters.Read.Length);
 
-            return complete(Irp, p ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES, p ? sl->Parameters.Read.Length : 0);
+            return complete(Irp, p ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES,
+                            p ? sl->Parameters.Read.Length : 0);
         }
 
         if (other_medium && major == IRP_MJ_WRITE && overrides)
             return complete(Irp, STATUS_SUCCESS, sl->Parameters.Write.Length);   // written to the other medium
 
-        if (!overrides && (other_medium || (major == IRP_MJ_FLUSH_BUFFERS && armed > 0 && InterlockedDecrement(&armed) >= 0))) {
+        if (!overrides &&
+            (other_medium || (major == IRP_MJ_FLUSH_BUFFERS && armed > 0 && InterlockedDecrement(&armed) >= 0))) {
             if (Irp->Tail.Overlay.Thread)
                 IoSetHardErrorOrVerifyDevice(Irp, ext->disk);
 

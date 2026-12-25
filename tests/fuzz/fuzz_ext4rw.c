@@ -39,7 +39,9 @@ static uint8_t *image, *buf;
 static size_t image_cap;
 #define BUF (256 << 10)
 
-static int cmp_name(const struct dirent **a, const struct dirent **b) { return strcmp((*a)->d_name, (*b)->d_name); }
+static int cmp_name(const struct dirent **a, const struct dirent **b) {
+    return strcmp((*a)->d_name, (*b)->d_name);
+}
 
 int LLVMFuzzerInitialize(int *argc, char ***argv) {
     const char *dir = getenv("E4_SEEDS");
@@ -124,7 +126,9 @@ static uint32_t rd32(const uint8_t *p) {
 }
 
 static void patch(const struct seed *s, const uint8_t *p) {
-    static const uint32_t odd[] = {0, 1, 0xFFFFFFFF, 0x7FFFFFFF, 0x80000000, 0xFFFF, 0x8000, 0x7FFF, 0xFF, 0x80, 2, 8, 11, 0x10000, 1024, 4096};
+    static const uint32_t odd[] = {0, 1, 0xFFFFFFFF, 0x7FFFFFFF, 0x80000000, 0xFFFF, 0x8000, 0x7FFF, 0xFF, 0x80, 2, 8,
+                                   11, 0x10000, 1024, 4096};
+
     unsigned where = p[0] | p[1] << 8, how = p[2];
     uint32_t v = rd32(p + 3), off;
 
@@ -151,7 +155,8 @@ static void patch(const struct seed *s, const uint8_t *p) {
         memcpy(image + off, &v, len);
 }
 
-static const char *const names[] = {"a",  "d",      "h",    "frag", "l",  "slow", "x",   "big", "sparse", "new1", "new2",
+static const char *const names[] = {"a",  "d",      "h",    "frag", "l",  "slow", "x",   "big", "sparse", "new1",
+                                    "new2",
                                     "n1", "n2long", "file", "..",   "in", "D",    "ea2", "e",   "lost+found",
                                     "it", "id",     "ix",   "sub",  "f",  "cf",   "CF",  "K\xc3\xb6",  "k\x6f\xcc\x88"};
 static char namebuf[256];
@@ -343,8 +348,8 @@ static void op(const uint8_t *p) {
 
         sprintf(tmp, "%s", xn[p[3] % 7]);
         e4_ilock_excl(in);
-        e4_xattr_set(in, p[3] & 16 ? E4_XATTR_INDEX_SECURITY : E4_XATTR_INDEX_USER, tmp, (unsigned)strlen(tmp), p[4] & 8 ? NULL : buf,
-                     p[4] & 8 ? 0 : sizes[p[4] % 8], 0);
+        e4_xattr_set(in, p[3] & 16 ? E4_XATTR_INDEX_SECURITY : E4_XATTR_INDEX_USER, tmp, (unsigned)strlen(tmp),
+                     p[4] & 8 ? NULL : buf, p[4] & 8 ? 0 : sizes[p[4] % 8], 0);
 
         e4_iunlock(in);
 
@@ -369,7 +374,8 @@ static void op(const uint8_t *p) {
         break;
     case 20: case 21:
         if (t == E4_S_IFREG) {
-            static const unsigned modes[] = {0, E4_FALLOC_KEEP_SIZE, E4_FALLOC_PUNCH | E4_FALLOC_KEEP_SIZE, E4_FALLOC_ZERO};
+            static const unsigned modes[] = {0, E4_FALLOC_KEEP_SIZE, E4_FALLOC_PUNCH | E4_FALLOC_KEEP_SIZE,
+                                             E4_FALLOC_ZERO};
 
             e4_ilock_excl(in);
             e4_fallocate(in, off, sz, modes[p[3] & 3]);
@@ -395,7 +401,9 @@ static void op(const uint8_t *p) {
         break;
     case 23: case 24: case 25:
         if (t == E4_S_IFDIR) {
-            static const unsigned modes[] = {E4_S_IFREG | 0644, E4_S_IFDIR | 0755, E4_S_IFLNK | 0777, E4_S_IFREG | 0600};
+            static const unsigned modes[] = {E4_S_IFREG | 0644, E4_S_IFDIR | 0755, E4_S_IFLNK | 0777,
+                                             E4_S_IFREG | 0600};
+
             struct e4_create_args ca = {.mode = (uint16_t)modes[p[4] & 3], .uid = p[4], .gid = 1};
 
             memset(buf, 'x', 200);
@@ -479,7 +487,8 @@ static void op(const uint8_t *p) {
         break;
     }
     case 30: {
-        struct e4_setattr sa = {.mask = p[3] | (p[4] & 1) << 8, .mode = 0640, .uid = p[4], .gid = 2, .projid = p[4], .flags = p[4]};
+        struct e4_setattr sa = {.mask = p[3] | (p[4] & 1) << 8, .mode = 0640, .uid = p[4], .gid = 2, .projid = p[4],
+                                .flags = p[4]};
 
         e4_ilock_excl(in);
         e4_setattr(in, &sa);

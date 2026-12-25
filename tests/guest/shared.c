@@ -112,7 +112,8 @@ static bool pio(HANDLE h, bool write, uint64_t off, void* buf, uint32_t len, uin
 }
 
 /* what a record reads as now, against what its owner wrote last */
-static bool check(thread_t* t, HANDLE h, const char* how, uint64_t off, uint32_t len, uint32_t kind, uint32_t index, uint32_t version, uint8_t* buf) {
+static bool check(thread_t* t, HANDLE h, const char* how, uint64_t off, uint32_t len, uint32_t kind, uint32_t index,
+                  uint32_t version, uint8_t* buf) {
     uint8_t want[BLK];
     uint32_t n;
 
@@ -122,14 +123,16 @@ static bool check(thread_t* t, HANDLE h, const char* how, uint64_t off, uint32_t
         memcpy(buf, t->view + off, len);
     else {
         if (!pio(h, false, off, buf, len, &n)) {
-            snprintf(t->fail, sizeof(t->fail), "reading (%s) at %llu: error %lu", how, (unsigned long long)off, GetLastError());
+            snprintf(t->fail, sizeof(t->fail), "reading (%s) at %llu: error %lu", how, (unsigned long long)off,
+                     GetLastError());
 
             return false;
         }
 
         if (n < len) {
             if (version) {
-                snprintf(t->fail, sizeof(t->fail), "reading (%s) at %llu: %u bytes of %u, the file ends too early", how, (unsigned long long)off, n, len);
+                snprintf(t->fail, sizeof(t->fail), "reading (%s) at %llu: %u bytes of %u, the file ends too early", how,
+                         (unsigned long long)off, n, len);
 
                 return false;
             }
@@ -142,8 +145,8 @@ static bool check(thread_t* t, HANDLE h, const char* how, uint64_t off, uint32_t
         if (buf[i] != want[i]) {
             head_t* g = (head_t*)buf;
 
-            snprintf(t->fail, sizeof(t->fail), "%s read of %s %u at %llu differs at +%u: %02x, not %02x (version %u; its head says %08x %u %u %u)",
-                     how, kind ? "block" : "record", index, (unsigned long long)off, i, buf[i], want[i], version, g->magic, g->kind, g->index, g->version);
+            snprintf(t->fail, sizeof(t->fail),
+                     "%s read of %s %u at %llu differs at +%u: %02x, not %02x (version %u; its head says %08x %u %u %u)", how, kind ? "block" : "record", index, (unsigned long long)off, i, buf[i], want[i], version, g->magic, g->kind, g->index, g->version);
 
             return false;
         }
@@ -190,7 +193,8 @@ static DWORD WINAPI records_thread(void* arg) {
             if (w == 3)
                 memcpy(t->view + off, buf, len);
             else if (!pio(h[w], true, off, buf, len, &n) || n != len) {
-                snprintf(t->fail, sizeof(t->fail), "writing (%s) at %llu: error %lu", how[w], (unsigned long long)off, GetLastError());
+                snprintf(t->fail, sizeof(t->fail), "writing (%s) at %llu: error %lu", how[w], (unsigned long long)off,
+                         GetLastError());
 
                 break;
             }
@@ -224,17 +228,20 @@ static int do_records(const wchar_t* path, uint32_t threads, uint32_t seconds, u
     if (!threads || threads > MAX_THREADS)
         return 2;
 
-    h = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, CREATE_ALWAYS, 0, NULL);
+    h = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, CREATE_ALWAYS, 0,
+                    NULL);
 
     if (h == INVALID_HANDLE_VALUE || !SetFilePointerEx(h, size, NULL, FILE_BEGIN) || !SetEndOfFile(h) ||
-        !(map = CreateFileMappingW(h, NULL, PAGE_READWRITE, 0, 0, NULL)) || !(view = MapViewOfFile(map, FILE_MAP_WRITE | FILE_MAP_READ, 0, 0, VIEW))) {
+        !(map = CreateFileMappingW(h, NULL, PAGE_READWRITE, 0, 0, NULL)) ||
+        !(view = MapViewOfFile(map, FILE_MAP_WRITE | FILE_MAP_READ, 0, 0, VIEW))) {
         printf("FAIL making the file: error %lu\n", GetLastError());
 
         return 1;
     }
 
     for (uint32_t i = 0; i < threads; i++) {
-        t[i] = (thread_t){ .path = path, .id = i, .threads = threads, .rng = (seed + 1) * 0x9E3779B97F4A7C15ULL + i * 77 + 1, .view = view,
+        t[i] = (thread_t){ .path = path, .id = i, .threads = threads,
+                           .rng = (seed + 1) * 0x9E3779B97F4A7C15ULL + i * 77 + 1, .view = view,
                            .rec_version = rec_version, .blk_version = blk_version };
 
         hs[i] = CreateThread(NULL, 0, records_thread, &t[i], 0, NULL);
@@ -362,8 +369,8 @@ static bool sql(sqlite3* db, const char* text, char* out) {
 static bool transaction(sqlite3* db, uint32_t id, int n) {
     char text[300];
 
-    snprintf(text, sizeof(text), "BEGIN IMMEDIATE; INSERT INTO t VALUES(%u, %d, randomblob(%d)); DELETE FROM t WHERE p = %u AND n <= %d; UPDATE total SET n = n + 1; %s COMMIT",
-             id, n, 50 + n * 37 % 6000, id, n - KEPT, n % 5 == 4 ? "DELETE FROM junk; INSERT INTO junk SELECT randomblob(3000) FROM t LIMIT 20;" : "");
+    snprintf(text, sizeof(text),
+             "BEGIN IMMEDIATE; INSERT INTO t VALUES(%u, %d, randomblob(%d)); DELETE FROM t WHERE p = %u AND n <= %d; UPDATE total SET n = n + 1; %s COMMIT", id, n, 50 + n * 37 % 6000, id, n - KEPT, n % 5 == 4 ? "DELETE FROM junk; INSERT INTO junk SELECT randomblob(3000) FROM t LIMIT 20;" : "");
 
     return sql(db, text, NULL);
 }
@@ -387,7 +394,8 @@ static sqlite3* new_db(const wchar_t* path, const wchar_t* mode) {
         return NULL;
     }
 
-    if (!sql(db, "CREATE TABLE t(p, n, b); CREATE UNIQUE INDEX i ON t(p, n); CREATE TABLE junk(b); CREATE TABLE total(n); INSERT INTO total VALUES(0)", NULL))
+    if (!sql(db,
+             "CREATE TABLE t(p, n, b); CREATE UNIQUE INDEX i ON t(p, n); CREATE TABLE junk(b); CREATE TABLE total(n); INSERT INTO total VALUES(0)", NULL))
         return NULL;
 
     return db;
@@ -500,7 +508,9 @@ static int do_sqlite(const wchar_t* path, uint32_t processes, uint32_t seconds, 
     GetModuleFileNameW(NULL, self, MAX_PATH);
 
     for (uint32_t i = 0; i < processes; i++) {
-        STARTUPINFOW si = { .cb = sizeof(si), .dwFlags = STARTF_USESTDHANDLES, .hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE), .hStdError = GetStdHandle(STD_ERROR_HANDLE) };
+        STARTUPINFOW si = { .cb = sizeof(si), .dwFlags = STARTF_USESTDHANDLES,
+                            .hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE),
+                            .hStdError = GetStdHandle(STD_ERROR_HANDLE) };
 
         SetHandleInformation(si.hStdOutput, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
         _snwprintf(cmd, 2000, L"\"%s\" sqlite-worker \"%s\" %u %u", self, path, i, seconds);
@@ -616,7 +626,9 @@ static int mapped_files(const wchar_t* dir) {
         if (!put_file(file, want, t) || (t == 1 && !put_file(other, want, 50)))
             return 1;
 
-        h = CreateFileW(file, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+        h = CreateFileW(file, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                        NULL, OPEN_EXISTING, 0, NULL);
+
         m = h == INVALID_HANDLE_VALUE ? NULL : CreateFileMappingW(h, NULL, PAGE_READWRITE, 0, 0, NULL);
         view = m ? MapViewOfFile(m, FILE_MAP_WRITE, 0, 0, 0) : NULL;
 
@@ -667,7 +679,8 @@ static int mapped_files(const wchar_t* dir) {
 
             pattern(want, 100 + 10 * t + k);
 
-            spoilt += o == INVALID_HANDLE_VALUE || !ReadFile(o, got, MAPPED, &n, NULL) || memcmp(got, want, MAPPED) != 0;
+            spoilt += o == INVALID_HANDLE_VALUE || !ReadFile(o, got, MAPPED, &n, NULL) ||
+                memcmp(got, want, MAPPED) != 0;
 
             CloseHandle(o);
             DeleteFileW(other);
@@ -676,7 +689,8 @@ static int mapped_files(const wchar_t* dir) {
         if (t == 1)
             DeleteFileW(file);
 
-        printf("%s: error %lu, %u of %u pages of the view wrong, %u other files wrong\n", step[t], err, bad, MAPPED / 4096, spoilt);
+        printf("%s: error %lu, %u of %u pages of the view wrong, %u other files wrong\n", step[t], err, bad,
+               MAPPED / 4096, spoilt);
     }
 
     printf("MAPPED_DONE\n");
@@ -771,7 +785,9 @@ static int readers(const wchar_t* dir, uint32_t files, uint32_t threads, uint32_
 
 /* A database changes its first pages most, a few at a time; a virtual machine's disk is written all over. (WinBtrfs
  * stopped writing after some thousands of commits of the first kind, in a file of about 300 pages.) */
-static const struct { uint32_t pages, at_once; bool front; } kinds[PAGE_FILES] = { { 300, 12, true }, { PAGES, 64, false }, { 300, 12, true } };
+static const struct { uint32_t pages, at_once; bool front; } kinds[PAGE_FILES] = {
+    { 300, 12, true }, { PAGES, 64, false }, { 300, 12, true }
+};
 
 /* the page's content follows from its version; 0: zeros */
 static void fill_page(uint64_t* page, uint32_t file, uint32_t n, uint32_t version) {
@@ -1095,7 +1111,8 @@ static int slow(const wchar_t* dir, uint32_t mib) {
     printf("the big file: written in %.1f s, on the disk after %.1f s\n", written, flushed);
 
     for (int i = 0; i < NSMALL; i++)
-        printf("%s: %u, %.3f s each, %.3f s the longest\n", small_name[i], took[i].n, took[i].sum / max(took[i].n, 1), took[i].worst);
+        printf("%s: %u, %.3f s each, %.3f s the longest\n", small_name[i], took[i].n, took[i].sum / max(took[i].n, 1),
+               took[i].worst);
 
     printf("SLOW_OK\n");
 
@@ -1106,7 +1123,8 @@ int wmain(int argc, wchar_t** argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
 
     if (argc == 6 && !wcscmp(argv[1], L"records"))
-        return do_records(argv[2], wcstoul(argv[3], NULL, 10), wcstoul(argv[4], NULL, 10), _wcstoui64(argv[5], NULL, 10));
+        return do_records(argv[2], wcstoul(argv[3], NULL, 10), wcstoul(argv[4], NULL, 10),
+                          _wcstoui64(argv[5], NULL, 10));
 
     if (argc == 6 && !wcscmp(argv[1], L"sqlite"))
         return do_sqlite(argv[2], wcstoul(argv[3], NULL, 10), wcstoul(argv[4], NULL, 10), argv[5]);

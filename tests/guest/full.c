@@ -122,7 +122,8 @@ static bool write_file(writer* w, file* f) {
     if (f->kind == UNBUFFERED)
         want = (want + ALIGN - 1) & ~(uint64_t)(ALIGN - 1);
 
-    h = CreateFileW(path(w, f->id, L""), GENERIC_READ | GENERIC_WRITE | DELETE, FILE_SHARE_READ, NULL, CREATE_NEW, flags, NULL);
+    h = CreateFileW(path(w, f->id, L""), GENERIC_READ | GENERIC_WRITE | DELETE, FILE_SHARE_READ, NULL, CREATE_NEW,
+                    flags, NULL);
 
     if (h == INVALID_HANDLE_VALUE) {
         if (GetLastError() != ERROR_DISK_FULL)
@@ -191,11 +192,13 @@ static bool write_file(writer* w, file* f) {
         end.QuadPart = (LONGLONG)f->size;
 
         if (!SetFilePointerEx(h, end, NULL, FILE_BEGIN) || !SetEndOfFile(h))
-            fail("cutting a %s file to the %llu bytes accepted: error %lu", kind_name[f->kind], (unsigned long long)f->size, GetLastError());
+            fail("cutting a %s file to the %llu bytes accepted: error %lu", kind_name[f->kind],
+                 (unsigned long long)f->size, GetLastError());
     }
 
     if ((err || rnd(w) % 2) && !FlushFileBuffers(h))
-        fail("flushing a %s file of %llu bytes, all accepted: error %lu", kind_name[f->kind], (unsigned long long)f->size, GetLastError());
+        fail("flushing a %s file of %llu bytes, all accepted: error %lu", kind_name[f->kind],
+             (unsigned long long)f->size, GetLastError());
 
     CloseHandle(h);
 
@@ -205,7 +208,9 @@ static bool write_file(writer* w, file* f) {
 }
 
 static void check_file(writer* w, const file* f) {
-    HANDLE h = CreateFileW(path(w, f->id, L""), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
+    HANDLE h = CreateFileW(path(w, f->id, L""), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+                           FILE_FLAG_SEQUENTIAL_SCAN, NULL);
+
     uint64_t off = 0;
     LARGE_INTEGER size;
     DWORD n;
@@ -217,7 +222,8 @@ static void check_file(writer* w, const file* f) {
     }
 
     if (!GetFileSizeEx(h, &size) || (uint64_t)size.QuadPart != f->size)
-        fail("a %s file has %lld bytes, not %llu", kind_name[f->kind], (long long)size.QuadPart, (unsigned long long)f->size);
+        fail("a %s file has %lld bytes, not %llu", kind_name[f->kind], (long long)size.QuadPart,
+             (unsigned long long)f->size);
 
     while (off < f->size) {
         if (!ReadFile(h, w->back, BUF, &n, NULL) || !n) {
@@ -235,8 +241,8 @@ static void check_file(writer* w, const file* f) {
             while (w->buf[i] == w->back[i])
                 i++;
 
-            fail("a %s file of %llu bytes reads back wrong from %llu on", kind_name[f->kind], (unsigned long long)f->size,
-                 (unsigned long long)(off + i));
+            fail("a %s file of %llu bytes reads back wrong from %llu on", kind_name[f->kind],
+                 (unsigned long long)f->size, (unsigned long long)(off + i));
 
             break;
         }
@@ -319,7 +325,9 @@ static void all(LPTHREAD_START_ROUTINE what, writer* w) {
 
 /* the freed space can be used at once: a file of half of it */
 static void use_again(writer* w, uint64_t bytes) {
-    HANDLE h = CreateFileW(path(w, 0, L".again"), GENERIC_WRITE | DELETE, 0, NULL, CREATE_ALWAYS, FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    HANDLE h = CreateFileW(path(w, 0, L".again"), GENERIC_WRITE | DELETE, 0, NULL, CREATE_ALWAYS,
+                           FILE_FLAG_DELETE_ON_CLOSE, NULL);
+
     uint64_t off = 0;
     DWORD n;
 
@@ -333,8 +341,8 @@ static void use_again(writer* w, uint64_t bytes) {
 
     for (; off < bytes; off += n)
         if (!WriteFile(h, w->buf, BUF, &n, NULL) || n != BUF) {
-            fail("writing with %llu MB free: error %lu after %llu MB", (unsigned long long)(bytes >> 19), GetLastError(),
-                 (unsigned long long)(off >> 20));
+            fail("writing with %llu MB free: error %lu after %llu MB", (unsigned long long)(bytes >> 19),
+                 GetLastError(), (unsigned long long)(off >> 20));
 
             break;
         }
@@ -449,7 +457,8 @@ static void own_check(HANDLE h, uint8_t* want, uint8_t* got) {
         if (!at(h, i) || !ReadFile(h, got, ALIGN, &n, NULL) || n != ALIGN)
             fail("reading page %d of the file that has its space: error %lu", i, GetLastError());
         else if (memcmp(want, got, ALIGN))
-            fail("page %d of the file that has its space (%s) reads back wrong", i, own_there[i] ? "written" : "never written");
+            fail("page %d of the file that has its space (%s) reads back wrong", i,
+                 own_there[i] ? "written" : "never written");
     }
 }
 
@@ -520,19 +529,19 @@ int wmain(int argc, wchar_t** argv) {
             for (j = 0; j < w[i].count; j++)
                 kept += (w[i].files[j].size + ALIGN - 1) & ~(uint64_t)(ALIGN - 1);
 
-        printf("round %d: %llu MB free, %llu MB written, %d files at \"disk full\" with %llu MB free, %llu MB after deleting half, with %llu MB in files\n",
-               r + 1, (unsigned long long)(before >> 20), (unsigned long long)(sum >> 20), files, (unsigned long long)(full >> 20),
-               (unsigned long long)(freed >> 20), (unsigned long long)(kept >> 20));
+        printf("round %d: %llu MB free, %llu MB written, %d files at \"disk full\" with %llu MB free, %llu MB after deleting half, with %llu MB in files\n", r + 1, (unsigned long long)(before >> 20), (unsigned long long)(sum >> 20), files, (unsigned long long)(full >> 20), (unsigned long long)(freed >> 20), (unsigned long long)(kept >> 20));
 
         if (!failed && sum < before / 2)
-            fail("full after %llu MB, with %llu MB free before", (unsigned long long)(sum >> 20), (unsigned long long)(before >> 20));
+            fail("full after %llu MB, with %llu MB free before", (unsigned long long)(sum >> 20),
+                 (unsigned long long)(before >> 20));
 
         if (!failed && freed <= full)
             fail("deleting half of the files freed nothing");
 
         /* (some for the metadata) */
         if (!failed && empty - freed > kept + kept / 16 + (16 << 20))
-            fail("%llu MB are taken by files of %llu MB", (unsigned long long)((empty - freed) >> 20), (unsigned long long)(kept >> 20));
+            fail("%llu MB are taken by files of %llu MB", (unsigned long long)((empty - freed) >> 20),
+                 (unsigned long long)(kept >> 20));
 
         if (!failed)
             use_again(&w[0], freed / 2);
