@@ -102,12 +102,48 @@ static void check_places(void) {
     expect(GetFileAttributesW(gone) == INVALID_FILE_ATTRIBUTES, "the deleted file", 0);
 }
 
+// The streams of a file with several names belong to all of them: they stay when the name is deleted by which they were
+// opened first, also if someone has them open by it.
+static void check_streams_of_links(wchar_t letter, bool open) {
+    wchar_t first[24], second[24], stream_of_first[32], stream_of_second[32];
+    HANDLE h = INVALID_HANDLE_VALUE;
+
+    swprintf(first, 24, L"%lc:\\link_%d", letter, open);
+    swprintf(second, 24, L"%lc:\\link_too_%d", letter, open);
+    swprintf(stream_of_first, 32, L"%ls:s", first);
+    swprintf(stream_of_second, 32, L"%ls:s", second);
+
+    put_text(first, "data");
+    put_text(stream_of_first, "of the first name");
+
+    if (!CreateHardLinkW(second, first, NULL))
+        die("linking a file");
+
+    expect(text_is(stream_of_second, "of the first name"), "a stream by the file's other name", 0);
+
+    if (open)
+        h = open_stream(stream_of_first);
+
+    if (!DeleteFileW(first))
+        die("deleting one name of a file");
+
+    expect(text_is(stream_of_second, "of the first name"), "a stream after one of the file's names was deleted", 0);
+    put_text(stream_of_second, "of the second name");
+    expect(text_is(stream_of_second, "of the second name"), "a stream written by the name that is left", 0);
+    expect(text_is(second, "data"), "the data of a file, one of whose names was deleted", 0);
+
+    if (open)
+        CloseHandle(h);
+}
+
 // A stream that becomes the file's data, and data that become a stream. What else the file has stays: its name, its
 // other streams, its attributes.
 int run_streams(int argc, wchar_t** argv) {
     name_files(argv[0][0]);
     change_places(argv[0]);
     check_places();
+    check_streams_of_links(argv[0][0], false);
+    check_streams_of_links(argv[0][0], true);
 
     if (faults)
         return 1;
