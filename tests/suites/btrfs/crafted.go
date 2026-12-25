@@ -149,6 +149,7 @@ $r = '%s:\'
 Set-Content "${r}f.txt:stream" ('s' * 5000)
 New-Item -ItemType HardLink "${r}hard" -Target "${r}f.txt" | Out-Null
 cmd /c mklink "${r}soft" f.txt | Out-Null
+icacls $r /grant '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
 New-Item -ItemType Directory "${r}c" | Out-Null; & C:\opt\bin\btrfs.exe property set "${r}c" compression zstd | Out-Null
 [IO.File]::WriteAllText("${r}c\c.txt", 'compress me ' * 30000)
 fsutil file createnew "${r}prealloc" 3000000 | Out-Null
@@ -360,6 +361,43 @@ Write-VolumeCache %[1]s -ErrorAction SilentlyContinue`, v.Letter), 3*time.Minute
 	v.Mount()
 	btrtest(c, "byid", kinds)
 	v.CheckOut()
+
+	// the root folder's ACL, which every access check of what inherits from it reads: with others in it, or cut short
+	const rootInode, xattrItem = 256, 0x18
+	for round := 1; round <= 12; round++ {
+		var how string
+		edit(fsTree, func(key, data []byte) bool {
+			const name = "security.NTACL"
+			if binary.LittleEndian.Uint64(key) != rootInode || key[8] != xattrItem || len(data) < 30+len(name) || string(data[30:][:len(name)]) != name {
+				return false
+			}
+			acl := data[30+len(name):]
+			if round%4 == 0 { // (a header alone, or a piece of it, with zeros after it)
+				n := rng.IntN(len(acl))
+				clear(acl[n:])
+				how = fmt.Sprintf("zeros from byte %d on", n)
+				return true
+			}
+			how = poke(rng, acl[:20]) // struct SECURITY_DESCRIPTOR_RELATIVE: the flags and where the rest is
+			if round%2 == 0 {
+				how += ", " + poke(rng, acl)
+			}
+			return true
+		})
+		c.Logf("B30: the root's ACL, %s", how)
+		v.Plug()
+		v.Mount()
+		out := c.PS(fmt.Sprintf(`$r = '%s:\'
+foreach ($p in $r, "${r}dir0", "${r}dir0\f00.bin") { [void](Get-Acl $p -ErrorAction SilentlyContinue) }
+try { [IO.File]::WriteAllText("${r}inherits.txt", 'x') } catch { }
+mkdir "${r}inherits" -ErrorAction SilentlyContinue | Out-Null
+icacls $r /grant '*S-1-5-32-545:(OI)(CI)F' 2>&1 | Out-Null
+icacls $r /setowner '*S-1-5-32-544' 2>&1 | Out-Null
+"DONE"`, v.Letter), 3*time.Minute)
+		c.Expect(strings.Contains(out.Stdout, "DONE"), "B30: with a damaged ACL (%s): %s\n%s", how, out.Stdout, out.Stderr)
+		v.Unmount()
+		v.Unplug()
+	}
 
 	// a volume whose mount fails late, tried again and again: that must cost no memory
 	const devTree = 4
