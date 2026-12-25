@@ -12,133 +12,154 @@ import (
 	"volume-drivers.test/internal/harness"
 )
 
-func selectionOf(t *testing.T, args ...string) harness.Selection {
-	t.Helper()
-
-	sel, err := parseFlags("list", args).selection()
-
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	return sel
+// leftOut are the basic tests on Windows' own file systems on a plain disk: nothing of ours is in them.
+var leftOut = []string{
+	"F1[ntfs@none]", "F2[ntfs@none]", "F4[ntfs@none]", "F5[ntfs@none]",
+	"F1[exfat@none]", "F2[exfat@none]", "F4[exfat@none]",
 }
 
 func TestSelection(t *testing.T) {
-	for _, tc := range []struct {
-		args    []string
+	for _, test := range []struct {
+		args    string
 		raw     bool
 		encs    []string
 		fs      []string
 		drivers []string
 		minimum int // instances
 	}{
-		{[]string{"--enc", "luks", "--fs", "none"}, true, []string{"luks"}, nil, []string{"winluks.sys"}, 13},
-		{[]string{"--enc", "none", "--fs", "ext4"}, false, []string{"none"}, []string{"ext4"}, []string{"winext4.sys"}, 20},
-		{[]string{"--enc", "luks", "--fs", "ext4"}, false, []string{"luks"}, []string{"ext4"}, []string{"winluks.sys", "winext4.sys"}, 15},
-		{[]string{"--enc", "all,luks", "--fs", "btrfs,none,all"}, true, []string{"luks", "none"}, []string{"btrfs", "exfat", "ext4", "ntfs"},
-			[]string{"winluks.sys", "btrfs.sys", "winext4.sys"}, 100},
+		{
+			args:    "--enc luks --fs none",
+			raw:     true,
+			encs:    []string{"luks"},
+			drivers: []string{"winluks.sys"},
+			minimum: 13,
+		},
+		{
+			args:    "--enc none --fs ext4",
+			encs:    []string{"none"},
+			fs:      []string{"ext4"},
+			drivers: []string{"winext4.sys"},
+			minimum: 20,
+		},
+		{
+			args:    "--enc luks --fs ext4",
+			encs:    []string{"luks"},
+			fs:      []string{"ext4"},
+			drivers: []string{"winluks.sys", "winext4.sys"},
+			minimum: 15,
+		},
+		{
+			args:    "--enc all,luks --fs btrfs,none,all",
+			raw:     true,
+			encs:    []string{"luks", "none"},
+			fs:      []string{"btrfs", "exfat", "ext4", "ntfs"},
+			drivers: []string{"winluks.sys", "btrfs.sys", "winext4.sys"},
+			minimum: 100,
+		},
 	} {
-		sel := selectionOf(t, tc.args...)
-		var encs, systems []string
+		selected := mustSelect(t, test.args)
+		encs, systems := getNames(selected.Encs), getNames(selected.FS)
 
-		for _, e := range sel.Encs {
-			encs = append(encs, e.Name())
+		if selected.IncludeRaw != test.raw || !slices.Equal(encs, test.encs) || !slices.Equal(systems, test.fs) {
+			t.Errorf("%s: raw %v, layers %v, file systems %v", test.args, selected.IncludeRaw, encs, systems)
 		}
 
-		for _, f := range sel.FS {
-			systems = append(systems, f.Name())
+		if drivers := selected.VerifierDrivers(); !slices.Equal(drivers, test.drivers) {
+			t.Errorf("%s: drivers %v, want %v", test.args, drivers, test.drivers)
 		}
 
-		if sel.IncludeRaw != tc.raw || !slices.Equal(encs, tc.encs) || !slices.Equal(systems, tc.fs) {
-			t.Errorf("%v: raw %v, layers %v, file systems %v", tc.args, sel.IncludeRaw, encs, systems)
-		}
-
-		if d := sel.VerifierDrivers(); !slices.Equal(d, tc.drivers) {
-			t.Errorf("%v: drivers %v, want %v", tc.args, d, tc.drivers)
-		}
-
-		if insts, _ := sel.Expand(false); len(insts) < tc.minimum {
-			t.Errorf("%v: %d tests, want at least %d", tc.args, len(insts), tc.minimum)
+		if instances, _ := selected.Expand(false); len(instances) < test.minimum {
+			t.Errorf("%s: %d tests, want at least %d", test.args, len(instances), test.minimum)
 		}
 	}
 }
 
 func TestSelectionOnly(t *testing.T) {
-	insts, _ := selectionOf(t, "--enc", "all", "--fs", "ext4", "--only", "E12,F2[ext4@none]").Expand(false)
-	var names []string
+	instances, _ := mustSelect(t, "--enc all --fs ext4 --only E12,F2[ext4@none]").Expand(false)
 
-	for _, i := range insts {
-		names = append(names, i.Name())
-	}
-
-	if !slices.Equal(names, []string{"F2[ext4@none]", "E12[ext4@none]"}) {
+	if names := getNames(instances); !slices.Equal(names, []string{"F2[ext4@none]", "E12[ext4@none]"}) {
 		t.Fatalf("got %v", names)
 	}
 }
 
 func TestSelectionUnknown(t *testing.T) {
-	for _, args := range [][]string{{"--enc", "rot13"}, {"--fs", "fat"}, {"--only", "F2,F999"}, {"--skip", "F2[ntfs@rot13]"}} {
-		if _, err := parseFlags("list", args).selection(); err == nil {
-			t.Errorf("%v: no error", args)
+	for _, args := range []string{"--enc rot13", "--fs fat", "--only F2,F999", "--skip F2[ntfs@rot13]"} {
+		if _, err := parseFlags("list", strings.Fields(args)).selection(); err == nil {
+			t.Errorf("%s: no error", args)
 		}
 	}
 }
 
-// TestQueueCoversEverything: the parts of tests/queue.txt together run every test that isn't a benchmark, on
-// every file system and layer it can run on, and the low-resources ones under Driver Verifier.
-// leftOut are the basic tests on Windows' own file systems on a plain disk: nothing of ours is in them.
-var leftOut = []string{"F1[ntfs@none]", "F2[ntfs@none]", "F4[ntfs@none]", "F5[ntfs@none]", "F1[exfat@none]", "F2[exfat@none]", "F4[exfat@none]"}
-
+// The parts of tests/queue.txt together run every test that isn't a benchmark, on every file system and layer it can
+// run on, and the low-resources ones under Driver Verifier.
 func TestQueueCoversEverything(t *testing.T) {
-	b, err := os.ReadFile("../../queue.txt")
+	plain, verified := listQueue(t)
+	all := mustSelect(t, "--enc all --fs none,all")
+	instances, _ := all.Expand(false)
+	low, _ := all.Expand(true)
+
+	for _, name := range getNames(instances) {
+		if !slices.Contains(plain, name) && !slices.Contains(leftOut, name) {
+			t.Errorf("no part runs %s", name)
+		}
+	}
+
+	for _, name := range getNames(low) {
+		if !slices.Contains(verified, name) {
+			t.Errorf("no part runs %s", name)
+		}
+	}
+}
+
+// listQueue returns the tests that the parts run without Driver Verifier, and those with failing allocations under it.
+func listQueue(t *testing.T) ([]string, []string) {
+	queue, err := os.ReadFile("../../queue.txt")
 
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	plain, verified := map[string]bool{}, map[string]bool{}
+	var plain, verified []string
 
-	for _, line := range strings.Split(string(b), "\n") {
-		f := strings.Split(line, "|")
+	for _, line := range strings.Split(string(queue), "\n") {
+		fields := strings.Split(line, "|")
 
-		if strings.HasPrefix(line, "#") || len(f) != 4 {
+		if strings.HasPrefix(line, "#") || len(fields) != 4 {
 			continue
 		}
 
-		args := strings.Fields(f[3])
-		sel := selectionOf(t, args...)
-		insts, _ := sel.Expand(false)
+		selected := mustSelect(t, fields[3])
 
-		if !slices.Contains(args, "--verifier") {
-			for _, i := range insts {
-				plain[i.Name()] = true
-			}
-
-			continue
-		}
-
-		low, _ := sel.Expand(true)
-
-		for _, i := range low {
-			verified[i.Name()] = true
+		if strings.Contains(fields[3], "--verifier") {
+			low, _ := selected.Expand(true)
+			verified = append(verified, getNames(low)...)
+		} else {
+			instances, _ := selected.Expand(false)
+			plain = append(plain, getNames(instances)...)
 		}
 	}
 
-	all := selectionOf(t, "--enc", "all", "--fs", "none,all")
-	insts, _ := all.Expand(false)
+	return plain, verified
+}
 
-	for _, i := range insts {
-		if !plain[i.Name()] && !slices.Contains(leftOut, i.Name()) {
-			t.Errorf("no part runs %s", i.Name())
-		}
+func mustSelect(t *testing.T, args string) harness.Selection {
+	t.Helper()
+
+	selected, err := parseFlags("list", strings.Fields(args)).selection()
+
+	if err != nil {
+		t.Fatal(err)
 	}
 
-	low, _ := all.Expand(true)
+	return selected
+}
 
-	for _, i := range low {
-		if !verified[i.Name()] {
-			t.Errorf("no part runs %s", i.Name())
-		}
+func getNames[T interface{ Name() string }](list []T) []string {
+	var names []string
+
+	for _, entry := range list {
+		names = append(names, entry.Name())
 	}
+
+	return names
 }

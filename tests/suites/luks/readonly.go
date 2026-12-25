@@ -33,7 +33,7 @@ func readonlyTrim(c *harness.Ctx) {
 	}
 
 	// the persistent allow-discards flag in the LUKS2 header
-	c.RewriteHeader(ct, func(md map[string]any) { luks.Obj(md, "config")["flags"] = []any{"allow-discards"} })
+	c.RewriteHeader(ct, func(md map[string]any) { luks.GetObject(md, "config")["flags"] = []any{"allow-discards"} })
 
 	n := c.Attach("l9", ct.Path, harness.DiskOpts{NVMe: true})
 	vol := c.Open(fmt.Sprintf("disk%d", n), pw, "--no-letter").Volume
@@ -113,7 +113,7 @@ func trim(c *harness.Ctx, s uint64, allow bool) {
 
 	c.Expect(strings.Contains(out, "TRIM_FAILED"), "a TRIM asking for zeros afterwards wasn't refused: %s", out)
 
-	got := luks.TrimCount(c.ReadStatus())
+	got := luks.ParseTrimCount(c.ReadStatus())
 	mapText := c.ReadText(mapFile)
 
 	c.Close(fmt.Sprint(vol))

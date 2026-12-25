@@ -171,7 +171,7 @@ Remove-Item -Recurse -Force %[1]s; Write-VolumeCache %[3]s -ErrorAction Stop; ex
 
 // chunkTree reads the chunks of a file system, whose devices are images, in the order of their addresses.
 func chunkTree(c *harness.Ctx, devices ...string) []btrfsfs.Chunk {
-	chunks, err := btrfsfs.Chunks(devices...)
+	chunks, err := btrfsfs.ReadChunks(devices...)
 
 	c.Must(err, "reading the chunk tree")
 	c.Expect(len(chunks) >= 3, "the chunk tree has only %d chunks", len(chunks))

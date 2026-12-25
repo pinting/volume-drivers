@@ -36,7 +36,7 @@ func (c *Ctx) Chkdsk(letter string) (bool, string) {
 		return ok, out
 	}
 
-	tolerated, why := c.FS.ChkdskTolerates(out)
+	tolerated, why := c.FS.ToleratesChkdsk(out)
 
 	if tolerated {
 		c.Logf("chkdsk %s: %s", letter, why)
@@ -64,7 +64,7 @@ func (c *Ctx) HostCheckFS(img, what string) {
 
 // HostReadFS reads all files from a plaintext file system image on the host.
 func (c *Ctx) HostReadFS(img string) image.Tree {
-	t, err := c.FS.Read(img, c.Work)
+	t, err := c.FS.ReadFiles(img, c.Work)
 
 	c.Must(err, "reading %s on host", img)
 

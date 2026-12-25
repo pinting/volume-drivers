@@ -130,7 +130,7 @@ func damage(c *harness.Ctx) {
 	damagedMetadata(disk, rng, files.Hash())
 
 	// (the volume may not mount at all, which only WinLUKS' volumes show without failing)
-	if c.Enc.Encrypted() {
+	if c.Enc.IsEncrypted() {
 		files["victim.bin"] = pattern.Bytes(c.Seed, 7401, 3*mib)
 
 		damagedAnywhere(disk, rng, files.Hash())

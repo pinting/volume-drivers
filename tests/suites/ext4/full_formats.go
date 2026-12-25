@@ -29,7 +29,7 @@ func fullFormats(c *harness.Ctx) {
 		{"e22k1", true, []string{"-m", "0", "-b", "1024"}},
 		{"e22ext3", false, []string{"-t", "ext3", "-m", "0"}},
 	} {
-		c.FS = ext4fs.With(f.opts...)
+		c.FS = ext4fs.New(f.opts...)
 
 		fs.FullDisk(c, f.id, f.extents)
 	}

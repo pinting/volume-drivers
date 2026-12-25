@@ -64,7 +64,7 @@ func interop(c *harness.Ctx) {
 
 		desc := fmt.Sprintf("%s (%s-made, %d-byte sectors", tc.id, origin, tc.diskSector)
 
-		if c.Enc.Encrypted() {
+		if c.Enc.IsEncrypted() {
 			desc += ", " + tc.format.String()
 		}
 

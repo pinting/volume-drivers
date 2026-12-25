@@ -17,36 +17,43 @@ import (
 // Compile-time check that Btrfs implements fs.Driver.
 var _ fs.Driver = Btrfs{}
 
-// Uninstall is the command that removes an installed WinBtrfs.
-const Uninstall = `cmd /c "C:\opt\bin\uninstall-winbtrfs.bat <nul 2>&1"`
+// UninstallCommand is the command that removes an installed WinBtrfs.
+const UninstallCommand = `cmd /c "C:\opt\bin\uninstall-winbtrfs.bat <nul 2>&1"`
 
-// Command is the command line tool of WinBtrfs, as installed.
-const Command = `C:\opt\bin\btrfs.exe`
+// ToolPath is the command line tool of WinBtrfs, as installed.
+const ToolPath = `C:\opt\bin\btrfs.exe`
+
+var installerFiles = []string{
+	"btrfs.inf", "btrfs-vol.inf", "install.bat", "uninstall.bat",
+	"btrfs.sys", "shellbtrfs.dll", "ubtrfs.dll", "mkbtrfs.exe", "btrfs.exe",
+}
 
 // PushInstaller copies the WinBtrfs built here, with its install.bat, to a guest directory.
 func PushInstaller(g *vm.Guest, repoRoot, dir string) error {
 	var paths []string
 
-	for _, n := range []string{"btrfs.inf", "btrfs-vol.inf", "install.bat", "uninstall.bat", "btrfs.sys", "shellbtrfs.dll", "ubtrfs.dll", "mkbtrfs.exe", "btrfs.exe"} {
-		paths = append(paths, filepath.Join(repoRoot, "dist", "btrfs", n))
+	for _, name := range installerFiles {
+		paths = append(paths, filepath.Join(repoRoot, "dist", "btrfs", name))
 	}
 
 	return g.Push(dir, paths...)
 }
 
-// Installed checks that the driver runs.
-func (Btrfs) Installed(g *vm.Guest) error {
-	if st := strings.TrimSpace(g.ReadOutput(`(Get-Service btrfs).Status`, time.Minute)); st != "Running" {
-		return fmt.Errorf("WinBtrfs doesn't run: %q", st)
+// CheckInstalled checks that the driver runs.
+func (Btrfs) CheckInstalled(g *vm.Guest) error {
+	status := strings.TrimSpace(g.ReadOutput(`(Get-Service btrfs).Status`, time.Minute))
+
+	if status != "Running" {
+		return fmt.Errorf("WinBtrfs doesn't run: %q", status)
 	}
 
 	return nil
 }
 
-// volumesPS defines Btrfs-Volumes: "\\?\Volume{...}\ {fsid}" for each volume that WinBtrfs
+// volumeFunctions defines Btrfs-Volumes: "\\?\Volume{...}\ {fsid}" for each volume that WinBtrfs
 // made a device for (those of plain, non-removable disks), and Btrfs-Fsid: the id of the file
 // system at a byte offset of a disk, as in the device's name.
-const volumesPS = `
+const volumeFunctions = `
 Add-Type -Namespace WL -Name Dev -MemberDefinition @'
 [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern uint QueryDosDeviceW(string name, System.Text.StringBuilder target, int max);
 [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string name, uint access, int share, IntPtr sa, int disposition, int flags, IntPtr template);
@@ -81,10 +88,8 @@ function Btrfs-Fsid([int]$disk, [long]$off) {
 }
 `
 
-// MountOwnVolume brings the disk online and gives its volume the drive letter: the one that
-// WinBtrfs made, or (removable disks) the partition's own, on which WinBtrfs mounts directly.
-func (Btrfs) MountOwnVolume(g *vm.Guest, disk, part int, letter string) error {
-	_, err := g.MustRunPS(volumesPS+fmt.Sprintf(`
+// mountScript gives the volume of a partition (disk, partition) a letter, and waits for its file system.
+const mountScript = `
 $ErrorActionPreference = 'Stop'
 Set-Disk -Number %[1]d -IsOffline $false -ErrorAction SilentlyContinue
 $p = Get-Partition -DiskNumber %[1]d -PartitionNumber %[2]d
@@ -109,7 +114,12 @@ for ($i = 0; $i -lt 150 -and -not $there; $i++) {
     try { $there = Test-Path %[3]s:\ } catch { $why = "$_" }
 }
 if (-not $there) { throw "no file system at %[3]s: (volume '$vol' of $id; $why): $(@(Btrfs-Volumes) -join ', ')" }
-`, disk, part, letter), 5*time.Minute)
+`
+
+// MountOwnVolume brings the disk online and gives its volume the drive letter: the one that
+// WinBtrfs made, or (removable disks) the partition's own, on which WinBtrfs mounts directly.
+func (Btrfs) MountOwnVolume(g *vm.Guest, disk, part int, letter string) error {
+	_, err := g.MustRunPS(volumeFunctions+fmt.Sprintf(mountScript, disk, part, letter), 5*time.Minute)
 
 	return err
 }
@@ -125,24 +135,34 @@ func (Btrfs) Cleanup(g *vm.Guest, expectCorruption bool) (string, []string) {
 	var err error
 
 	wait.Until(30*time.Second, time.Second, func() bool {
-		var r vm.PSResult
+		left, err = listVolumes(g)
 
-		if r, err = g.RunPS(volumesPS+`"LEFT=" + (@(Btrfs-Volumes) -join ', ')`, 2*time.Minute); err != nil {
-			return true
-		}
-
-		_, left, _ = strings.Cut(r.Stdout, "LEFT=")
-		left = strings.TrimSpace(left)
-
-		return left == ""
+		return err != nil || left == ""
 	})
 
-	switch {
-	case err != nil:
+	if err != nil {
 		return "", []string{"listing WinBtrfs' volumes: " + err.Error()}
-	case left != "":
+	}
+
+	if left != "" {
 		return "", []string{"WinBtrfs still has volumes after disks were unplugged: " + left}
 	}
 
 	return "", nil
+}
+
+func listVolumes(g *vm.Guest) (string, error) {
+	r, err := g.RunPS(volumeFunctions+`"LEFT=" + (@(Btrfs-Volumes) -join ', ')`, 2*time.Minute)
+
+	if err != nil {
+		return "", err
+	}
+
+	_, volumes, ok := strings.Cut(r.Stdout, "LEFT=")
+
+	if !ok {
+		return "", fmt.Errorf("%s", r.Stderr)
+	}
+
+	return strings.TrimSpace(volumes), nil
 }

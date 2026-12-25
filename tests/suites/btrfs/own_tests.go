@@ -158,7 +158,7 @@ func runOwnTests(c *harness.Ctx, id string, layer enc.Layer) (r ownResults) {
 func ownTests(c *harness.Ctx) {
 	plain := c.Cache("btrfs-own-tests", func() any { return runOwnTests(c, "b3p", enc.None{}) }).(ownResults)
 
-	if c.Enc.Encrypted() {
+	if c.Enc.IsEncrypted() {
 		encryptedOwnTests(c, plain)
 
 		return

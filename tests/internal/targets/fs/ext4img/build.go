@@ -19,28 +19,21 @@ import (
 	"volume-drivers.test/internal/common/image"
 )
 
-// run runs a host program that must succeed; returns what it printed.
-func run(argv ...string) (string, error) {
-	r, err := hostexec.Must(nil, argv...)
-
-	return r.Output(), err
-}
-
-// Build makes the profile's image (img, a new file) from the source tree src.
-func Build(p Profile, src, img string) error {
-	os.Remove(img)
-
+// BuildImage makes the profile's image (img, a new file) from the source tree src.
+func BuildImage(p Profile, src, img string) error {
 	if err := image.CreateSparse(img, int64(p.SizeMB)<<20); err != nil {
 		return err
 	}
 
-	if _, err := run(slices.Concat([]string{"mkfs.ext4", "-F", "-q", "-L", "e4test"}, p.Mkfs, []string{"-d", src, img})...); err != nil {
+	mkfs := slices.Concat([]string{"mkfs.ext4", "-F", "-q", "-L", "e4test"}, p.Mkfs, []string{"-d", src, img})
+
+	if _, err := run(mkfs...); err != nil {
 		return err
 	}
 
 	// (e2fsck's exit code says that it corrected something; the last one tells whether all is well)
 	if p.Fix {
-		exec.Command("e2fsck", "-fy", img).Run()
+		_ = exec.Command("e2fsck", "-fy", img).Run()
 	}
 
 	if p.Tune != nil {
@@ -49,14 +42,14 @@ func Build(p Profile, src, img string) error {
 		}
 	}
 
-	for _, c := range p.Debugfs {
-		if _, err := run("debugfs", "-w", "-R", c, img); err != nil {
+	for _, command := range p.Debugfs {
+		if _, err := run("debugfs", "-w", "-R", command, img); err != nil {
 			return err
 		}
 	}
 
 	if p.Rehash {
-		exec.Command("e2fsck", "-fyD", img).Run()
+		_ = exec.Command("e2fsck", "-fyD", img).Run()
 	}
 
 	_, err := run("e2fsck", "-fn", img)
@@ -66,9 +59,9 @@ func Build(p Profile, src, img string) error {
 
 var blockSizeRE = regexp.MustCompile(`(?m)^Block size: *(\d+)$`)
 
-// DirtyJournal logs a transaction with debugfs that replaces a.txt's data block with
+// MakeJournalDirty logs a transaction with debugfs that replaces a.txt's data block with
 // "J"s, leaving the journal to be recovered (needs_recovery).
-func DirtyJournal(img string) error {
+func MakeJournalDirty(img string) error {
 	stat, err := run("debugfs", "-R", "stat /a.txt", img)
 
 	if err != nil {
@@ -81,19 +74,12 @@ func DirtyJournal(img string) error {
 		return fmt.Errorf("no extent in\n%s", stat)
 	}
 
-	super, err := run("dumpe2fs", "-h", img)
+	size, err := readBlockSize(img)
 
 	if err != nil {
 		return err
 	}
 
-	m := blockSizeRE.FindStringSubmatch(super)
-
-	if m == nil {
-		return fmt.Errorf("no block size in\n%s", super)
-	}
-
-	size, _ := strconv.Atoi(m[1])
 	block := img + ".blk"
 
 	defer os.Remove(block)
@@ -112,7 +98,9 @@ func DirtyJournal(img string) error {
 		return err
 	}
 
-	if super, err = run("dumpe2fs", "-h", img); err != nil {
+	super, err := run("dumpe2fs", "-h", img)
+
+	if err != nil {
 		return err
 	}
 
@@ -123,27 +111,56 @@ func DirtyJournal(img string) error {
 	return nil
 }
 
+func readBlockSize(img string) (int, error) {
+	super, err := run("dumpe2fs", "-h", img)
+
+	if err != nil {
+		return 0, err
+	}
+
+	found := blockSizeRE.FindStringSubmatch(super)
+
+	if found == nil {
+		return 0, fmt.Errorf("no block size in\n%s", super)
+	}
+
+	return strconv.Atoi(found[1])
+}
+
 // BuildWalker builds e4walk (the core for the host, tests/unit/ext4/host) into out;
 // sanitize (may be empty) is what -fsanitize= takes.
 func BuildWalker(repo, out, sanitize string) error {
 	core := filepath.Join(repo, "ext4", "src", "core")
 	host := filepath.Join(repo, "tests", "unit", "ext4", "host")
-	args := []string{"-O1", "-g", "-Wall", "-Wextra", "-Wno-unused-parameter", "-Wno-sign-compare", "-Werror", "-Wno-error=tsan",
-		"-I" + core, "-I" + host, "-o", out}
+	args := []string{
+		"gcc", "-O1", "-g", "-Wall", "-Wextra", "-Wno-unused-parameter", "-Wno-sign-compare", "-Werror", "-Wno-error=tsan",
+		"-I" + core, "-I" + host, "-o", out,
+	}
 
 	if sanitize != "" {
 		args = append(args, "-fsanitize="+sanitize, "-fno-sanitize-recover=undefined", "-fno-omit-frame-pointer")
 	}
 
-	srcs, _ := filepath.Glob(filepath.Join(core, "*.c"))
-	hsrcs, _ := filepath.Glob(filepath.Join(host, "*.c"))
-	args = append(args, hsrcs...)
-	args = append(args, srcs...)
-	args = append(args, "-lpthread")
+	for _, dir := range []string{host, core} {
+		sources, err := filepath.Glob(filepath.Join(dir, "*.c"))
 
-	if _, err := run(append([]string{"gcc"}, args...)...); err != nil {
-		return fmt.Errorf("building e4walk: %w", err)
+		if err != nil {
+			return err
+		}
+
+		args = append(args, sources...)
+	}
+
+	if _, err := run(append(args, "-lpthread")...); err != nil {
+		return fmt.Errorf("failed to build e4walk: %w", err)
 	}
 
 	return nil
+}
+
+// run runs a host program that must succeed; returns what it printed.
+func run(argv ...string) (string, error) {
+	r, err := hostexec.Must(nil, argv...)
+
+	return r.Output(), err
 }

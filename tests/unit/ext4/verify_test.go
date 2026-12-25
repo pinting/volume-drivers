@@ -76,7 +76,7 @@ func walkImage(t *testing.T, walker string, sector int, img string) ext4img.Tree
 		t.Fatalf("e4walk walk: exit %d\n%s", code, tail(se))
 	}
 
-	tr, err := ext4img.Parse(out)
+	tr, err := ext4img.ParseManifest(out)
 
 	if err != nil {
 		t.Fatal(err)

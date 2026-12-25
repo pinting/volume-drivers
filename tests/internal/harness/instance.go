@@ -44,7 +44,7 @@ func (i Instance) findSkipReason() string {
 	test := i.Test
 
 	if i.FS != nil && test.SkipOn != nil {
-		if why := test.SkipOn(i.FS.Name(), i.Enc.Encrypted()); why != "" {
+		if why := test.SkipOn(i.FS.Name(), i.Enc.IsEncrypted()); why != "" {
 			return why
 		}
 	}

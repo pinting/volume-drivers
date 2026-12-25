@@ -12,13 +12,13 @@ import (
 func TestRegistry(t *testing.T) {
 	none, err := enc.Lookup("none")
 
-	if err != nil || none.Encrypted() || none.Name() != "none" || none.DriverName() != "" {
+	if err != nil || none.IsEncrypted() || none.Name() != "none" || none.DriverName() != "" {
 		t.Fatalf("unexpected none layer: %v, err=%v", none, err)
 	}
 
 	luksLayer, err := enc.Lookup("LUKS")
 
-	if err != nil || !luksLayer.Encrypted() || luksLayer.DriverName() != "winluks.sys" {
+	if err != nil || !luksLayer.IsEncrypted() || luksLayer.DriverName() != "winluks.sys" {
 		t.Fatalf("unexpected luks layer: %v, err=%v", luksLayer, err)
 	}
 

@@ -78,7 +78,7 @@ func newProfileTests(t *testing.T) *profileTests {
 	t.Helper()
 
 	walker := e4walk(t)
-	dir, err := ext4img.SourceRoot()
+	dir, err := ext4img.CreateSourceRoot()
 
 	if err != nil {
 		t.Fatal(err)
@@ -100,7 +100,7 @@ func (pt *profileTests) source(t *testing.T, p ext4img.Profile) string {
 	if !ok {
 		dir = filepath.Join(pt.root, p.SourceKey())
 
-		if err := ext4img.MakeSource(dir, p.O); err != nil {
+		if err := ext4img.CreateSource(dir, p.Source); err != nil {
 			t.Fatal(err)
 		}
 
@@ -114,7 +114,7 @@ func (pt *profileTests) source(t *testing.T, p ext4img.Profile) string {
 func (pt *profileTests) image(t *testing.T, p ext4img.Profile, img string) ext4img.Tree {
 	t.Helper()
 
-	if err := ext4img.Build(p, pt.source(t, p), img); err != nil {
+	if err := ext4img.BuildImage(p, pt.source(t, p), img); err != nil {
 		t.Fatal(err)
 	}
 
@@ -125,7 +125,7 @@ func (pt *profileTests) image(t *testing.T, p ext4img.Profile, img string) ext4i
 func profilesNamed(t *testing.T, names []string) (profiles []ext4img.Profile) {
 	t.Helper()
 
-	for _, p := range ext4img.Profiles() {
+	for _, p := range ext4img.ListProfiles() {
 		if slices.Contains(names, p.Name) {
 			profiles = append(profiles, p)
 		}
@@ -234,7 +234,7 @@ func tail(s string) string {
 }
 
 func crcOf(b []byte) string {
-	return ext4img.CrcOf(b)
+	return ext4img.ComputeCRC(b)
 }
 
 // expect reads the source tree as the core should see it.
@@ -261,7 +261,7 @@ func expect(t *testing.T, root string) ext4img.Tree {
 		case syscall.S_IFREG:
 			e.Typ = 'f'
 
-			if e.Content, err = ext4img.CrcOfFile(p); err != nil {
+			if e.Content, err = ext4img.ComputeFileCRC(p); err != nil {
 				return err
 			}
 		case syscall.S_IFDIR:
@@ -277,7 +277,7 @@ func expect(t *testing.T, root string) ext4img.Tree {
 		}
 
 		if e.Typ != 'l' {
-			e.Xattrs = ext4img.UserXattrs(p)
+			e.Xattrs = ext4img.ReadUserXattrs(p)
 		}
 
 		out[filepath.ToSlash(rel)] = e

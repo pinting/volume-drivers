@@ -13,12 +13,11 @@ package fs
 import (
 	"errors"
 	"fmt"
-	"regexp"
-	"sort"
 	"strings"
 	"time"
 
 	"volume-drivers.test/internal/common/image"
+	"volume-drivers.test/internal/common/registry"
 	"volume-drivers.test/internal/common/report"
 	"volume-drivers.test/internal/runtime/vm"
 )
@@ -62,14 +61,14 @@ type FileSystem interface {
 	Mkfs(img string, size int64, label string, sector int, files image.Files) error
 	// Check runs the host's consistency checker (read-only).
 	Check(img string) (ok bool, output string, err error)
-	// Read returns the files of an image as the host reads them (work: scratch directory).
-	Read(img, work string) (image.Tree, error)
+	// ReadFiles returns the files of an image as the host reads them (work: scratch directory).
+	ReadFiles(img, work string) (image.Tree, error)
 	// VerifyLayout checks the on-disk structures at both ends of a volume of size bytes
 	// (for volumes too big to read whole: read gets byte ranges).
 	VerifyLayout(read func(off, n int64) ([]byte, error), size int64, sector int) error
-	// ChkdskTolerates says whether a read-only chkdsk that reported problems only reported
+	// ToleratesChkdsk says whether a read-only chkdsk that reported problems only reported
 	// ones known to be harmless for an image made by the host tools; why: a log line.
-	ChkdskTolerates(output string) (ok bool, why string)
+	ToleratesChkdsk(output string) (ok bool, why string)
 }
 
 // Driver is an optional interface implemented by third-party Windows file system drivers
@@ -77,8 +76,8 @@ type FileSystem interface {
 // volume devices, and expose diagnostic logs and leak counters.
 type Driver interface {
 	FileSystem
-	// Installed checks that the driver runs in the test VM.
-	Installed(g *vm.Guest) error
+	// CheckInstalled checks that the driver runs in the test VM.
+	CheckInstalled(g *vm.Guest) error
 	// Cleanup verifies the driver holds no leaked mounts/devices/pool after disks are unplugged.
 	Cleanup(g *vm.Guest, expectCorruption bool) (driverLog string, problems []string)
 	// MountOwnVolume waits for the driver's auto-mounted volume on (disk, part) and assigns letter.
@@ -107,91 +106,47 @@ func TakeOffline(g *vm.Guest, disk int, letter string) error {
 // ErrNoHostFiles is returned by Mkfs when the host tools can't add files.
 var ErrNoHostFiles = errors.New("the host tools can't put files into this file system")
 
-var registry = map[string]FileSystem{}
+var registered = registry.New[FileSystem]("file system")
 
-// Register adds a FileSystem implementation to the global registry.
+// Register adds a file system to those under test.
 func Register(f FileSystem) {
-	registry[f.Name()] = f
+	registered.Register(f)
 }
 
 // Lookup finds a file system by name (case-insensitive).
 func Lookup(name string) (FileSystem, error) {
-	f, ok := registry[strings.ToLower(name)]
-
-	if !ok {
-		return nil, fmt.Errorf("unknown file system %q (known: %s)", name, strings.Join(Names(), ", "))
-	}
-
-	return f, nil
+	return registered.Lookup(name)
 }
 
-// Names lists the registered file systems.
-func Names() []string {
-	var n []string
-
-	for k := range registry {
-		n = append(n, k)
-	}
-
-	sort.Strings(n)
-
-	return n
+// ListNames returns the names of all file systems in sorted order.
+func ListNames() []string {
+	return registered.ListNames()
 }
 
-// All returns every registered file system in name order.
-func All() []FileSystem {
-	names := Names()
-	out := make([]FileSystem, 0, len(names))
-
-	for _, n := range names {
-		out = append(out, registry[n])
-	}
-
-	return out
+// List returns all file systems in the order of their names.
+func List() []FileSystem {
+	return registered.List()
 }
 
-// Drivers returns all registered file systems that implement Driver.
-func Drivers() []Driver {
-	var out []Driver
+// ListDrivers returns all registered file systems that implement Driver.
+func ListDrivers() []Driver {
+	var drivers []Driver
 
-	for _, f := range All() {
-		if d, ok := f.(Driver); ok {
-			out = append(out, d)
+	for _, f := range List() {
+		if driver, ok := f.(Driver); ok {
+			drivers = append(drivers, driver)
 		}
 	}
 
-	return out
+	return drivers
 }
 
-// Label cuts a volume label to the 11 characters that every file system takes.
-func Label(s string) string {
+// CutLabel cuts a volume label to the 11 characters that every file system takes.
+func CutLabel(s string) string {
 	return s[:min(len(s), 11)]
 }
 
-// Recognized is how winluks.exe reports a volume it opened with this file system on it.
-func Recognized(f FileSystem, openOutput string) bool {
+// IsRecognized says whether winluks.exe reported a volume it opened with this file system on it.
+func IsRecognized(f FileSystem, openOutput string) bool {
 	return strings.Contains(openOutput, f.Windows())
-}
-
-// lines tolerated in a read-only chkdsk of a healthy volume (any file system)
-var chkdskCommon = []*regexp.Regexp{
-	regexp.MustCompile(`^The type of the file system is \w+\.$`),
-	regexp.MustCompile(`^Volume label is `),
-	regexp.MustCompile(`^WARNING!  /F parameter not specified\.$`),
-	regexp.MustCompile(`^Running CHKDSK in read-only mode\.$`),
-	regexp.MustCompile(`^Total duration: `),
-	regexp.MustCompile(`^CHKDSK_RC=3$`),
-}
-
-// ChkdskNormalLine reports whether line matches either a common chkdsk line or one of extra.
-func ChkdskNormalLine(l string, extra []*regexp.Regexp) bool {
-	for _, set := range [][]*regexp.Regexp{chkdskCommon, extra} {
-		for _, re := range set {
-			if re.MatchString(strings.TrimSpace(l)) {
-				return true
-			}
-		}
-	}
-
-	return false
 }

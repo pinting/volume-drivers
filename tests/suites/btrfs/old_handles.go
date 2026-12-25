@@ -28,7 +28,7 @@ func init() {
 }
 
 func oldHandles(c *harness.Ctx) {
-	c.FS = btrfsfs.With("--inode-flags", "nodatasum:plain.bin")
+	c.FS = btrfsfs.New("--inode-flags", "nodatasum:plain.bin")
 	files := image.Files{"plain.bin": pattern.Bytes(c.Seed, 2700, 3*mib+123), "other.bin": pattern.Bytes(c.Seed, 2701, mib)}
 	v := c.NewVolume(harness.VolumeSpec{ID: "b27", Size: 400 * mib, HostFiles: files})
 	var wrong []string

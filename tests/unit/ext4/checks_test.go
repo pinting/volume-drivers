@@ -87,7 +87,7 @@ func checkCasefold(t *testing.T, walker, img string) {
 // and the block of a.txt's inode (so its size changes); the core must replay it into
 // memory (read-only) and show the new contents; e2fsck's replay must agree.
 func checkJournalReplay(t *testing.T, walker, img string) {
-	if err := ext4img.DirtyJournal(img); err != nil {
+	if err := ext4img.MakeJournalDirty(img); err != nil {
 		t.Fatal(err)
 	}
 

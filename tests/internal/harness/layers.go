@@ -181,14 +181,14 @@ func installDrivers(m *vm.Machine, dist string, tools []string) error {
 
 // CheckInstalled checks that each of the drivers is there and has started well.
 func CheckInstalled(guest *vm.Guest) error {
-	for _, layer := range enc.All() {
-		if err := layer.Installed(guest); err != nil {
+	for _, layer := range enc.List() {
+		if err := layer.CheckInstalled(guest); err != nil {
 			return err
 		}
 	}
 
-	for _, driver := range targetfs.Drivers() {
-		if err := driver.Installed(guest); err != nil {
+	for _, driver := range targetfs.ListDrivers() {
+		if err := driver.CheckInstalled(guest); err != nil {
 			return err
 		}
 	}

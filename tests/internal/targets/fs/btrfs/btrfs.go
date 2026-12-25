@@ -15,6 +15,8 @@ import (
 	"volume-drivers.test/internal/targets/fs"
 )
 
+var le = binary.LittleEndian
+
 // Btrfs is Btrfs under WinBtrfs (a third party's driver, tested as it is shipped here):
 // made by btrfs-progs' mkfs.btrfs as current distributions make it, checked by btrfs check
 // (with the checksums of all data) and read back by btrfs restore. Volumes are made on the
@@ -24,9 +26,9 @@ type Btrfs struct {
 	opts []string // extra mkfs.btrfs options
 }
 
-// With returns Btrfs that is made with extra mkfs.btrfs options.
-func With(opts ...string) Btrfs {
-	return Btrfs{opts}
+// New returns Btrfs that is made with extra mkfs.btrfs options.
+func New(opts ...string) Btrfs {
+	return Btrfs{opts: opts}
 }
 
 func init() {
@@ -36,20 +38,32 @@ func init() {
 func (Btrfs) Name() string {
 	return "btrfs"
 }
+
 func (Btrfs) Windows() string {
 	return "Btrfs"
 }
+
 func (Btrfs) DriverName() string {
 	return "btrfs.sys"
 }
+
 func (Btrfs) Caps() fs.Caps {
-	return fs.Caps{ACLs: true, Streams: true, Sparse: true, HostFiles: true, HostOnly: true,
-		PartType: 0x83, OwnVolumes: true, Trim: true, Journaled: true,
+	return fs.Caps{
+		Journaled:  true,
+		ACLs:       true,
+		Streams:    true,
+		Sparse:     true,
+		HostFiles:  true,
+		HostOnly:   true,
+		PartType:   0x83,
+		OwnVolumes: true,
+		Trim:       true,
 		// (it writes everything to new places, and what it has freed stays taken for half a minute)
-		MinSize: 1 << 30}
+		MinSize: 1 << 30,
+	}
 }
 
-func (Btrfs) ChkdskTolerates(string) (bool, string) {
+func (Btrfs) ToleratesChkdsk(string) (bool, string) {
 	return false, ""
 }
 
@@ -109,9 +123,9 @@ func (Btrfs) Check(img string) (bool, string, error) {
 	return r.Code == 0, r.Output(), nil
 }
 
-// Read extracts every file with btrfs restore. Symlinks appear as "symlink:" + their target;
+// ReadFiles extracts every file with btrfs restore. Symlinks appear as "symlink:" + their target;
 // the directories Windows manages itself are left out.
-func (Btrfs) Read(img, work string) (image.Tree, error) {
+func (Btrfs) ReadFiles(img, work string) (image.Tree, error) {
 	out, err := Restore(img, work)
 
 	if err != nil {
@@ -133,25 +147,25 @@ func (Btrfs) VerifyLayout(read func(off, n int64) ([]byte, error), size int64, s
 			break
 		}
 
-		sb, err := read(off, 4096)
+		super, err := read(off, 4096)
 
 		if err != nil {
 			return err
 		}
 
-		le := binary.LittleEndian
-
-		if string(sb[0x40:0x48]) != "_BHRfS_M" || int64(le.Uint64(sb[0x30:])) != off {
+		if string(super[0x40:0x48]) != "_BHRfS_M" || int64(le.Uint64(super[0x30:])) != off {
 			return fmt.Errorf("no Btrfs superblock at byte %d", off)
 		}
 
-		if total := int64(le.Uint64(sb[0x70:])); total > size || total < size-size/16 {
+		if total := int64(le.Uint64(super[0x70:])); total > size || total < size-size/16 {
 			return fmt.Errorf("superblock at byte %d: %d bytes for a %d-byte volume", off, total, size)
 		}
 
 		if fsid == nil {
-			fsid = sb[0x20:0x30]
-		} else if !bytes.Equal(fsid, sb[0x20:0x30]) {
+			fsid = super[0x20:0x30]
+		}
+
+		if !bytes.Equal(fsid, super[0x20:0x30]) {
 			return fmt.Errorf("superblock at byte %d: another file system's", off)
 		}
 	}

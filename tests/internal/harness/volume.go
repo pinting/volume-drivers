@@ -52,7 +52,7 @@ type Volume struct {
 
 // Encrypted reports whether the volume sits on an encrypted block layer.
 func (v *Volume) Encrypted() bool {
-	return v.Enc.Encrypted()
+	return v.Enc.IsEncrypted()
 }
 
 // NewVolume prepares a disk on the selected encryption layer, attaches it to the VM,
@@ -102,7 +102,7 @@ func (c *Ctx) completeSpec(spec VolumeSpec) VolumeSpec {
 	}
 
 	caps := c.FS.Caps()
-	spec.Label = fs.Label(spec.Label)
+	spec.Label = fs.CutLabel(spec.Label)
 	spec.Size = max(spec.Size, caps.MinSize)
 	spec.HostMade = spec.HostMade || caps.HostOnly // (Windows can't format these)
 
@@ -245,7 +245,7 @@ func (v *Volume) Path(rel string) string {
 
 // Size returns the file system's usable byte size.
 func (v *Volume) Size() int64 {
-	n, err := v.Enc.FSSize(v.Prepared)
+	n, err := v.Enc.ReadFSSize(v.Prepared)
 
 	v.c.Must(err, "reading volume size of %s", v.Spec.ID)
 

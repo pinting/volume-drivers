@@ -17,221 +17,203 @@ import (
 // The host's own sector crypto (used to check what the driver wrote far out on volumes too
 // big to decrypt whole) must agree with cryptsetup on every format the suite uses.
 func TestCrypterAgreesWithCryptsetup(t *testing.T) {
-	if _, err := exec.LookPath("cryptsetup"); err != nil {
-		t.Skip("no cryptsetup")
-	}
+	requireCryptsetup(t)
 
 	formats := []Format{
-		LUKS2("aes-xts-plain64", 512, 4096), LUKS2("aes-xts-plain64", 256, 512), LUKS2("aes-cbc-essiv:sha256", 256, 4096),
-		LUKS2("aes-cbc-essiv:sha256", 192, 4096), LUKS2("aes-xts-plain", 512, 4096), LUKS2("aes-cbc-plain64", 128, 2048),
-		LUKS1("aes-xts-plain64", 512, "sha512"), LUKS1("aes-cbc-essiv:sha256", 256, "sha256"), LUKS1("aes-cbc-plain", 256, "sha1"),
+		LUKS2("aes-xts-plain64", 512, 4096),
+		LUKS2("aes-xts-plain64", 256, 512),
+		LUKS2("aes-cbc-essiv:sha256", 256, 4096),
+		LUKS2("aes-cbc-essiv:sha256", 192, 4096),
+		LUKS2("aes-xts-plain", 512, 4096),
+		LUKS2("aes-cbc-plain64", 128, 2048),
+		LUKS1("aes-xts-plain64", 512, "sha512"),
+		LUKS1("aes-cbc-essiv:sha256", 256, "sha256"),
+		LUKS1("aes-cbc-plain", 256, "sha1"),
 	}
 
+	for i, format := range formats {
+		t.Run(format.String(), func(t *testing.T) { compareWithCryptsetup(t, format, uint64(100+i)) })
+	}
+}
+
+func compareWithCryptsetup(t *testing.T, format Format, seed uint64) {
 	const size = 4 << 20
 
-	for i, f := range formats {
-		t.Run(f.String(), func(t *testing.T) {
-			dir := t.TempDir()
-			plain := filepath.Join(dir, "plain.img")
-			seed := uint64(100 + i)
+	dir := t.TempDir()
+	plain := filepath.Join(dir, "plain.img")
 
-			if err := pattern.WriteImage(plain, size, seed); err != nil {
-				t.Fatal(err)
-			}
+	check(t, pattern.WriteImage(plain, size, seed))
 
-			c, err := Create("t", filepath.Join(dir, "c.luks"), []byte("pw"), f, size, plain)
+	c, err := Create("t", filepath.Join(dir, "c.luks"), []byte("pw"), format, size, plain)
 
-			if err != nil {
-				t.Fatal(err)
-			}
+	check(t, err)
 
-			for _, r := range [][2]int64{{0, 64 << 10}, {1 << 20, 8 << 10}, {size - 16<<10, 16 << 10}} {
-				got, err := c.DecryptRegion(r[0], r[1], "", 0)
+	regions := []region{
+		{off: 0, length: 64 << 10},
+		{off: 1024, length: 1024}, // inside an encryption sector (an ext4 superblock)
+		{off: 1 << 20, length: 8 << 10},
+		{off: size - 16<<10, length: 16 << 10},
+	}
 
-				if err != nil {
-					t.Fatal(err)
-				}
+	for _, r := range regions {
+		got, err := c.DecryptRegion(r.off, r.length, "", 0)
 
-				if !bytes.Equal(got, pattern.Uniform(seed, uint64(r[0]/512), int(r[1]/512), 0)) {
-					t.Errorf("decrypting %d+%d disagrees with cryptsetup", r[0], r[1])
-				}
-			}
+		check(t, err)
 
-			// a region inside an encryption sector (an ext4 superblock: 1 KiB at 1 KiB)
-			if got, err := c.DecryptRegion(1024, 1024, "", 0); err != nil {
-				t.Fatal(err)
-			} else if !bytes.Equal(got, pattern.Uniform(seed, 0, 4, 0)[1024:2048]) {
-				t.Errorf("decrypting 1024+1024 gives the wrong bytes")
-			}
+		if !bytes.Equal(got, r.pattern(seed, 0)) {
+			t.Errorf("decrypting %d+%d gives the wrong bytes", r.off, r.length)
+		}
+	}
 
-			// and the other way round: what the host encrypts, cryptsetup decrypts
-			data := pattern.Uniform(seed, 2048, 32, 5)
+	// the other way round: what the host encrypts, cryptsetup decrypts
+	changed := region{off: 1 << 20, length: 16 << 10}
 
-			if err := c.EncryptRegion(1<<20, data); err != nil {
-				t.Fatal(err)
-			}
+	check(t, c.EncryptRegion(changed.off, changed.pattern(seed, 5)))
 
-			out := filepath.Join(dir, "dec.img")
+	byCryptsetup := filepath.Join(dir, "cryptsetup.img")
 
-			if err := c.DecryptWithCryptsetup(out, "", 0); err != nil {
-				t.Fatal(err)
-			}
+	check(t, c.DecryptWithCryptsetup(byCryptsetup, "", 0))
 
-			got, err := image.ReadAt(out, 1<<20, int64(len(data)))
+	if !bytes.Equal(changed.read(t, byCryptsetup), changed.pattern(seed, 5)) {
+		t.Errorf("cryptsetup doesn't decrypt what the host encrypted")
+	}
 
-			if err != nil {
-				t.Fatal(err)
-			}
+	for _, r := range []region{regions[0], regions[3]} {
+		if !bytes.Equal(r.read(t, byCryptsetup), r.pattern(seed, 0)) {
+			t.Errorf("cryptsetup decrypts the payload Create encrypted wrongly at %d+%d", r.off, r.length)
+		}
+	}
 
-			if !bytes.Equal(got, data) {
-				t.Errorf("cryptsetup doesn't decrypt what the host encrypted")
-			}
+	byHost := filepath.Join(dir, "host.img")
 
-			// DecryptTo (the host's cipher, holes left out) agrees with cryptsetup
-			out2 := filepath.Join(dir, "dec2.img")
+	check(t, c.DecryptTo(byHost, "", 0))
 
-			if err := c.DecryptTo(out2, "", 0); err != nil {
-				t.Fatal(err)
-			}
-
-			a, err := image.ReadAt(out, 0, size)
-
-			if err != nil {
-				t.Fatal(err)
-			}
-
-			b, err := image.ReadAt(out2, 0, size)
-
-			if err != nil {
-				t.Fatal(err)
-			}
-
-			if !bytes.Equal(a, b) {
-				t.Errorf("DecryptTo disagrees with cryptsetup")
-			}
-
-			// Create encrypted the payload with the host's cipher: cryptsetup reads it back
-			for _, r := range [][2]int64{{0, 64 << 10}, {size - 16<<10, 16 << 10}} {
-				if !bytes.Equal(a[r[0]:r[0]+r[1]], pattern.Uniform(seed, uint64(r[0]/512), int(r[1]/512), 0)) {
-					t.Errorf("cryptsetup decrypts the payload Create encrypted wrongly at %d+%d", r[0], r[1])
-				}
-			}
-		})
+	if hash(t, byHost) != hash(t, byCryptsetup) {
+		t.Errorf("DecryptTo disagrees with cryptsetup")
 	}
 }
 
 // A sparse plaintext stays sparse in the container: only what holds data is encrypted.
 func TestSparsePayload(t *testing.T) {
-	if _, err := exec.LookPath("cryptsetup"); err != nil {
-		t.Skip("no cryptsetup")
-	}
+	requireCryptsetup(t)
 
 	const size = 1 << 30
+
 	dir := t.TempDir()
 	plain := filepath.Join(dir, "plain.img")
-
-	if err := image.CreateSparse(plain, size); err != nil {
-		t.Fatal(err)
+	parts := []region{
+		{off: 4096, length: 8 << 10},
+		{off: 500 << 20, length: 128 << 10}, // zeros: they are data, unlike a hole
+		{off: size - 8192, length: 8192},
 	}
 
-	data := pattern.Uniform(7, 0, 16, 0)
-	zeros := make([]byte, 128<<10) // written zeros are data, unlike a hole
-
-	for _, w := range []struct {
-		off int64
-		b   []byte
-	}{{4096, data}, {500 << 20, zeros}, {size - 8192, data[:8192]}} {
-		if err := image.WriteAt(plain, w.off, w.b); err != nil {
-			t.Fatal(err)
-		}
-	}
+	check(t, image.CreateSparse(plain, size))
+	check(t, image.WriteAt(plain, parts[0].off, parts[0].pattern(7, 0)))
+	check(t, image.WriteAt(plain, parts[1].off, make([]byte, parts[1].length)))
+	check(t, image.WriteAt(plain, parts[2].off, parts[2].pattern(7, 0)))
 
 	c, err := Create("t", filepath.Join(dir, "c.luks"), []byte("pw"), LUKS2("aes-xts-plain64", 512, 4096), size, plain)
 
-	if err != nil {
-		t.Fatal(err)
-	}
+	check(t, err)
 
-	var st syscall.Stat_t
+	var stat syscall.Stat_t
 
-	if err := syscall.Stat(c.Path, &st); err != nil {
-		t.Fatal(err)
-	}
+	check(t, syscall.Stat(c.Path, &stat))
 
-	if mib := st.Blocks * 512 >> 20; mib > 32 {
+	if mib := stat.Blocks * 512 >> 20; mib > 32 {
 		t.Errorf("the container takes %d MiB for a few KiB of data", mib)
 	}
 
-	for _, r := range [][2]int64{{4096, int64(len(data))}, {500 << 20, int64(len(zeros))}, {size - 8192, 8192}} {
-		got, err := c.DecryptRegion(r[0], r[1], "", 0)
+	for _, r := range parts {
+		got, err := c.DecryptRegion(r.off, r.length, "", 0)
 
-		if err != nil {
-			t.Fatal(err)
+		check(t, err)
+
+		if !bytes.Equal(got, r.read(t, plain)) {
+			t.Errorf("%d+%d doesn't decrypt to the plaintext", r.off, r.length)
 		}
 
-		want, _ := image.ReadAt(plain, r[0], r[1])
-
-		if !bytes.Equal(got, want) {
-			t.Errorf("%d+%d doesn't decrypt to the plaintext", r[0], r[1])
-		}
-
-		raw, _ := image.ReadAt(c.Path, c.DataOffset+r[0], r[1])
-
-		if image.IsZero(raw) {
-			t.Errorf("%d+%d wasn't encrypted", r[0], r[1])
+		if image.IsZero(region{off: c.DataOffset + r.off, length: r.length}.read(t, c.Path)) {
+			t.Errorf("%d+%d wasn't encrypted", r.off, r.length)
 		}
 	}
 
-	out := filepath.Join(dir, "dec.img")
+	decrypted := filepath.Join(dir, "dec.img")
 
-	if err := c.DecryptTo(out, "", 0); err != nil {
-		t.Fatal(err)
-	}
+	check(t, c.DecryptTo(decrypted, "", 0))
 
-	if a, b := mustHash(t, plain), mustHash(t, out); a != b {
+	if hash(t, plain) != hash(t, decrypted) {
 		t.Errorf("DecryptTo doesn't give the sparse plaintext back")
 	}
 
-	// MoveTo gives the same, keeps the header and frees the rest
-	header := func() string {
-		h, err := image.HashRegion(c.Path, 0, c.DataOffset)
+	checkMoveTo(t, c, plain)
+}
 
-		if err != nil {
-			t.Fatal(err)
-		}
+// checkMoveTo: it gives the plaintext too, keeps the header and frees the rest.
+func checkMoveTo(t *testing.T, c *Container, plain string) {
+	moved := c.Path + ".moved"
+	header, err := image.HashRegion(c.Path, 0, c.DataOffset)
 
-		return h
-	}
+	check(t, err)
+	check(t, c.MoveTo(moved))
 
-	before, moved := header(), filepath.Join(dir, "moved.img")
-
-	if err := c.MoveTo(moved); err != nil {
-		t.Fatal(err)
-	}
-
-	if a, b := mustHash(t, plain), mustHash(t, moved); a != b {
+	if hash(t, plain) != hash(t, moved) {
 		t.Errorf("MoveTo doesn't give the sparse plaintext back")
 	}
 
-	if header() != before {
+	after, err := image.HashRegion(c.Path, 0, c.DataOffset)
+
+	check(t, err)
+
+	if after != header {
 		t.Errorf("MoveTo changed the header")
 	}
 
-	if err := image.VisitData(c.Path, c.DataOffset, size, func(off, n int64) error {
+	check(t, image.VisitData(c.Path, c.DataOffset, c.PayloadSize, func(off, n int64) error {
 		t.Errorf("MoveTo left %d bytes at %d", n, off)
 
 		return nil
-	}); err != nil {
+	}))
+}
+
+// region is a part of a payload.
+type region struct {
+	off    int64
+	length int64
+}
+
+func (r region) pattern(seed, generation uint64) []byte {
+	first, end := r.off/pattern.UnitSize, (r.off+r.length)/pattern.UnitSize
+
+	return pattern.Uniform(seed, uint64(first), int(end-first), generation)
+}
+
+func (r region) read(t *testing.T, path string) []byte {
+	data, err := image.ReadAt(path, r.off, r.length)
+
+	check(t, err)
+
+	return data
+}
+
+func requireCryptsetup(t *testing.T) {
+	if _, err := exec.LookPath("cryptsetup"); err != nil {
+		t.Skip("no cryptsetup")
+	}
+}
+
+func check(t *testing.T, err error) {
+	t.Helper()
+
+	if err != nil {
 		t.Fatal(err)
 	}
 }
 
-func mustHash(t *testing.T, p string) string {
-	h, err := image.HashFile(p)
+func hash(t *testing.T, path string) string {
+	sum, err := image.HashFile(path)
 
-	if err != nil {
-		t.Fatal(err)
-	}
+	check(t, err)
 
-	return h
+	return sum
 }

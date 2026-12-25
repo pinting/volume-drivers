@@ -78,7 +78,7 @@ func linuxMade(c *harness.Ctx) {
 			"empty":                     nil,
 		}
 
-		c.FS = btrfsfs.With(p.opts...)
+		c.FS = btrfsfs.New(p.opts...)
 		v := c.NewVolume(harness.VolumeSpec{ID: "b1" + p.id, Size: 400 * mib, HostFiles: files})
 
 		expectFiles(c, v.Letter, files.Hash(), p.id)

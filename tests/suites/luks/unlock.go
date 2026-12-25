@@ -208,7 +208,7 @@ func manyKeys(c *harness.Ctx, seed uint64) *luks.Container {
 
 	hdrBackup := c.Path("l2_header.img")
 
-	c.Must(base.HeaderBackup(hdrBackup), "backing up the header")
+	c.Must(base.BackupHeader(hdrBackup), "backing up the header")
 	c.Push(kf, hdrBackup)
 
 	return base
@@ -217,7 +217,7 @@ func manyKeys(c *harness.Ctx, seed uint64) *luks.Container {
 // headerVariants puts a copy of the container into a GPT partition for each way its header can be, and returns the
 // disk's number and the partitions' names.
 func headerVariants(c *harness.Ctx, base *luks.Container) (nd int, part map[string]string) {
-	hdrSize, err := luks.HeaderSize(base.Path)
+	hdrSize, err := luks.ReadHeaderSize(base.Path)
 
 	c.Must(err, "reading the header size")
 
@@ -232,16 +232,16 @@ func headerVariants(c *harness.Ctx, base *luks.Container) (nd int, part map[stri
 			return luks.Cryptsetup([]byte(pw), append(append([]string{"reencrypt", "--init-only", "--key-slot", "0"}, luks.FastKDF...), "--key-file", "-", p)...)
 		}},
 		{"serpent", func(p string) error {
-			return luks.RewriteJSON(p, func(md map[string]any) { luks.Obj(md, "segments", "0")["encryption"] = "serpent-xts-plain64" })
+			return luks.RewriteJSON(p, func(md map[string]any) { luks.GetObject(md, "segments", "0")["encryption"] = "serpent-xts-plain64" })
 		}},
 		{"integrity", func(p string) error {
 			return luks.RewriteJSON(p, func(md map[string]any) {
-				luks.Obj(md, "segments", "0")["integrity"] = map[string]any{"type": "hmac(sha256)", "journal_encryption": "none", "journal_integrity": "none"}
+				luks.GetObject(md, "segments", "0")["integrity"] = map[string]any{"type": "hmac(sha256)", "journal_encryption": "none", "journal_integrity": "none"}
 			})
 		}},
 		{"future", func(p string) error {
 			return luks.RewriteJSON(p, func(md map[string]any) {
-				luks.Obj(md, "config")["requirements"] = map[string]any{"mandatory": []any{"future-feature"}}
+				luks.GetObject(md, "config")["requirements"] = map[string]any{"mandatory": []any{"future-feature"}}
 			})
 		}},
 		{"badprimary", func(p string) error { return luks.Corrupt(p, 0, 8) }},

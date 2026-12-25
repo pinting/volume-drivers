@@ -9,9 +9,9 @@ import (
 	"testing"
 )
 
-// FindKeysIn finds the pieces wherever they are, across the boundaries of what it reads at once
+// FindKeys finds the pieces wherever they are, across the boundaries of what it reads at once
 // too, each once, at the offsets they have in the stream.
-func TestFindKeysInAcrossChunks(t *testing.T) {
+func TestFindKeys(t *testing.T) {
 	rng := rand.New(rand.NewPCG(1, 2))
 	data := make([]byte, 70<<20)
 
@@ -35,7 +35,7 @@ func TestFindKeysInAcrossChunks(t *testing.T) {
 		want[at] = piece
 	}
 
-	found, ctx, err := FindKeysIn(bytes.NewReader(data), map[string][]byte{"k": key})
+	found, ctx, err := FindKeys(bytes.NewReader(data), map[string][]byte{"k": key})
 
 	if err != nil {
 		t.Fatal(err)

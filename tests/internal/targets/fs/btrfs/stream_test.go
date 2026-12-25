@@ -6,9 +6,11 @@ package btrfs
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -44,176 +46,222 @@ func cmd(id int, attrs ...attr) []byte {
 	return b
 }
 
-func stream(cmds ...[]byte) []byte {
-	return append([]byte(streamMagic), append(bytes.Join(cmds, nil), "\x00\x00\x00\x00\x15\x00\x50\x6c\xc9\x9d"...)...)
+func createStream(cmds ...[]byte) []byte {
+	end := "\x00\x00\x00\x00\x15\x00\x50\x6c\xc9\x9d"
+
+	return slices.Concat([]byte(streamMagic), bytes.Join(cmds, nil), []byte(end))
 }
 
-var (
-	id1 = strings.Repeat("1", 16)
-	id2 = strings.Repeat("2", 16)
-	ino = attr{aIno, 300}
-	at  = attr{aMtime, "\x07\x00\x00\x00\x00\x00\x00\x00\x09\x00\x00\x00"}
+const (
+	uuid1 = "1111111111111111"
+	uuid2 = "2222222222222222"
 )
 
-func full(cmds ...[]byte) []byte {
-	return stream(append([][]byte{cmd(cSubvol, attr{aPath, "s"}, attr{aUUID, id1}, attr{aCTransID, 5})}, cmds...)...)
+var (
+	ino       = attr{attrIno, 300}
+	when      = "\x07\x00\x00\x00\x00\x00\x00\x00\x09\x00\x00\x00" // 7 s, 9 ns
+	fromFirst = attr{attrCloneUUID, uuid1}
+)
+
+// createFull makes a stream of a new subvolume.
+func createFull(cmds ...[]byte) []byte {
+	subvol := cmd(cmdSubvol, attr{attrPath, "s"}, attr{attrUUID, uuid1}, attr{attrCTransID, 5})
+
+	return createStream(append([][]byte{subvol}, cmds...)...)
 }
 
-func base() [][]byte {
+// createIncremental makes a stream of a snapshot of the first subvolume.
+func createIncremental(cmds ...[]byte) []byte {
+	snapshot := cmd(cmdSnapshot, attr{attrPath, "t"}, attr{attrUUID, uuid2}, attr{attrCTransID, 6}, fromFirst, attr{attrCloneCTransID, 5})
+
+	return createStream(append([][]byte{snapshot}, cmds...)...)
+}
+
+// createClone makes the command that clones dir/file, from its second block on, to name.
+func createClone(size int) []byte {
+	return cmd(cmdClone, attr{attrPath, "name"}, attr{attrFileOffset, 0}, attr{attrCloneLen, size},
+		fromFirst, attr{attrCloneCTransID, 5}, attr{attrClonePath, "dir/file"}, attr{attrCloneOffset, 4096})
+}
+
+func listBaseCommands() [][]byte {
 	return [][]byte{
-		cmd(cMkdir, ino, attr{aPath, "o1"}), cmd(cRename, attr{aPath, "o1"}, attr{aPathTo, "dir"}),
-		cmd(cMkfile, ino, attr{aPath, "o2"}), cmd(cRename, attr{aPath, "o2"}, attr{aPathTo, "dir/file"}),
-		cmd(cWrite, attr{aPath, "dir/file"}, attr{aFileOffset, 4096}, attr{aData, strings.Repeat("x", 5000)}),
-		cmd(cLink, attr{aPath, "name"}, attr{aPathLink, "dir/file"}),
-		cmd(cSymlink, ino, attr{aPath, "sym"}, attr{aPathLink, "nowhere"}),
-		cmd(cMknod, ino, attr{aPath, "dev"}, attr{aMode, 0o060600}, attr{aRdev, 8<<8 | 17}),
+		cmd(cmdMkdir, ino, attr{attrPath, "o1"}),
+		cmd(cmdRename, attr{attrPath, "o1"}, attr{attrPathTo, "dir"}),
+		cmd(cmdMkfile, ino, attr{attrPath, "o2"}),
+		cmd(cmdRename, attr{attrPath, "o2"}, attr{attrPathTo, "dir/file"}),
+		cmd(cmdWrite, attr{attrPath, "dir/file"}, attr{attrFileOffset, 4096}, attr{attrData, strings.Repeat("x", 5000)}),
+		cmd(cmdLink, attr{attrPath, "name"}, attr{attrPathLink, "dir/file"}),
+		cmd(cmdSymlink, ino, attr{attrPath, "sym"}, attr{attrPathLink, "nowhere"}),
+		cmd(cmdMknod, ino, attr{attrPath, "dev"}, attr{attrMode, 0o060600}, attr{attrRdev, 8<<8 | 17}),
 	}
+}
+
+func receive(t *testing.T, r *Receiver, stream []byte) (*Subvolume, Commands) {
+	t.Helper()
+
+	subvolume, count, err := r.Receive(stream)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return subvolume, count
 }
 
 func TestReceive(t *testing.T) {
 	var r Receiver
-	s, n, err := r.Receive(full(base()...))
 
-	if err != nil {
-		t.Fatal(err)
+	s, count := receive(t, &r, createFull(listBaseCommands()...))
+	file, dev := s.Find("name"), s.Find("dev")
+
+	if file == nil || file != s.Find("dir/file") || file.Size != 9096 || file.Mtime != "" || count["rename"] != 2 {
+		t.Fatalf("%+v %v", file, count)
 	}
 
-	f := s.Root.Entries["name"]
-
-	if f == nil || f != s.Root.Entries["dir"].Entries["file"] || f.Size != 9096 || f.Mtime != "" || n["rename"] != 2 {
-		t.Fatalf("%+v %v", f, n)
+	if dev.Type != 'b' || dev.Major != 8 || dev.Minor != 17 {
+		t.Fatalf("%+v", dev)
 	}
 
-	if d := s.Root.Entries["dev"]; d.Type != 'b' || d.Major != 8 || d.Minor != 17 {
-		t.Fatalf("%+v", d)
+	if problems := s.Compare(s); len(problems) != 0 {
+		t.Fatal(problems)
+	}
+}
+
+func TestReceiveIncremental(t *testing.T) {
+	var r Receiver
+
+	parent, _ := receive(t, &r, createFull(listBaseCommands()...))
+	s, _ := receive(t, &r, createIncremental(
+		cmd(cmdUnlink, attr{attrPath, "name"}),
+		cmd(cmdMkfile, ino, attr{attrPath, "name"}),
+		createClone(5000),
+		cmd(cmdUtimes, attr{attrPath, "name"}, attr{attrMtime, when}, attr{attrAtime, when}, attr{attrCtime, when}),
+	))
+
+	file := s.Find("name")
+
+	if file.Size != 5000 || file.Mtime != "7.9" || string(file.data) != strings.Repeat("x", 5000) {
+		t.Fatalf("%+v", file)
 	}
 
-	if p := s.Compare(s); len(p) != 0 {
-		t.Fatal(p)
-	}
-
-	from := attr{aCloneUUID, id1}
-	snap := func(cmds ...[]byte) []byte {
-		return stream(append([][]byte{cmd(cSnapshot, attr{aPath, "t"}, attr{aUUID, id2}, attr{aCTransID, 6}, from, attr{aCloneCTransID, 5})}, cmds...)...)
-	}
-
-	u, _, err := r.Receive(snap(
-		cmd(cUnlink, attr{aPath, "name"}),
-		cmd(cMkfile, ino, attr{aPath, "name"}),
-		cmd(cClone, attr{aPath, "name"}, attr{aFileOffset, 0}, attr{aCloneLen, 904 + 4096}, from, attr{aCloneCTransID, 5},
-			attr{aClonePath, "dir/file"}, attr{aCloneOffset, 4096}),
-		cmd(cUtimes, attr{aPath, "name"}, at, attr{aAtime, at.value}, attr{aCtime, at.value})))
-
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if n := u.Root.Entries["name"]; n.Size != 5000 || n.Mtime != "7.9" || string(n.data) != strings.Repeat("x", 5000) {
-		t.Fatalf("%+v", n)
-	}
-
-	if s.Root.Entries["name"] != f || f.Size != 9096 {
+	if old := parent.Find("name"); old != parent.Find("dir/file") || old.Size != 9096 {
 		t.Fatal("the parent has changed")
 	}
 
-	if p := s.Compare(u); len(p) == 0 {
+	if len(parent.Compare(s)) == 0 {
 		t.Fatal("different subvolumes compare equal")
 	}
+}
 
-	for what, bad := range map[string][]byte{
-		"no such parent":     stream(cmd(cSnapshot, attr{aPath, "t"}, attr{aUUID, id2}, attr{aCTransID, 6}, attr{aCloneUUID, id2}, attr{aCloneCTransID, 5})),
-		"path missing":       snap(cmd(cUnlink, attr{aPath, "gone"})),
-		"name taken":         snap(cmd(cMkfile, ino, attr{aPath, "name"})),
-		"rename onto a file": snap(cmd(cRename, attr{aPath, "sym"}, attr{aPathTo, "name"})),
-		"into itself":        snap(cmd(cRename, attr{aPath, "dir"}, attr{aPathTo, "dir/x"})),
-		"not empty":          snap(cmd(cRmdir, attr{aPath, "dir"})),
-		"unlinked directory": snap(cmd(cUnlink, attr{aPath, "dir"})),
-		"symlink's mode":     snap(cmd(cChmod, attr{aPath, "sym"}, attr{aMode, 0o644})),
-		"attribute missing":  snap(cmd(cChmod, attr{aPath, "name"})),
-		"clone too long": snap(cmd(cClone, attr{aPath, "name"}, attr{aFileOffset, 0}, attr{aCloneLen, 8192}, from, attr{aCloneCTransID, 5},
-			attr{aClonePath, "dir/file"}, attr{aCloneOffset, 4096})),
-		"no end":     snap()[:len(snap())-10],
-		"after it":   append(snap(), 0),
-		"checksum":   bytes.Replace(snap(cmd(cRmdir, attr{aPath, "abc"})), []byte("abc"), []byte("dir"), 1),
-		"no version": []byte("btrfs-stream\x00"),
+func TestReceiveRefuses(t *testing.T) {
+	var r Receiver
+
+	receive(t, &r, createFull(listBaseCommands()...))
+
+	orphan := cmd(cmdSnapshot, attr{attrPath, "t"}, attr{attrUUID, uuid2}, attr{attrCTransID, 6},
+		attr{attrCloneUUID, uuid2}, attr{attrCloneCTransID, 5})
+
+	empty := createIncremental()
+
+	for what, stream := range map[string][]byte{
+		"no such parent":     createStream(orphan),
+		"no subvolume":       createStream(cmd(cmdMkfile, ino, attr{attrPath, "x"})),
+		"two subvolumes":     createIncremental(orphan),
+		"path missing":       createIncremental(cmd(cmdUnlink, attr{attrPath, "gone"})),
+		"name taken":         createIncremental(cmd(cmdMkfile, ino, attr{attrPath, "name"})),
+		"rename onto a file": createIncremental(cmd(cmdRename, attr{attrPath, "sym"}, attr{attrPathTo, "name"})),
+		"into itself":        createIncremental(cmd(cmdRename, attr{attrPath, "dir"}, attr{attrPathTo, "dir/x"})),
+		"not empty":          createIncremental(cmd(cmdRmdir, attr{attrPath, "dir"})),
+		"unlinked directory": createIncremental(cmd(cmdUnlink, attr{attrPath, "dir"})),
+		"symlink's mode":     createIncremental(cmd(cmdChmod, attr{attrPath, "sym"}, attr{attrMode, 0o644})),
+		"attribute missing":  createIncremental(cmd(cmdChmod, attr{attrPath, "name"})),
+		"clone too long":     createIncremental(createClone(8192)),
+		"no end":             empty[:len(empty)-10],
+		"after it":           append(createIncremental(), 0),
+		"checksum":           bytes.Replace(createIncremental(cmd(cmdRmdir, attr{attrPath, "abc"})), []byte("abc"), []byte("dir"), 1),
+		"no version":         []byte("btrfs-stream\x00"),
 	} {
-		if _, _, err := r.Receive(bad); err == nil {
+		if _, _, err := r.Receive(stream); err == nil {
 			t.Errorf("%s: no error", what)
 		}
 	}
 }
 
-// Linux's tools read the streams of this test as the receiver does, and what ReadSubvolumes says of an image is true.
-func TestAgainstBtrfsProgs(t *testing.T) {
-	if _, err := exec.LookPath("mkfs.btrfs"); err != nil {
-		t.Skip("no btrfs-progs")
-	}
-
-	dir := t.TempDir()
-	p := filepath.Join(dir, "stream")
-	b := full(base()...)
-
-	if err := os.WriteFile(p, b, 0o644); err != nil {
-		t.Fatal(err)
-	}
+// Linux's tools read the streams of this test as the receiver does.
+func TestDumpStream(t *testing.T) {
+	requireProgs(t)
 
 	var r Receiver
-	_, want, err := r.Receive(b)
+
+	stream := createFull(listBaseCommands()...)
+	_, want := receive(t, &r, stream)
+	path := filepath.Join(t.TempDir(), "stream")
+
+	if err := os.WriteFile(path, stream, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := DumpStream(path)
 
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	got, err := DumpStream(p)
-
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	for k, n := range want {
-		if got[k] != n && k != "end" {
-			t.Errorf("%s: %d, btrfs receive saw %d", k, n, got[k])
+	for name, count := range want {
+		if got[name] != count && name != "end" {
+			t.Errorf("%s: %d, btrfs receive saw %d", name, count, got[name])
 		}
 	}
+}
 
-	src := filepath.Join(dir, "src", "sub")
-	name := "ünicöde with space"
+// What ReadSubvolumes says of an image is true.
+func TestReadSubvolumes(t *testing.T) {
+	requireProgs(t)
 
-	for _, err := range []error{
-		os.MkdirAll(filepath.Join(src, "a", "b"), 0o750),
-		os.WriteFile(filepath.Join(src, "a", "b", name), []byte("content"), 0o640),
-		os.Link(filepath.Join(src, "a", "b", name), filepath.Join(src, "link")),
-		os.Symlink("a/b", filepath.Join(src, "sym")),
-	} {
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
+	const name = "ünicöde with space"
 
+	dir := t.TempDir()
+	source := filepath.Join(dir, "src", "sub")
 	img := filepath.Join(dir, "img")
+	failed := errors.Join(
+		os.MkdirAll(filepath.Join(source, "a", "b"), 0o750),
+		os.WriteFile(filepath.Join(source, "a", "b", name), []byte("content"), 0o640),
+		os.Link(filepath.Join(source, "a", "b", name), filepath.Join(source, "link")),
+		os.Symlink("a/b", filepath.Join(source, "sym")),
+		New("--rootdir", filepath.Dir(source), "--subvol", "rw:sub").Mkfs(img, 128<<20, "T", 512, nil),
+	)
 
-	if err := With("--rootdir", filepath.Dir(src), "--subvol", "rw:sub").Mkfs(img, 128<<20, "T", 512, nil); err != nil {
-		t.Fatal(err)
+	if failed != nil {
+		t.Fatal(failed)
 	}
 
-	out, err := Restore(img, dir)
+	restored, err := Restore(img, dir)
 
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	subs, err := ReadSubvolumes(img, out, "sub")
+	subvolumes, err := ReadSubvolumes(img, restored, "sub")
 
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	root := subs["sub"].Root
-	f := root.Entries["link"]
+	s := subvolumes["sub"]
+	file := s.Find("link")
 
-	if f == nil || f != root.Entries["a"].Entries["b"].Entries[name] || f.Size != 7 || f.Type != 'f' || f.Mode != 0o640 ||
-		root.Entries["a"].Mode != 0o750 || root.Entries["sym"].Target != "a/b" || len(root.Entries) != 3 {
-		t.Fatalf("%+v %+v", root, f)
+	if file == nil || file != s.Find("a/b/"+name) || file.Size != 7 || file.Type != 'f' || file.Mode != 0o640 {
+		t.Errorf("the file: %+v", file)
+	}
+
+	if s.Find("a").Mode != 0o750 || s.Find("sym").Target != "a/b" || len(s.Root.Entries) != 3 {
+		t.Errorf("the rest: %+v", s.Root)
+	}
+}
+
+func requireProgs(t *testing.T) {
+	if _, err := exec.LookPath("mkfs.btrfs"); err != nil {
+		t.Skip("no btrfs-progs")
 	}
 }
 

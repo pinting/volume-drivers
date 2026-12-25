@@ -69,7 +69,7 @@ func initModelForImage(p ext4img.Profile, img string, orig ext4img.Tree, seed in
 func TestWrites(t *testing.T) {
 	pt := newProfileTests(t)
 
-	for i, p := range ext4img.Profiles() {
+	for i, p := range ext4img.ListProfiles() {
 		t.Run(p.Name, func(t *testing.T) {
 			t.Parallel()
 

@@ -137,10 +137,10 @@ func createAllInstances() []Instance {
 	var instances []Instance
 
 	for _, test := range Tests() {
-		for _, layer := range enc.All() {
+		for _, layer := range enc.List() {
 			instances = append(instances, Instance{Test: test, Enc: layer})
 
-			for _, fileSystem := range fs.All() {
+			for _, fileSystem := range fs.List() {
 				instances = append(instances, Instance{Test: test, Enc: layer, FS: fileSystem})
 			}
 		}

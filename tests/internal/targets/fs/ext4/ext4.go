@@ -5,6 +5,7 @@ package ext4
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -32,22 +33,33 @@ func init() {
 	fs.Register(Ext4{name: "ext4"})
 }
 
-// With returns ext4 that is made with extra mkfs.ext4 options.
-func With(opts ...string) Ext4 {
+// New returns ext4 that is made with extra mkfs.ext4 options.
+func New(opts ...string) Ext4 {
 	return Ext4{name: "ext4", opts: opts}
 }
 
 func (e Ext4) Name() string {
 	return e.name
 }
+
 func (Ext4) Windows() string {
 	return "ext4"
 }
+
 func (Ext4) DriverName() string {
 	return "winext4.sys"
 }
+
 func (Ext4) Caps() fs.Caps {
-	return fs.Caps{Journaled: true, Sparse: true, HostFiles: true, HostOnly: true, PartType: 0x83, OwnVolumes: true, Trim: true}
+	return fs.Caps{
+		Journaled:  true,
+		Sparse:     true,
+		HostFiles:  true,
+		HostOnly:   true,
+		PartType:   0x83,
+		OwnVolumes: true,
+		Trim:       true,
+	}
 }
 
 // Mkfs makes the file system; files (paths with / for subdirectories) are put in by
@@ -97,9 +109,9 @@ func (Ext4) Check(img string) (bool, string, error) {
 	return r.Code == 0, r.Output(), nil
 }
 
-// Read extracts every file with debugfs rdump. Symlinks appear as "symlink:" + their
+// ReadFiles extracts every file with debugfs rdump. Symlinks appear as "symlink:" + their
 // target instead of a hash; lost+found (made by mkfs) is left out.
-func (Ext4) Read(img, work string) (image.Tree, error) {
+func (Ext4) ReadFiles(img, work string) (image.Tree, error) {
 	out, err := os.MkdirTemp(work, "ext4x-")
 
 	if err != nil {
@@ -114,14 +126,7 @@ func (Ext4) Read(img, work string) (image.Tree, error) {
 		return nil, err
 	}
 
-	// rdump restores owners, which needs root; anything else it complains about is an error
-	var problems []string
-
-	for _, l := range strings.Split(r.Output(), "\n") {
-		if strings.HasPrefix(l, "rdump:") && !strings.Contains(l, "while changing ownership") {
-			problems = append(problems, l)
-		}
-	}
+	problems := findRdumpProblems(r.Output())
 
 	if r.Code != 0 || len(problems) > 0 {
 		return nil, fmt.Errorf("debugfs rdump of %s: %s", img, report.Tail(strings.Join(problems, "\n"), 1500))
@@ -130,10 +135,25 @@ func (Ext4) Read(img, work string) (image.Tree, error) {
 	return image.ReadTree(out, "lost+found")
 }
 
+// findRdumpProblems returns what debugfs complains about, but for the owners, which it needs root to restore.
+func findRdumpProblems(out string) []string {
+	var problems []string
+
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "rdump:") && !strings.Contains(line, "while changing ownership") {
+			problems = append(problems, line)
+		}
+	}
+
+	return problems
+}
+
+const superMagic = 0xEF53
+
 // VerifyLayout checks the primary superblock (it must describe the whole volume) and the
 // backup in group 1.
 func (Ext4) VerifyLayout(read func(off, n int64) ([]byte, error), size int64, sector int) error {
-	sb, err := read(1024, 1024)
+	super, err := read(1024, 1024)
 
 	if err != nil {
 		return err
@@ -141,43 +161,40 @@ func (Ext4) VerifyLayout(read func(off, n int64) ([]byte, error), size int64, se
 
 	le := binary.LittleEndian
 
-	if le.Uint16(sb[56:]) != 0xEF53 {
-		return fmt.Errorf("no ext4 superblock at byte 1024")
+	if le.Uint16(super[56:]) != superMagic {
+		return errors.New("no ext4 superblock at byte 1024")
 	}
 
-	bs := int64(1024) << le.Uint32(sb[24:])
-	blocks := int64(le.Uint32(sb[4:]))
+	blockSize := int64(1024) << le.Uint32(super[24:])
+	blocks := int64(le.Uint32(super[4:]))
+	perGroup := int64(le.Uint32(super[32:]))
+	backup := int64(le.Uint32(super[20:])) + perGroup // s_first_data_block: 1 with 1 KiB blocks
 
-	if le.Uint32(sb[96:])&0x80 != 0 { // INCOMPAT_64BIT
-		blocks |= int64(le.Uint32(sb[0x150:])) << 32
+	if le.Uint32(super[96:])&0x80 != 0 { // INCOMPAT_64BIT
+		blocks |= int64(le.Uint32(super[0x150:])) << 32
 	}
 
-	perGroup := int64(le.Uint32(sb[32:]))
-
-	if blocks*bs > size || blocks*bs < size-perGroup*bs {
-		return fmt.Errorf("superblock: %d blocks of %d bytes for a %d-byte volume", blocks, bs, size)
+	if blocks*blockSize > size || blocks*blockSize < size-perGroup*blockSize {
+		return fmt.Errorf("superblock: %d blocks of %d bytes for a %d-byte volume", blocks, blockSize, size)
 	}
 
-	first := int64(le.Uint32(sb[20:])) // s_first_data_block: 1 with 1 KiB blocks
-	off := (first + perGroup) * bs
-
-	if blocks <= first+perGroup {
+	if blocks <= backup {
 		return nil // one group only
 	}
 
-	b, err := read(off, 1024)
+	copied, err := read(backup*blockSize, 1024)
 
 	if err != nil {
 		return err
 	}
 
-	if le.Uint16(b[56:]) != 0xEF53 || le.Uint16(b[90:]) != 1 { // s_block_group_nr
-		return fmt.Errorf("no backup superblock of group 1 at byte %d", off)
+	if le.Uint16(copied[56:]) != superMagic || le.Uint16(copied[90:]) != 1 { // s_block_group_nr
+		return fmt.Errorf("no backup superblock of group 1 at byte %d", backup*blockSize)
 	}
 
 	return nil
 }
 
-func (Ext4) ChkdskTolerates(string) (bool, string) {
+func (Ext4) ToleratesChkdsk(string) (bool, string) {
 	return false, ""
 }

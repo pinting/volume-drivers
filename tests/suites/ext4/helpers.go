@@ -54,17 +54,17 @@ func e4source(c *harness.Ctx, opts ext4img.Opts, key string) string {
 		dir := c.SharedRAMPath("e4src-" + key)
 
 		os.RemoveAll(dir)
-		c.Must(ext4img.MakeSource(dir, opts), "making ext4 source tree %s", key)
+		c.Must(ext4img.CreateSource(dir, opts), "making ext4 source tree %s", key)
 
 		return dir
 	}).(string)
 }
 
 func buildProfile(c *harness.Ctx, p ext4img.Profile) ext4Part {
-	src := e4source(c, p.O, p.SourceKey())
+	src := e4source(c, p.Source, p.SourceKey())
 	img := c.Path("e4_" + p.Name + ".img")
 
-	c.Must(ext4img.Build(p, src, img), "building profile image %s", p.Name)
+	c.Must(ext4img.BuildImage(p, src, img), "building profile image %s", p.Name)
 
 	return ext4Part{name: p.Name, img: img, size: int64(p.SizeMB) << 20}
 }
@@ -170,7 +170,7 @@ func hostManifest(c *harness.Ctx, img string, sector int) ext4img.Tree {
 
 	c.Must(err, "walking %s on the host", img)
 
-	tree, err := ext4img.Parse(string(r.Stdout))
+	tree, err := ext4img.ParseManifest(string(r.Stdout))
 
 	c.Must(err, "parsing e4walk manifest for %s", img)
 
@@ -178,7 +178,7 @@ func hostManifest(c *harness.Ctx, img string, sector int) ext4img.Tree {
 }
 
 func guestWalk(c *harness.Ctx, root string) ext4img.Tree {
-	tree, err := ext4fs.WalkTree(c.Guest, root)
+	tree, err := ext4fs.ReadGuestTree(c.Guest, root)
 
 	c.Must(err, "walking %s in guest", root)
 

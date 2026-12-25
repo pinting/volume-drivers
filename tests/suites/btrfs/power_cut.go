@@ -120,7 +120,7 @@ func removal(c *harness.Ctx) {
 	pull("flushed2.bin")
 	v.HostCheck()
 
-	rc, out := c.Run(btrfsfs.Uninstall, 10*time.Minute)
+	rc, out := c.Run(btrfsfs.UninstallCommand, 10*time.Minute)
 
 	c.Expect(rc == 0, "B7: uninstalling after the removal:\n%s", report.Tail(out, 2000))
 	c.Must(c.VM.Reboot(), "rebooting")

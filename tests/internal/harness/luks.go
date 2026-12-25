@@ -51,7 +51,7 @@ func (c *Ctx) CreateFSContainer(name string, f luks.Format, payload int64, fsys 
 
 	defer os.Remove(plain)
 
-	c.Must(fsys.Mkfs(plain, payload, fs.Label(strings.ToUpper(name)), f.EncSector(), files), "making %s for %s", fsys.Windows(), name)
+	c.Must(fsys.Mkfs(plain, payload, fs.CutLabel(strings.ToUpper(name)), f.EncSector(), files), "making %s for %s", fsys.Windows(), name)
 
 	return c.CreateContainer(name, f, payload, plain)
 }
@@ -106,7 +106,7 @@ func (c *Ctx) Open(dev, pass, args string) Opened {
 
 	c.Expect(rc == 0, "open %s %s: exit code %d, expected 0:\n%s", dev, args, rc, out)
 
-	vol, ok := luks.VolumeNumber(out)
+	vol, ok := luks.ParseVolumeNumber(out)
 
 	c.Expect(ok, "open %s: no volume number in:\n%s", dev, out)
 

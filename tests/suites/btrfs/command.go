@@ -52,7 +52,7 @@ func commandLine(c *harness.Ctx) {
 // run runs btrfs with args ("@" is the drive), and wants an exit code and a pattern in what it prints.
 func (t *commands) run(code int, pat, args string) string {
 	args = strings.ReplaceAll(args, "@", t.letter+":")
-	rc, out := t.c.Run(fmt.Sprintf(`cmd /c '%s %s 2>&1'`, btrfsfs.Command, args), 15*time.Minute)
+	rc, out := t.c.Run(fmt.Sprintf(`cmd /c '%s %s 2>&1'`, btrfsfs.ToolPath, args), 15*time.Minute)
 	out = strings.TrimSpace(strings.ReplaceAll(out, "\r", ""))
 
 	t.c.Expect(rc == code, "B25: btrfs %s: exit code %d, not %d\n%s", args, rc, code, out)
@@ -121,7 +121,7 @@ func (t *commands) sendAndReceive() {
 	t.run(1, `not read-only`, `send -f C:\b25.3 @\one`)
 	t.run(0, `At subvol snap1`, `receive -f C:\b25.1 @\back`)
 	t.run(0, `At snapshot snap2`, `receive -f C:\b25.2 @\back`)
-	t.run(0, ``, fmt.Sprintf(`-q send @\snap2 | %s receive @\piped`, btrfsfs.Command))
+	t.run(0, ``, fmt.Sprintf(`-q send @\snap2 | %s receive @\piped`, btrfsfs.ToolPath))
 	t.ps(`Remove-Item C:\b25.*; if (Test-Path @\b25.3) { throw 'left behind' }`)
 	t.run(0, ``, `reflink clone @\one\d3\f39.bin @\clone.bin`)
 	t.run(1, `exists`, `reflink clone @\one\d3\f39.bin @\clone.bin`)
@@ -222,7 +222,7 @@ func (t *commands) devices() {
 	t.run(0, `no errors found`, `scrub start -B @\`)
 	t.run(0, `Status: +finished.*no errors found`, `scrub status @\`)
 	t.run(0, ``, `scrub start @\`)
-	c.Run(fmt.Sprintf(`cmd /c '%s scrub cancel %s:\ 2>&1'`, btrfsfs.Command, t.letter), time.Minute) // (it may have ended)
+	c.Run(fmt.Sprintf(`cmd /c '%s scrub cancel %s:\ 2>&1'`, btrfsfs.ToolPath, t.letter), time.Minute) // (it may have ended)
 	t.run(0, `Resize device id 3`, `filesystem resize 3:-100M @\`)
 	t.run(0, `Resize device id 3`, `filesystem resize 3:max @\`)
 	t.run(0, ``, `device remove 1 @\`)

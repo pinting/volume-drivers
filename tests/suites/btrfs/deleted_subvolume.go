@@ -24,7 +24,7 @@ func init() {
 }
 
 func deletedSubvolume(c *harness.Ctx) {
-	c.FS = btrfsfs.With("--subvol", "ro:keep")
+	c.FS = btrfsfs.New("--subvol", "ro:keep")
 	files := image.Files{"keep/file.txt": []byte("in a subvolume that stays"), "file.txt": []byte("beside it")}
 	v := c.NewVolume(harness.VolumeSpec{ID: "b19", Size: 400 * mib, HostFiles: files})
 

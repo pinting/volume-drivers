@@ -86,7 +86,7 @@ func (c *Ctx) cleanup() []string {
 func (c *Ctx) cleanUpDrivers() []string {
 	var problems, logs []string
 
-	for _, layer := range enc.All() {
+	for _, layer := range enc.List() {
 		left := layer.Cleanup(c.Guest)
 		logs = append(logs, left.Log)
 		problems = append(problems, left.Problems...)
@@ -103,7 +103,7 @@ func (c *Ctx) cleanUpDrivers() []string {
 		c.spoil(left.Known)
 	}
 
-	for _, driver := range fs.Drivers() {
+	for _, driver := range fs.ListDrivers() {
 		log, driverProblems := driver.Cleanup(c.Guest, c.ExpectDriverCorruption)
 		logs = append(logs, log)
 		problems = append(problems, driverProblems...)

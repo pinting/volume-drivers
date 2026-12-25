@@ -120,7 +120,7 @@ func addKey(p string, oldPW, newPW []byte, args ...string) {
 }
 
 func volumeKey(p string, pw []byte) []byte {
-	k, err := luks.VolumeKeyOf(p, pw, "")
+	k, err := luks.DumpVolumeKey(p, pw, "")
 
 	check(err)
 
@@ -161,7 +161,7 @@ func payloadInfo(p string) info {
 	check(err)
 
 	if bytes.Equal(h[:8], []byte("LUKS\xba\xbe\x00\x02")) {
-		seg := luks.Obj(dumpJSON(p), "segments", "0")
+		seg := luks.GetObject(dumpJSON(p), "segments", "0")
 
 		return info{version: 2, cipher: seg["encryption"].(string), sector: int(num(seg["sector_size"])),
 			offset: num(seg["offset"]), ivTweak: num(seg["iv_tweak"])}
@@ -233,7 +233,7 @@ func (g *gen) synth(name, expect string, r luks.Rewriting, extra kv) {
 }
 
 func set(path []string, k string, v any) func(md map[string]any) {
-	return func(md map[string]any) { luks.Obj(md, path...)[k] = v }
+	return func(md map[string]any) { luks.GetObject(md, path...)[k] = v }
 }
 
 func luksImages(dir string) (err error) {
@@ -344,8 +344,8 @@ func (g *gen) priorities() {
 	p, key, in := g.ok(img, pass, l2(pbkdf2), okOpts{extraPW: [][]byte{second}, extraArgs: [][]string{pbkdf2}})
 
 	check(luks.RewriteJSON(p, func(md map[string]any) {
-		luks.Obj(md, "keyslots", "0")["priority"] = 0
-		luks.Obj(md, "keyslots", "1")["priority"] = 2
+		luks.GetObject(md, "keyslots", "0")["priority"] = 0
+		luks.GetObject(md, "keyslots", "1")["priority"] = 2
 	}))
 
 	g.manifest = g.manifest[:len(g.manifest)-1] // (the first passphrase alone doesn't open it any more)
@@ -390,11 +390,11 @@ func (g *gen) unsupported() {
 	g.synth("l2_integrity.img", "unsupported", integrity("hmac(sha256)"), nil)
 	g.synth("l2_integrity_none.img", "ok", integrity("none"), kv{"version=2"})
 	g.synth("l2_two_segments.img", "unsupported", luks.Rewriting{Edit: func(md map[string]any) {
-		s0 := luks.Obj(md, segment...)
+		s0 := luks.GetObject(md, segment...)
 		s1 := maps.Clone(s0)
 		s0["size"] = "1048576"
 		s1["offset"] = fmt.Sprint(num(s1["offset"]) + 1048576)
-		luks.Obj(md, "segments")["1"] = s1
+		luks.GetObject(md, "segments")["1"] = s1
 	}}, nil)
 
 	g.synth("l2_unknown_kdf.img", "nokey", luks.Rewriting{Edit: set([]string{"keyslots", "0", "kdf"}, "type", "scrypt")}, nil)
@@ -404,7 +404,7 @@ func (g *gen) unsupported() {
 func (g *gen) badMetadata() {
 	g.luks1Edit("l1_bad_slot_state.img", "format", l1("--hash", "sha256"), 208+48, []byte{0x12, 0x34, 0x56, 0x78})
 	g.synth("l2_bad_iv_tweak.img", "format", luks.Rewriting{Edit: func(md map[string]any) {
-		s := luks.Obj(md, segment...)
+		s := luks.GetObject(md, segment...)
 		s["sector_size"], s["iv_tweak"] = 4096, "1"
 	}}, nil)
 

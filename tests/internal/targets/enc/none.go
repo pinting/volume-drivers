@@ -20,7 +20,7 @@ import (
 type None struct{}
 
 func init() {
-	register(None{})
+	layers.Register(None{})
 }
 
 const plainPartitionStart = image.MiB
@@ -28,89 +28,99 @@ const plainPartitionStart = image.MiB
 func (None) Name() string {
 	return "none"
 }
+
 func (None) DriverName() string {
 	return ""
 }
-func (None) Encrypted() bool {
+
+func (None) IsEncrypted() bool {
 	return false
 }
-func (None) Installed(*vm.Guest) error {
+
+func (None) CheckInstalled(*vm.Guest) error {
 	return nil
 }
+
 func (None) Cleanup(*vm.Guest) Left {
 	return Left{}
 }
+
 func (None) CheckIntegrity(*PreparedDisk) error {
 	return nil
 }
 
 func (None) PrepareDisk(req DiskRequest) (*PreparedDisk, error) {
-	disk := &PreparedDisk{Image: filepath.Join(req.WorkDir, req.Name+"_plain.img"), DiskSector: req.DiskSector}
+	disk := &PreparedDisk{
+		Image:      filepath.Join(req.WorkDir, req.Name+"_plain.img"),
+		DiskSector: req.DiskSector,
+	}
+
 	size := req.Size + 2*plainPartitionStart
 
 	if !req.HostMade || req.FS == nil {
 		if err := image.CreateSparse(disk.Image, size); err != nil {
-			return nil, fmt.Errorf("creating sparse plain disk: %w", err)
+			return nil, fmt.Errorf("failed to create a sparse plain disk: %w", err)
 		}
 
 		return disk, nil
 	}
 
-	part := filepath.Join(req.WorkDir, req.Name+"_part.img")
+	content := filepath.Join(req.WorkDir, req.Name+"_part.img")
 
-	defer os.Remove(part)
+	defer os.Remove(content)
 
-	if err := req.FS.Mkfs(part, req.Size, req.Label, req.DiskSector, req.HostFiles); err != nil {
-		return nil, fmt.Errorf("making %s on host: %w", req.FS.Windows(), err)
+	if err := req.FS.Mkfs(content, req.Size, req.Label, req.DiskSector, req.HostFiles); err != nil {
+		return nil, fmt.Errorf("failed to make %s on the host: %w", req.FS.Windows(), err)
 	}
 
-	partType := cmp.Or(req.FS.Caps().PartType, 0x07)
+	part := image.Part{
+		Source: content,
+		Size:   req.Size,
+		MBR:    cmp.Or(req.FS.Caps().PartType, 0x07),
+	}
 
-	if _, err := image.CreateMBRDisk(disk.Image, []image.Part{{Source: part, Size: req.Size, MBR: partType}}, size, req.DiskSector); err != nil {
-		return nil, fmt.Errorf("wrapping %s in MBR disk: %w", req.FS.Windows(), err)
+	if _, err := image.CreateMBRDisk(disk.Image, []image.Part{part}, size, req.DiskSector); err != nil {
+		return nil, fmt.Errorf("failed to put %s on an MBR disk: %w", req.FS.Windows(), err)
 	}
 
 	return disk, nil
 }
 
-// ownVolumes returns the driver that makes a file system's volumes and gives them drive letters itself, or nil.
-func ownVolumes(f fs.FileSystem) fs.Driver {
-	if f == nil || !f.Caps().OwnVolumes {
-		return nil
+func (None) Mount(g *vm.Guest, target MountTarget) (*MountResult, error) {
+	mount := mountPartition
+
+	if target.Initialize && !target.HostMade {
+		mount = initializeDisk
+	} else if driver := getVolumeDriver(target.FS); driver != nil {
+		mount = func(g *vm.Guest, target MountTarget) error {
+			return driver.MountOwnVolume(g, target.DiskNumber, 1, target.Letter)
+		}
 	}
 
-	d, _ := f.(fs.Driver)
+	if err := mount(g, target); err != nil {
+		return nil, err
+	}
 
-	return d
+	return &MountResult{}, nil
 }
 
-func (None) Mount(g *vm.Guest, target MountTarget) (*MountResult, error) {
-	if target.Initialize && !target.HostMade {
-		script := fmt.Sprintf(`
+// initializeDisk partitions an empty disk and has Windows format it.
+func initializeDisk(g *vm.Guest, target MountTarget) error {
+	script := fmt.Sprintf(`
 $ErrorActionPreference = 'Stop'
 Get-Disk -Number %d | Initialize-Disk -PartitionStyle MBR -PassThru |
     New-Partition -UseMaximumSize -DriveLetter %s | Out-Null
 `, target.DiskNumber, target.Letter)
 
-		if _, err := g.MustRunPS(script, 10*time.Minute); err != nil {
-			return nil, fmt.Errorf("initializing MBR disk %d: %w", target.DiskNumber, err)
-		}
-
-		if err := FormatVolume(g, target.Letter, target.FS, target.Label); err != nil {
-			return nil, err
-		}
-
-		return &MountResult{}, nil
+	if _, err := g.MustRunPS(script, 10*time.Minute); err != nil {
+		return fmt.Errorf("failed to initialize MBR disk %d: %w", target.DiskNumber, err)
 	}
 
-	if drv := ownVolumes(target.FS); drv != nil {
-		if err := drv.MountOwnVolume(g, target.DiskNumber, 1, target.Letter); err != nil {
-			return nil, err
-		}
+	return FormatVolume(g, target.Letter, target.FS, target.Label)
+}
 
-		return &MountResult{}, nil
-	}
-
+// mountPartition gives the partition of a disk its letter.
+func mountPartition(g *vm.Guest, target MountTarget) error {
 	script := fmt.Sprintf(`
 $ErrorActionPreference = 'Stop'
 Set-Disk -Number %[1]d -IsOffline $false -ErrorAction SilentlyContinue
@@ -127,17 +137,17 @@ if ($part.DriveLetter -ne '%[2]s') {
 	}
 
 	if err != nil {
-		return nil, fmt.Errorf("mounting plain disk %d at %s:: %w", target.DiskNumber, target.Letter, err)
+		return fmt.Errorf("failed to mount plain disk %d at %s:: %w", target.DiskNumber, target.Letter, err)
 	}
 
-	return &MountResult{}, nil
+	return nil
 }
 
 // exfatTimer is how long exFAT needs after the last write until it has no timer any more.
 const exfatTimer = 7 * time.Second
 
 func (None) Unmount(g *vm.Guest, target MountTarget) error {
-	if drv := ownVolumes(target.FS); drv != nil {
+	if drv := getVolumeDriver(target.FS); drv != nil {
 		return drv.UnmountOwnVolume(g, target.DiskNumber, target.Letter)
 	}
 
@@ -181,7 +191,7 @@ func (None) ReadFSRegion(disk *PreparedDisk, off, n int64) ([]byte, error) {
 	return image.ReadAt(disk.Image, partOff+off, n)
 }
 
-func (None) FSSize(disk *PreparedDisk) (int64, error) {
+func (None) ReadFSSize(disk *PreparedDisk) (int64, error) {
 	_, size, err := image.FindMBRPartition(disk.Image, 1, disk.DiskSector)
 
 	return size, err
@@ -189,15 +199,27 @@ func (None) FSSize(disk *PreparedDisk) (int64, error) {
 
 // FormatVolume has Windows format letter: with a file system.
 func FormatVolume(g *vm.Guest, letter string, fsys fs.FileSystem, label string) error {
-	rc, out, err := g.Run(fmt.Sprintf(`format %s: /FS:%s /Q /Y /V:%s 2>&1 | Out-String`, letter, fsys.Windows(), label), 30*time.Minute)
+	command := fmt.Sprintf(`format %s: /FS:%s /Q /Y /V:%s 2>&1 | Out-String`, letter, fsys.Windows(), label)
+	code, out, err := g.Run(command, 30*time.Minute)
 
 	if err != nil {
 		return err
 	}
 
-	if rc != 0 {
-		return fmt.Errorf("format %s: as %s failed (%d):\n%s", letter, fsys.Windows(), rc, report.Tail(out, 2000))
+	if code != 0 {
+		return fmt.Errorf("format %s: as %s failed (%d):\n%s", letter, fsys.Windows(), code, report.Tail(out, 2000))
 	}
 
 	return nil
+}
+
+// getVolumeDriver returns the driver that makes a file system's volumes and gives them drive letters itself, or nil.
+func getVolumeDriver(f fs.FileSystem) fs.Driver {
+	if f == nil || !f.Caps().OwnVolumes {
+		return nil
+	}
+
+	driver, _ := f.(fs.Driver)
+
+	return driver
 }

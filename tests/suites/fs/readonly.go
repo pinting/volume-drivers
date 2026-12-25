@@ -146,13 +146,13 @@ $f.Close()
 	}
 
 	if wait.Until(patience, 5*time.Second, func() bool {
-		trims = luks.TrimCount(c.ReadStatus())
+		trims = luks.ParseTrimCount(c.ReadStatus())
 
 		return trims > 0
 	}) {
 		time.Sleep(10 * time.Second) // for the rest of them
 
-		trims = luks.TrimCount(c.ReadStatus())
+		trims = luks.ParseTrimCount(c.ReadStatus())
 	}
 
 	after, err := c.VM.ReadBlockStats("f9")
@@ -172,7 +172,7 @@ func zeroBlocks(c *harness.Ctx, v *harness.Volume) int64 {
 
 func testPersistentAllowDiscardsFlag(c *harness.Ctx, v *harness.Volume) {
 	c.RewriteHeader(v.Container, func(md map[string]any) {
-		luks.Obj(md, "config")["flags"] = []any{"allow-discards"}
+		luks.GetObject(md, "config")["flags"] = []any{"allow-discards"}
 	})
 
 	diskNum := c.Attach("f9", v.Image, harness.DiskOpts{})

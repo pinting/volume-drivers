@@ -42,17 +42,17 @@ func testFeatureMatrix(c *harness.Ctx) {
 	var special []specialProfile
 	wants := map[string]ext4img.Tree{}
 
-	for _, prof := range ext4img.Profiles() {
+	for _, prof := range ext4img.ListProfiles() {
 		part := buildProfile(c, prof)
 
 		if prof.Name == "journal-replay" {
-			c.Must(ext4img.DirtyJournal(part.img), "dirtying journal-replay image")
+			c.Must(ext4img.MakeJournalDirty(part.img), "dirtying journal-replay image")
 		}
 
 		wants[prof.Name] = hostManifest(c, part.img, max(prof.Sector, 512))
 
 		if prof.Name == "journal-replay" {
-			c.Expect(wants[prof.Name]["a.txt"].Content == ext4img.CrcOf([]byte("JJJJJJ")),
+			c.Expect(wants[prof.Name]["a.txt"].Content == ext4img.ComputeCRC([]byte("JJJJJJ")),
 				"host core did not replay journal-replay image")
 		}
 

@@ -80,7 +80,7 @@ func (h *hibState) keysInMemory() (map[string][]luks.KeyFind, []string) {
 	var ctx []string
 
 	c.Must(c.VM.ScanRAM(h.ramDump, func(r io.Reader) (err error) {
-		found, ctx, err = luks.FindKeysIn(r, h.keys)
+		found, ctx, err = luks.FindKeys(r, h.keys)
 
 		return err
 	}), "searching the guest's memory")
@@ -185,7 +185,7 @@ func hibernationRun(c *harness.Ctx, s3 bool) {
 	}
 
 	for _, v := range h.vols {
-		k, err := luks.VolumeKeyOf(v.Image, []byte(pw), "")
+		k, err := luks.DumpVolumeKey(v.Image, []byte(pw), "")
 
 		c.Must(err, "reading the volume key of %s", v.Spec.ID)
 

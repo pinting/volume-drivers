@@ -8,30 +8,33 @@ import (
 	"strconv"
 )
 
-var volumeRE = regexp.MustCompile(`\(volume (\d+)`)
+var (
+	openedVolume = regexp.MustCompile(`\(volume (\d+)`)
+	trims        = regexp.MustCompile(`(\d+) trims`)
+)
 
-// VolumeNumber finds the number of the volume in what "winluks open" printed.
-func VolumeNumber(openOutput string) (int, bool) {
-	m := volumeRE.FindStringSubmatch(openOutput)
+// ParseVolumeNumber finds the number of the volume in what "winluks open" printed.
+func ParseVolumeNumber(openOutput string) (int, bool) {
+	found := openedVolume.FindStringSubmatch(openOutput)
 
-	if m == nil {
+	if found == nil {
 		return 0, false
 	}
 
-	n, err := strconv.Atoi(m[1])
+	number, err := strconv.Atoi(found[1])
 
-	return n, err == nil
+	return number, err == nil
 }
 
-var trimsRE = regexp.MustCompile(`(\d+) trims`)
+// ParseTrimCount returns how many TRIM requests the volume passed down, as "winluks status" shows it (0 if it doesn't).
+func ParseTrimCount(status string) int {
+	found := trims.FindStringSubmatch(status)
 
-// TrimCount is how many TRIM requests the volume passed down, as "winluks status" shows it (0 if it doesn't).
-func TrimCount(status string) int {
-	n := 0
-
-	if m := trimsRE.FindStringSubmatch(status); m != nil {
-		n, _ = strconv.Atoi(m[1])
+	if found == nil {
+		return 0
 	}
 
-	return n
+	count, _ := strconv.Atoi(found[1])
+
+	return count
 }

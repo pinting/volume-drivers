@@ -40,7 +40,7 @@ func init() {
 // two are in a folder without copy on write; the third has checksums, so that Linux would notice a stray write.
 func nodatacow(c *harness.Ctx) {
 	const piece, pieces = 64 << 10, 64
-	c.FS = btrfsfs.With("--inode-flags", "nodatacow:nocow")
+	c.FS = btrfsfs.New("--inode-flags", "nodatacow:nocow")
 	v := c.NewVolume(harness.VolumeSpec{ID: "b14", Size: 400 * mib, HostFiles: image.Files{"nocow/linux.bin": pattern.Bytes(c.Seed, 7700, 3*mib)}})
 	files := image.Files{"nocow/linux.bin": pattern.Bytes(c.Seed, 7700, 3*mib)}
 	fill := map[string]byte{"nocow/a.bin": 0xA1, "nocow/b.bin": 0xB2, "cow.bin": 0xC3}

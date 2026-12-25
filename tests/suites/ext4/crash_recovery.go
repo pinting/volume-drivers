@@ -44,7 +44,7 @@ func testDirtyLinuxJournalReplay(c *harness.Ctx) {
 	src := e4source(c, ext4img.Opts{SmallFiles: 20}, "small-x")
 	part := mkfsExt4(c, "e8_dirty", src, 64)
 
-	c.Must(ext4img.DirtyJournal(part.img), "dirtying journal")
+	c.Must(ext4img.MakeJournalDirty(part.img), "dirtying journal")
 
 	disk, diskNum, letter := attachSingleExt4(c, "e8a", part, harness.DiskOpts{}, "E8 dirty replay")
 
@@ -101,7 +101,7 @@ func testPowerCutDuringMetadataStorm(c *harness.Ctx) {
 	for rel, body := range wantFiles {
 		entry := walk["storm/"+rel]
 
-		if entry == nil || entry.Content != ext4img.CrcOf([]byte(body)) {
+		if entry == nil || entry.Content != ext4img.ComputeCRC([]byte(body)) {
 			missing++
 
 			if missing <= 10 {

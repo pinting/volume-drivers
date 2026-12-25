@@ -5,16 +5,13 @@ package btrfs
 
 import (
 	"fmt"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
 func TestChunks(t *testing.T) {
-	if _, err := exec.LookPath("mkfs.btrfs"); err != nil {
-		t.Skip("no mkfs.btrfs")
-	}
+	requireProgs(t)
 
 	for profile, disks := range map[string]int{"dup": 1, "raid1": 2, "raid5": 3} {
 		var imgs []string
@@ -27,7 +24,7 @@ func TestChunks(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		chunks, err := Chunks(imgs...)
+		chunks, err := ReadChunks(imgs...)
 
 		if err != nil {
 			t.Fatal(err)

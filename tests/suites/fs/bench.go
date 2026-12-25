@@ -89,7 +89,7 @@ func bench(c *harness.Ctx) {
 	v.Eject()
 	c.DoneWith(v.Image)
 
-	if c.FS.Name() != "ntfs" || c.Enc.Encrypted() || !nvme {
+	if c.FS.Name() != "ntfs" || c.Enc.IsEncrypted() || !nvme {
 		return
 	}
 

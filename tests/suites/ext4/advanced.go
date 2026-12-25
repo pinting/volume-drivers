@@ -234,7 +234,7 @@ func testEncryptAndVerityInodes(c *harness.Ctx) {
 
 	host := hostManifest(c, img, 512)
 
-	c.Expect(host["plain.txt"] != nil && host["plain.txt"].Content == ext4img.CrcOf([]byte("hello")),
+	c.Expect(host["plain.txt"] != nil && host["plain.txt"].Content == ext4img.ComputeCRC([]byte("hello")),
 		"E12 plain.txt content mismatch")
 }
 

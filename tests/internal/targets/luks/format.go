@@ -9,6 +9,8 @@
 package luks
 
 import (
+	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -51,23 +53,25 @@ func Default() Format {
 }
 
 // WithKDF returns the format with another KDF for its first key slot.
-func (f Format) WithKDF(k KDF) Format {
-	f.KDF = k
+func (f Format) WithKDF(kdf KDF) Format {
+	f.KDF = kdf
+
 	return f
 }
 
 // WithExtra returns the format with more luksFormat arguments.
-func (f Format) WithExtra(a ...string) Format {
-	f.Extra = append(append([]string(nil), f.Extra...), a...)
+func (f Format) WithExtra(args ...string) Format {
+	f.Extra = slices.Concat(f.Extra, args)
 
 	return f
 }
 
 // Args are luksFormat's arguments for this format.
 func (f Format) Args() []string {
+	args := []string{"--cipher", f.Cipher, "--key-size", strconv.Itoa(f.KeyBits), "--hash", f.Hash}
+
 	if f.Version == 1 {
-		return append([]string{"--type", "luks1", "--cipher", f.Cipher, "--key-size", strconv.Itoa(f.KeyBits), "--hash", f.Hash,
-			"--pbkdf-force-iterations", "1000"}, f.Extra...)
+		return slices.Concat(args, []string{"--type", "luks1", "--pbkdf-force-iterations", "1000"}, f.Extra)
 	}
 
 	kdf := f.KDF
@@ -76,10 +80,7 @@ func (f Format) Args() []string {
 		kdf = FastKDF
 	}
 
-	a := []string{"--type", "luks2", "--cipher", f.Cipher, "--key-size", strconv.Itoa(f.KeyBits), "--sector-size",
-		strconv.Itoa(f.Sector), "--hash", f.Hash}
-
-	return append(append(a, kdf...), f.Extra...)
+	return slices.Concat(args, []string{"--type", "luks2", "--sector-size", strconv.Itoa(f.Sector)}, kdf, f.Extra)
 }
 
 // EncSector is the encryption sector size.
@@ -97,5 +98,5 @@ func (f Format) PlainIVs() bool {
 }
 
 func (f Format) String() string {
-	return "LUKS" + strconv.Itoa(f.Version) + " " + f.Cipher + "-" + strconv.Itoa(f.KeyBits) + "/" + strconv.Itoa(f.EncSector())
+	return fmt.Sprintf("LUKS%d %s-%d/%d", f.Version, f.Cipher, f.KeyBits, f.EncSector())
 }

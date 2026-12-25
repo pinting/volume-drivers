@@ -21,34 +21,34 @@ import (
 	"syscall"
 )
 
-var castag = crc32.MakeTable(crc32.Castagnoli)
+var castagnoli = crc32.MakeTable(crc32.Castagnoli)
 
-// CrcOf is the manifest's content checksum (crc32c).
-func CrcOf(b []byte) string {
-	return fmt.Sprintf("%08x", crc32.Checksum(b, castag))
+// ComputeCRC is the manifest's content checksum (crc32c).
+func ComputeCRC(b []byte) string {
+	return fmt.Sprintf("%08x", crc32.Checksum(b, castagnoli))
 }
 
-// CrcOfFile is CrcOf of a file's contents, without holding them in memory: the sparse ones are of several GiB.
-func CrcOfFile(p string) (string, error) {
-	f, err := os.Open(p)
+// ComputeFileCRC is CrcOf of a file's contents, without holding them in memory: the sparse ones are of several GiB.
+func ComputeFileCRC(path string) (string, error) {
+	file, err := os.Open(path)
 
 	if err != nil {
 		return "", err
 	}
 
-	defer f.Close()
+	defer file.Close()
 
-	h := crc32.New(castag)
+	hash := crc32.New(castagnoli)
 
-	if _, err := io.CopyBuffer(h, struct{ io.Reader }{f}, make([]byte, 1<<20)); err != nil {
+	if _, err := io.CopyBuffer(hash, struct{ io.Reader }{file}, make([]byte, 1<<20)); err != nil {
 		return "", err
 	}
 
-	return fmt.Sprintf("%08x", h.Sum32()), nil
+	return fmt.Sprintf("%08x", hash.Sum32()), nil
 }
 
-// Pattern is n bytes of deterministic data.
-func Pattern(seed, n int) []byte {
+// GeneratePattern is n bytes of deterministic data.
+func GeneratePattern(seed, n int) []byte {
 	r := rand.New(rand.NewSource(int64(seed)))
 	b := make([]byte, n)
 
@@ -66,22 +66,30 @@ type Opts struct {
 	SmallFiles int  // files in "big/"
 }
 
-// SourceRoot makes a temporary directory for source trees. Their large xattrs fit into an ext4 only with ea_inode, which
+// CreateSourceRoot makes a temporary directory for source trees. Their large xattrs fit into an ext4 only with ea_inode, which
 // is seldom on: without it they fail with "no space left on device". A tmpfs takes them.
-func SourceRoot() (dir string, err error) {
+func CreateSourceRoot() (string, error) {
+	var failed error
+
 	for _, parent := range []string{os.TempDir(), "/ram", "/dev/shm"} {
-		if dir, err = os.MkdirTemp(parent, "ext4-sources-"); err != nil {
+		dir, err := os.MkdirTemp(parent, "ext4-sources-")
+
+		if err != nil {
+			failed = err
+
 			continue
 		}
 
-		if err = syscall.Setxattr(dir, "user.try", make([]byte, 8000), 0); err == nil {
+		failed = syscall.Setxattr(dir, "user.try", make([]byte, 8000), 0)
+
+		if failed == nil {
 			return dir, syscall.Removexattr(dir, "user.try")
 		}
 
 		_ = os.Remove(dir)
 	}
 
-	return "", fmt.Errorf("no file system for files with large xattrs: %w", err)
+	return "", fmt.Errorf("no file system for files with large xattrs: %w", failed)
 }
 
 // source is a tree in the making. After the first failure nothing more is made.
@@ -137,16 +145,16 @@ func (s *source) sparse(p string, pieces ...piece) {
 		}
 
 		for _, x := range pieces {
-			_, werr := f.WriteAt(x.data, x.at)
-			err = errors.Join(err, werr)
+			_, failed := f.WriteAt(x.data, x.at)
+			err = errors.Join(err, failed)
 		}
 
 		return errors.Join(err, f.Close())
 	})
 }
 
-// MakeSource writes the tree mkfs.ext4 -d copies.
-func MakeSource(root string, o Opts) error {
+// CreateSource writes the tree mkfs.ext4 -d copies.
+func CreateSource(root string, o Opts) error {
 	s := &source{root: root}
 
 	s.sizes()
@@ -165,31 +173,31 @@ func (s *source) sizes() {
 	s.write("a.txt", []byte("hello\n"))
 	s.write("empty", nil)
 	s.write("tiny", []byte("x"))
-	s.write("fifty", Pattern(1, 50))   // fits inline (60 bytes)
-	s.write("seventy", Pattern(2, 70)) // doesn't
+	s.write("fifty", GeneratePattern(1, 50))   // fits inline (60 bytes)
+	s.write("seventy", GeneratePattern(2, 70)) // doesn't
 
 	for i, n := range []int{511, 512, 513, 1023, 1024, 1025, 4095, 4096, 4097, 65535, 65536, 65537} {
-		s.write(fmt.Sprintf("sizes/s%d", n), Pattern(10+i, n))
+		s.write(fmt.Sprintf("sizes/s%d", n), GeneratePattern(10+i, n))
 	}
 
-	s.write("dir/sub/deep/file.bin", Pattern(3, 300000))
-	s.write("big5m", Pattern(4, 5<<20))
+	s.write("dir/sub/deep/file.bin", GeneratePattern(3, 300000))
+	s.write("big5m", GeneratePattern(4, 5<<20))
 	s.mkdir("emptydir")
 }
 
 func (s *source) holes() {
-	s.sparse("sparse", piece{0, []byte("start")}, piece{3 << 20, []byte("middle")}, piece{10 << 20, []byte("end")})
+	s.sparse("sparse", piece{at: 0, data: []byte("start")}, piece{at: 3 << 20, data: []byte("middle")}, piece{at: 10 << 20, data: []byte("end")})
 
 	// fragmented: data in every other 4 KiB block (many extents: a deeper extent tree)
 	var every []piece
 
 	for i := range 1200 {
-		every = append(every, piece{int64(i) * 8192, Pattern(100+i, 4096)})
+		every = append(every, piece{at: int64(i) * 8192, data: GeneratePattern(100+i, 4096)})
 	}
 
 	s.sparse("frag", every...)
 	// over 4 GiB, mostly a hole (triple indirect blocks with 1 KiB blocks)
-	s.sparse("huge", piece{0, []byte("head")}, piece{5 << 30, []byte("tail")})
+	s.sparse("huge", piece{at: 0, data: []byte("head")}, piece{at: 5 << 30, data: []byte("tail")})
 }
 
 func (s *source) links() {
@@ -233,11 +241,11 @@ func (s *source) names(o Opts) {
 func (s *source) xattrs(big bool) {
 	s.write("xattrs", []byte("x"))
 	s.xattr("xattrs", "user.small", []byte("v"))
-	s.xattr("xattrs", "user.medium", Pattern(5, 200))
+	s.xattr("xattrs", "user.medium", GeneratePattern(5, 200))
 	s.xattr("xattrs", "user.empty", nil)
 
 	if big {
-		s.xattr("xattrs", "user.big", Pattern(6, 8000))
+		s.xattr("xattrs", "user.big", GeneratePattern(6, 8000))
 	}
 
 	s.mkdir("xdir")

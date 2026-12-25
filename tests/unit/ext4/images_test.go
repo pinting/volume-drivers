@@ -17,7 +17,7 @@ import (
 func TestImages(t *testing.T) {
 	pt := newProfileTests(t)
 
-	for _, p := range ext4img.Profiles() {
+	for _, p := range ext4img.ListProfiles() {
 		t.Run(p.Name, func(t *testing.T) {
 			img := filepath.Join(t.TempDir(), "fs.img")
 			got := pt.image(t, p, img)
@@ -47,7 +47,7 @@ func TestImages(t *testing.T) {
 // report errors but must not crash or trip the sanitizers.
 func TestCorrupted(t *testing.T) {
 	pt := newProfileTests(t)
-	walker, src := pt.walker, pt.source(t, ext4img.Profile{O: ext4img.Opts{SmallFiles: 300}})
+	walker, src := pt.walker, pt.source(t, ext4img.Profile{Source: ext4img.Opts{SmallFiles: 300}})
 	rounds := envInt("E4_FUZZ_ROUNDS", 60)
 
 	for _, mk := range [][]string{nil, {"-O", "inline_data"}, {"-t", "ext2", "-b", "1024"}, {"-b", "1024", "-O", "^metadata_csum"}} {

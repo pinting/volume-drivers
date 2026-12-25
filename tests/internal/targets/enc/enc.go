@@ -12,14 +12,12 @@
 package enc
 
 import (
-	"fmt"
-	"sort"
-	"strings"
-
 	"volume-drivers.test/internal/common/image"
 	"volume-drivers.test/internal/runtime/vm"
 	"volume-drivers.test/internal/targets/fs"
 	"volume-drivers.test/internal/targets/luks"
+
+	"volume-drivers.test/internal/common/registry"
 )
 
 // DefaultPassphrase is the standard passphrase used by integration test containers.
@@ -75,10 +73,10 @@ type Left struct {
 type Layer interface {
 	Name() string       // canonical name: "none", "luks"
 	DriverName() string // kernel driver name for Driver Verifier ("" for "none")
-	Encrypted() bool    // false for "none", true for encryption drivers
+	IsEncrypted() bool  // false for "none", true for encryption drivers
 
-	// Installed checks that the encryption driver works in the test VM.
-	Installed(g *vm.Guest) error
+	// CheckInstalled checks that the encryption driver works in the test VM.
+	CheckInstalled(g *vm.Guest) error
 	// Cleanup closes any open encrypted volumes, checks that the idle driver unloads,
 	// and scans its diagnostic log for errors.
 	Cleanup(g *vm.Guest) Left
@@ -95,50 +93,25 @@ type Layer interface {
 	ExtractFS(disk *PreparedDisk, outPath string, move bool) error
 	// ReadFSRegion reads n plaintext bytes at offset off of the file system on the host.
 	ReadFSRegion(disk *PreparedDisk, off, n int64) ([]byte, error)
-	// FSSize returns the file system's usable byte size.
-	FSSize(disk *PreparedDisk) (int64, error)
+	// ReadFSSize returns the file system's usable byte size.
+	ReadFSSize(disk *PreparedDisk) (int64, error)
 	// CheckIntegrity verifies layer metadata (e.g. LUKS header) was not modified.
 	CheckIntegrity(disk *PreparedDisk) error
 }
 
-var registry = map[string]Layer{}
+var layers = registry.New[Layer]("encryption layer")
 
-func register(l Layer) {
-	registry[l.Name()] = l
-}
-
-// Lookup finds a registered encryption layer by name (case-insensitive).
+// Lookup finds an encryption layer by name (case-insensitive).
 func Lookup(name string) (Layer, error) {
-	l, ok := registry[strings.ToLower(name)]
-
-	if !ok {
-		return nil, fmt.Errorf("unknown encryption layer %q (known: %s)", name, strings.Join(Names(), ", "))
-	}
-
-	return l, nil
+	return layers.Lookup(name)
 }
 
-// Names returns all registered encryption layer names in sorted order.
-func Names() []string {
-	out := make([]string, 0, len(registry))
-
-	for k := range registry {
-		out = append(out, k)
-	}
-
-	sort.Strings(out)
-
-	return out
+// ListNames returns the names of all encryption layers in sorted order.
+func ListNames() []string {
+	return layers.ListNames()
 }
 
-// All returns all registered encryption layers in sorted name order.
-func All() []Layer {
-	names := Names()
-	out := make([]Layer, 0, len(names))
-
-	for _, n := range names {
-		out = append(out, registry[n])
-	}
-
-	return out
+// List returns all encryption layers in the order of their names.
+func List() []Layer {
+	return layers.List()
 }

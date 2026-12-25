@@ -206,7 +206,7 @@ func send(c *harness.Ctx) {
 
 func newSendTest(c *harness.Ctx) *sendTest {
 	text := bytes.Repeat([]byte("the same line again and again, which compresses well\n"), 6000)
-	c.FS = btrfsfs.With("--compress", "zstd", "--subvol", "rw:work")
+	c.FS = btrfsfs.New("--compress", "zstd", "--subvol", "rw:work")
 	v := c.NewVolume(harness.VolumeSpec{ID: "b17", Size: 1 << 30, HostFiles: image.Files{
 		"rand.bin":              pattern.Bytes(c.Seed, 7900, randBytes),
 		"other/file":            []byte("outside"),

@@ -133,7 +133,7 @@ func differential(c *harness.Ctx, suite string, size int64, run func(v *harness.
 	c.Logf("%s on plain %s: %d tests, %d pass", suite, c.FS.Windows(), len(base), len(basePass))
 	expectKnown(c, suite, base)
 
-	if !c.Enc.Encrypted() {
+	if !c.Enc.IsEncrypted() {
 		return nil
 	}
 
