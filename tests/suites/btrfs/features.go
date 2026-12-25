@@ -153,7 +153,7 @@ func stress(c *harness.Ctx) {
 	// so it ends in "disk full" - as on Linux (B4 balances).
 	btrtest(c, "subvol", l+`:\ work`)
 	c.MustPS(fmt.Sprintf(`New-Item -ItemType Directory %s:\snaps | Out-Null`, l), time.Minute)
-	out := btrtest(c, "stress", fmt.Sprintf(`%[1]s:\work %[1]s:\snaps 150 wutrdcvfs`, l))
+	out := btrtest(c, "stress", fmt.Sprintf(`%[1]s:\work %[1]s:\snaps %[2]d 150 wutrdcvfs`, l, c.Seed))
 	if m := regexp.MustCompile(`STRESS .*`).FindString(out); m != "" {
 		c.Logf("B10: %s", m)
 	}

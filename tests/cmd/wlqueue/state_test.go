@@ -56,6 +56,22 @@ func TestPart(t *testing.T) {
 	}
 }
 
+func TestSeed(t *testing.T) {
+	q, p := queue{logs: t.TempDir()}, part{name: "a"}
+	if err := os.WriteFile(q.path("a.seed"), []byte("20260101"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if s := q.seed(p); s != "20260101" {
+		t.Errorf("a part that goes on gets the seed %s", s)
+	}
+	if err := q.retire(p); err != nil {
+		t.Fatal(err)
+	}
+	if s := q.seed(p); s == "20260101" || s != q.seed(p) {
+		t.Errorf("a part that starts anew gets the seed %s, then %s", s, q.seed(p))
+	}
+}
+
 func TestQueueFile(t *testing.T) {
 	b, err := os.ReadFile("../../queue.txt")
 	if err != nil {

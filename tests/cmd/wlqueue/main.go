@@ -12,7 +12,7 @@
 //
 // The parts are the lines of tests/queue.txt. A part's log is build/logs/<part>.log; one that passed
 // has a <part>.ok. A part that is started again skips the tests its log says passed, unless a driver
-// changed since: then all of it runs again. What failed gets one more try at the end of the round;
+// changed since: then all of it runs again, with another seed. What failed gets one more try at the end of the round;
 // after a round in which everything passed the logs move to build/logs/round-<date>, and the next
 // one starts. After a round with failures the queue stops, for somebody to look at them.
 // build/logs/handover.txt (goal, rules, next tasks) and notes.txt are copied into STATE.txt.
@@ -197,7 +197,7 @@ func (q queue) runPart(p part, stop <-chan os.Signal) error {
 	}
 	defer log.Close()
 
-	args := append([]string{"run", "--keep-going"}, p.withSkip(passedTests(q.results(p.name)))...)
+	args := append([]string{"run", "--keep-going", "--seed", q.seed(p)}, p.withSkip(passedTests(q.results(p.name)))...)
 	cmd := exec.Command(filepath.Join(q.root, "build", "wltest"), args...)
 	cmd.Dir, cmd.Stdout, cmd.Stderr = q.root, log, log
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -234,6 +234,18 @@ func (q queue) runPart(p part, stop <-chan os.Signal) error {
 	}
 }
 
+// seed is what the random choices of a part's tests come from: the day its log was begun, so that every round makes
+// others, and one that is stopped and continued doesn't.
+func (q queue) seed(p part) string {
+	file := q.path(p.name + ".seed")
+	b, err := os.ReadFile(file)
+	if err != nil {
+		b = []byte(time.Now().UTC().Format("20060102"))
+		_ = os.WriteFile(file, b, 0o644)
+	}
+	return string(b)
+}
+
 // stoppedByHost is wltest's exit code when the host is short of memory, or too much was written to its SSDs.
 const stoppedByHost = 3
 
@@ -260,6 +272,7 @@ func (q queue) version(p part) string {
 // retire moves a part's log out of the way (its results still count for the hours).
 func (q queue) retire(p part) error {
 	_ = os.Remove(q.path(p.name + ".ok"))
+	_ = os.Remove(q.path(p.name + ".seed"))
 	if err := os.MkdirAll(q.path("old"), 0o755); err != nil {
 		return err
 	}
@@ -279,7 +292,7 @@ func (q queue) archive(dir string) error {
 		return err
 	}
 	for _, p := range parts {
-		for _, ext := range []string{".log", ".ok", ".version"} {
+		for _, ext := range []string{".log", ".ok", ".version", ".seed"} {
 			if err := os.Rename(q.path(p.name+ext), filepath.Join(dir, p.name+ext)); err != nil && !os.IsNotExist(err) {
 				return err
 			}

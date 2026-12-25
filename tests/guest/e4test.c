@@ -255,36 +255,62 @@ static int count_entries(const wchar_t* dir) {
     return n;
 }
 
-static int cmd_dirs(const wchar_t* dir, int count, bool long_names) {
-    wchar_t base[512], p[1024], p2[1024];
-    swprintf(base, 512, L"\\\\?\\%ls", dir);
-    CreateDirectoryW(base, NULL);
+static struct {
+    wchar_t base[512];
+    wchar_t pad[161]; /* what makes the names long, or nothing */
+} dirs;
 
-    wchar_t pad[180];
-    for (int i = 0; i < 160; i++) pad[i] = L'a' + (i % 26);
-    pad[160] = 0;
+/* the path of file i of a directory test, as it was created or after it was renamed */
+static const wchar_t* dirs_name(int i, bool renamed) {
+    static wchar_t names[2][1024];
+    wchar_t* p = names[renamed];
+
+    if (dirs.pad[0])
+        swprintf(p, 1024, L"%ls\\%ls%ls_%08d", dirs.base, renamed ? L"r_" : L"", dirs.pad, i);
+    else
+        swprintf(p, 1024, L"%ls\\%ls_%06d", dirs.base, renamed ? L"r" : L"f", i);
+    return p;
+}
+
+static void expect_entries(const wchar_t* dir, int want, const char* when) {
+    int got = count_entries(dir);
+
+    if (got != want) {
+        fprintf(stderr, "FAIL enum after %s: got %d want %d\n", when, got, want);
+        exit(2);
+    }
+}
+
+/* a directory can be removed once it is empty, and not before */
+static void check_rmdir(void) {
+    wchar_t sub[1024], file[1024];
+
+    swprintf(sub, 1024, L"%ls\\empty_sub", dirs.base);
+    swprintf(file, 1024, L"%ls\\one", sub);
+    if (!CreateDirectoryW(sub, NULL)) die("CreateDirectory empty_sub");
+    write_file_str(file, "1", 0);
+    if (RemoveDirectoryW(sub)) { fprintf(stderr, "FAIL rmdir non-empty sub\n"); exit(2); }
+    if (!DeleteFileW(file)) die("DeleteFile one");
+    if (!RemoveDirectoryW(sub)) die("RemoveDirectory empty_sub");
+}
+
+static int cmd_dirs(const wchar_t* dir, int count, bool long_names) {
+    swprintf(dirs.base, 512, L"\\\\?\\%ls", dir);
+    CreateDirectoryW(dirs.base, NULL);
+    for (int i = 0; long_names && i < 160; i++)
+        dirs.pad[i] = L'a' + (i % 26);
 
     for (int i = 0; i < count; i++) {
-        if (long_names)
-            swprintf(p, 1024, L"%ls\\%ls_%08d", base, pad, i);
-        else
-            swprintf(p, 1024, L"%ls\\f_%06d", base, i);
-        HANDLE h = CreateFileW(p, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+        HANDLE h = CreateFileW(dirs_name(i, false), GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
         if (h == INVALID_HANDLE_VALUE) {
             fprintf(stderr, "FAIL create #%d: win32=%lu\n", i, GetLastError());
             return 2;
         }
         CloseHandle(h);
     }
+    expect_entries(dir, count, "create");
 
-    int got = count_entries(dir);
-    if (got != count) {
-        fprintf(stderr, "FAIL enum after create: got %d want %d\n", got, count);
-        return 2;
-    }
-
-    /* non-empty directory cannot be removed */
-    if (RemoveDirectoryW(base)) {
+    if (RemoveDirectoryW(dirs.base)) {
         fprintf(stderr, "FAIL non-empty directory was removed\n");
         return 2;
     }
@@ -293,276 +319,239 @@ static int cmd_dirs(const wchar_t* dir, int count, bool long_names) {
         return 2;
     }
 
-    /* delete every 2nd file, rename every 3rd remaining */
+    /* delete every 2nd file, rename every 3rd of the others */
     int deleted = 0, renamed = 0;
     for (int i = 0; i < count; i++) {
-        if (long_names)
-            swprintf(p, 1024, L"%ls\\%ls_%08d", base, pad, i);
-        else
-            swprintf(p, 1024, L"%ls\\f_%06d", base, i);
         if (i % 2 == 0) {
-            if (!DeleteFileW(p)) {
+            if (!DeleteFileW(dirs_name(i, false))) {
                 fprintf(stderr, "FAIL delete #%d: win32=%lu\n", i, GetLastError());
                 return 2;
             }
             deleted++;
         } else if (i % 3 == 0) {
-            if (long_names)
-                swprintf(p2, 1024, L"%ls\\r_%ls_%08d", base, pad, i);
-            else
-                swprintf(p2, 1024, L"%ls\\r_%06d", base, i);
-            if (!MoveFileW(p, p2)) {
+            if (!MoveFileW(dirs_name(i, false), dirs_name(i, true))) {
                 fprintf(stderr, "FAIL rename #%d: win32=%lu\n", i, GetLastError());
                 return 2;
             }
             renamed++;
         }
     }
+    expect_entries(dir, count - deleted, "churn");
 
-    int expect = count - deleted;
-    got = count_entries(dir);
-    if (got != expect) {
-        fprintf(stderr, "FAIL enum after churn: got %d want %d\n", got, expect);
-        return 2;
-    }
-
-    /* spot-check lookups of kept and renamed entries */
-    for (int i = 1; i < count; i += (count > 200 ? count / 100 : 2)) {
-        if (i % 2 == 0) i++;
-        if (i >= count) break;
-        if (i % 3 == 0) {
-            if (long_names) swprintf(p, 1024, L"%ls\\r_%ls_%08d", base, pad, i);
-            else swprintf(p, 1024, L"%ls\\r_%06d", base, i);
-        } else {
-            if (long_names) swprintf(p, 1024, L"%ls\\%ls_%08d", base, pad, i);
-            else swprintf(p, 1024, L"%ls\\f_%06d", base, i);
-        }
+    /* look some of the kept (odd) and renamed ones up */
+    int step = count > 200 ? (count / 100 + 1) & ~1 : 2;
+    for (int i = 1; i < count; i += step) {
+        const wchar_t* p = dirs_name(i, i % 3 == 0);
         if (GetFileAttributesW(p) == INVALID_FILE_ATTRIBUTES) {
             fprintf(stderr, "FAIL lookup #%d (%ls): win32=%lu\n", i, p, GetLastError());
             return 2;
         }
     }
+    check_rmdir();
 
-    /* empty directory check: create empty sub, fill, empty, delete */
-    swprintf(p, 1024, L"%ls\\empty_sub", base);
-    if (!CreateDirectoryW(p, NULL)) die("CreateDirectory empty_sub");
-    swprintf(p2, 1024, L"%ls\\one", p);
-    write_file_str(p2, "1", 0);
-    if (RemoveDirectoryW(p)) { fprintf(stderr, "FAIL rmdir non-empty sub\n"); return 2; }
-    if (!DeleteFileW(p2)) die("DeleteFile one");
-    if (!RemoveDirectoryW(p)) die("RemoveDirectory empty_sub");
-
-    printf("DIRS_OK created=%d deleted=%d renamed=%d remaining=%d\n", count, deleted, renamed, got);
+    printf("DIRS_OK created=%d deleted=%d renamed=%d remaining=%d\n", count, deleted, renamed, count - deleted);
     return 0;
 }
 
 /* ------------------------------------------------------------------------
  * files: E5 holes, truncate, deep extents, >4G on 1k, 16 TiB sparse
  * ------------------------------------------------------------------------ */
-static int cmd_files(const wchar_t* dir, const wchar_t* mode) {
+static HANDLE new_file(const wchar_t* dir, const wchar_t* name) {
     wchar_t p[512];
 
-    if (!wcscmp(mode, L"holes")) {
-        swprintf(p, 512, L"%ls\\punched.bin", dir);
-        HANDLE h = CreateFileW(p, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-        if (h == INVALID_HANDLE_VALUE) die("create punched.bin");
-        DWORD ret = 0;
-        if (!DeviceIoControl(h, FSCTL_SET_SPARSE, NULL, 0, NULL, 0, &ret, NULL))
-            die("FSCTL_SET_SPARSE");
-        const DWORD total = 4 << 20;
-        uint8_t* model = malloc(total);
-        uint8_t* got = malloc(total);
-        fill_pat(model, total, 77);
-        pwrite_at(h, 0, model, total, "write punched.bin");
-        struct { uint64_t a, b; } holes[] = {
-            { 64 << 10, 512 << 10 },
-            { (1 << 20) + 4096, (2 << 20) - 4096 },
-            { (3 << 20) + 123, (3 << 20) + 131072 + 777 }, /* unaligned edges */
-        };
-        for (int i = 0; i < 3; i++) {
-            FILE_ZERO_DATA_INFORMATION z;
-            z.FileOffset.QuadPart = (LONGLONG)holes[i].a;
-            z.BeyondFinalZero.QuadPart = (LONGLONG)holes[i].b;
-            if (!DeviceIoControl(h, FSCTL_SET_ZERO_DATA, &z, sizeof(z), NULL, 0, &ret, NULL))
-                die("FSCTL_SET_ZERO_DATA");
-            memset(model + holes[i].a, 0, holes[i].b - holes[i].a);
+    swprintf(p, 512, L"%ls\\%ls", dir, name);
+    HANDLE h = CreateFileW(p, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) die("creating the file");
+    return h;
+}
+
+/* fails unless the file has these bytes at off */
+static void expect_at(HANDLE h, uint64_t off, const void* want, DWORD len, const char* what) {
+    uint8_t* got = malloc(len);
+
+    pread_at(h, off, got, len, what);
+    for (DWORD i = 0; i < len; i++)
+        if (got[i] != ((const uint8_t*)want)[i]) {
+            fprintf(stderr, "FAIL %s: at %llu there is %02x, not %02x\n", what, (unsigned long long)(off + i), got[i], ((const uint8_t*)want)[i]);
+            exit(2);
         }
-        /* query allocated ranges */
-        FILE_ALLOCATED_RANGE_BUFFER q = { .FileOffset.QuadPart = 0, .Length.QuadPart = total };
-        FILE_ALLOCATED_RANGE_BUFFER ranges[32];
-        if (!DeviceIoControl(h, FSCTL_QUERY_ALLOCATED_RANGES, &q, sizeof(q), ranges, sizeof(ranges), &ret, NULL))
-            die("FSCTL_QUERY_ALLOCATED_RANGES");
-        int nr = (int)(ret / sizeof(ranges[0]));
-        if (nr < 3) {
-            fprintf(stderr, "FAIL allocated ranges count=%d (expected holes)\n", nr);
-            return 2;
-        }
-        /* query retrieval pointers */
-        STARTING_VCN_INPUT_BUFFER vcn = { .StartingVcn.QuadPart = 0 };
-        uint8_t rpbuf[8192];
-        if (!DeviceIoControl(h, FSCTL_GET_RETRIEVAL_POINTERS, &vcn, sizeof(vcn), rpbuf, sizeof(rpbuf), &ret, NULL))
-            die("FSCTL_GET_RETRIEVAL_POINTERS");
-        RETRIEVAL_POINTERS_BUFFER* rp = (RETRIEVAL_POINTERS_BUFFER*)rpbuf;
-        bool saw_hole = false;
-        for (DWORD i = 0; i < rp->ExtentCount; i++)
-            if (rp->Extents[i].Lcn.QuadPart == -1) saw_hole = true;
-        if (!saw_hole) {
-            fprintf(stderr, "FAIL retrieval pointers showed no holes\n");
-            return 2;
-        }
-        pread_at(h, 0, got, total, "read punched.bin");
-        if (memcmp(model, got, total) != 0) {
-            fprintf(stderr, "FAIL punched.bin content mismatch\n");
-            return 2;
-        }
-        CloseHandle(h);
-        free(model);
-        free(got);
-        printf("FILES_HOLES_OK ranges=%d extents=%lu\n", nr, (unsigned long)rp->ExtentCount);
-        return 0;
+    free(got);
+}
+
+static void expect_zeros(HANDLE h, uint64_t off, DWORD len, const char* what) {
+    uint8_t* zeros = calloc(1, len);
+
+    expect_at(h, off, zeros, len, what);
+    free(zeros);
+}
+
+static void set_size(HANDLE h, LONGLONG size, const char* what) {
+    LARGE_INTEGER li = { .QuadPart = size };
+
+    if (!SetFilePointerEx(h, li, NULL, FILE_BEGIN) || !SetEndOfFile(h)) die(what);
+}
+
+static void control(HANDLE h, DWORD code, void* in, DWORD inlen, void* out, DWORD outlen, DWORD* ret, const char* what) {
+    if (!DeviceIoControl(h, code, in, inlen, out, outlen, ret, NULL)) die(what);
+}
+
+/* the allocated ranges of the first size bytes; returns how many */
+static int allocated(HANDLE h, LONGLONG size, FILE_ALLOCATED_RANGE_BUFFER* ranges, int max) {
+    FILE_ALLOCATED_RANGE_BUFFER q = { .FileOffset.QuadPart = 0, .Length.QuadPart = size };
+    DWORD ret;
+
+    control(h, FSCTL_QUERY_ALLOCATED_RANGES, &q, sizeof(q), ranges, max * sizeof(*ranges), &ret, "FSCTL_QUERY_ALLOCATED_RANGES");
+    return (int)(ret / sizeof(*ranges));
+}
+
+static void files_holes(HANDLE h) {
+    enum { total = 4 << 20 };
+    static const struct { uint64_t a, b; } holes[] = {
+        { 64 << 10, 512 << 10 },
+        { (1 << 20) + 4096, (2 << 20) - 4096 },
+        { (3 << 20) + 123, (3 << 20) + 131072 + 777 }, /* unaligned edges */
+    };
+    uint8_t* model = malloc(total);
+    DWORD ret;
+
+    control(h, FSCTL_SET_SPARSE, NULL, 0, NULL, 0, &ret, "FSCTL_SET_SPARSE");
+    fill_pat(model, total, 77);
+    pwrite_at(h, 0, model, total, "write punched.bin");
+    for (int i = 0; i < 3; i++) {
+        FILE_ZERO_DATA_INFORMATION z = { .FileOffset.QuadPart = (LONGLONG)holes[i].a, .BeyondFinalZero.QuadPart = (LONGLONG)holes[i].b };
+        control(h, FSCTL_SET_ZERO_DATA, &z, sizeof(z), NULL, 0, &ret, "FSCTL_SET_ZERO_DATA");
+        memset(model + holes[i].a, 0, holes[i].b - holes[i].a);
     }
 
-    if (!wcscmp(mode, L"truncate")) {
-        swprintf(p, 512, L"%ls\\trunc.bin", dir);
-        HANDLE h = CreateFileW(p, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-        if (h == INVALID_HANDLE_VALUE) die("create trunc.bin");
-        uint8_t* pat = malloc(300000);
-        uint8_t* got = malloc(300000);
-        fill_pat(pat, 300000, 88);
-        pwrite_at(h, 0, pat, 300000, "write trunc");
-        /* shrink to mid-block 100003 */
-        LARGE_INTEGER li = { .QuadPart = 100003 };
-        if (!SetFilePointerEx(h, li, NULL, FILE_BEGIN) || !SetEndOfFile(h)) die("shrink 100003");
-        /* grow to 200000 */
-        li.QuadPart = 200000;
-        if (!SetFilePointerEx(h, li, NULL, FILE_BEGIN) || !SetEndOfFile(h)) die("grow 200000");
-        pread_at(h, 0, got, 200000, "read after grow");
-        if (memcmp(got, pat, 100003) != 0) { fprintf(stderr, "FAIL trunc prefix corrupted\n"); return 2; }
-        for (int i = 100003; i < 200000; i++)
-            if (got[i] != 0) { fprintf(stderr, "FAIL non-zero past old EOF at %d\n", i); return 2; }
-        /* mapped section must refuse truncation */
-        HANDLE mh = CreateFileMappingW(h, NULL, PAGE_READWRITE, 0, 0, NULL);
-        if (!mh) die("CreateFileMapping");
-        void* view = MapViewOfFile(mh, FILE_MAP_READ, 0, 0, 0);
-        if (!view) die("MapViewOfFile");
-        li.QuadPart = 50000;
-        SetFilePointerEx(h, li, NULL, FILE_BEGIN);
-        if (SetEndOfFile(h)) { fprintf(stderr, "FAIL truncated while user-mapped\n"); return 2; }
-        UnmapViewOfFile(view);
-        CloseHandle(mh);
-        /* now shrink to 0, write 30 bytes, grow to 50000 */
-        li.QuadPart = 0;
-        if (!SetFilePointerEx(h, li, NULL, FILE_BEGIN) || !SetEndOfFile(h)) die("shrink 0");
-        pwrite_at(h, 0, pat, 30, "write 30");
-        li.QuadPart = 50000;
-        if (!SetFilePointerEx(h, li, NULL, FILE_BEGIN) || !SetEndOfFile(h)) die("grow 50000");
-        pread_at(h, 0, got, 50000, "read 50000");
-        if (memcmp(got, pat, 30) != 0) { fprintf(stderr, "FAIL 30-byte prefix\n"); return 2; }
-        for (int i = 30; i < 50000; i++)
-            if (got[i] != 0) { fprintf(stderr, "FAIL non-zero at %d after grow from 30\n", i); return 2; }
-        CloseHandle(h);
-        free(pat);
-        free(got);
-        printf("FILES_TRUNC_OK\n");
-        return 0;
+    FILE_ALLOCATED_RANGE_BUFFER ranges[32];
+    int nr = allocated(h, total, ranges, 32);
+    if (nr < 3) {
+        fprintf(stderr, "FAIL allocated ranges count=%d (expected holes)\n", nr);
+        exit(2);
     }
+    STARTING_VCN_INPUT_BUFFER vcn = { .StartingVcn.QuadPart = 0 };
+    union { RETRIEVAL_POINTERS_BUFFER p; uint8_t room[8192]; } rp;
+    bool saw_hole = false;
+    control(h, FSCTL_GET_RETRIEVAL_POINTERS, &vcn, sizeof(vcn), &rp, sizeof(rp), &ret, "FSCTL_GET_RETRIEVAL_POINTERS");
+    for (DWORD i = 0; i < rp.p.ExtentCount; i++)
+        saw_hole |= rp.p.Extents[i].Lcn.QuadPart == -1;
+    if (!saw_hole) {
+        fprintf(stderr, "FAIL retrieval pointers showed no holes\n");
+        exit(2);
+    }
+    expect_at(h, 0, model, total, "punched.bin");
+    free(model);
+    printf("FILES_HOLES_OK ranges=%d extents=%lu\n", nr, (unsigned long)rp.p.ExtentCount);
+}
 
-    if (!wcscmp(mode, L"frag")) {
-        swprintf(p, 512, L"%ls\\winfrag.bin", dir);
-        HANDLE h = CreateFileW(p, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-        if (h == INVALID_HANDLE_VALUE) die("create winfrag.bin");
-        uint8_t blk[4096], got[4096], zeros[4096] = { 0 };
-        for (int i = 0; i < 1500; i++) {
-            fill_pat(blk, 4096, 1000 + i);
-            pwrite_at(h, (uint64_t)i * 8192, blk, 4096, "write frag");
+static void files_truncate(HANDLE h) {
+    uint8_t* pat = malloc(300000);
+
+    fill_pat(pat, 300000, 88);
+    pwrite_at(h, 0, pat, 300000, "write trunc");
+    set_size(h, 100003, "shrink to the middle of a block");
+    set_size(h, 200000, "grow 200000");
+    expect_at(h, 0, pat, 100003, "what was kept");
+    expect_zeros(h, 100003, 200000 - 100003, "past the old end");
+
+    /* a file can't be cut off where it is mapped */
+    HANDLE mh = CreateFileMappingW(h, NULL, PAGE_READWRITE, 0, 0, NULL);
+    void* view = mh ? MapViewOfFile(mh, FILE_MAP_READ, 0, 0, 0) : NULL;
+    if (!view) die("mapping trunc.bin");
+    LARGE_INTEGER li = { .QuadPart = 50000 };
+    SetFilePointerEx(h, li, NULL, FILE_BEGIN);
+    if (SetEndOfFile(h)) { fprintf(stderr, "FAIL truncated while user-mapped\n"); exit(2); }
+    UnmapViewOfFile(view);
+    CloseHandle(mh);
+
+    set_size(h, 0, "shrink 0");
+    pwrite_at(h, 0, pat, 30, "write 30");
+    set_size(h, 50000, "grow 50000");
+    expect_at(h, 0, pat, 30, "the 30 bytes");
+    expect_zeros(h, 30, 50000 - 30, "after the 30 bytes");
+    free(pat);
+    printf("FILES_TRUNC_OK\n");
+}
+
+static void files_frag(HANDLE h) {
+    uint8_t blk[4096];
+
+    for (int i = 0; i < 1500; i++) {
+        fill_pat(blk, 4096, 1000 + i);
+        pwrite_at(h, (uint64_t)i * 8192, blk, 4096, "write frag");
+    }
+    FlushFileBuffers(h);
+    for (int i = 0; i < 1500; i++) {
+        fill_pat(blk, 4096, 1000 + i);
+        expect_at(h, (uint64_t)i * 8192, blk, 4096, "frag data");
+        if (i < 1499)
+            expect_zeros(h, (uint64_t)i * 8192 + 4096, 4096, "frag hole");
+    }
+    printf("FILES_FRAG_OK\n");
+}
+
+/* data written into a hole and still in the cache is allocated for whoever asks */
+static void files_ranges(HANDLE h) {
+    enum { at = 1 << 20, len = 65536 };
+    FILE_ALLOCATED_RANGE_BUFFER r[8];
+    uint8_t pat[len];
+    bool found = false;
+
+    set_size(h, 4 << 20, "growing ranges.bin");
+    memset(pat, 0x5a, len);
+    pwrite_at(h, at, pat, len, "write ranges.bin");
+    int n = allocated(h, 4 << 20, r, 8);
+    for (int i = 0; i < n; i++)
+        found |= r[i].FileOffset.QuadPart <= at && r[i].FileOffset.QuadPart + r[i].Length.QuadPart >= at + len;
+    if (!found) {
+        fprintf(stderr, "FAIL the data just written is a hole (%d ranges)\n", n);
+        exit(2);
+    }
+    printf("FILES_RANGES_OK\n");
+}
+
+/* a little text at a few places of a big file, holes between them */
+static void files_far(HANDLE h, const uint64_t* off, const char* const* text, int n) {
+    for (int i = 0; i < n; i++)
+        pwrite_at(h, off[i], text[i], (DWORD)strlen(text[i]), "write far");
+    FlushFileBuffers(h);
+    for (int i = 0; i < n; i++) {
+        expect_at(h, off[i], text[i], (DWORD)strlen(text[i]), text[i]);
+        if (i > 0)
+            expect_zeros(h, off[i] / 2 + 4096, 16, "between them");
+    }
+}
+
+static void files_big1k(HANDLE h) {
+    files_far(h, (const uint64_t[]){ 0, (4ULL << 30) + (64ULL << 20) }, (const char* const[]){ "HEAD4G", "TAIL4G" }, 2);
+    printf("FILES_BIG1K_OK\n");
+}
+
+static void files_16t(HANDLE h) {
+    DWORD ret;
+
+    DeviceIoControl(h, FSCTL_SET_SPARSE, NULL, 0, NULL, 0, &ret, NULL);
+    files_far(h, (const uint64_t[]){ 0, 8ULL << 40, (1ULL << 44) - (64ULL << 10) }, (const char* const[]){ "HEAD16T", "MID08TB", "TAIL16T" }, 3);
+    printf("FILES_16T_OK\n");
+}
+
+static int cmd_files(const wchar_t* dir, const wchar_t* mode) {
+    static const struct {
+        const wchar_t *mode, *file;
+        void (*run)(HANDLE h);
+    } modes[] = {
+        { L"holes", L"punched.bin", files_holes },   { L"truncate", L"trunc.bin", files_truncate },
+        { L"frag", L"winfrag.bin", files_frag },     { L"ranges", L"ranges.bin", files_ranges },
+        { L"big1k", L"big4g.bin", files_big1k },     { L"16t", L"max16t.bin", files_16t },
+    };
+
+    for (size_t i = 0; i < sizeof(modes) / sizeof(modes[0]); i++)
+        if (!wcscmp(mode, modes[i].mode)) {
+            HANDLE h = new_file(dir, modes[i].file);
+            modes[i].run(h);
+            CloseHandle(h);
+            return 0;
         }
-        FlushFileBuffers(h);
-        for (int i = 0; i < 1500; i++) {
-            fill_pat(blk, 4096, 1000 + i);
-            pread_at(h, (uint64_t)i * 8192, got, 4096, "read frag data");
-            if (memcmp(blk, got, 4096) != 0) { fprintf(stderr, "FAIL frag data %d\n", i); return 2; }
-            if (i < 1499) {
-                pread_at(h, (uint64_t)i * 8192 + 4096, got, 4096, "read frag hole");
-                if (memcmp(zeros, got, 4096) != 0) { fprintf(stderr, "FAIL frag hole %d\n", i); return 2; }
-            }
-        }
-        CloseHandle(h);
-        printf("FILES_FRAG_OK\n");
-        return 0;
-    }
-
-    /* data written into a hole and still in the cache is allocated for whoever asks */
-    if (!wcscmp(mode, L"ranges")) {
-        swprintf(p, 512, L"%ls\\ranges.bin", dir);
-        HANDLE h = CreateFileW(p, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-        if (h == INVALID_HANDLE_VALUE) die("create ranges.bin");
-        FILE_END_OF_FILE_INFO eof = { .EndOfFile.QuadPart = 4 << 20 };
-        if (!SetFileInformationByHandle(h, FileEndOfFileInfo, &eof, sizeof(eof))) die("growing ranges.bin");
-        uint8_t* pat = malloc(65536);
-        memset(pat, 0x5a, 65536);
-        pwrite_at(h, 1 << 20, pat, 65536, "write ranges.bin");
-        DWORD ret;
-        FILE_ALLOCATED_RANGE_BUFFER q = { .FileOffset.QuadPart = 0, .Length.QuadPart = 4 << 20 }, r[8];
-        if (!DeviceIoControl(h, FSCTL_QUERY_ALLOCATED_RANGES, &q, sizeof(q), r, sizeof(r), &ret, NULL))
-            die("FSCTL_QUERY_ALLOCATED_RANGES");
-        bool found = false;
-        for (DWORD i = 0; i < ret / sizeof(r[0]); i++)
-            if (r[i].FileOffset.QuadPart <= 1 << 20 && r[i].FileOffset.QuadPart + r[i].Length.QuadPart >= (1 << 20) + 65536)
-                found = true;
-        if (!found) {
-            fprintf(stderr, "FAIL the data just written is a hole (%lu ranges)\n", ret / (DWORD)sizeof(r[0]));
-            return 2;
-        }
-        CloseHandle(h);
-        free(pat);
-        printf("FILES_RANGES_OK\n");
-        return 0;
-    }
-
-    if (!wcscmp(mode, L"big1k")) {
-        swprintf(p, 512, L"%ls\\big4g.bin", dir);
-        HANDLE h = CreateFileW(p, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-        if (h == INVALID_HANDLE_VALUE) die("create big4g.bin");
-        uint64_t off = (4ULL << 30) + (64ULL << 20);
-        pwrite_at(h, 0, "HEAD4G", 6, "write big1k head");
-        pwrite_at(h, off, "TAIL4G", 6, "write big1k tail");
-        FlushFileBuffers(h);
-        char b[16] = { 0 };
-        pread_at(h, 0, b, 6, "read big1k head");
-        if (memcmp(b, "HEAD4G", 6) != 0) { fprintf(stderr, "FAIL big1k head\n"); return 2; }
-        pread_at(h, off, b, 6, "read big1k tail");
-        if (memcmp(b, "TAIL4G", 6) != 0) { fprintf(stderr, "FAIL big1k tail\n"); return 2; }
-        pread_at(h, 2ULL << 30, b, 16, "read big1k mid");
-        for (int i = 0; i < 16; i++) if (b[i]) { fprintf(stderr, "FAIL big1k mid non-zero\n"); return 2; }
-        CloseHandle(h);
-        printf("FILES_BIG1K_OK\n");
-        return 0;
-    }
-
-    if (!wcscmp(mode, L"16t")) {
-        swprintf(p, 512, L"%ls\\max16t.bin", dir);
-        HANDLE h = CreateFileW(p, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-        if (h == INVALID_HANDLE_VALUE) die("create max16t.bin");
-        DWORD ret = 0;
-        DeviceIoControl(h, FSCTL_SET_SPARSE, NULL, 0, NULL, 0, &ret, NULL);
-        uint64_t mid = 8ULL << 40;
-        uint64_t tail = (1ULL << 44) - (64ULL << 10); /* 16 TiB - 64 KiB */
-        pwrite_at(h, 0, "HEAD16T", 7, "write 16t head");
-        pwrite_at(h, mid, "MID08TB", 7, "write 16t mid");
-        pwrite_at(h, tail, "TAIL16T", 7, "write 16t tail");
-        FlushFileBuffers(h);
-        char b[16] = { 0 };
-        pread_at(h, 0, b, 7, "read 16t head");
-        if (memcmp(b, "HEAD16T", 7) != 0) { fprintf(stderr, "FAIL 16t head\n"); return 2; }
-        pread_at(h, mid, b, 7, "read 16t mid");
-        if (memcmp(b, "MID08TB", 7) != 0) { fprintf(stderr, "FAIL 16t mid\n"); return 2; }
-        pread_at(h, tail, b, 7, "read 16t tail");
-        if (memcmp(b, "TAIL16T", 7) != 0) { fprintf(stderr, "FAIL 16t tail\n"); return 2; }
-        CloseHandle(h);
-        printf("FILES_16T_OK\n");
-        return 0;
-    }
-
     fprintf(stderr, "unknown files mode %ls\n", mode);
     return 1;
 }

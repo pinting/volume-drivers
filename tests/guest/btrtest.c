@@ -19,7 +19,7 @@
 //   resize <letter> <device ID> <size>   grows or shrinks one, 0: as far as the disk goes; "RESIZE status=N"
 //   flush <letter>                       FlushFileBuffers of the whole volume; "FLUSH error=N"
 //   fill <file>                          writes until the volume is full; "FILL bytes=N error=N"
-//   stress <subvolume> <dir> <seconds> [ops]  writers against a model, snapshots of the subvolume (into dir) checked
+//   stress <subvolume> <dir> <seed> <seconds> [ops]  writers against a model, snapshots of the subvolume (into dir) checked
 //                                        against it, a balance on the way (test B10); "STRESS ops=N ..."; ops (to
 //                                        narrow a failure down): letters of what is done, of "wutrdcvfsb" (write,
 //                                        unbuffered, truncate, replace, delete, clone, verify, flush, snapshot, balance); k keeps the snapshots
@@ -1118,9 +1118,10 @@ static void snap_delete(int k) {
     sdeleted++;
 }
 
-static int cmd_stress(const wchar_t* sub, const wchar_t* snapdir, const wchar_t* secs, const wchar_t* which) {
+static int cmd_stress(const wchar_t* sub, const wchar_t* snapdir, uint64_t seed, const wchar_t* secs, const wchar_t* which) {
     HANDLE th[SWRITERS];
     ULONGLONG start = GetTickCount64(), end = start + (ULONGLONG)_wtoi(secs) * 1000, half = start + (ULONGLONG)_wtoi(secs) * 500;
+    uint64_t pauses = seed + 1;
     bool balanced = false;
     unsigned long ops = 0, reads = 0;
     wchar_t letter[2] = { sub[0], 0 };
@@ -1132,7 +1133,7 @@ static int cmd_stress(const wchar_t* sub, const wchar_t* snapdir, const wchar_t*
     scheckbuf = malloc(RBUF);
     for (int w = 0; w < SWRITERS; w++) {
         sw[w].id = w;
-        sw[w].rng = (0x9E3779B97F4A7C15ULL * (uint64_t)(w + 1)) ^ start;
+        sw[w].rng = (0x9E3779B97F4A7C15ULL * (uint64_t)(w + 1)) ^ (seed + 1);
         sw[w].buf = VirtualAlloc(NULL, SMAX, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
         sw[w].rbuf = malloc(RBUF);
         if (!sw[w].buf || !sw[w].rbuf || !scheckbuf)
@@ -1145,7 +1146,7 @@ static int cmd_stress(const wchar_t* sub, const wchar_t* snapdir, const wchar_t*
         th[w] = CreateThread(NULL, 0, swriter_thread, &sw[w], 0, NULL);
 
     while (!sstop && GetTickCount64() < end && nsnaps < SSNAPS) {
-        Sleep(1500 + (DWORD)(GetTickCount64() % 1500));
+        Sleep(1500 + (DWORD)(rnd(&pauses) % 1500));
         if (sdo('k')) {
             // snapshots that are kept hold all the old data: past 70 % used the volume would fill
             // up before the time is up (seen: ERROR_DISK_FULL), and that isn't what's tested here
@@ -2404,8 +2405,8 @@ int wmain(int argc, wchar_t** argv) {
         return cmd_flush(argv[2]);
     if (!wcscmp(c, L"fill"))
         return cmd_fill(argv[2]);
-    if (argc >= 5 && !wcscmp(c, L"stress"))
-        return cmd_stress(argv[2], argv[3], argv[4], argc >= 6 ? argv[5] : NULL);
+    if (argc >= 6 && !wcscmp(c, L"stress"))
+        return cmd_stress(argv[2], argv[3], _wcstoui64(argv[4], NULL, 10), argv[5], argc >= 7 ? argv[6] : NULL);
     if (argc >= 4 && !wcscmp(c, L"fragcomp"))
         return cmd_fragcomp(argv[2], !wcscmp(argv[3], L"prop"));
     if (!wcscmp(c, L"symwrite"))

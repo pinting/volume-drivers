@@ -220,6 +220,7 @@ func main() {
 	debug.SetGCPercent(50)
 	debug.SetMemoryLimit(1 << 30)
 
+	report.Logf("seed %d", cfg.seed)
 	started := time.Now()
 	results, err := run(env, sel, profile, cfg)
 	if !cfg.keep {

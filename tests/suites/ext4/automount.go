@@ -32,6 +32,14 @@ type diskLayout struct {
 	verifyReplug bool
 }
 
+// diskParts are partitions with these file systems, for an MBR (of type typ) or a GPT.
+func diskParts(typ byte, parts ...ext4Part) (out []image.Part) {
+	for _, p := range parts {
+		out = append(out, image.Part{Source: p.img, Size: p.size, MBR: typ, GPT: "8300"})
+	}
+	return out
+}
+
 func testAutomount(c *harness.Ctx) {
 	src := e4source(c, ext4img.Opts{SmallFiles: 20, NoXattr: true}, "small")
 	partA := mkfsExt4(c, "e1a", src, 64)
@@ -47,75 +55,31 @@ func testAutomount(c *harness.Ctx) {
 	defer os.Remove(nonExt4)
 	otherPart := ext4Part{name: "other", img: nonExt4, size: 8 << 20}
 
+	a, b, other := partA, partB, otherPart
+	mbr := func(typ byte, sector int) func(string) error {
+		return func(d string) error {
+			_, err := image.MBRDisk(d, diskParts(typ, a), diskSizeFor([]ext4Part{a}), sector)
+			return err
+		}
+	}
+	whole := func(d string) error { return image.CopyRegion(a.img, 0, d, 0, a.size, true) }
 	layouts := []diskLayout{
-		{
-			name:         "MBR 0x83",
-			verifyReplug: true,
+		{name: "MBR 0x83", verifyReplug: true, build: mbr(0x83, 512), expected: map[int]ext4img.Tree{1: wantA}},
+		{name: "GPT Linux (two ext4 + one non-ext4)", verifyReplug: true, expected: map[int]ext4img.Tree{1: wantA, 3: wantB},
 			build: func(d string) error {
-				_, err := image.MBRDisk(d, []image.Part{{Source: partA.img, Size: partA.size, MBR: 0x83}}, diskSizeFor([]ext4Part{partA}), 512)
+				_, err := image.GPTDisk(d, diskParts(0x83, a, other, b), diskSizeFor([]ext4Part{a, b, other}))
 				return err
-			},
-			expected: map[int]ext4img.Tree{1: wantA},
-		},
-		{
-			name:         "GPT Linux (two ext4 + one non-ext4)",
-			verifyReplug: true,
+			}},
+		{name: "MBR logical partitions", expected: map[int]ext4img.Tree{1: wantB, 3: wantA},
 			build: func(d string) error {
-				parts := []image.Part{
-					{Source: partA.img, Size: partA.size, GPT: "8300"},
-					{Source: nonExt4, Size: otherPart.size, GPT: "8300"},
-					{Source: partB.img, Size: partB.size, GPT: "8300"},
-				}
-				_, err := image.GPTDisk(d, parts, diskSizeFor([]ext4Part{partA, partB, otherPart}))
+				_, err := image.MBRLogicalDisk(d, diskParts(0x83, b, other, a), diskSizeFor([]ext4Part{a, b, other})+4*image.MiB, 512)
 				return err
-			},
-			expected: map[int]ext4img.Tree{1: wantA, 3: wantB},
-		},
-		{
-			name: "MBR logical partitions",
-			build: func(d string) error {
-				parts := []image.Part{
-					{Source: partB.img, Size: partB.size, MBR: 0x83},
-					{Source: nonExt4, Size: otherPart.size, MBR: 0x83},
-					{Source: partA.img, Size: partA.size, MBR: 0x83},
-				}
-				_, err := image.MBRLogicalDisk(d, parts, diskSizeFor([]ext4Part{partA, partB, otherPart})+4*image.MiB, 512)
-				return err
-			},
-			expected: map[int]ext4img.Tree{1: wantB, 3: wantA},
-		},
-		{
-			name: "ext4 in basic-data partition (MBR 0x07)",
-			build: func(d string) error {
-				_, err := image.MBRDisk(d, []image.Part{{Source: partA.img, Size: partA.size, MBR: 0x07}}, diskSizeFor([]ext4Part{partA}), 512)
-				return err
-			},
-			expected: map[int]ext4img.Tree{1: wantA},
-		},
-		{
-			name: "partitionless fixed disk",
-			build: func(d string) error {
-				return image.CopyRegion(partA.img, 0, d, 0, partA.size, true)
-			},
-			expected: map[int]ext4img.Tree{0: wantA},
-		},
-		{
-			name: "partitionless removable disk (superfloppy)",
-			opts: harness.DiskOpts{Removable: true},
-			build: func(d string) error {
-				return image.CopyRegion(partA.img, 0, d, 0, partA.size, true)
-			},
-			expected: map[int]ext4img.Tree{1: wantA},
-		},
-		{
-			name: "4Kn sectors, MBR 0x83",
-			opts: harness.DiskOpts{Sector: 4096},
-			build: func(d string) error {
-				_, err := image.MBRDisk(d, []image.Part{{Source: partA.img, Size: partA.size, MBR: 0x83}}, diskSizeFor([]ext4Part{partA}), 4096)
-				return err
-			},
-			expected: map[int]ext4img.Tree{1: wantA},
-		},
+			}},
+		{name: "ext4 in basic-data partition (MBR 0x07)", build: mbr(0x07, 512), expected: map[int]ext4img.Tree{1: wantA}},
+		{name: "partitionless fixed disk", build: whole, expected: map[int]ext4img.Tree{0: wantA}},
+		{name: "partitionless removable disk (superfloppy)", opts: harness.DiskOpts{Removable: true}, build: whole,
+			expected: map[int]ext4img.Tree{1: wantA}},
+		{name: "4Kn sectors, MBR 0x83", opts: harness.DiskOpts{Sector: 4096}, build: mbr(0x83, 4096), expected: map[int]ext4img.Tree{1: wantA}},
 	}
 
 	for i, layout := range layouts {

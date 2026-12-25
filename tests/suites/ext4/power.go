@@ -50,101 +50,122 @@ func recovered(err *error) {
 	}
 }
 
+// sleeper is a volume that hibernation finds mounted.
+type sleeper struct{ id, disk, letter string }
+
+// powerOff is a way to turn Windows off with its memory saved: the volumes, and what was going on on them.
+type powerOff struct {
+	*harness.Ctx
+	tag, command string
+	fastStartup  bool
+	vols         []*sleeper
+}
+
 func testHibernation(c *harness.Ctx) {
 	c.NeedHibernation()
-
 	// an internal disk and a USB one
-	type volume struct{ id, disk, letter string }
-	vols := []*volume{{id: "e18n"}, {id: "e18u"}}
+	vols := []*sleeper{{id: "e18n"}, {id: "e18u"}}
 	for i, v := range vols {
 		v.disk, _, v.letter = attachSingleExt4(c, v.id, mkfsExt4(c, v.id, "", 256), harness.DiskOpts{NVMe: i == 0}, "E18")
 		defer os.Remove(v.disk)
 	}
-	find := func(when string) {
-		for _, v := range vols {
-			v.letter = waitExt4Volumes(c, c.DiskNumber(v.id), 1, when)[1].Letter()
-		}
-	}
-
-	for _, kind := range []struct {
-		tag, command string
-		fastStartup  bool
-	}{
-		{"s4", "shutdown.exe /h", false},
-		{"hybrid", "shutdown.exe /s /hybrid /t 0", true},
+	for _, p := range []powerOff{
+		{c, "s4", "shutdown.exe /h", false, vols},
+		{c, "hybrid", "shutdown.exe /s /hybrid /t 0", true, vols},
 	} {
-		what := "E18 " + kind.tag
-		c.SetFastStartup(kind.fastStartup)
+		c.SetFastStartup(p.fastStartup)
 		c.SetHibernation(true) // (with the volumes mounted)
-		var pids []int
-		for _, v := range vols {
-			// a directory and files that Windows has cached, some of them not written back yet,
-			// a deleted file that is open, and changes going on during the transition
-			c.MustPS(fmt.Sprintf(`$r = New-Object byte[] 8MB; (New-Object Random 5).NextBytes($r)
-[IO.File]::WriteAllBytes('%[1]s:\old_%[2]s.bin', $r)
-[IO.File]::WriteAllText('%[1]s:\kept_%[2]s.txt', 'just before')
-[IO.Directory]::GetFileSystemEntries('%[1]s:\') | Out-Null`, v.letter, kind.tag), 2*time.Minute)
-			for _, args := range []string{fmt.Sprintf(`holdunlink %s:\unlinked_%s.bin`, v.letter, kind.tag),
-				fmt.Sprintf(`storm %s:\storm_%s %s %d 600`, v.letter, kind.tag, c.Tool("e18_ack_"+v.id+".txt"), c.Seed+18)} {
-				pids = append(pids, c.Spawn(c.Tool("e4test.exe")+" "+args, c.Tool(fmt.Sprintf("e18_out_%d.txt", len(pids)))))
+		pids := p.keepBusy()
+		time.Sleep(10 * time.Second) // (for the storms to blow)
+		resumed := p.cycle()
+		if resumed && p.tag == "s4" { // (a hybrid shutdown ended them)
+			for _, pid := range pids {
+				c.G.Kill(pid)
 			}
 		}
-		time.Sleep(10 * time.Second)
-		tBoot := c.BootTime()
-
-		var offErr error
-		_, err := c.VM.Hibernate(vm.Hibernation{Command: kind.command,
-			AtPowerOff: func() (err error) {
-				defer recovered(&err)
-				for _, v := range vols {
-					verifyAllClean(c, v.disk, what+": "+v.id+" at the power-off", true)
-				}
-				return nil
-			},
-			WhileOff: func() {
-				defer recovered(&offErr)
-				for _, v := range vols {
-					linuxOn(c, v.disk, kind.tag)
-				}
-			}})
-		c.Expect(err == nil, "%v", err)
-		c.Expect(offErr == nil, "%v", offErr)
-		resumed := c.BootTime() == tBoot
-		c.Logf("%s: Windows resumed: %v", what, resumed)
-		c.Expect(resumed || kind.tag == "hybrid", "%s: Windows booted afresh instead of resuming", what)
-		if resumed && kind.tag == "s4" { // (a hybrid shutdown ended them)
-			for _, p := range pids {
-				c.G.Kill(p)
-			}
-		}
-
-		find(what + ": after the resume")
 		for _, v := range vols {
-			got := c.MustPS(fmt.Sprintf(`"$(Test-Path '%[1]s:\old_%[2]s.bin') $((Get-Item '%[1]s:\from_%[2]s.txt').Length) " +
-"$([IO.File]::ReadAllText('%[1]s:\linux_%[2]s\file.txt').StartsWith('linux %[2]s')) $([IO.File]::ReadAllText('%[1]s:\kept_%[2]s.txt'))"`,
-				v.letter, kind.tag), 2*time.Minute)
-			want := fmt.Sprintf("False %d True just before", len("linux "+kind.tag+"\n")*100000)
-			c.Expect(strings.TrimSpace(got) == want, "%s: %s: Windows doesn't see what is on the disk: got %q, want %q\n%s",
-				what, v.id, report.Head(got, 200), want, report.Tail(ext4fs.ReadLog(c.G), 2000))
-			// hibernation is on still, so it was mounted read-only; off, and mounted again: not any more
-			try := func() string {
-				return strings.TrimSpace(c.PS(fmt.Sprintf(`try { [IO.File]::WriteAllText('%s:\try.txt', 'x'); 'written' } catch { 'refused' }`, v.letter), 2*time.Minute).Stdout)
-			}
-			got = try()
-			c.Expect(got == "refused", "%s: %s: writing with hibernation on: %s", what, v.id, got)
-			c.SetHibernation(false)
-			c.PS(fmt.Sprintf("fsutil volume dismount %s:", v.letter), 2*time.Minute)
-			got = try()
-			c.Expect(got == "written", "%s: %s: writing with hibernation off again: %s", what, v.id, got)
-			c.SetHibernation(true) // (for the other volume; this one stays mounted)
-			c.MustPS(fmt.Sprintf(`1..200 | %% { [IO.File]::WriteAllText("%[1]s:\after_%[2]s_$_.txt", "x" * 5000) }
-Remove-Item -Recurse '%[1]s:\storm_%[2]s'`, v.letter, kind.tag), 2*time.Minute)
+			v.letter = waitExt4Volumes(c, c.DiskNumber(v.id), 1, p.what(v)+" after the resume")[1].Letter()
+		}
+		for _, v := range vols {
+			p.expectLinuxChanges(v)
+			p.expectReadOnly(v)
 		}
 		c.SetHibernation(false)
 	}
-
 	for _, v := range vols {
 		dismountAndDetach(c, v.id, c.DiskNumber(v.id), v.letter)
 		verifyAllClean(c, v.disk, "E18 "+v.id+" at the end", true)
 	}
+}
+
+func (p powerOff) what(v *sleeper) string { return "E18 " + p.tag + ": " + v.id }
+
+// keepBusy leaves on each volume a directory and files that Windows has cached, some of them not written back yet, a
+// deleted file that is open, and changes that go on during the transition. It returns the processes that do that.
+func (p powerOff) keepBusy() (pids []int) {
+	for _, v := range p.vols {
+		p.MustPS(fmt.Sprintf(`$r = New-Object byte[] 8MB; (New-Object Random 5).NextBytes($r)
+[IO.File]::WriteAllBytes('%[1]s:\old_%[2]s.bin', $r)
+[IO.File]::WriteAllText('%[1]s:\kept_%[2]s.txt', 'just before')
+[IO.Directory]::GetFileSystemEntries('%[1]s:\') | Out-Null`, v.letter, p.tag), 2*time.Minute)
+		for _, args := range []string{fmt.Sprintf(`holdunlink %s:\unlinked_%s.bin`, v.letter, p.tag),
+			fmt.Sprintf(`storm %s:\storm_%s %s %d 600`, v.letter, p.tag, p.Tool("e18_ack_"+v.id+".txt"), p.Seed+18)} {
+			pids = append(pids, p.Spawn(p.Tool("e4test.exe")+" "+args, p.Tool(fmt.Sprintf("e18_out_%d.txt", len(pids)))))
+		}
+	}
+	return pids
+}
+
+// cycle turns Windows off and on again; meanwhile another system changes the volumes, which must be clean then.
+// It says whether Windows resumed; else it booted afresh.
+func (p powerOff) cycle() (resumed bool) {
+	boot := p.BootTime()
+	var offErr error
+	_, err := p.VM.Hibernate(vm.Hibernation{Command: p.command,
+		AtPowerOff: func() (err error) {
+			defer recovered(&err)
+			for _, v := range p.vols {
+				verifyAllClean(p.Ctx, v.disk, p.what(v)+" at the power-off", true)
+			}
+			return nil
+		},
+		WhileOff: func() {
+			defer recovered(&offErr)
+			for _, v := range p.vols {
+				linuxOn(p.Ctx, v.disk, p.tag)
+			}
+		}})
+	p.Expect(err == nil, "%v", err)
+	p.Expect(offErr == nil, "%v", offErr)
+	resumed = p.BootTime() == boot
+	p.Logf("E18 %s: Windows resumed: %v", p.tag, resumed)
+	p.Expect(resumed || p.tag == "hybrid", "E18 %s: Windows booted afresh instead of resuming", p.tag)
+	return resumed
+}
+
+// expectLinuxChanges checks that Windows sees what linuxOn did, and not what it had cached.
+func (p powerOff) expectLinuxChanges(v *sleeper) {
+	got := p.MustPS(fmt.Sprintf(`"$(Test-Path '%[1]s:\old_%[2]s.bin') $((Get-Item '%[1]s:\from_%[2]s.txt').Length) " +
+"$([IO.File]::ReadAllText('%[1]s:\linux_%[2]s\file.txt').StartsWith('linux %[2]s')) $([IO.File]::ReadAllText('%[1]s:\kept_%[2]s.txt'))"`,
+		v.letter, p.tag), 2*time.Minute)
+	want := fmt.Sprintf("False %d True just before", len("linux "+p.tag+"\n")*100000)
+	p.Expect(strings.TrimSpace(got) == want, "%s: Windows doesn't see what is on the disk: got %q, want %q\n%s",
+		p.what(v), report.Head(got, 200), want, report.Tail(ext4fs.ReadLog(p.G), 2000))
+}
+
+// expectReadOnly checks that a volume mounted while hibernation is on can't be written to; mounted again with it off, it
+// can. The volume stays mounted like that.
+func (p powerOff) expectReadOnly(v *sleeper) {
+	try := func() string {
+		return strings.TrimSpace(p.PS(fmt.Sprintf(`try { [IO.File]::WriteAllText('%s:\try.txt', 'x'); 'written' } catch { 'refused' }`, v.letter), 2*time.Minute).Stdout)
+	}
+	got := try()
+	p.Expect(got == "refused", "%s: writing with hibernation on: %s", p.what(v), got)
+	p.SetHibernation(false)
+	p.PS(fmt.Sprintf("fsutil volume dismount %s:", v.letter), 2*time.Minute)
+	got = try()
+	p.Expect(got == "written", "%s: writing with hibernation off again: %s", p.what(v), got)
+	p.SetHibernation(true) // (for the other volume)
+	p.MustPS(fmt.Sprintf(`1..200 | %% { [IO.File]::WriteAllText("%[1]s:\after_%[2]s_$_.txt", "x" * 5000) }
+Remove-Item -Recurse '%[1]s:\storm_%[2]s'`, v.letter, p.tag), 2*time.Minute)
 }

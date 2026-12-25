@@ -14,7 +14,7 @@
  *       A deterministic sequence of durable operations (create+flush, in-place overwrite+flush,
  *       truncate+flush, delete+directory flush, atomic replace by rename): after each one has
  *       been made durable, "<op> <k>" is appended to acklog (write-through + flush, on another
- *       volume). After a power cut, JournalCheck() in tests/internal/pattern replays the acked operations
+ *       volume). After a power cut, JournalCheck() in tests/internal/common/pattern replays the acked operations
  *       and checks the volume holds exactly what was acknowledged.
  *
  *   fsx through <dir> <acklog> <seed> <seconds>
@@ -48,7 +48,7 @@
  *       Prints "HANDLES <n>" and the paths. Needs SeDebugPrivilege (administrators).
  *
  * Exit code 0 means success; anything else is a failure, explained on stdout.
- * The content generator must stay in sync with Bytes() in tests/internal/pattern.
+ * The content generator must stay in sync with Bytes() in tests/internal/common/pattern.
  */
 
 #define WIN32_LEAN_AND_MEAN
@@ -61,23 +61,9 @@
 #include <winternl.h>
 #include <string.h>
 #include <tlhelp32.h>
+#include "rng.h"
 
-/* ---- deterministic content (xorshift64*) ---- */
-
-typedef struct { uint64_t x; } rng_t;
-
-static void rng_init(rng_t* r, uint64_t seed, uint64_t stream) {
-    r->x = seed * 0x9E3779B97F4A7C15ULL + (stream + 1) * 0xD1B54A32D192ED03ULL;
-    if (r->x == 0)
-        r->x = 1;
-}
-
-static uint64_t rng_next(rng_t* r) {
-    r->x ^= r->x >> 12;
-    r->x ^= r->x << 25;
-    r->x ^= r->x >> 27;
-    return r->x * 0x2545F4914F6CDD1DULL;
-}
+/* ---- deterministic content ---- */
 
 static void gen_bytes(uint64_t seed, uint64_t stream, uint8_t* out, size_t len) {
     rng_t r;
@@ -260,211 +246,214 @@ static void fill(uint64_t seed, uint64_t stream, uint8_t* out, size_t len, bool 
         out[k] = (uint8_t)(k % 64 ? 'a' + (stream & 15) : out[k]);
 }
 
+/* the file as it should be, and what the operations share */
+static struct {
+    uint64_t seed;
+    rng_t rng;
+    uint8_t* model;
+    uint8_t* buf;
+    uint64_t size, maxsize, maxwrite;
+    bool compressible; /* what the next write writes */
+    bool no_zeroing;   /* the file system doesn't know FSCTL_SET_ZERO_DATA */
+} x;
+
+/* where an operation was, for the history */
+typedef struct {
+    uint64_t off, len;
+} span;
+
+static uint64_t below(uint64_t n) { return rng_next(&x.rng) % n; }
+
+/* gives buf what the model has at a place from now on */
+static void new_data(span at) {
+    fill(x.seed, rng_next(&x.rng), x.buf, (size_t)at.len, x.compressible);
+    memcpy(x.model + at.off, x.buf, (size_t)at.len);
+}
+
+static void write_op(HANDLE h, span at, const char* what) {
+    new_data(at);
+    pwrite_all(h, at.off, x.buf, (size_t)at.len, what);
+    if (at.off + at.len > x.size)
+        x.size = at.off + at.len;
+}
+
+/* reads through a handle, which must return as much as the file has there, and that */
+static void read_op(HANDLE h, span at, const char* what) {
+    size_t want = (size_t)(at.off + at.len > x.size ? x.size - at.off : at.len);
+    size_t got = pread_some(h, at.off, x.buf, (size_t)at.len, what);
+
+    if (got != want) {
+        printf("SHORT READ (%s) at %llu+%llu: %llu bytes, file size %llu\n", what, (unsigned long long)at.off,
+               (unsigned long long)at.len, (unsigned long long)got, (unsigned long long)x.size);
+        dump_history();
+        fflush(stdout);
+        exit(1);
+    }
+    check(x.model, x.buf, at.off, got, what);
+}
+
+/* reads or writes the file through a mapping of all of it */
+static void mapped_op(span at, bool write) {
+    HANDLE m = CreateFileMappingW(hb, NULL, write ? PAGE_READWRITE : PAGE_READONLY, 0, 0, NULL);
+    uint8_t* v = m ? MapViewOfFile(m, write ? FILE_MAP_WRITE : FILE_MAP_READ, 0, 0, 0) : NULL;
+
+    if (!v)
+        die(write ? "mapping for a write" : "mapping for a read");
+    if (write) {
+        new_data(at);
+        memcpy(v + at.off, x.buf, (size_t)at.len);
+        if (rng_next(&x.rng) & 1)
+            FlushViewOfFile(v, 0);
+    } else
+        check(x.model, v + at.off, at.off, (size_t)at.len, "mapped read");
+    UnmapViewOfFile(v);
+    CloseHandle(m);
+}
+
+static void truncate_op(uint64_t size) {
+    set_eof(hb, size, "truncate");
+    if (size > x.size)
+        memset(x.model + x.size, 0, (size_t)(size - x.size));
+    else
+        memset(x.model + size, 0, (size_t)(x.maxsize - size));
+    x.size = size;
+}
+
+static void zero_op(span at) {
+    FILE_ZERO_DATA_INFORMATION z = { .FileOffset.QuadPart = (LONGLONG)at.off, .BeyondFinalZero.QuadPart = (LONGLONG)(at.off + at.len) };
+    DWORD ret;
+
+    memset(x.model + at.off, 0, (size_t)at.len);
+    if (!x.no_zeroing && !DeviceIoControl(hb, FSCTL_SET_ZERO_DATA, &z, sizeof(z), NULL, 0, &ret, NULL)) {
+        if (GetLastError() != ERROR_INVALID_FUNCTION)
+            die("FSCTL_SET_ZERO_DATA");
+        /* not implemented by this file system (exFAT, FAT): zero by writing */
+        printf("FSCTL_SET_ZERO_DATA not supported; zeroing by writes\n");
+        x.no_zeroing = true;
+    }
+    if (x.no_zeroing)
+        pwrite_all(hb, at.off, x.model + at.off, (size_t)at.len, "zero write");
+}
+
+/* a place that the file has, of at most max bytes */
+static span inside(uint64_t max) {
+    span at;
+
+    at.off = below(x.size);
+    at.len = 1 + below(x.size - at.off < max ? x.size - at.off : max);
+    return at;
+}
+
+/* a place for a write, which may make the file bigger, in units of align bytes */
+static span anywhere(uint64_t align) {
+    span at;
+
+    at.len = align * (1 + below(x.maxwrite / align));
+    at.off = align * below((x.maxsize - at.len) / align);
+    return at;
+}
+
+/* one random operation */
+static void fsx_op(const wchar_t* path) {
+    enum { WRITE, READ, DWRITE, DREAD, WTWRITE, TRUNCATE, MAPWRITE, MAPREAD, FLUSH, REOPEN, ZERO } op = below(NOPS); /* (opnames) */
+    bool needs_data = op == READ || op == MAPREAD || op == DREAD || op == MAPWRITE || op == ZERO;
+    span at = { 0, 0 };
+
+    if (needs_data && x.size == 0)
+        return;
+
+    switch (op) {
+        case WRITE:
+        case WTWRITE:
+            at = anywhere(1);
+            write_op(op == WRITE ? hb : hw, at, opnames[op]);
+            break;
+        case DWRITE: /* unbuffered: sector aligned */
+            at = anywhere(ALIGN);
+            write_op(hd, at, opnames[op]);
+            break;
+        case READ:
+            at = inside(x.size);
+            read_op(hb, at, "buffered read");
+            break;
+        case DREAD:
+            at.off = ALIGN * below((x.size + ALIGN - 1) / ALIGN);
+            at.len = ALIGN * (1 + below(16));
+            read_op(hd, at, "unbuffered read");
+            break;
+        case MAPREAD:
+            at = inside(x.size);
+            mapped_op(at, false);
+            break;
+        case MAPWRITE:
+            at = inside(65536);
+            mapped_op(at, true);
+            break;
+        case TRUNCATE:
+            at.off = at.len = below(x.maxsize);
+            truncate_op(at.len);
+            break;
+        case ZERO:
+            at = inside(x.size);
+            zero_op(at);
+            break;
+        case FLUSH:
+            if (!FlushFileBuffers(hb))
+                die("FlushFileBuffers");
+            break;
+        case REOPEN:
+            close_handles();
+            open_handles(path, OPEN_EXISTING);
+            break;
+    }
+
+    log_op(op, at.off, at.len, x.size);
+    if (file_size(hb) != x.size) {
+        printf("SIZE MISMATCH after %s: file %llu, model %llu\n", opnames[op], (unsigned long long)file_size(hb), (unsigned long long)x.size);
+        dump_history();
+        fflush(stdout);
+        exit(1);
+    }
+}
+
 static int do_fsx(const wchar_t* path, uint64_t seed, unsigned long ops, uint64_t maxsize, const wchar_t* model_out) {
-    uint8_t* model = calloc(1, (size_t)maxsize + ALIGN);
-    uint8_t* buf = VirtualAlloc(NULL, (size_t)maxsize + 16 * ALIGN, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-    uint64_t size = 0, maxwrite;
-    bool zero_fsctl = true;
-    rng_t r;
-    unsigned long i;
-    HANDLE mo;
-
-    if (!model || !buf)
-        die("alloc");
-
-    maxsize &= ~(uint64_t)(ALIGN - 1);
-    maxwrite = maxsize / 2 < 65536 ? maxsize / 2 : 65536;
-    if (maxwrite < ALIGN)
+    x.seed = seed;
+    x.maxsize = maxsize & ~(uint64_t)(ALIGN - 1);
+    x.maxwrite = x.maxsize / 2 < 65536 ? x.maxsize / 2 : 65536;
+    if (x.maxwrite < ALIGN)
         die("the size is too small");
-    rng_init(&r, seed, 0xf5f5);
+    x.model = calloc(1, (size_t)x.maxsize + ALIGN);
+    x.buf = VirtualAlloc(NULL, (size_t)x.maxsize + 16 * ALIGN, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (!x.model || !x.buf)
+        die("alloc");
+    rng_init(&x.rng, seed, 0xf5f5);
+
     open_handles(path, CREATE_ALWAYS);
-
-    for (i = 0; i < ops; i++) {
-        int op = (int)(rng_next(&r) % NOPS);
-        uint64_t off, len;
-
-        switch (op) {
-            case 0: /* buffered write */
-            case 4: /* write-through write */
-                len = 1 + rng_next(&r) % maxwrite;
-                off = rng_next(&r) % (maxsize - len);
-                fill(seed, rng_next(&r), buf, (size_t)len, i & 1);
-                pwrite_all(op == 0 ? hb : hw, off, buf, (size_t)len, opnames[op]);
-                memcpy(model + off, buf, (size_t)len);
-                if (off + len > size)
-                    size = off + len;
-                break;
-
-            case 1: /* buffered read */
-            case 7: /* mapped read */
-                if (size == 0)
-                    continue;
-                off = rng_next(&r) % size;
-                len = 1 + rng_next(&r) % (size - off);
-                if (op == 1) {
-                    if (pread_some(hb, off, buf, (size_t)len, "read") != len) {
-                        printf("SHORT READ at %llu+%llu, size %llu\n", (unsigned long long)off, (unsigned long long)len,
-                               (unsigned long long)size);
-                        dump_history();
-                        return 1;
-                    }
-                    check(model, buf, off, (size_t)len, "buffered read");
-                } else {
-                    HANDLE m = CreateFileMappingW(hb, NULL, PAGE_READONLY, 0, 0, NULL);
-                    uint8_t* v;
-                    if (!m)
-                        die("CreateFileMapping (read)");
-                    v = MapViewOfFile(m, FILE_MAP_READ, 0, 0, 0);
-                    if (!v)
-                        die("MapViewOfFile (read)");
-                    check(model, v + off, off, (size_t)len, "mapped read");
-                    UnmapViewOfFile(v);
-                    CloseHandle(m);
-                }
-                break;
-
-            case 2: /* unbuffered write: sector aligned */
-                len = ALIGN * (1 + rng_next(&r) % (maxwrite / ALIGN));
-                off = ALIGN * (rng_next(&r) % ((maxsize - len) / ALIGN));
-                fill(seed, rng_next(&r), buf, (size_t)len, i & 1);
-                pwrite_all(hd, off, buf, (size_t)len, "dwrite");
-                memcpy(model + off, buf, (size_t)len);
-                if (off + len > size)
-                    size = off + len;
-                break;
-
-            case 3: /* unbuffered read */
-            {
-                size_t got;
-                if (size == 0)
-                    continue;
-                off = ALIGN * (rng_next(&r) % ((size + ALIGN - 1) / ALIGN));
-                len = ALIGN * (1 + rng_next(&r) % 16);
-                got = pread_some(hd, off, buf, (size_t)len, "dread");
-                if (got != (off + len > size ? size - off : len)) {
-                    printf("UNBUFFERED READ at %llu+%llu returned %llu bytes, file size %llu\n", (unsigned long long)off,
-                           (unsigned long long)len, (unsigned long long)got, (unsigned long long)size);
-                    dump_history();
-                    return 1;
-                }
-                check(model, buf, off, got, "unbuffered read");
-                break;
-            }
-
-            case 5: /* truncate or extend */
-                len = rng_next(&r) % maxsize;
-                off = len;
-                set_eof(hb, len, "truncate");
-                if (len > size)
-                    memset(model + size, 0, (size_t)(len - size));
-                else
-                    memset(model + len, 0, (size_t)(maxsize - len));
-                size = len;
-                break;
-
-            case 6: /* mapped write within the file */
-            {
-                HANDLE m;
-                uint8_t* v;
-                if (size == 0)
-                    continue;
-                off = rng_next(&r) % size;
-                len = 1 + rng_next(&r) % (size - off < 65536 ? size - off : 65536);
-                fill(seed, rng_next(&r), buf, (size_t)len, i & 1);
-                m = CreateFileMappingW(hb, NULL, PAGE_READWRITE, 0, 0, NULL);
-                if (!m)
-                    die("CreateFileMapping");
-                v = MapViewOfFile(m, FILE_MAP_WRITE, 0, 0, 0);
-                if (!v)
-                    die("MapViewOfFile");
-                memcpy(v + off, buf, (size_t)len);
-                if (rng_next(&r) & 1)
-                    FlushViewOfFile(v, 0);
-                UnmapViewOfFile(v);
-                CloseHandle(m);
-                memcpy(model + off, buf, (size_t)len);
-                break;
-            }
-
-            case 8:
-                if (!FlushFileBuffers(hb))
-                    die("FlushFileBuffers");
-                off = len = 0;
-                break;
-
-            case 9:
-                close_handles();
-                open_handles(path, OPEN_EXISTING);
-                off = len = 0;
-                break;
-
-            case 10: /* FSCTL_SET_ZERO_DATA */
-            {
-                FILE_ZERO_DATA_INFORMATION z;
-                DWORD ret;
-                if (size == 0)
-                    continue;
-                off = rng_next(&r) % size;
-                len = 1 + rng_next(&r) % (size - off);
-                z.FileOffset.QuadPart = (LONGLONG)off;
-                z.BeyondFinalZero.QuadPart = (LONGLONG)(off + len);
-                memset(model + off, 0, (size_t)len);
-                if (zero_fsctl && !DeviceIoControl(hb, FSCTL_SET_ZERO_DATA, &z, sizeof(z), NULL, 0, &ret, NULL)) {
-                    if (GetLastError() != ERROR_INVALID_FUNCTION)
-                        die("FSCTL_SET_ZERO_DATA");
-                    /* not implemented by this file system (exFAT, FAT): zero by writing */
-                    printf("FSCTL_SET_ZERO_DATA not supported; zeroing by writes\n");
-                    zero_fsctl = false;
-                }
-                if (!zero_fsctl)
-                    pwrite_all(hb, off, model + off, (size_t)len, "zero write");
-                break;
-            }
-        }
-
-        log_op(op, off, len, size);
-
-        if (file_size(hb) != size) {
-            printf("SIZE MISMATCH after %s: file %llu, model %llu\n", opnames[op], (unsigned long long)file_size(hb),
-                   (unsigned long long)size);
-            dump_history();
-            return 1;
-        }
+    for (unsigned long i = 0; i < ops; i++) {
+        x.compressible = i & 1;
+        fsx_op(path);
     }
 
-    /* full comparison, buffered and unbuffered */
-    if (pread_some(hb, 0, buf, (size_t)size, "final read") != size) {
-        printf("SHORT final read\n");
-        return 1;
-    }
-    check(model, buf, 0, (size_t)size, "final buffered read");
-
-    {
-        size_t got = pread_some(hd, 0, buf, (size_t)((size + ALIGN - 1) & ~(uint64_t)(ALIGN - 1)), "final dread");
-        if (got != size) {
-            printf("final unbuffered read returned %llu of %llu bytes\n", (unsigned long long)got, (unsigned long long)size);
-            return 1;
-        }
-        check(model, buf, 0, (size_t)size, "final unbuffered read");
-    }
-
+    /* all of it again, buffered and unbuffered (as far as its last sector goes) */
+    read_op(hb, (span){ 0, x.size }, "final buffered read");
+    read_op(hd, (span){ 0, (x.size + ALIGN - 1) & ~(uint64_t)(ALIGN - 1) }, "final unbuffered read");
     if (!FlushFileBuffers(hb))
         die("final flush");
     close_handles();
 
-    mo = CreateFileW(model_out, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    HANDLE mo = CreateFileW(model_out, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (mo == INVALID_HANDLE_VALUE)
         die("create model file");
-    write_all(mo, model, (size_t)size, "write model");
+    write_all(mo, x.model, (size_t)x.size, "write model");
     CloseHandle(mo);
 
-    printf("FSX_OK ops=%lu size=%llu\n", ops, (unsigned long long)size);
+    printf("FSX_OK ops=%lu size=%llu\n", ops, (unsigned long long)x.size);
     return 0;
 }
 
 /* ---- journal ---- */
 
-/* The schedule must match journalSchedule() in tests/internal/pattern. */
+/* The schedule must match journalSchedule() in tests/internal/common/pattern. */
 #define J_NEWFILE_STREAM(k) (1000000ULL + (k))
 #define J_SIZE_STREAM(k) (2000000ULL + (k))
 #define J_OVER_STREAM(k) (3000000ULL + (k))

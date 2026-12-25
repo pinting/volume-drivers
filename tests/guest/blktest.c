@@ -10,7 +10,7 @@
  *       same threads read back and check extents the epoch doesn't touch. Then up to <trims>
  *       random extents are TRIMmed (their content becomes undefined), the volume is flushed and
  *       "E <e>" is appended to acklog (write-through + flush, on another volume).
- *       The schedule depends only on seed and the device geometry: Schedule.Replay() in tests/internal/pattern
+ *       The schedule depends only on seed and the device geometry: Schedule.Replay() in tests/internal/common/pattern
  *       recomputes it, so after a power cut the host knows what every unit may contain.
  *       Flags: --verify-start  check the whole device against generation 0 first
  *              --verify-end    check the whole device at the end
@@ -53,7 +53,7 @@
  *
  * <device> is \\.\X: or \\?\GLOBALROOT\Device\WinLuksVolumeN. It is locked and dismounted first.
  * Exit code 0 means success; anything else is a failure, explained on stdout.
- * The generators must stay in sync with tests/internal/pattern. */
+ * The generators must stay in sync with tests/internal/common/pattern. */
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -69,33 +69,13 @@
 #define DEVICE_DSM_FLAG_TRIM_BYPASS_RZAT 0x40000000
 #endif
 #include <string.h>
+#include "rng.h"
 
 #define UNIT 512
 #define TRIMMED 0xffffffffu
 #define MAX_THREADS 64
 
 /* ---- deterministic schedule (xorshift64*) and content (splitmix64) ---- */
-
-typedef struct {
-    uint64_t x;
-} rng_t;
-
-static void rng_init(rng_t* r, uint64_t seed, uint64_t stream) {
-    r->x = seed * 0x9E3779B97F4A7C15ULL + (stream + 1) * 0xD1B54A32D192ED03ULL;
-    if (r->x == 0)
-        r->x = 1;
-}
-
-static uint64_t rng_next(rng_t* r) {
-    uint64_t x = r->x;
-
-    x ^= x >> 12;
-    x ^= x << 25;
-    x ^= x >> 27;
-    r->x = x;
-
-    return x * 0x2545F4914F6CDD1DULL;
-}
 
 static void fill_unit(uint64_t seed, uint64_t unit, uint64_t gen, uint64_t* out) {
     uint64_t base = seed * 0x9E3779B97F4A7C15ULL + unit * 0xD1B54A32D192ED03ULL + gen * 0x94D049BB133111EBULL;
@@ -228,7 +208,7 @@ static void fill_extent(uint8_t* buf, uint64_t first_unit, uint64_t n, uint32_t 
         fill_unit(seed, first_unit + i, gen, (uint64_t*)(buf + i * UNIT));
 }
 
-/* ---- the schedule (see Replay() in tests/internal/pattern) ---- */
+/* ---- the schedule (see Replay() in tests/internal/common/pattern) ---- */
 
 static bool range_busy(uint64_t start, uint32_t count) {
     for (uint32_t i = 0; i < count; i++)
@@ -303,7 +283,7 @@ static DWORD WINAPI worker_main(void* ctx) {
     worker* w = ctx;
     rng_t vr;
 
-    rng_init(&vr, GetTickCount64() ^ (uint64_t)w->id * 7919, 99);
+    rng_init(&vr, seed, 1000000 + (uint64_t)w->id); // (no epoch has that stream)
 
     while (true) {
         WaitForSingleObject(w->go, INFINITE);

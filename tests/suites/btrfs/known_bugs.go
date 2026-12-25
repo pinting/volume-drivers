@@ -56,7 +56,7 @@ func newStressed(c *harness.Ctx, id, options string) (v *harness.Volume, out str
 	v = c.NewVolume(harness.VolumeSpec{ID: id, Size: 1 << 30})
 	btrtest(c, "subvol", v.Letter+`:\ work`)
 	c.MustPS(fmt.Sprintf(`New-Item -ItemType Directory %s:\snaps | Out-Null`, v.Letter), time.Minute)
-	out, ok = tryBtrtest(c, "stress", fmt.Sprintf(`%[1]s:\work %[1]s:\snaps %[2]s`, v.Letter, options))
+	out, ok = tryBtrtest(c, "stress", fmt.Sprintf(`%[1]s:\work %[1]s:\snaps %[2]d %[3]s`, v.Letter, c.Seed, options))
 	return
 }
 
