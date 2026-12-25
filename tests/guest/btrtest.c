@@ -39,6 +39,7 @@
 //   inode <file> <octal mode> <uid> <gid>  sets what Linux knows of a file and Windows doesn't
 //   stream <file or dir> <name> [value]  makes or replaces a named stream, or deletes it
 //   mknod <dir> <name> b|c|p|s [major minor]  makes a block or character device, a FIFO or a socket (or a file: f, or a directory: d)
+//   byid <dir>                           opens a file, dir, chr, blk, fifo, sock and sym in <dir> by ID and renames them
 //   mknods <letter> <files>              many threads make files of the same names in <letter>:\mknods, with this request and
 //                                        as usual, while the volume is flushed: each name goes to one of them; none is made
 //                                        in a deleted directory; the driver forgets them, as it does other files; "MKNODS ..."
@@ -2253,6 +2254,61 @@ static int cmd_streams(const wchar_t* letter, bool again) {
     return 0;
 }
 
+// Files of each kind, opened by ID before anyone has opened them by name: the driver has to find out what they are. It
+// goes by that later on too, when they are opened by name or renamed.
+static int cmd_byid(const wchar_t* path) {
+    static const struct { const wchar_t* name; int type; } kinds[] = {
+        { L"file", 1 }, { L"dir", 2 }, { L"chr", 3 }, { L"blk", 4 }, { L"fifo", 5 }, { L"sock", 6 }, { L"sym", 7 }
+    };
+    static uint64_t buf[1 << 13];
+    HANDLE dir = open_path(path, GENERIC_READ, OPEN_EXISTING);
+    int seen = 0;
+
+    if (!GetFileInformationByHandleEx(dir, FileIdBothDirectoryInfo, buf, sizeof(buf)))
+        die("listing");
+    for (FILE_ID_BOTH_DIR_INFO* e = (FILE_ID_BOTH_DIR_INFO*)buf;; e = (FILE_ID_BOTH_DIR_INFO*)((uint8_t*)e + e->NextEntryOffset)) {
+        for (size_t i = 0; i < sizeof(kinds) / sizeof(kinds[0]); i++) {
+            FILE_ID_DESCRIPTOR id = { .dwSize = sizeof(id), .Type = FileIdType, .FileId = e->FileId };
+            wchar_t from[MAX_PATH], to[MAX_PATH], inside[MAX_PATH];
+            btrfs_inode_info ii[2] = { 0 };
+            HANDLE h[2];
+
+            if (e->FileNameLength != wcslen(kinds[i].name) * sizeof(WCHAR) || memcmp(e->FileName, kinds[i].name, e->FileNameLength))
+                continue;
+            seen++;
+            swprintf(from, MAX_PATH, L"%ls\\%ls", path, kinds[i].name);
+            swprintf(to, MAX_PATH, L"%ls\\%ls.renamed", path, kinds[i].name);
+            h[0] = OpenFileById(dir, &id, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT);
+            if (h[0] == INVALID_HANDLE_VALUE) {
+                printf("%ls by ID: error %lu\n", kinds[i].name, GetLastError());
+                faults++;
+                continue;
+            }
+            h[1] = open_path(from, FILE_READ_ATTRIBUTES, OPEN_EXISTING);
+            for (int j = 0; j < 2; j++) {
+                check(ctl(h[j], FSCTL_BTRFS_GET_INODE_INFO, NULL, 0, &ii[j], sizeof(ii[j])), "FSCTL_BTRFS_GET_INODE_INFO");
+                if (ii[j].type != kinds[i].type) {
+                    printf("%ls by %s is of type %d\n", kinds[i].name, j ? "name" : "ID", ii[j].type);
+                    faults++;
+                }
+            }
+            swprintf(inside, MAX_PATH, L"%ls\\inside", from);
+            expect(GetFileAttributesW(inside) == INVALID_FILE_ATTRIBUTES, "nothing is in it", 0);
+            expect(MoveFileW(from, to), "renaming it", (NTSTATUS)GetLastError());
+            CloseHandle(h[0]);
+            CloseHandle(h[1]);
+        }
+        if (!e->NextEntryOffset)
+            break;
+    }
+    expect(seen == 7, "all kinds of files are there", seen);
+    if (faults)
+        return 1;
+    printf("BYID_OK\n");
+    return 0;
+}
+
 static int cmd_usage(const wchar_t* letter) {
     uint8_t* buf = calloc(1, 1 << 16);
     btrfs_usage* u = (btrfs_usage*)buf;
@@ -2353,6 +2409,8 @@ int wmain(int argc, wchar_t** argv) {
         return cmd_stream(argv[2], argv[3], argc >= 5 ? argv[4] : NULL);
     if (argc >= 5 && !wcscmp(c, L"mknod"))
         return cmd_mknod(argv[2], argv[3], argv[4][0], argc >= 7 ? _wtoi(argv[5]) : 0, argc >= 7 ? _wtoi(argv[6]) : 0);
+    if (!wcscmp(c, L"byid"))
+        return cmd_byid(argv[2]);
     if (argc >= 4 && !wcscmp(c, L"mknods"))
         return cmd_mknods(argv[2], _wtoi(argv[3]));
     if (!wcscmp(c, L"oldhandles"))

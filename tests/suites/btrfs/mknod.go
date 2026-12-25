@@ -19,7 +19,7 @@ func init() {
 		OnlyEnc: "none",
 		Run:     nodes,
 		Title: "requests of btrfs receive and of snapshots: a name goes to one of many threads that want it, folders inherit ACLs as others do, " +
-			"the driver forgets the files again, an ACL that is removed and set again is still there after a remount",
+			"the driver forgets the files again, what a file is when it's opened by ID, an ACL that is removed and set again is still there after a remount",
 	})
 }
 
@@ -48,9 +48,13 @@ mkdir '%[1]s\usual' | Out-Null
 	if !strings.Contains(out, "MKNODS_OK") {
 		wrong = append(wrong, strings.TrimSpace(out))
 	}
+	kinds := filesOfEachKind(c, v)
 	for _, when := range []string{"", " after a remount"} {
 		if when != "" {
 			v.Remount()
+			if out := c.PS(fmt.Sprintf(`cmd /c "%s byid %s 2>&1"`, c.Tool("btrtest.exe"), kinds), time.Minute).Stdout; !strings.Contains(out, "BYID_OK") {
+				wrong = append(wrong, "opened by ID: "+strings.TrimSpace(out))
+			}
 		}
 		for _, ext := range []string{"", ".txt"} {
 			// (the owner may differ: the stream gives it to a received file)
@@ -72,4 +76,15 @@ mkdir '%[1]s\usual' | Out-Null
 	c.Logf("B26: %s", strings.TrimSpace(btrtest(c, "snapvolume", v.Letter)))
 	c.Expect(len(wrong) == 0, "B26: %s", strings.Join(wrong, "\n"))
 	v.Finish()
+}
+
+// filesOfEachKind makes them in a folder, for btrtest byid.
+func filesOfEachKind(c *harness.Ctx, v *harness.Volume) string {
+	dir := v.Path("kinds")
+	c.MustPS(fmt.Sprintf(`mkdir '%[1]s','%[1]s\dir' -ErrorAction Stop | Out-Null
+[IO.File]::WriteAllText('%[1]s\file', 'x'); cmd /c mklink '%[1]s\sym' file | Out-Null`, dir), time.Minute)
+	for _, node := range []string{"chr c 1 3", "blk b 8 1", "fifo p", "sock s"} {
+		btrtest(c, "mknod", dir+" "+node)
+	}
+	return dir
 }

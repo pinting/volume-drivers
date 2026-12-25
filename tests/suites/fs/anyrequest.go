@@ -17,7 +17,10 @@ func init() {
 	harness.Register(harness.Test{
 		ID:   "F45",
 		Name: "any-request",
-		Run:  anyRequest,
+		// (without them the disk is anyone's: exFAT lets any user dismount the volume under the others all the time)
+		Needs:     acls,
+		NeedsWhat: "permissions",
+		Run:       anyRequest,
 		Title: "a program of a standard user that sends random requests of every kind, with buffers that are too short, missing, " +
 			"the kernel's, or taken away meanwhile: Windows goes on, every request ends, and nothing changes where the user may not write",
 	})

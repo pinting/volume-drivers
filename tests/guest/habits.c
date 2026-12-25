@@ -1453,6 +1453,43 @@ static void space_allocated(void) {
     }
 }
 
+/* the same of a stream */
+static void space_allocated_for_a_stream(void) {
+    static const ULONG dispositions[] = { FILE_CREATE, FILE_OVERWRITE_IF };
+    LARGE_INTEGER space = { .QuadPart = 100 }, size;
+    FILE_ALLOCATION_INFO more = { .AllocationSize.QuadPart = 5000 };
+    wchar_t path[MAX_PATH + 8];
+    OBJECT_ATTRIBUTES oa;
+    IO_STATUS_BLOCK iosb;
+    UNICODE_STRING us;
+    HANDLE h;
+
+    make(L"has space", "contents");
+    swprintf(path, MAX_PATH + 8, L"\\??\\%ls", in_dir(L"has space:stream"));
+    RtlInitUnicodeString(&us, path);
+    InitializeObjectAttributes(&oa, &us, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    for (int i = 0; i < 2; i++) {
+        NTSTATUS st = NtCreateFile(&h, GENERIC_READ | GENERIC_WRITE | SYNCHRONIZE, &oa, &iosb, &space, 0, SHARE_ALL, dispositions[i],
+                                   FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE, NULL, 0);
+
+        if (st < 0) {
+            wrong("%s it with 100 bytes allocated: %08lx", i ? "overwriting" : "creating", (unsigned long)st);
+            continue;
+        }
+        if (GetFileSizeEx(h, &size) && size.QuadPart != 0)
+            wrong("%s with 100 bytes allocated its size is %lld", i ? "overwritten" : "created", size.QuadPart);
+        put(h, 0, "beginning", 9);
+        if (!SetFileInformationByHandle(h, FileAllocationInfo, &more, sizeof(more)))
+            wrong("allocating 5000 bytes: error %lu", GetLastError());
+        if (GetFileSizeEx(h, &size) && size.QuadPart != 9)
+            wrong("with 5000 bytes allocated its size is %lld", size.QuadPart);
+        CloseHandle(h);
+        if (!says(L"has space:stream", "beginning"))
+            wrong("it has other contents");
+    }
+    DeleteFileW(in_dir(L"has space"));
+}
+
 /* a file is there until its last handle is closed, whichever of its names that is by */
 static void deleted_by_both_names(void) {
     HANDLE one, two;
@@ -1504,6 +1541,44 @@ static void size_of_a_folder(void) {
     RemoveDirectoryW(in_dir(L"sized"));
 }
 
+/* a stream that is deleted while it's open, and another one by its name */
+static void stream_deleted_and_made_again(void) {
+    HANDLE h, again, vol;
+    wchar_t root[] = L"\\\\.\\X:";
+
+    make(L"has one", "contents");
+    make(L"has one:stream", "the first");
+    h = open_as(L"has one:stream", GENERIC_READ, SHARE_ALL, OPEN_EXISTING, 0);
+    if (!DeleteFileW(in_dir(L"has one:stream")))
+        wrong("deleting it: error %lu", GetLastError());
+    again = CreateFileW(in_dir(L"has one:stream"), GENERIC_WRITE, SHARE_ALL, NULL, CREATE_NEW, 0, NULL);
+    if (again == INVALID_HANDLE_VALUE) { /* NTFS keeps the name until the stream is closed */
+        if (GetLastError() != ERROR_ACCESS_DENIED && GetLastError() != ERROR_FILE_EXISTS)
+            wrong("making it again: error %lu", GetLastError());
+        CloseHandle(h);
+        DeleteFileW(in_dir(L"has one"));
+        return;
+    }
+    put(again, 0, "the second one", 14);
+    CloseHandle(again);
+    /* the driver forgets the new one, once it's on the disk and nobody has it open */
+    root[4] = dir[0];
+    vol = CreateFileW(root, GENERIC_READ | GENERIC_WRITE, SHARE_ALL, NULL, OPEN_EXISTING, 0, NULL);
+    for (int i = 0; i < 3; i++) {
+        FlushFileBuffers(vol);
+        Sleep(200);
+    }
+    CloseHandle(vol);
+    if (!says(L"has one:stream", "the second one"))
+        wrong("the new stream has other contents while the old one is open");
+    if (!holds(h, 0, "the first", 9))
+        wrong("the old one has other contents");
+    CloseHandle(h);
+    if (!says(L"has one:stream", "the second one"))
+        wrong("the new stream has other contents after the old one was closed");
+    DeleteFileW(in_dir(L"has one"));
+}
+
 /* the file is made for the stream: that it's read-only from then on doesn't keep the stream from being written */
 static void read_only_from_the_start(void) {
     HANDLE h = CreateFileW(in_dir(L"born read-only:stream"), GENERIC_WRITE, SHARE_ALL, NULL, CREATE_NEW, FILE_ATTRIBUTE_READONLY, NULL);
@@ -1551,6 +1626,15 @@ static void stream_of_a_folder(void) {
     CloseHandle(h);
     if (!says(L"has a stream:stream", "text"))
         wrong("it has other contents after it was closed");
+    h = CreateFileW(in_dir(L"has a stream:stream"), GENERIC_WRITE, SHARE_ALL, NULL, CREATE_ALWAYS, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE)
+        wrong("overwriting it: error %lu", GetLastError());
+    else {
+        put(h, 0, "new", 3);
+        CloseHandle(h);
+        if (!says(L"has a stream:stream", "new"))
+            wrong("it has other contents after it was overwritten");
+    }
     RemoveDirectoryW(in_dir(L"has a stream"));
 }
 
@@ -1628,10 +1712,12 @@ int wmain(int argc, wchar_t** argv) {
         { "the length of a name", NULL, length_of_a_name },
         { "the length of a stream's name", L"streams", length_of_a_streams_name },
         { "space allocated for a file", NULL, space_allocated },
+        { "space allocated for a stream", L"streams", space_allocated_for_a_stream },
         { "a file deleted by both its names", L"posix", deleted_by_both_names },
         { "the size of a folder", NULL, size_of_a_folder },
         { "a file that's read-only from the start", L"streams", read_only_from_the_start },
         { "a stream of a folder", L"streams", stream_of_a_folder },
+        { "a stream deleted and made again", L"streams", stream_deleted_and_made_again },
         { "wild pointers of requests that wait", NULL, wild_pointers_that_wait },
     };
 

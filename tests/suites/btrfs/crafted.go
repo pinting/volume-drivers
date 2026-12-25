@@ -153,6 +153,7 @@ New-Item -ItemType Directory "${r}c" | Out-Null; & C:\opt\bin\btrfs.exe property
 [IO.File]::WriteAllText("${r}c\c.txt", 'compress me ' * 30000)
 fsutil file createnew "${r}prealloc" 3000000 | Out-Null
 Write-VolumeCache %[1]s`, v.Letter), 2*time.Minute)
+	kinds := filesOfEachKind(c, v)
 	v.Unmount()
 	v.Unplug()
 	base := fsOffset(c, v)
@@ -344,6 +345,21 @@ Write-VolumeCache %[1]s -ErrorAction SilentlyContinue`, v.Letter), 3*time.Minute
 		v.Unmount()
 		v.Unplug()
 	}
+
+	// a folder's entries that say its files are something else: the inode knows better, and a new name is right again
+	const dirItem, dirIndex = 0x54, 0x60
+	wrong := map[string]byte{"file": 2, "dir": 1, "chr": 7, "blk": 2, "fifo": 1, "sock": 2, "sym": 3}
+	edit(fsTree, func(key, data []byte) bool {
+		if (key[8] != dirItem && key[8] != dirIndex) || len(data) < 30 || wrong[string(data[30:])] == 0 {
+			return false
+		}
+		data[29] = wrong[string(data[30:])]
+		return true
+	})
+	v.Plug()
+	v.Mount()
+	btrtest(c, "byid", kinds)
+	v.CheckOut()
 
 	// a volume whose mount fails late, tried again and again: that must cost no memory
 	const devTree = 4

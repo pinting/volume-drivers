@@ -5,7 +5,9 @@ package fs
 
 import (
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -50,12 +52,18 @@ func habitWords(c *harness.Ctx) string {
 
 func habits(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "f37", Size: 2 * GiB, NVMe: fsxOnNVMe(c)})
-	out := c.PS(fmt.Sprintf("mkdir '%[1]s' | Out-Null; %[2]s '%[1]s' %[3]s 2>&1 | Out-String",
-		v.Path("habits"), c.Tool("habits.exe"), habitWords(c)), 5*time.Minute).Stdout
-	for _, line := range strings.Split(out, "\n") {
-		c.Expect(!strings.HasPrefix(line, "BAD "), "F37: %s", strings.TrimSpace(strings.TrimPrefix(line, "BAD ")))
+	places := map[string]string{"a folder": "mkdir '%[1]s' | Out-Null"}
+	if c.FS.Name() == "btrfs" { // where a file's number says nothing without the subvolume's
+		places["a subvolume"] = "C:\\opt\\bin\\btrfs.exe subvolume create '%[1]s' | Out-Null"
 	}
-	c.Expect(strings.Contains(out, "HABITS_DONE"), "F37 didn't get to its end: %s", report.Tail(out, 2000))
-	c.Logf("F37: %d checks", strings.Count(out, "OK "))
+	for _, place := range slices.Sorted(maps.Keys(places)) {
+		dir := v.Path("habits_" + place[2:])
+		out := c.PS(fmt.Sprintf(places[place]+"; %[2]s '%[1]s' %[3]s 2>&1 | Out-String", dir, c.Tool("habits.exe"), habitWords(c)), 5*time.Minute).Stdout
+		for _, line := range strings.Split(out, "\n") {
+			c.Expect(!strings.HasPrefix(line, "BAD "), "F37 in %s: %s", place, strings.TrimSpace(strings.TrimPrefix(line, "BAD ")))
+		}
+		c.Expect(strings.Contains(out, "HABITS_DONE"), "F37 in %s didn't get to its end: %s", place, report.Tail(out, 2000))
+		c.Logf("F37: %d checks in %s", strings.Count(out, "OK "), place)
+	}
 	settled(c, v)
 }
