@@ -1,54 +1,90 @@
-$ErrorActionPreference = 'Continue'
-$errs = 0
-function TryOp([scriptblock]$fn) {
-    try { & $fn } catch { $script:errs++; "ERR " + $_.Exception.Message }
-}
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# Copyright (C) 2026 Dénes Tornyi
 
-$vol = '{{letter}}:\'
-$work = $vol + 'win'
-TryOp { New-Item -ItemType Directory "$work\d1\d2\d3" -Force -ErrorAction Stop | Out-Null }
+# E2: writes to a volume that mke2fs made with one of its features. Prints "ERR ..." for each operation that failed, and
+# their count.
+$ErrorActionPreference = 'Stop'
+$volume = '{{letter}}:\'
+$folder = "${volume}win"
+$random = New-Object Random 2026
+$errors = 0
 
-$rng = New-Object Random 2026
-foreach ($size in 0, 1, 4095, 4096, 65537, 300001) {
-    TryOp {
-        $buf = New-Object byte[] $size
-        $rng.NextBytes($buf)
-        [IO.File]::WriteAllBytes("$work\f$size.bin", $buf)
+function Invoke-Operation([scriptblock]$body) {
+    try { & $body | Out-Null } catch {
+        $script:errors++
+        "ERR $($_.Exception.Message)"
     }
 }
-TryOp { [IO.File]::AppendAllText("$work\f1.bin", 'appended') }
-TryOp { [IO.File]::WriteAllText("$work\a.txt", 'hello') }
-TryOp { Rename-Item "$work\a.txt" 'A.TXT' -ErrorAction Stop }
-TryOp { Move-Item "$work\A.TXT" "$work\d1\d2\d3\moved.txt" -ErrorAction Stop }
+
+function New-Folder($path) { New-Item -ItemType Directory $path -Force }
+
+function Write-Random($size) {
+    $bytes = New-Object byte[] $size
+
+    $random.NextBytes($bytes)
+    [IO.File]::WriteAllBytes("$folder\f$size.bin", $bytes)
+}
+
 # (not mklink /H, which refuses every file system but NTFS, ReFS and CSVFS by its name)
-TryOp { fsutil hardlink create "$work\hard.bin" "$work\f4096.bin" | Out-Null; if ($LASTEXITCODE) { throw 'fsutil hardlink' } }
-TryOp { cmd /c mklink "$work\sym.txt" "d1\d2\d3\moved.txt" | Out-Null; if ($LASTEXITCODE) { throw 'mklink' } }
-TryOp {
-    $f = [IO.File]::Open("$work\f65537.bin", 'Open', 'ReadWrite')
-    $f.SetLength(10000)
-    $f.SetLength(200000)
-    $f.Close()
+function Add-Links {
+    fsutil.exe hardlink create "$folder\hard.bin" "$folder\f4096.bin"
+
+    if ($LASTEXITCODE) { throw 'fsutil hardlink' }
+
+    cmd.exe /c mklink "$folder\sym.txt" 'd1\d2\d3\moved.txt'
+
+    if ($LASTEXITCODE) { throw 'mklink' }
 }
-TryOp { 1..300 | ForEach-Object { [IO.File]::WriteAllText("$work\d1\many_$_.txt", "$_") } }
-TryOp { 1..300 | Where-Object { $_ % 3 -eq 0 } | ForEach-Object { Remove-Item "$work\d1\many_$_.txt" -ErrorAction Stop } }
-TryOp {
-    New-Item -ItemType Directory "$work\gone\x\y" -Force -ErrorAction Stop | Out-Null
-    1..20 | ForEach-Object { [IO.File]::WriteAllText("$work\gone\x\y\$_", 'z') }
-    Remove-Item -Recurse "$work\gone" -ErrorAction Stop
+
+function Set-Sizes {
+    $file = [IO.File]::Open("$folder\f65537.bin", 'Open', 'ReadWrite')
+
+    $file.SetLength(10000)
+    $file.SetLength(200000)
+    $file.Close()
 }
-# Which file is first depends on the volume's random hash seed: it may be the one whose name ends in dots,
-# which only a \\?\ path keeps (Remove-Item fails on it on NTFS too), or a device node of debugfs', which has
-# no permissions at all and is read-only thus, and like any read-only file isn't deleted as such.
-TryOp {
-    $first = (Get-ChildItem $vol -File -Force | Select-Object -First 1).Name
-    [IO.File]::SetAttributes('\\?\' + $vol + $first, 'Normal')
-    [IO.File]::Delete('\\?\' + $vol + $first)
-    if ((Get-ChildItem $vol -File -Force).Name -ccontains $first) { throw "still there after deleting it: $first" }
+
+function Remove-NewFolder {
+    New-Folder "$folder\gone\x\y"
+
+    foreach ($i in 1..20) { [IO.File]::WriteAllText("$folder\gone\x\y\$i", 'z') }
+
+    Remove-Item -Recurse "$folder\gone"
 }
-TryOp {
-    Get-ChildItem $vol -Directory -Force |
-        Where-Object { $_.Name -ne 'lost+found' -and $_.Name -ne 'win' -and $_.Name -ne '$RECYCLE.BIN' } |
+
+# Which file is first depends on the volume's random hash seed: it may be the one whose name ends in dots, which only a
+# \\?\ path keeps (Remove-Item fails on it on NTFS too), or a device node of debugfs', which has no permissions at all
+# and is read-only thus, and like any read-only file isn't deleted as such.
+function Remove-FirstFile {
+    $name = (Get-ChildItem $volume -File -Force | Select-Object -First 1).Name
+    $path = "\\?\$volume$name"
+
+    [IO.File]::SetAttributes($path, 'Normal')
+    [IO.File]::Delete($path)
+
+    if ((Get-ChildItem $volume -File -Force).Name -ccontains $name) { throw "still there after deleting it: $name" }
+}
+
+function Rename-FirstFolder {
+    Get-ChildItem $volume -Directory -Force |
+        Where-Object Name -NotIn 'lost+found', 'win', '$RECYCLE.BIN' |
         Select-Object -First 1 |
-        Rename-Item -NewName 'renamed by windows' -ErrorAction Stop
+        Rename-Item -NewName 'renamed by windows'
 }
-"ERRORS=$errs"
+
+Invoke-Operation { New-Folder "$folder\d1\d2\d3" }
+
+foreach ($size in 0, 1, 4095, 4096, 65537, 300001) { Invoke-Operation { Write-Random $size } }
+
+Invoke-Operation { [IO.File]::AppendAllText("$folder\f1.bin", 'appended') }
+Invoke-Operation { [IO.File]::WriteAllText("$folder\a.txt", 'hello') }
+Invoke-Operation { Rename-Item "$folder\a.txt" 'A.TXT' }
+Invoke-Operation { Move-Item "$folder\A.TXT" "$folder\d1\d2\d3\moved.txt" }
+Invoke-Operation { Add-Links }
+Invoke-Operation { Set-Sizes }
+Invoke-Operation { foreach ($i in 1..300) { [IO.File]::WriteAllText("$folder\d1\many_$i.txt", "$i") } }
+Invoke-Operation { for ($i = 3; $i -le 300; $i += 3) { Remove-Item "$folder\d1\many_$i.txt" } }
+Invoke-Operation { Remove-NewFolder }
+Invoke-Operation { Remove-FirstFile }
+Invoke-Operation { Rename-FirstFolder }
+"ERRORS=$errors"

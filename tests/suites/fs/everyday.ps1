@@ -1,183 +1,281 @@
-# Test F29, on the volume $V ("P:"); $Tools: the test tools' directory. Each step prints "ok" or "FAIL".
-$ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.IO.Compression.FileSystem
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# Copyright (C) 2026 Dénes Tornyi
 
-function Step($name, [scriptblock]$body) {
-    $t = [Diagnostics.Stopwatch]::StartNew()
+# F29: what programs do all day, on the volume $V ("P:"). $Tools is the folder of the test tools. Each step prints "ok"
+# or "FAIL".
+$ErrorActionPreference = 'Stop'
+
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+Add-Type -AssemblyName Microsoft.VisualBasic
+
+$source = 'C:\wltree'
+
+function Invoke-Step($name, [scriptblock]$body) {
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+
     try {
-        $r = & $body
-        "ok   $name ({0:n1} s) $r" -f $t.Elapsed.TotalSeconds
+        & $body | Out-Null
+        "ok   $name ({0:n1} s)" -f $watch.Elapsed.TotalSeconds
     } catch {
-        "FAIL $name`: $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))"
+        "FAIL ${name}: $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))"
     }
 }
-function Need($cond, $what) { if (-not $cond) { throw $what } }
 
-# every file's path, size, time of change and hash
-function Tree($root) {
-    $n = (Get-Item -LiteralPath $root).FullName.TrimEnd('\').Length
+function Assert-That($condition, $otherwise) {
+    if (-not $condition) { throw $otherwise }
+}
+
+# Runs a program, which has to end with the exit code.
+function Invoke-Program($expected, $program) {
+    $ErrorActionPreference = 'Continue' # (or a line on stderr would be an exception)
+    $output = & $program @args 2>&1 | Out-String
+
+    Assert-That ($LASTEXITCODE -eq $expected) "$program ${args}: exit code ${LASTEXITCODE}: $output"
+}
+
+function Test-Success([scriptblock]$body) {
+    try { & $body | Out-Null } catch { return $false }
+
+    return $true
+}
+
+function Wait-Until([scriptblock]$condition) {
+    for ($i = 0; $i -lt 75 -and -not (& $condition); $i++) { Start-Sleep -Milliseconds 200 }
+}
+
+# Returns every file's path, size, time of change and hash.
+function Get-Tree($root) {
+    $length = (Get-Item -LiteralPath $root).FullName.TrimEnd('\').Length
+
     Get-ChildItem -LiteralPath $root -Recurse -Force -File | ForEach-Object {
-        '{0}|{1}|{2}|{3}' -f $_.FullName.Substring($n), $_.Length, $_.LastWriteTimeUtc.ToString('yyyyMMddHHmmss'), (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA1).Hash
+        $time = $_.LastWriteTimeUtc.ToString('yyyyMMddHHmmss')
+        $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA1).Hash
+
+        '{0}|{1}|{2}|{3}' -f $_.FullName.Substring($length), $_.Length, $time, $hash
     } | Sort-Object
 }
-function Same($a, $b, $what) {
-    $d = Compare-Object @($a) @($b)
-    Need (-not $d) "$what`: $(@($d).Count) differences, first: $(@($d)[0].InputObject)"
+
+function Remove-Times($tree) {
+    $tree | ForEach-Object { ($_ -split '\|')[0, 1, 3] -join '|' }
 }
 
-$src = 'C:\wltree'
-$want = Tree $src
+function Assert-Same($expected, $found, $what) {
+    $differences = @(Compare-Object @($expected) @($found))
 
-Step 'robocopy' {
-    robocopy $src "$V\copy" /E /COPY:DAT /DCOPY:DAT /R:0 /W:0 /MT:8 /NP | Out-Null
-    Need ($LASTEXITCODE -eq 1) "exit code $LASTEXITCODE"
-    Same $want (Tree "$V\copy") 'the copy'
-    # everything has the times and sizes it was given: nothing to do
-    $log = robocopy $src "$V\copy" /MIR /COPY:DAT /DCOPY:DAT /R:0 /W:0 /NP
-    Need ($LASTEXITCODE -eq 0) "the second run had something to do (exit code $LASTEXITCODE): $($log -join ' ')"
-    robocopy "$V\copy" C:\opt\f29back /MIR /COPY:DAT /R:0 /W:0 /NP | Out-Null
-    Same $want (Tree 'C:\opt\f29back') 'the copy back'
-    Remove-Item C:\opt\f29back -Recurse -Force
+    if ($differences) { throw "${what}: $($differences.Count) differences, first: $($differences[0].InputObject)" }
 }
 
-Step 'tar' {
-    Push-Location $src
-    tar.exe -cf "$V\tree.tar" dir0 dir1 dir2 2>&1 | Out-Null
-    Pop-Location
-    Need ($LASTEXITCODE -eq 0) "creating: exit code $LASTEXITCODE"
-    mkdir "$V\untar" | Out-Null
-    tar.exe -xf "$V\tree.tar" -C "$V\untar"
-    Need ($LASTEXITCODE -eq 0) "extracting: exit code $LASTEXITCODE"
-    Same ($want | Where-Object { $_ -match '^\\dir[012]\\' }) (Tree "$V\untar") 'the extracted tree'
+function Invoke-Diskpart {
+    $script = "$env:TEMP\f29.txt"
+
+    $args | Set-Content $script -Encoding Ascii
+    Invoke-Program 0 diskpart.exe /s $script
+    Remove-Item $script
 }
 
-Step 'zip' {
+function Test-Robocopy {
+    $back = 'C:\opt\f29back'
+
+    Invoke-Program 1 robocopy.exe $source "$V\copy" /E /COPY:DAT /DCOPY:DAT /R:0 /W:0 /MT:8 /NP
+    Assert-Same $tree (Get-Tree "$V\copy") 'the copy'
+
+    # everything has the times and sizes it was given: there's nothing to do
+    Invoke-Program 0 robocopy.exe $source "$V\copy" /MIR /COPY:DAT /DCOPY:DAT /R:0 /W:0 /NP
+
+    robocopy.exe "$V\copy" $back /MIR /COPY:DAT /R:0 /W:0 /NP
+    Assert-Same $tree (Get-Tree $back) 'the copy back'
+    Remove-Item $back -Recurse -Force
+}
+
+function Test-Tar {
+    New-Item -ItemType Directory "$V\untar"
+    Invoke-Program 0 tar.exe -cf "$V\tree.tar" -C $source dir0 dir1 dir2
+    Invoke-Program 0 tar.exe -xf "$V\tree.tar" -C "$V\untar"
+    Assert-Same ($tree | Where-Object { $_ -match '^\\dir[012]\\' }) (Get-Tree "$V\untar") 'the extracted tree'
+}
+
+function Test-Zip {
     [IO.Compression.ZipFile]::CreateFromDirectory("$V\copy\dir0", "$V\dir0.zip")
     [IO.Compression.ZipFile]::ExtractToDirectory("$V\dir0.zip", "$V\unzip")
-    $a = Tree "$V\copy\dir0" | ForEach-Object { ($_ -split '\|')[0, 1, 3] -join '|' }
-    $b = Tree "$V\unzip" | ForEach-Object { ($_ -split '\|')[0, 1, 3] -join '|' }
-    Same $a $b 'the unzipped files'
+
+    Assert-Same (Remove-Times (Get-Tree "$V\copy\dir0")) (Remove-Times (Get-Tree "$V\unzip")) 'the unzipped files'
 }
 
-# how editors save: a new file, then ReplaceFile, with and without a backup
-Step 'save with ReplaceFile' {
-    $f = "$V\document.txt"
-    [IO.File]::WriteAllText($f, 'version 0')
-    $created = [IO.File]::GetCreationTimeUtc($f)
+# How editors save: a new file, then ReplaceFile, with and without a backup.
+function Test-Saving {
+    $document = "$V\document.txt"
+    $new = "$document.tmp"
+    $backup = "$document.bak"
+
+    [IO.File]::WriteAllText($document, 'version 0')
+
+    $created = [IO.File]::GetCreationTimeUtc($document)
+
     Start-Sleep -Milliseconds 1100
+
     for ($i = 1; $i -le 40; $i++) {
-        [IO.File]::WriteAllText("$f.tmp", "version $i")
-        [IO.File]::Replace("$f.tmp", $f, $(if ($i % 2) { "$f.bak" } else { [NullString]::Value }))
-        Need ([IO.File]::ReadAllText($f) -eq "version $i") "version $i isn't there"
-        Need (-not (Test-Path "$f.tmp")) 'the temporary file stayed'
-        if ($i % 2) { Need ([IO.File]::ReadAllText("$f.bak") -eq "version $($i - 1)") "the backup of version $($i - 1)" }
+        $keep = $i % 2 -eq 1
+
+        [IO.File]::WriteAllText($new, "version $i")
+        [IO.File]::Replace($new, $document, $(if ($keep) { $backup } else { [NullString]::Value }))
+
+        Assert-That ([IO.File]::ReadAllText($document) -eq "version $i") "version $i isn't there"
+        Assert-That (-not (Test-Path $new)) 'the temporary file stayed'
+
+        if ($keep) {
+            Assert-That ([IO.File]::ReadAllText($backup) -eq "version $($i - 1)") "the backup of version $($i - 1)"
+        }
     }
-    Need ([Math]::Abs(([IO.File]::GetCreationTimeUtc($f) - $created).TotalSeconds) -lt 1) 'the document lost its time of creation'
+
+    $moved = [Math]::Abs(([IO.File]::GetCreationTimeUtc($document) - $created).TotalSeconds)
+
+    Assert-That ($moved -lt 1) 'the document lost its time of creation'
 }
 
-Step 'programs run from the volume' {
+function Test-Programs {
     Copy-Item C:\Windows\System32\cmd.exe, C:\Windows\System32\where.exe, "$Tools\fsx.exe" "$V\"
+
     for ($i = 0; $i -lt 20; $i++) {
-        $r = & "$V\cmd.exe" /c echo hello $i
-        Need ($r -eq "hello $i") "cmd.exe said: $r"
+        $said = & "$V\cmd.exe" /c echo hello $i
+
+        Assert-That ($said -eq "hello $i") "cmd.exe said: $said"
     }
-    & "$V\fsx.exe" fsx "$V\fsx.bin" 7 500 1000000 "$V\fsx.model" | Out-Null
-    Need ($LASTEXITCODE -eq 0) "fsx.exe: exit code $LASTEXITCODE"
-    # a running program can't be deleted, and can be renamed away and replaced (updaters do this)
-    $p = Start-Process "$V\cmd.exe" '/c ping -n 30 127.0.0.1' -PassThru -WindowStyle Hidden
+
+    Invoke-Program 0 "$V\fsx.exe" fsx "$V\fsx.bin" 7 500 1000000 "$V\fsx.model"
+}
+
+# A running program can't be deleted, overwritten or replaced. Another name of it may go (package managers link
+# programs), and it can be renamed away for a new version (as updaters do).
+function Test-RunningProgram {
+    $program = "$V\cmd.exe"
+    $other = "$V\other.exe"
+    $link = "$V\link.exe"
+    $old = "$V\cmd.old"
+    $process = Start-Process $program '/c ping -n 30 127.0.0.1' -PassThru -WindowStyle Hidden
+
     Start-Sleep 1
-    $gone = $true; try { [IO.File]::Delete("$V\cmd.exe") } catch { $gone = $false }
-    Need (-not $gone) 'a running program was deleted'
-    # ... nor overwritten or replaced; another name of it may go (package managers link programs)
-    Copy-Item C:\Windows\System32\where.exe "$V\other.exe"
-    cmd.exe /c "move /y $V\other.exe $V\cmd.exe >nul 2>nul"
-    Need (Test-Path "$V\other.exe") 'a running program was replaced'
-    $over = $true; try { [IO.File]::Create("$V\cmd.exe").Dispose() } catch { $over = $false }
-    Need (-not $over) 'a running program was overwritten'
+    Copy-Item C:\Windows\System32\where.exe $other
+
+    Assert-That (-not (Test-Success { [IO.File]::Delete($program) })) 'a running program was deleted'
+    cmd.exe /c "move /y $other $program >nul 2>nul"
+    Assert-That (Test-Path $other) 'a running program was replaced'
+    Assert-That (-not (Test-Success { [IO.File]::Create($program).Dispose() })) 'a running program was overwritten'
+
     if (([IO.DriveInfo]$V).DriveFormat -ne 'exFAT') {
-        New-Item -ItemType HardLink "$V\link.exe" -Value "$V\cmd.exe" | Out-Null
-        [IO.File]::Delete("$V\link.exe")
-        Need (-not (Test-Path "$V\link.exe")) "a running program's second name can't be deleted"
+        New-Item -ItemType HardLink $link -Value $program
+        [IO.File]::Delete($link)
+        Assert-That (-not (Test-Path $link)) "a running program's second name can't be deleted"
     }
-    [IO.File]::Move("$V\cmd.exe", "$V\cmd.old")
-    Copy-Item C:\Windows\System32\cmd.exe "$V\cmd.exe"
-    Need ((& "$V\cmd.exe" /c echo new) -eq 'new') "the program's new version doesn't run"
-    taskkill.exe /T /F /PID $p.Id 2>&1 | Out-Null
-    $p.WaitForExit()
-    for ($i = 0; $i -lt 50 -and (Test-Path "$V\cmd.old"); $i++) { try { [IO.File]::Delete("$V\cmd.old") } catch { Start-Sleep -Milliseconds 200 } }
-    Need (-not (Test-Path "$V\cmd.old")) "the old program can't be deleted after it ended"
+
+    [IO.File]::Move($program, $old)
+    Copy-Item C:\Windows\System32\cmd.exe $program
+    Assert-That ((& $program /c echo new) -eq 'new') "the program's new version doesn't run"
+
+    cmd.exe /c "taskkill.exe /T /F /PID $($process.Id) >nul 2>nul"
+    $process.WaitForExit()
+    Wait-Until { Test-Success { [IO.File]::Delete($old) } }
+    Assert-That (-not (Test-Path $old)) "the old program can't be deleted after it ended"
 }
 
-Step 'virtual disk' {
-    $vhd = "$V\disk.vhdx"
-    $dp = "$env:TEMP\f29.txt"
-    "create vdisk file=$vhd maximum=300 type=expandable`nselect vdisk file=$vhd`nattach vdisk`ncreate partition primary`nformat fs=ntfs quick label=INVHD`nassign letter=Y" | Set-Content $dp -Encoding Ascii
-    $log = diskpart.exe /s $dp
-    Need ($LASTEXITCODE -eq 0) "diskpart: $($log -join ' ')"
-    Copy-Item "$src\dir1" Y:\ -Recurse
-    $inside = Tree Y:\dir1
-    "select vdisk file=$vhd`ndetach vdisk" | Set-Content $dp -Encoding Ascii
-    $log = diskpart.exe /s $dp
-    Need ($LASTEXITCODE -eq 0) "detaching: $($log -join ' ')"
-    "select vdisk file=$vhd`nattach vdisk" | Set-Content $dp -Encoding Ascii
-    $log = diskpart.exe /s $dp
-    Need ($LASTEXITCODE -eq 0) "attaching again: $($log -join ' ')"
-    for ($i = 0; $i -lt 50 -and -not (Test-Path Y:\dir1); $i++) { Start-Sleep -Milliseconds 200 }
-    Same $inside (Tree Y:\dir1) 'the files in the virtual disk'
-    $log = chkdsk.exe Y:
-    Need ($LASTEXITCODE -eq 0) "chkdsk of the virtual disk: $($log -join ' ')"
-    "select vdisk file=$vhd`ndetach vdisk" | Set-Content $dp -Encoding Ascii
-    diskpart.exe /s $dp | Out-Null
-    Remove-Item $dp
+function Test-VirtualDisk {
+    $select = "select vdisk file=$V\disk.vhdx"
+
+    Invoke-Diskpart "create vdisk file=$V\disk.vhdx maximum=300 type=expandable" $select 'attach vdisk' `
+        'create partition primary' 'format fs=ntfs quick label=INVHD' 'assign letter=Y'
+
+    Copy-Item "$source\dir1" Y:\ -Recurse
+
+    $inside = Get-Tree Y:\dir1
+
+    Invoke-Diskpart $select 'detach vdisk'
+    Invoke-Diskpart $select 'attach vdisk'
+    Wait-Until { Test-Path Y:\dir1 }
+    Assert-Same $inside (Get-Tree Y:\dir1) 'the files in the virtual disk'
+    Invoke-Program 0 chkdsk.exe Y:
+    Invoke-Diskpart $select 'detach vdisk'
 }
 
-Step 'change notifications' {
-    mkdir "$V\watched\sub" | Out-Null
-    $w = New-Object IO.FileSystemWatcher "$V\watched"
-    $w.IncludeSubdirectories = $true
-    $w.InternalBufferSize = 65536
-    foreach ($e in 'Created', 'Deleted', 'Renamed', 'Changed') { Register-ObjectEvent $w $e -SourceIdentifier "f29$e" }
-    $w.EnableRaisingEvents = $true
+function Test-Notifications {
+    $kinds = 'Created', 'Deleted', 'Renamed', 'Changed'
+    $seen = @{}
+
+    New-Item -ItemType Directory "$V\watched\sub"
+
+    $watcher = New-Object IO.FileSystemWatcher "$V\watched"
+    $watcher.IncludeSubdirectories = $true
+    $watcher.InternalBufferSize = 65536
+
+    foreach ($kind in $kinds) { Register-ObjectEvent $watcher $kind -SourceIdentifier "f29$kind" }
+
+    $watcher.EnableRaisingEvents = $true
+
     for ($i = 0; $i -lt 50; $i++) {
         [IO.File]::WriteAllText("$V\watched\sub\a$i", 'x')
         [IO.File]::Move("$V\watched\sub\a$i", "$V\watched\b$i")
         [IO.File]::Delete("$V\watched\b$i")
     }
-    $seen = @{}
-    $end = (Get-Date).AddSeconds(15)
-    do {
-        Start-Sleep -Milliseconds 300
-        Get-Event | Where-Object SourceIdentifier -like 'f29*' | ForEach-Object {
-            $seen[$_.SourceEventArgs.ChangeType.ToString() + ' ' + $_.SourceEventArgs.Name] = 1
-            Remove-Event -EventIdentifier $_.EventIdentifier
+
+    Wait-Until {
+        foreach ($notice in Get-Event | Where-Object SourceIdentifier -like 'f29*') {
+            $seen["$($notice.SourceEventArgs.ChangeType) $($notice.SourceEventArgs.Name)"] = $true
+            Remove-Event -EventIdentifier $notice.EventIdentifier
         }
-    } until ($seen['Deleted b49'] -or (Get-Date) -gt $end)
-    foreach ($e in 'Created', 'Deleted', 'Renamed', 'Changed') { Unregister-Event "f29$e" }
-    $w.Dispose()
+
+        $seen['Deleted b49']
+    }
+
+    foreach ($kind in $kinds) { Unregister-Event "f29$kind" }
+
+    $watcher.Dispose()
+
     for ($i = 0; $i -lt 50; $i++) {
-        Need $seen["Created sub\a$i"] "nobody was told of the new file $i"
-        Need $seen["Deleted b$i"] "nobody was told that file $i was deleted"
+        Assert-That $seen["Created sub\a$i"] "nobody was told of the new file $i"
+        Assert-That $seen["Deleted b$i"] "nobody was told that file $i was deleted"
     }
 }
 
-Step 'recycle bin' {
-    Add-Type -AssemblyName Microsoft.VisualBasic
-    [IO.File]::WriteAllText("$V\unwanted.txt", 'unwanted')
-    [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile("$V\unwanted.txt", 'OnlyErrorDialogs', 'SendToRecycleBin')
-    Need (-not (Test-Path "$V\unwanted.txt")) 'the file is still there'
+function Test-RecycleBin {
+    $file = "$V\unwanted.txt"
+
+    [IO.File]::WriteAllText($file, 'unwanted')
+    [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($file, 'OnlyErrorDialogs', 'SendToRecycleBin')
+    Assert-That (-not (Test-Path $file)) 'the file is still there'
 }
 
-# a build: many small files made, read, some replaced, all removed
-Step 'many small files' {
-    $n = 6000
-    mkdir "$V\obj" | Out-Null
-    for ($i = 0; $i -lt $n; $i++) {
-        if ($i % 100 -eq 0) { mkdir "$V\obj\d$($i / 100)" | Out-Null }
-        [IO.File]::WriteAllText("$V\obj\d$([Math]::Floor($i / 100))\f$i.o", "object $i")
+# A build: many small files are made, listed, read and removed.
+function Test-SmallFiles {
+    $count = 6000
+
+    for ($i = 0; $i -lt $count; $i++) {
+        $folder = "$V\obj\d$([Math]::Floor($i / 100))"
+
+        if ($i % 100 -eq 0) { [IO.Directory]::CreateDirectory($folder) }
+
+        [IO.File]::WriteAllText("$folder\f$i.o", "object $i")
     }
-    Need (@(Get-ChildItem "$V\obj" -Recurse -File).Count -eq $n) 'files are missing from the listing'
-    for ($i = 0; $i -lt $n; $i += 7) { Need ([IO.File]::ReadAllText("$V\obj\d$([Math]::Floor($i / 100))\f$i.o") -eq "object $i") "file $i" }
+
+    Assert-That (@(Get-ChildItem "$V\obj" -Recurse -File).Count -eq $count) 'files are missing from the listing'
+
+    for ($i = 0; $i -lt $count; $i += 7) {
+        $content = [IO.File]::ReadAllText("$V\obj\d$([Math]::Floor($i / 100))\f$i.o")
+
+        Assert-That ($content -eq "object $i") "file $i"
+    }
+
     cmd.exe /c rd /s /q "$V\obj"
-    Need (-not (Test-Path "$V\obj")) "rd /s left something"
+    Assert-That (-not (Test-Path "$V\obj")) 'rd /s left something'
 }
+
+$tree = Get-Tree $source
+
+Invoke-Step 'robocopy' { Test-Robocopy }
+Invoke-Step 'tar' { Test-Tar }
+Invoke-Step 'zip' { Test-Zip }
+Invoke-Step 'save with ReplaceFile' { Test-Saving }
+Invoke-Step 'programs run from the volume' { Test-Programs }
+Invoke-Step 'a running program' { Test-RunningProgram }
+Invoke-Step 'virtual disk' { Test-VirtualDisk }
+Invoke-Step 'change notifications' { Test-Notifications }
+Invoke-Step 'recycle bin' { Test-RecycleBin }
+Invoke-Step 'many small files' { Test-SmallFiles }
 'EVERYDAY_DONE'

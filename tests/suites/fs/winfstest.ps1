@@ -1,18 +1,26 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# Copyright (C) 2026 Dénes Tornyi
+
+# F15: runs winfstest's scripts, and prints "TAP SCRIPT NUMBER OK|FAIL..." for each check and "FILE SCRIPT EXITCODE".
 $ErrorActionPreference = 'Continue'
 $work = '{{letter}}:\wft'
-New-Item -ItemType Directory -Force $work | Out-Null
-Set-Location $work
 $root = '{{dir}}\winfstest\t'
 
-foreach ($f in Get-ChildItem $root -Recurse -Filter *.t | Sort-Object FullName) {
-    $rel = $f.FullName.Substring($root.Length + 1).Replace('\', '/')
-    $out = & '{{dir}}\python\python.exe' $f.FullName 2>&1
-    foreach ($line in $out) {
-        if ("$line" -match '^(not )?ok (\d+)(.*)$') {
-            $state = if ($Matches[1]) { 'FAIL' } else { 'OK' }
-            "TAP $rel $($Matches[2]) $state$($Matches[3])"
-        }
+New-Item -ItemType Directory -Force $work | Out-Null
+Set-Location $work
+
+foreach ($file in Get-ChildItem $root -Recurse -Filter *.t | Sort-Object FullName) {
+    $name = $file.FullName.Substring($root.Length + 1).Replace('\', '/')
+
+    foreach ($line in (& '{{dir}}\python\python.exe' $file.FullName 2>&1)) {
+        if ("$line" -notmatch '^(not )?ok (\d+)(.*)$') { continue }
+
+        $state = if ($Matches[1]) { 'FAIL' } else { 'OK' }
+
+        "TAP $name $($Matches[2]) $state$($Matches[3])"
     }
-    "FILE $rel $LASTEXITCODE"
+
+    "FILE $name $LASTEXITCODE"
 }
-"DONE"
+
+'DONE'

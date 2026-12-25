@@ -1,43 +1,149 @@
-# F42: one line for each rename or link of an entry over another: "posix folder over empty: STATUS replaced|kept".
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# Copyright (C) 2026 Dénes Tornyi
+
+# F42: prints a line for each rename or link of an entry over another in $root, such as "posix folder over empty: STATUS
+# replaced" (or kept).
 $ErrorActionPreference = 'Stop'
+
 Add-Type -TypeDefinition @'
-using System; using System.Runtime.InteropServices; using System.Text;
-public static class F42 {
-    [DllImport("ntdll.dll")] static extern uint NtSetInformationFile(IntPtr h, long[] iosb, byte[] info, int len, int cls);
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr CreateFileW(string name, uint access, int share, IntPtr sa, int disposition, int flags, IntPtr template);
-    [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public static class Native {
+    const uint ReadAndDelete = 0x110000; // SYNCHRONIZE too
+    const int BackupSemantics = 0x02000000;
+    const int OpenExisting = 3;
+    const int FileRenameInformationEx = 65;
+    const int FileLinkInformationEx = 72;
+
+    [DllImport("ntdll.dll")]
+    static extern uint NtSetInformationFile(IntPtr file, long[] status, byte[] info, int size, int kind);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern IntPtr CreateFileW(string name, uint access, int share, IntPtr security, int disposition, int flags,
+        IntPtr template);
+
+    [DllImport("kernel32.dll")]
+    public static extern bool CloseHandle(IntPtr handle);
+
     public static IntPtr Open(string name, uint access, int share) {
-        IntPtr h = CreateFileW(name, access, share, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);
-        if (h == (IntPtr)(-1)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), name);
-        return h;
+        IntPtr file = CreateFileW(name, access, share, IntPtr.Zero, OpenExisting, BackupSemantics, IntPtr.Zero);
+
+        if (file == (IntPtr)(-1))
+            throw new Win32Exception(Marshal.GetLastWin32Error(), name);
+
+        return file;
     }
+
+    // Returns the status of renaming or linking a file or folder to a name that is taken.
     public static string Replace(string from, string to, uint flags, bool link) {
-        byte[] n = Encoding.Unicode.GetBytes("\\??\\" + to), b = new byte[24 + n.Length];
-        BitConverter.GetBytes(flags).CopyTo(b, 0); BitConverter.GetBytes(n.Length).CopyTo(b, 16); n.CopyTo(b, 20);
-        IntPtr h = Open(from, 0x110000, 7);
-        uint status = NtSetInformationFile(h, new long[2], b, b.Length, link ? 72 : 65); // File(Link|Rename)InformationEx
-        CloseHandle(h);
+        byte[] name = Encoding.Unicode.GetBytes("\\??\\" + to);
+        byte[] info = new byte[24 + name.Length];
+
+        BitConverter.GetBytes(flags).CopyTo(info, 0);
+        BitConverter.GetBytes(name.Length).CopyTo(info, 16);
+        name.CopyTo(info, 20);
+
+        IntPtr file = Open(from, ReadAndDelete, 7);
+        int kind = link ? FileLinkInformationEx : FileRenameInformationEx;
+        uint status = NtSetInformationFile(file, new long[2], info, info.Length, kind);
+
+        CloseHandle(file);
+
         return status.ToString("x");
     }
 }
 '@
-$i = 0
-foreach ($flags in 'plain', 'posix') { foreach ($how in 'file', 'link', 'folder') { foreach ($over in 'file', 'empty', 'full', 'open', 'openshared', 'readonly', 'stream') {
-    $dir = Join-Path $root "f42-$i"; $i++
-    New-Item -ItemType Directory $dir | Out-Null
-    $a = "$dir\a"; $b = "$dir\b"
-    if ($how -eq 'folder') { New-Item -ItemType Directory $a | Out-Null; [IO.File]::WriteAllText("$a\new", 'new') } else { [IO.File]::WriteAllText($a, 'new') }
-    if ($over -eq 'file') { [IO.File]::WriteAllText($b, 'old') } else { New-Item -ItemType Directory $b | Out-Null }
-    if ($over -eq 'full') { [IO.File]::WriteAllText("$b\old", 'old') }
-    if ($over -eq 'readonly') { (Get-Item $b).Attributes = 'Directory, ReadOnly' }
-    if ($over -eq 'stream') { try { [IO.File]::WriteAllText("\\?\${b}:s", 's') } catch { } } # (ext4 has none)
-    $h = [IntPtr]::Zero
-    if ($over -eq 'open') { $h = [F42]::Open($b, 0x80000000L, 3) } elseif ($over -eq 'openshared') { $h = [F42]::Open($b, 0x80000000L, 7) }
-    $status = [F42]::Replace($a, $b, $(if ($flags -eq 'posix') { 3 } else { 1 }), $how -eq 'link')
-    if ($h -ne [IntPtr]::Zero) { [F42]::CloseHandle($h) | Out-Null }
-    $new = if ($how -eq 'folder') { (Test-Path "$b\new") -and -not (Test-Path "${b}:s") } else { (Test-Path $b -PathType Leaf) -and [IO.File]::ReadAllText($b) -eq 'new' }
-    $old = if ($over -eq 'file') { (Test-Path $b -PathType Leaf) -and [IO.File]::ReadAllText($b) -eq 'old' } else { (Test-Path $b -PathType Container) -and -not (Test-Path "$b\new") -and (Test-Path "$b\old") -eq ($over -eq 'full') }
-    $gone = -not (Test-Path $a)
-    $state = if ($new -and $gone -eq ($how -ne 'link')) { 'replaced' } elseif ($old -and -not $gone) { 'kept' } else { "in between (new $new, old $old, source gone $gone)" }
-    "$flags $how over ${over}: $status $state"
-} } }
+
+function New-Entry($how, $path) {
+    if ($how -ne 'folder') {
+        [IO.File]::WriteAllText($path, 'new')
+
+        return
+    }
+
+    New-Item -ItemType Directory $path | Out-Null
+    [IO.File]::WriteAllText("$path\new", 'new')
+}
+
+function New-Victim($kind, $path) {
+    if ($kind -eq 'file') {
+        [IO.File]::WriteAllText($path, 'old')
+
+        return
+    }
+
+    New-Item -ItemType Directory $path | Out-Null
+
+    switch ($kind) {
+        'full' { [IO.File]::WriteAllText("$path\old", 'old') }
+        'readonly' { (Get-Item $path).Attributes = 'Directory, ReadOnly' }
+        'stream' { try { [IO.File]::WriteAllText("\\?\${path}:s", 's') } catch { } } # (ext4 has none)
+    }
+}
+
+function Open-Victim($kind, $path) {
+    switch ($kind) {
+        'open' { [Native]::Open($path, 0x80000000L, 3) }
+        'openshared' { [Native]::Open($path, 0x80000000L, 7) }
+        default { [IntPtr]::Zero }
+    }
+}
+
+function Test-Content($path, $content) {
+    (Test-Path $path -PathType Leaf) -and [IO.File]::ReadAllText($path) -eq $content
+}
+
+function Test-New($how, $path) {
+    if ($how -ne 'folder') { return Test-Content $path 'new' }
+
+    (Test-Path "$path\new") -and -not (Test-Path "${path}:s")
+}
+
+function Test-Old($kind, $path) {
+    if ($kind -eq 'file') { return Test-Content $path 'old' }
+
+    (Test-Path $path -PathType Container) -and -not (Test-Path "$path\new") -and
+        (Test-Path "$path\old") -eq ($kind -eq 'full')
+}
+
+function Get-State($how, $kind, $from, $to) {
+    $new = Test-New $how $to
+    $old = Test-Old $kind $to
+    $gone = -not (Test-Path $from)
+
+    if ($new -and $gone -eq ($how -ne 'link')) { return 'replaced' }
+    if ($old -and -not $gone) { return 'kept' }
+
+    "in between (new $new, old $old, source gone $gone)"
+}
+
+function Test-Replacing($semantics, $how, $kind, $folder) {
+    $from = "$folder\a"
+    $to = "$folder\b"
+    $flags = if ($semantics -eq 'posix') { 3 } else { 1 }
+
+    New-Item -ItemType Directory $folder | Out-Null
+    New-Entry $how $from
+    New-Victim $kind $to
+
+    $open = Open-Victim $kind $to
+    $status = [Native]::Replace($from, $to, $flags, $how -eq 'link')
+
+    if ($open -ne [IntPtr]::Zero) { [Native]::CloseHandle($open) | Out-Null }
+
+    "$semantics $how over ${kind}: $status $(Get-State $how $kind $from $to)"
+}
+
+$number = 0
+
+foreach ($semantics in 'plain', 'posix') {
+    foreach ($how in 'file', 'link', 'folder') {
+        foreach ($kind in 'file', 'empty', 'full', 'open', 'openshared', 'readonly', 'stream') {
+            Test-Replacing $semantics $how $kind (Join-Path $root "f42-$number")
+            $number++
+        }
+    }
+}

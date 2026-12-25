@@ -14,7 +14,8 @@ Is 'the log' ((Test-Path $log) -and [IO.File]::ReadAllText($log) -ceq $text)
 
 $b = [IO.File]::ReadAllBytes('{{l}}:\old.bin')
 $written = [string]::new([char](65 + $r), 5000)
-Is 'the old file' ($b.Length -eq 100000 -and [Text.Encoding]::ASCII.GetString($b, 50000 + 10000 * $r, 5000) -ceq $written)
+$found = [Text.Encoding]::ASCII.GetString($b, 50000 + 10000 * $r, 5000)
+Is 'the old file' ($b.Length -eq 100000 -and $found -ceq $written)
 
 $big = "{{l}}:\big$r.bin"
 $b = if (Test-Path $big) { [IO.File]::ReadAllBytes($big) } else { @() }

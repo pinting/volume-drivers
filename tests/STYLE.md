@@ -64,3 +64,8 @@ The reference has none: names and small functions carry the meaning. Tests need 
 ## Other languages
 
 The C tools, PowerShell scripts and shell scripts follow the same rules for spacing, early returns and names as far as the language allows.
+
+- C: nothing that changes something or draws a random number stands within a macro such as `min`, which may evaluate it twice.
+- PowerShell: functions have the form `Verb-Noun`, and what a script prints for the Go test is described at its top.
+- PowerShell: a program that writes to stderr runs with `$ErrorActionPreference = 'Continue'`, or its first line there is an exception.
+- Shell: scripts start with `set -euo pipefail`, functions have `local` variables, and `rm -rf` gets `"${folder:?}/..."`, never a variable that may be empty.

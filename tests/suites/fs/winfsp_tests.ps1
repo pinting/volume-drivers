@@ -1,27 +1,40 @@
-$ErrorActionPreference = 'Continue'
-$exe  = '{{dir}}\winfsp\winfsp-tests-x64.exe'
-$n = 0
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# Copyright (C) 2026 Dénes Tornyi
 
-foreach ($t in (& $exe --external --resilient --list)) {
-    $t = $t.Trim()
-    if (-not $t) { continue }
+# F15: runs each of WinFsp's tests on its own, and prints "RESULT NAME OK", "FAIL ..." or "TIMEOUT".
+$ErrorActionPreference = 'Continue'
+$exe = '{{dir}}\winfsp\winfsp-tests-x64.exe'
+$output = '{{dir}}\o.txt'
+$errors = '{{dir}}\e.txt'
+$number = 0
+
+foreach ($line in (& $exe --external --resilient --list)) {
+    $test = $line.Trim()
+
+    if (-not $test) { continue }
+
     # (a folder for each: what a test that failed leaves behind would have the others fail too)
-    $work = '{{letter}}:\w{0:d2}' -f $n++
-    New-Item -ItemType Directory $work | Out-Null
-    $p = Start-Process -FilePath $exe -ArgumentList '--external', '--resilient', $t `
-        -WorkingDirectory $work -NoNewWindow -PassThru `
-        -RedirectStandardOutput '{{dir}}\o.txt' -RedirectStandardError '{{dir}}\e.txt'
-    if (-not $p.WaitForExit(180000)) {
-        Stop-Process -Id $p.Id -Force
-        "RESULT $t TIMEOUT"
+    $folder = '{{letter}}:\w{0:d2}' -f $number++
+
+    New-Item -ItemType Directory $folder | Out-Null
+
+    $process = Start-Process $exe '--external', '--resilient', $test -WorkingDirectory $folder -NoNewWindow -PassThru `
+        -RedirectStandardOutput $output -RedirectStandardError $errors
+
+    if (-not $process.WaitForExit(180000)) {
+        Stop-Process -Id $process.Id -Force
+        "RESULT $test TIMEOUT"
+
         continue
     }
-    $out = "$(Get-Content '{{dir}}\o.txt' -Raw)$(Get-Content '{{dir}}\e.txt' -Raw)"
-    if ($out -match ([regex]::Escape($t) + '\.+ OK')) {
-        "RESULT $t OK"
+
+    $text = "$(Get-Content $output -Raw)$(Get-Content $errors -Raw)" -replace '\s+', ' '
+
+    if ($text -match ([regex]::Escape($test) + '\.+ OK')) {
+        "RESULT $test OK"
     } else {
-        $flat = $out -replace '\s+', ' '
-        "RESULT $t FAIL " + $flat.Substring(0, [Math]::Min(300, $flat.Length))
+        "RESULT $test FAIL " + $text.Substring(0, [Math]::Min(300, $text.Length))
     }
 }
-"DONE"
+
+'DONE'

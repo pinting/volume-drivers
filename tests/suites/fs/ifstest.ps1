@@ -1,30 +1,42 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# Copyright (C) 2026 Dénes Tornyi
+
+# F14: runs Microsoft's IFS test kit until it ends, prints nothing for too long, or its time is up.
 $ErrorActionPreference = 'Continue'
+$log = '{{dir}}\{{tag}}.log'
+
 Set-Location '{{dir}}'
 Remove-Item -Force '{{dir}}\{{tag}}.*' -ErrorAction SilentlyContinue
-$argsList = @('{{letter}}:') + ('{{args}}' -split ' ') + @('/n', '{{dir}}\{{tag}}.log') + ('{{excl}}' -split ' ' | Where-Object { $_ })
-$p = Start-Process -FilePath '{{dir}}\ifstest.exe' -ArgumentList $argsList -WorkingDirectory '{{dir}}' -PassThru -WindowStyle Hidden `
-    -RedirectStandardOutput '{{dir}}\{{tag}}.out' -RedirectStandardError '{{dir}}\{{tag}}.err'
-$null = $p.Handle
 
+$excluded = '{{excl}}' -split ' ' | Where-Object { $_ }
+$arguments = @('{{letter}}:') + ('{{args}}' -split ' ') + @('/n', $log) + $excluded
+
+$process = Start-Process '{{dir}}\ifstest.exe' $arguments -WorkingDirectory '{{dir}}' -PassThru -WindowStyle Hidden `
+    -RedirectStandardOutput '{{dir}}\{{tag}}.out' -RedirectStandardError '{{dir}}\{{tag}}.err'
+
+$null = $process.Handle # (without this there is no exit code later)
 $deadline = (Get-Date).AddMilliseconds({{ms}})
-$lastLen = -1
-$since = Get-Date
-while (-not $p.WaitForExit(30000)) {
-    $len = (Get-Item '{{dir}}\{{tag}}.log' -ErrorAction SilentlyContinue).Length
-    if ($len -ne $lastLen) {
-        $lastLen = $len
-        $since = Get-Date
+$size = -1
+
+while (-not $process.WaitForExit(30000)) {
+    $now = Get-Date
+    $newSize = (Get-Item $log -ErrorAction SilentlyContinue).Length
+
+    if ($newSize -ne $size) {
+        $size = $newSize
+        $changed = $now
     }
-    if (((Get-Date) - $since).TotalMinutes -ge {{stallmin}}) {
-        Stop-Process -Id $p.Id -Force
-        $p.WaitForExit(60000) | Out-Null
-        "IFSTEST STALLED"
-        exit
-    }
-    if ((Get-Date) -gt $deadline) {
-        Stop-Process -Id $p.Id -Force
-        "IFSTEST TIMEOUT"
+
+    $stalled = ($now - $changed).TotalMinutes -ge {{stallmin}}
+
+    if ($stalled -or $now -gt $deadline) {
+        Stop-Process -Id $process.Id -Force
+        $process.WaitForExit(60000) | Out-Null
+
+        if ($stalled) { 'IFSTEST STALLED' } else { 'IFSTEST TIMEOUT' }
+
         exit
     }
 }
-"IFSTEST EXIT $($p.ExitCode)"
+
+"IFSTEST EXIT $($process.ExitCode)"
