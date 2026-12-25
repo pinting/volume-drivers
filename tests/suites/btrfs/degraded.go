@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,42 +20,20 @@ import (
 )
 
 func init() {
-	harness.Register(harness.Test{
+	register(harness.Test{
 		ID:      "B20",
 		Name:    "btrfs-degraded",
-		OnlyFS:  "btrfs",
 		OnlyEnc: "none",
-		Run:     degraded,
+		Run:     testDegraded,
 		Title: "RAID1, RAID10, RAID5 and RAID6 without one of their disks: not mounted unless it's allowed, then read and written; the disk " +
 			"comes back out of date, before the mount or while the volume is in use: nothing old is read, and a scrub brings it up to date",
 	})
 }
 
-// superblock returns the file system's ID, as WinBtrfs names its registry key, and the last commit that a disk knows of.
-func superblock(c *harness.Ctx, img string) (fsid string, generation uint64) {
-	f, err := os.Open(img)
-
-	c.Must(err, "opening a disk")
-
-	defer f.Close()
-
-	sb := make([]byte, 0x50)
-	_, err = f.ReadAt(sb, partOf+superblockAt)
-
-	c.Must(err, "reading a superblock")
-
-	id := sb[0x20:0x30]
-
-	return fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:]), binary.LittleEndian.Uint64(sb[0x48:])
-}
-
-func degraded(c *harness.Ctx) {
-	for _, r := range redundant {
-		if r.disks > 1 {
-			withoutADisk(c, r)
-		}
-	}
-}
+const (
+	oldGaps = 1000 // small files, of which every fourth stays
+	gapSize = 12 << 10
+)
 
 // degradedArray is an array that is plugged in and mounted with some of its disks, and what should be on it.
 type degradedArray struct {
@@ -65,84 +44,97 @@ type degradedArray struct {
 	changes uint64
 }
 
-const (
-	oldGaps  = 1000 // small files, of which every fourth stays
-	smallGap = 12 << 10
-)
+func testDegraded(c *harness.Ctx) {
+	for _, r := range redundant {
+		if r.disks > 1 {
+			newDegradedArray(c, r).check()
+		}
+	}
+}
 
-func withoutADisk(c *harness.Ctx, r raid) {
-	a := &degradedArray{array: makeArray(c, r.id("b20"), r.profile, r.disks), want: image.Tree{}}
-	fsid, _ := superblock(c, a.images[0])
+// newDegradedArray makes an array of which no disk is plugged in yet.
+func newDegradedArray(c *harness.Ctx, r raid) *degradedArray {
+	a := &degradedArray{
+		array: createArray(c, r.getID("b20"), r.profile, r.disks),
+		want:  image.Tree{},
+	}
+
+	fsid, _ := readSuperblock(c, a.images[0])
 	a.key = `HKLM:\SYSTEM\CurrentControlSet\Services\btrfs\` + fsid
 
+	for range r.disks {
+		a.numbers = append(a.numbers, -1)
+	}
+
 	c.Defer(func() {
-		c.RunPS(fmt.Sprintf(`Remove-ItemProperty '%s' AllowDegraded -ErrorAction SilentlyContinue`, a.key), time.Minute)
+		c.RunPS("Remove-ItemProperty '"+a.key+"' AllowDegraded -ErrorAction SilentlyContinue", time.Minute)
 	})
 
+	return a
+}
+
+// readSuperblock returns the file system's ID, as WinBtrfs names its registry key, and the last commit that a disk
+// knows of.
+func readSuperblock(c *harness.Ctx, img string) (string, uint64) {
+	superblock, err := image.ReadAt(img, partOf+superblockAt, 0x50)
+
+	c.Must(err, "reading a superblock")
+
+	id := superblock[0x20:0x30]
+	name := fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:])
+
+	return name, binary.LittleEndian.Uint64(superblock[0x48:])
+}
+
+func (a *degradedArray) check() {
 	var all []int
 
-	for i := range r.disks {
-		a.numbers = append(a.numbers, -1)
+	for i := range a.images {
 		all = append(all, i)
 	}
 
 	a.attach(all...)
 	a.mount(0)
 	a.makeGaps()
-	a.change("first")
-	a.forget()
-	a.expect(a.want, "with all disks")
+	a.addFolder("first")
+	a.remount()
+	a.checkFiles(a.want, "with all disks")
 	a.eject()
+	a.checkNotAllowed(all[1:])
+	a.allowDegraded(1)
+	a.checkWithoutFirst(all[1:])
 
-	a.attach(all[1:]...)
-	time.Sleep(5 * time.Second) // (nothing is to happen)
-
-	out := c.RunPS(fmt.Sprintf(`Test-Path %s:\`, a.letter), time.Minute).Stdout
-
-	c.Expect(strings.Contains(out, "False"), "B20 %s: mounted without a disk, though that isn't allowed", a.profile)
-	a.detach()
-
-	a.allow(1)
-	a.usedWithoutFirst(all[1:])
-
-	if r.disks == 2 {
-		a.oldDiskFirst()
+	if len(a.images) == 2 {
+		a.checkOldDiskFirst()
 	}
 
-	a.allow(0) // it waits for all of its disks: the old one is the first
-	a.attach(all...)
-	a.mount(0)
-	a.missing(0, "with the old disk back")
-	a.expect(a.want, "with the old disk back")
-	a.change("third")
-	a.forget()
-	a.expect(a.want, "written to with the old disk back")
-	a.scrubbed("the old disk back")
-
-	a.allow(1)
-	a.pulledOut()
+	a.checkOldDiskBack(all)
+	a.allowDegraded(1)
+	a.checkPulledOut()
 	a.eject()
 
 	for _, img := range a.images {
-		c.Must(os.Remove(img), "removing an image")
+		a.c.Must(os.Remove(img), "removing an image")
 	}
 }
 
 func (a *degradedArray) attach(disks ...int) {
 	for _, i := range disks {
-		a.numbers[i] = a.c.Attach(a.disk(i), a.images[i], harness.DiskOpts{})
+		a.numbers[i] = a.c.Attach(a.getDiskID(i), a.images[i], harness.DiskOpts{})
 	}
 }
 
 func (a *degradedArray) mount(by int) {
-	a.c.Must(btrfsfs.Btrfs{}.MountOwnVolume(a.c.Guest, a.numbers[by], 1, a.letter), "B20 %s: mounting", a.profile)
+	err := btrfsfs.Btrfs{}.MountOwnVolume(a.c.Guest, a.numbers[by], 1, a.letter)
+
+	a.c.Must(err, "B20 %s: mounting", a.profile)
 }
 
-// detach unplugs all disks that are plugged in.
-func (a *degradedArray) detach() {
-	for i, n := range a.numbers {
-		if n >= 0 {
-			a.c.Detach(a.disk(i))
+// detachAll unplugs all disks that are plugged in.
+func (a *degradedArray) detachAll() {
+	for i, number := range a.numbers {
+		if number >= 0 {
+			a.c.Detach(a.getDiskID(i))
 
 			a.numbers[i] = -1
 		}
@@ -151,19 +143,24 @@ func (a *degradedArray) detach() {
 
 func (a *degradedArray) eject() {
 	a.dismount()
-	a.detach()
+	a.detachAll()
 }
 
-// allow sets, from the next mount on, whether the array may be mounted with disks missing.
-func (a *degradedArray) allow(degraded int) {
-	a.c.MustRunPS(fmt.Sprintf(`if (-not (Test-Path '%[1]s')) { [void](New-Item '%[1]s') }; Set-ItemProperty '%[1]s' AllowDegraded %[2]d -Type DWord`, a.key, degraded), time.Minute)
+// allowDegraded sets, from the next mount on, whether the array may be mounted with disks missing.
+func (a *degradedArray) allowDegraded(allowed int) {
+	a.c.MustRunPS(harness.RenderPS(`if (-not (Test-Path '{{key}}')) { [void](New-Item '{{key}}') }
+Set-ItemProperty '{{key}}' AllowDegraded {{allowed}} -Type DWord`, map[string]string{
+		"key":     a.key,
+		"allowed": strconv.Itoa(allowed),
+	}), time.Minute)
 }
 
-// missing waits until the driver takes so many disks to be missing.
-func (a *degradedArray) missing(want int, when string) {
+// waitMissing waits until the driver takes so many disks to be missing.
+func (a *degradedArray) waitMissing(want int, when string) {
 	var out string
+
 	ok := wait.Until(15*time.Second, time.Second, func() bool {
-		out = btrtest(a.c, "devices", a.letter)
+		out = runTool(a.c, "devices", a.letter)
 
 		return strings.Count(out, "missing=1") == want
 	})
@@ -171,32 +168,34 @@ func (a *degradedArray) missing(want int, when string) {
 	a.c.Expect(ok, "B20 %s, %s: not %d disk(s) missing:\n%s", a.profile, when, want, out)
 }
 
+const deleteGapsScript = `
+for ($i = 0; $i -lt {{n}}; $i++) {
+    if ($i % 4) { [IO.File]::Delete(('{{l}}:\gaps\{0:d4}.bin' -f $i)) }
+}
+Write-VolumeCache {{l}} -ErrorAction Stop`
+
 // makeGaps fills stripes and leaves them full of gaps: whatever is written into one keeps a neighbour that was written
 // long before, maybe while a disk was away. The stripe gets new parity then, which mustn't be made from what that disk
 // still has.
 func (a *degradedArray) makeGaps() {
-	files := image.Files{}
-	name := func(i int) string { return fmt.Sprintf("gaps/%04d.bin", i) }
+	all, left := image.Files{}, image.Files{}
 
 	for i := range oldGaps {
-		files[name(i)] = pattern.Bytes(a.c.Seed, 100000+uint64(i), smallGap)
-	}
+		name := fmt.Sprintf("gaps/%04d.bin", i)
+		all[name] = pattern.Bytes(a.c.Seed, 100000+uint64(i), gapSize)
 
-	putFiles(a.c, a.letter, files, "")
-	a.c.MustRunPS(fmt.Sprintf(`for ($i = 0; $i -lt %[2]d; $i++) { if ($i %% 4) { [IO.File]::Delete(('%[1]s:\gaps\{0:d4}.bin' -f $i)) } }
-Write-VolumeCache %[1]s -ErrorAction Stop`, a.letter, oldGaps), 5*time.Minute)
-
-	for i := range oldGaps {
-		if i%4 != 0 {
-			delete(files, name(i))
+		if i%4 == 0 {
+			left[name] = all[name]
 		}
 	}
 
-	maps.Copy(a.want, files.Hash())
+	putFiles(a.c, a.letter, all, "")
+	a.c.MustRunPS(renderPS(deleteGapsScript, a.letter, "n", oldGaps), 5*time.Minute)
+	maps.Copy(a.want, left.Hash())
 }
 
-// change adds a folder of files, some of which fill gaps, and one that takes the place of an old one.
-func (a *degradedArray) change(name string) {
+// addFolder adds a folder of files, some of which fill gaps, and one that takes the place of an old one.
+func (a *degradedArray) addFolder(name string) {
 	seed, n := a.c.Seed, a.changes
 	files := image.Files{"replaced.bin": pattern.Bytes(seed, 8300+n, 2*mib+int(n)*1001)}
 
@@ -205,7 +204,7 @@ func (a *degradedArray) change(name string) {
 	}
 
 	for i := range oldGaps / 8 {
-		files[fmt.Sprintf("%s/g%03d.bin", name, i)] = pattern.Bytes(seed, 9000+n*oldGaps+uint64(i), smallGap)
+		files[fmt.Sprintf("%s/g%03d.bin", name, i)] = pattern.Bytes(seed, 9000+n*oldGaps+uint64(i), gapSize)
 	}
 
 	a.changes++
@@ -214,78 +213,116 @@ func (a *degradedArray) change(name string) {
 	maps.Copy(a.want, files.Hash())
 }
 
-func (a *degradedArray) delete(name string) {
-	a.c.MustRunPS(fmt.Sprintf(`[IO.File]::Delete('%s:\%s'); Write-VolumeCache %[1]s`, a.letter, strings.ReplaceAll(name, "/", `\`)), time.Minute)
+func (a *degradedArray) deleteFile(name string) {
+	script := renderPS(`[IO.File]::Delete('{{l}}:\{{name}}'); Write-VolumeCache {{l}}`, a.letter,
+		"name", strings.ReplaceAll(name, "/", `\`))
+
+	a.c.MustRunPS(script, time.Minute)
 	delete(a.want, name)
 }
 
-// usedWithoutFirst reads and writes with all disks but the first, which is out of date from then on.
-func (a *degradedArray) usedWithoutFirst(others []int) {
-	c := a.c
-
+// checkNotAllowed: without a disk it isn't mounted unless that is allowed.
+func (a *degradedArray) checkNotAllowed(others []int) {
 	a.attach(others...)
-	a.mount(1)
-	a.missing(1, "without a disk")
-	a.expect(a.want, "without a disk")
-	a.change("second")
-	a.delete("first/f03.bin")
+	time.Sleep(5 * time.Second) // (nothing is to happen)
 
-	for range 5 { // (it has to be well ahead of the other disk)
-		c.MustRunPS(fmt.Sprintf(`[IO.File]::WriteAllText('%[1]s:\ahead', 'x'); Write-VolumeCache %[1]s; [IO.File]::Delete('%[1]s:\ahead'); Write-VolumeCache %[1]s`, a.letter), time.Minute)
-	}
+	out := a.c.RunPS(renderPS(`Test-Path {{l}}:\`, a.letter), time.Minute).Stdout
 
-	a.forget()
-	a.missing(1, "mounted again without a disk")
-	a.expect(a.want, "written to without a disk")
-	a.eject()
+	a.c.Expect(strings.Contains(out, "False"),
+		"B20 %s: mounted without a disk, though that isn't allowed", a.profile)
 
-	_, old := superblock(c, a.images[0])
-	_, now := superblock(c, a.images[1])
-
-	c.Expect(old < now, "B20 %s: the disk that was gone knows of commit %d, the others of %d", a.profile, old, now)
+	a.detachAll()
 }
 
-// oldDiskFirst plugs in the old disk of two first, which is mounted alone. The one that knows more mustn't be taken
-// for a part of that.
-func (a *degradedArray) oldDiskFirst() {
-	c := a.c
-	_, before := superblock(c, a.images[1])
+const commitTwiceScript = `
+[IO.File]::WriteAllText('{{l}}:\ahead', 'x')
+Write-VolumeCache {{l}}
+[IO.File]::Delete('{{l}}:\ahead')
+Write-VolumeCache {{l}}`
+
+// checkWithoutFirst reads and writes with all disks but the first, which is out of date from then on.
+func (a *degradedArray) checkWithoutFirst(others []int) {
+	a.attach(others...)
+	a.mount(1)
+	a.waitMissing(1, "without a disk")
+	a.checkFiles(a.want, "without a disk")
+	a.addFolder("second")
+	a.deleteFile("first/f03.bin")
+
+	for range 5 { // (it has to be well ahead of the other disk)
+		a.c.MustRunPS(renderPS(commitTwiceScript, a.letter), time.Minute)
+	}
+
+	a.remount()
+	a.waitMissing(1, "mounted again without a disk")
+	a.checkFiles(a.want, "written to without a disk")
+	a.eject()
+
+	_, old := readSuperblock(a.c, a.images[0])
+	_, now := readSuperblock(a.c, a.images[1])
+
+	a.c.Expect(old < now,
+		"B20 %s: the disk that was gone knows of commit %d, the others of %d", a.profile, old, now)
+}
+
+// checkOldDiskFirst plugs in the old disk of two first, which is mounted alone. The one that knows more mustn't be
+// taken for a part of that.
+func (a *degradedArray) checkOldDiskFirst() {
+	_, before := readSuperblock(a.c, a.images[1])
 
 	a.attach(0)
 	a.mount(0)
 	a.attach(1)
 	time.Sleep(3 * time.Second) // (nothing is to happen)
-	a.missing(1, "the old disk mounted first")
-	c.Expect(strings.TrimSpace(c.RunPS(fmt.Sprintf(`Test-Path %s:\second`, a.letter), time.Minute).Stdout) == "False", "B20 %s: the old disk has the new files", a.profile)
+	a.waitMissing(1, "the old disk mounted first")
+
+	out := a.c.RunPS(renderPS(`Test-Path {{l}}:\second`, a.letter), time.Minute).Stdout
+
+	a.c.Expect(strings.TrimSpace(out) == "False", "B20 %s: the old disk has the new files", a.profile)
 	a.eject()
 
-	_, after := superblock(c, a.images[1])
+	_, after := readSuperblock(a.c, a.images[1])
 
-	c.Expect(after == before, "B20 %s: the disk with the new files was written to, with commit %d over %d", a.profile, after, before)
+	a.c.Expect(after == before,
+		"B20 %s: the disk with the new files was written to, with commit %d over %d", a.profile, after, before)
 }
 
-// pulledOut pulls a disk out and plugs it in again under a volume in use.
-func (a *degradedArray) pulledOut() {
-	a.forget()
-	a.c.Detach(a.disk(0))
+// checkOldDiskBack mounts it with all of its disks again, the old one first. It isn't allowed to do without one now, so
+// it waits for all of them.
+func (a *degradedArray) checkOldDiskBack(all []int) {
+	a.allowDegraded(0)
+	a.attach(all...)
+	a.mount(0)
+	a.waitMissing(0, "with the old disk back")
+	a.checkFiles(a.want, "with the old disk back")
+	a.addFolder("third")
+	a.remount()
+	a.checkFiles(a.want, "written to with the old disk back")
+	a.checkScrub("the old disk back")
+}
+
+// checkPulledOut pulls a disk out and plugs it in again under a volume in use.
+func (a *degradedArray) checkPulledOut() {
+	a.remount()
+	a.c.Detach(a.getDiskID(0))
 
 	a.numbers[0] = -1
 
-	a.missing(1, "a disk pulled out")
-	a.change("fourth")
-	a.delete("second/f05.bin")
-	a.expect(a.want, "a disk pulled out")
+	a.waitMissing(1, "a disk pulled out")
+	a.addFolder("fourth")
+	a.deleteFile("second/f05.bin")
+	a.checkFiles(a.want, "a disk pulled out")
 	a.attach(0)
-	a.missing(0, "a disk plugged in again")
-	a.expect(a.want, "a disk plugged in again")
-	a.change("fifth")
-	a.scrubbed("a disk plugged in again")
+	a.waitMissing(0, "a disk plugged in again")
+	a.checkFiles(a.want, "a disk plugged in again")
+	a.addFolder("fifth")
+	a.checkScrub("a disk plugged in again")
 }
 
-// scrubbed has a scrub bring the old disk up to date.
-func (a *degradedArray) scrubbed(when string) {
-	a.c.Logf("B20 %s, %s: %s", a.profile, when, lastLines(btrtest(a.c, "scrub", a.letter), 2))
-	expectClean(a.c, a.letter, a.profile+", "+when+", after a scrub")
-	a.forget()
-	a.expect(a.want, when+", after a scrub")
+// checkScrub has a scrub bring the old disk up to date.
+func (a *degradedArray) checkScrub(when string) {
+	a.c.Logf("B20 %s, %s: %s", a.profile, when, getLastLines(runTool(a.c, "scrub", a.letter), 2))
+	checkClean(a.c, a.letter, a.profile+", "+when+", after a scrub")
+	a.remount()
+	a.checkFiles(a.want, when+", after a scrub")
 }

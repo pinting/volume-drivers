@@ -301,7 +301,8 @@ static void clone_file(writer* w, int i, const wchar_t* path) {
         return;
 
     from_offset = draw_below(&w->random, from_size / SECTOR) * SECTOR;
-    n = min((1 + draw_below(&w->random, (from_size - from_offset) / SECTOR)) * SECTOR, max);
+    n = (1 + draw_below(&w->random, (from_size - from_offset) / SECTOR)) * SECTOR;
+    n = min(n, max); // (a macro: a number drawn within it would be drawn twice)
     offset = draw_below(&w->random, (max - n) / SECTOR + 1) * SECTOR;
     // how far the target has to go: to the end of the range, or as CopyFile does, only to that of the data
     size = offset + n;

@@ -5,7 +5,6 @@ package btrfs
 
 import (
 	"encoding/binary"
-	"fmt"
 	"os"
 	"strings"
 	"time"
@@ -17,12 +16,11 @@ import (
 )
 
 func init() {
-	harness.Register(harness.Test{
+	register(harness.Test{
 		ID:      "B23",
 		Name:    "btrfs-log-tree",
-		OnlyFS:  "btrfs",
 		OnlyEnc: "none",
-		Run:     logTree,
+		Run:     testLogTree,
 		Title: "a volume that Linux left with a log tree, as after a crash: it can be read, but not written to, and nothing on the disk " +
 			"changes; without the log it can be written to again",
 	})
@@ -30,84 +28,88 @@ func init() {
 
 // setLogRoot has the superblocks of a file system image point at a log tree (0: at none).
 func setLogRoot(c *harness.Ctx, img string, off int64, root uint64) {
-	f, err := os.OpenFile(img, os.O_RDWR, 0)
-
-	c.Must(err, "opening the file system")
-
-	defer f.Close()
-
-	for _, at := range []int64{superblockAt, superblock2} {
-		sb := make([]byte, 4096)
-		_, err := f.ReadAt(sb, off+at)
+	for _, at := range []int64{off + superblockAt, off + superblock2} {
+		superblock, err := image.ReadAt(img, at, 4096)
 
 		c.Must(err, "reading a superblock")
-		c.Expect(string(sb[0x40:0x48]) == "_BHRfS_M", "no superblock at %d", at)
-		binary.LittleEndian.PutUint64(sb[0x60:], root)
-		sign(sb)
-
-		_, err = f.WriteAt(sb, off+at)
-
-		c.Must(err, "writing a superblock")
+		c.Expect(string(superblock[0x40:0x48]) == "_BHRfS_M", "no superblock at %d", at)
+		binary.LittleEndian.PutUint64(superblock[0x60:], root)
+		signBlock(superblock)
+		c.Must(image.WriteAt(img, at, superblock), "writing a superblock")
 	}
 }
 
-func logTree(c *harness.Ctx) {
-	const size = 256 * mib
+const logTreeSize = 256 * mib
+
+// tryChangesScript says for each kind of change whether it is refused.
+const tryChangesScript = `
+$changes = { [IO.File]::WriteAllText('{{l}}:\new.txt', 'x') },
+    { [IO.File]::Delete('{{l}}:\a.bin') },
+    { [IO.File]::Move('{{l}}:\a.bin', '{{l}}:\c.bin') },
+    { [IO.File]::SetLastWriteTime('{{l}}:\dir\b.txt', '2001-01-01') }
+$results = foreach ($change in $changes) { try { & $change; 'done' } catch { 'refused' } }
+$results -join ' '`
+
+func testLogTree(c *harness.Ctx) {
 	files := image.Files{"a.bin": pattern.Bytes(c.Seed, 2300, 777777), "dir/b.txt": []byte("from Linux")}
 	part, disk := c.Path("b23_fs.img"), c.Path("b23.img")
 
 	defer os.Remove(part)
 	defer os.Remove(disk)
 
-	b := btrfsfs.Btrfs{}
+	c.Must(btrfsfs.Btrfs{}.Mkfs(part, logTreeSize, "B23", 512, files), "making the file system")
 
-	c.Must(b.Mkfs(part, size, "B23", 512, files), "making the file system")
-
-	offs, err := image.CreateGPTDisk(disk, []image.Part{{Source: part, Size: size, GPT: "8300"}}, size+4*mib)
+	source := image.Part{Source: part, Size: logTreeSize, GPT: "8300"}
+	offsets, err := image.CreateGPTDisk(disk, []image.Part{source}, logTreeSize+4*mib)
 
 	c.Must(err, "making the disk")
-	setLogRoot(c, disk, offs[0], 30<<20) // (nobody follows it)
+	setLogRoot(c, disk, offsets[0], 30<<20) // (nobody follows it)
+	checkWithLogTree(c, disk, files.Hash())
+	setLogRoot(c, disk, offsets[0], 0) // (as once Linux has replayed it)
+	checkWithoutLogTree(c, disk)
+	c.Must(image.CopyRegion(disk, offsets[0], part, 0, logTreeSize, false), "copying the file system")
+	c.HostCheckFS(part, "B23")
+}
 
+// checkWithLogTree: the files can be read, and nothing can be changed.
+func checkWithLogTree(c *harness.Ctx, disk string, want image.Tree) {
 	before, err := image.HashFile(disk)
 
 	c.Must(err, "hashing the disk")
 
-	letter := c.NextLetter()
-	mount := func() {
-		n := c.Attach("b23", disk, harness.DiskOpts{NVMe: true})
+	letter := mountLogDisk(c, disk)
 
-		c.Must(b.MountOwnVolume(c.Guest, n, 1, letter), "mounting")
-	}
+	checkFiles(c, letter, want, "with a log tree")
 
-	unmount := func() {
-		c.Must(b.UnmountOwnVolume(c.Guest, c.DiskNumber("b23"), letter), "unmounting")
-		c.Detach("b23")
-	}
-
-	try := fmt.Sprintf(`$r = @(foreach ($s in { [IO.File]::WriteAllText('%[1]s:\new.txt', 'x') }, { [IO.File]::Delete('%[1]s:\a.bin') }, { [IO.File]::Move('%[1]s:\a.bin', '%[1]s:\c.bin') },
-    { [IO.File]::SetLastWriteTime('%[1]s:\dir\b.txt', '2001-01-01') }) { try { & $s; 'done' } catch { 'refused' } })
-$r -join ' '`, letter)
-
-	mount()
-	expectFiles(c, letter, files.Hash(), "with a log tree")
-
-	out := strings.TrimSpace(c.RunPS(try, time.Minute).Stdout)
+	out := strings.TrimSpace(c.RunPS(renderPS(tryChangesScript, letter), time.Minute).Stdout)
 
 	c.Expect(out == "refused refused refused refused", "B23: changes to a volume with a log tree: %s", out)
-	unmount()
+	unmountLogDisk(c, letter)
 
 	after, err := image.HashFile(disk)
 
 	c.Must(err, "hashing the disk")
 	c.Expect(after == before, "B23: the disk was written to")
+}
 
-	setLogRoot(c, disk, offs[0], 0) // (as once Linux has replayed it)
-	mount()
+func checkWithoutLogTree(c *harness.Ctx, disk string) {
+	letter := mountLogDisk(c, disk)
+	out := c.RunPS(renderPS(`[IO.File]::WriteAllText('{{l}}:\new.txt', 'x'); 'done'`, letter), time.Minute).Stdout
 
-	out = strings.TrimSpace(c.RunPS(fmt.Sprintf(`[IO.File]::WriteAllText('%s:\new.txt', 'x'); 'done'`, letter), time.Minute).Stdout)
+	c.Expect(strings.TrimSpace(out) == "done", "B23: the volume can't be written to without the log: %s", out)
+	unmountLogDisk(c, letter)
+}
 
-	c.Expect(out == "done", "B23: the volume can't be written to without the log: %s", out)
-	unmount()
-	c.Must(image.CopyRegion(disk, offs[0], part, 0, size, false), "copying the file system")
-	c.HostCheckFS(part, "B23")
+func mountLogDisk(c *harness.Ctx, disk string) string {
+	letter := c.NextLetter()
+	number := c.Attach("b23", disk, harness.DiskOpts{NVMe: true})
+
+	c.Must(btrfsfs.Btrfs{}.MountOwnVolume(c.Guest, number, 1, letter), "mounting")
+
+	return letter
+}
+
+func unmountLogDisk(c *harness.Ctx, letter string) {
+	c.Must(btrfsfs.Btrfs{}.UnmountOwnVolume(c.Guest, c.DiskNumber("b23"), letter), "unmounting")
+	c.Detach("b23")
 }

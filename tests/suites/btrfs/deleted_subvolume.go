@@ -12,23 +12,22 @@ import (
 )
 
 func init() {
-	harness.Register(harness.Test{
+	register(harness.Test{
 		ID:      "B19",
 		Name:    "btrfs-deleted-subvolume",
-		OnlyFS:  "btrfs",
 		OnlyEnc: "none",
-		Run:     deletedSubvolume,
+		Run:     testDeletedSubvolume,
 		Title: "subvolumes deleted while their files are open and mapped, just made and long on the disk: what is done through the old " +
 			"handles harms nothing, a send, a snapshot or \"received\" is refused, and all of the space comes back",
 	})
 }
 
-func deletedSubvolume(c *harness.Ctx) {
+func testDeletedSubvolume(c *harness.Ctx) {
 	c.FS = btrfsfs.New("--subvol", "ro:keep")
 	files := image.Files{"keep/file.txt": []byte("in a subvolume that stays"), "file.txt": []byte("beside it")}
 	v := c.NewVolume(harness.VolumeSpec{ID: "b19", Size: 400 * mib, HostFiles: files})
 
-	c.Logf("B19: %s", strings.TrimSpace(btrtest(c, "delsubvol", v.Letter+" 4")))
+	c.Logf("B19: %s", strings.TrimSpace(runTool(c, "delsubvol", v.Letter+" 4")))
 	v.Eject()
 	v.LastVerify(files.Hash())
 }

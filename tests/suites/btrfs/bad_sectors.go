@@ -12,85 +12,110 @@ import (
 	"volume-drivers.test/internal/common/pattern"
 	"volume-drivers.test/internal/harness"
 	"volume-drivers.test/internal/runtime/nbdcache"
+	btrfsfs "volume-drivers.test/internal/targets/fs/btrfs"
 )
 
 func init() {
-	harness.Register(harness.Test{
+	register(harness.Test{
 		ID:      "B29",
 		Name:    "btrfs-bad-sectors",
-		OnlyFS:  "btrfs",
 		OnlyEnc: "none",
-		Run:     badSectors,
+		Run:     testBadSectors,
 		Title: "single sectors that can't be read, all over the disks of a file system with two copies of everything, RAID1, RAID10, " +
 			"RAID5 and RAID6: files are read right and written, a scrub repairs it all, and after that any disk can fail",
 	})
 }
 
-// besidesSuperblocks cuts the superblocks' places out of ranges of the disk.
-func besidesSuperblocks(ranges []nbdcache.Range) (out []nbdcache.Range) {
+// cutSuperblocks cuts the superblocks' places out of ranges of the disk.
+func cutSuperblocks(ranges []nbdcache.Range) []nbdcache.Range {
+	var rest []nbdcache.Range
+
 	for _, r := range ranges {
-		for _, sb := range []int64{partOf + superblockAt, partOf + superblock2} {
-			if r.Start <= sb && sb < r.End {
-				out = append(out, nbdcache.Range{Start: r.Start, End: sb})
-				r.Start = sb + 4096
+		for _, superblock := range []int64{partOf + superblockAt, partOf + superblock2} {
+			if r.Start <= superblock && superblock < r.End {
+				rest = append(rest, nbdcache.Range{Start: r.Start, End: superblock})
+				r.Start = superblock + 4096
 			}
 		}
 
-		out = append(out, r)
+		rest = append(rest, r)
 	}
 
-	return
+	return rest
 }
 
-// spoil makes sectors unreadable until they are written to: in half of the rows of 64 KiB, some on as many of the disks as may fail.
-func (a *array) spoil(rng *rand.Rand, faulty int) (sectors int64) {
-	const row = 64 << 10
+// failSectors makes sectors unreadable until they are written to, in half of the rows of 64 KiB, some on as many of the
+// disks as may fail. It returns how many.
+func (a *array) failSectors(rng *rand.Rand, faulty int) int64 {
+	const (
+		row        = 64 << 10
+		rowSectors = row / 4096
+	)
+
 	bad := make([][]nbdcache.Range, len(a.disks))
+	sectors := int64(0)
 
-	for _, k := range a.chunks() {
-		// of the chunk's length, each stripe has its part
-		data := map[string]int{"raid10": len(k.Stripes) / 2, "raid5": len(k.Stripes) - 1, "raid6": len(k.Stripes) - 2}[a.profile]
-		size := k.Length / int64(max(data, 1))
-
-		for off := int64(0); off < size; off += row {
+	for _, chunk := range a.readChunks() {
+		for off := int64(0); off < a.getStripeSize(chunk); off += row {
 			if rng.IntN(2) == 0 {
 				continue
 			}
 
-			for _, i := range rng.Perm(len(k.Stripes))[:faulty] {
-				first := rng.Int64N(16)
-				n := min(1+rng.Int64N(4), 16-first)
-				s := k.Stripes[i]
-				at := partOf + s.Start + off + first*4096
-				bad[s.Device-1] = append(bad[s.Device-1], nbdcache.Range{Start: at, End: at + n*4096})
-				sectors += n
+			for _, i := range rng.Perm(len(chunk.Stripes))[:faulty] {
+				first := rng.Int64N(rowSectors)
+				count := min(1+rng.Int64N(4), rowSectors-first)
+				stripe := chunk.Stripes[i]
+				start := partOf + stripe.Start + off + first*4096
+				bad[stripe.Device-1] = append(bad[stripe.Device-1], nbdcache.Range{Start: start, End: start + count*4096})
+				sectors += count
 			}
 		}
 	}
 
 	for i, d := range a.disks {
-		d.FailReads(besidesSuperblocks(bad[i])...)
+		d.FailReads(cutSuperblocks(bad[i])...)
 	}
 
-	return
+	return sectors
 }
 
-func badSectors(c *harness.Ctx) {
+// getStripeSize returns how much of a chunk each of its disks has.
+func (a *array) getStripeSize(chunk btrfsfs.Chunk) int64 {
+	stripes := len(chunk.Stripes)
+
+	switch a.profile {
+	case "raid10":
+		return chunk.Length / int64(stripes/2)
+	case "raid5":
+		return chunk.Length / int64(stripes-1)
+	case "raid6":
+		return chunk.Length / int64(stripes-2)
+	default:
+		return chunk.Length
+	}
+}
+
+func testBadSectors(c *harness.Ctx) {
 	rng := rand.New(rand.NewPCG(c.Seed, 7600))
 
 	for _, r := range redundant {
-		b := &sectorTest{array: newArray(c, r.id("b29"), r.profile, r.disks), raid: r, rng: rng, want: image.Tree{}}
-
-		b.makeNoCOW("nocow")
-		b.change()
-		b.forget()
-		b.expect(b.want, "nothing failing")
-
-		for _, what := range []string{"scrubbed", "read", "written to"} {
-			b.round(what)
+		b := &sectorTest{
+			array: newArray(c, r.getID("b29"), r.profile, r.disks),
+			raid:  r,
+			rng:   rng,
+			want:  image.Tree{},
 		}
 
-		b.done()
+		b.createNoCOW("nocow")
+		b.addFiles()
+		b.remount()
+		b.checkFiles(b.want, "nothing failing")
+
+		for _, what := range []string{"scrubbed", "read", "written to"} {
+			b.checkRound(what)
+		}
+
+		b.finish()
 	}
 }
 
@@ -103,10 +128,13 @@ type sectorTest struct {
 	changes uint64
 }
 
-// change adds files, two of which take the place of old ones; with and without checksums.
-func (b *sectorTest) change() {
+// addFiles adds files, two of which take the place of old ones; with and without checksums.
+func (b *sectorTest) addFiles() {
 	seed, n := b.c.Seed, b.changes
-	files := image.Files{"large.bin": pattern.Bytes(seed, 7610+n, 3*mib), "odd.bin": pattern.Bytes(seed, 7620+n, mib+777)}
+	files := image.Files{
+		"large.bin": pattern.Bytes(seed, 7610+n, 3*mib),
+		"odd.bin":   pattern.Bytes(seed, 7620+n, mib+777),
+	}
 
 	for i := range 40 {
 		files[fmt.Sprintf("dir%d/f%02d.bin", n, i)] = pattern.Bytes(seed, 7700+n*40+uint64(i), 100+i*3001)
@@ -119,48 +147,57 @@ func (b *sectorTest) change() {
 	maps.Copy(b.want, files.Hash().AddPrefix("nocow"))
 }
 
-// round has sectors go bad, uses the file system in one way or another, scrubs it and then has whole disks fail.
-func (b *sectorTest) round(what string) {
-	c, when := b.c, "bad sectors, "+what
+// checkRound has sectors go bad, uses the file system in one way or another, scrubs it and then has whole disks fail.
+func (b *sectorTest) checkRound(what string) {
+	when := "bad sectors, " + what
 
-	b.forget()
+	b.remount()
 
-	sectors := b.spoil(b.rng, b.raid.faulty)
-	before := b.failed()
+	sectors := b.failSectors(b.rng, b.raid.faulty)
+	before := b.countFailedReads()
 
 	if what != "scrubbed" {
-		b.expect(b.want, when)
+		b.checkFiles(b.want, when)
 	}
 
 	if what == "written to" {
-		b.change()
-		b.forget()
-		b.expect(b.want, when+", mounted again")
+		b.addFiles()
+		b.remount()
+		b.checkFiles(b.want, when+", mounted again")
 	}
 
-	when = b.profile + ", " + when
-	errors, recovered := scrub(c, b.letter)
+	errors, recovered := scrub(b.c, b.letter)
+	failed := b.countFailedReads() - before
 
-	c.Logf("B29 %s: %d bad sectors, %d reads failed; the scrub found %d errors and repaired %d", when, sectors, b.failed()-before, errors, recovered)
-	c.Expect(b.failed() > before, "B29 %s: no read failed", when)
-	c.Expect(errors == recovered, "B29 %s: the scrub repaired %d of %d errors", when, recovered, errors)
-	c.Expect(what != "scrubbed" || errors > 0, "B29 %s: the scrub found no errors", when)
-	expectClean(c, b.letter, when+", after a scrub")
+	b.c.Logf("B29 %s, %s: %d bad sectors, %d reads failed; the scrub found %d errors and repaired %d",
+		b.profile, when, sectors, failed, errors, recovered)
 
-	// Now every disk can fail, though the others still have their bad sectors where nothing is stored.
+	b.c.Expect(failed > 0, "B29 %s, %s: no read failed", b.profile, when)
+	b.c.Expect(errors == recovered,
+		"B29 %s, %s: the scrub repaired %d of %d errors", b.profile, when, recovered, errors)
+
+	b.c.Expect(what != "scrubbed" || errors > 0, "B29 %s, %s: the scrub found no errors", b.profile, when)
+	checkClean(b.c, b.letter, b.profile+", "+when+", after a scrub")
+
 	if b.profile != "dup" {
-		for i := range b.disks {
-			b.failFrom(i, b.raid.faulty)
-			b.forget()
-			b.expect(b.want, fmt.Sprintf("bad sectors, %s, disk %d gone after the scrub", what, i))
+		b.checkDisksFailing(when)
+	}
 
-			for k := range b.raid.faulty {
-				b.disks[(i+k)%len(b.disks)].FailReads()
-			}
+	b.repairDisks()
+	b.remount()
+	b.checkFiles(b.want, when+", all disks working again")
+}
+
+// checkDisksFailing: after the scrub every disk can fail, though the others still have their bad sectors where nothing
+// is stored.
+func (b *sectorTest) checkDisksFailing(when string) {
+	for i := range b.disks {
+		b.failDisks(i, b.raid.faulty)
+		b.remount()
+		b.checkFiles(b.want, fmt.Sprintf("%s, disk %d gone after the scrub", when, i))
+
+		for k := range b.raid.faulty {
+			b.disks[(i+k)%len(b.disks)].FailReads()
 		}
 	}
-
-	b.works()
-	b.forget()
-	b.expect(b.want, "bad sectors, "+what+", all disks working again")
 }

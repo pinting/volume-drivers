@@ -12,91 +12,108 @@ import (
 )
 
 func init() {
-	harness.Register(harness.Test{
+	register(harness.Test{
 		ID:      "B26",
 		Name:    "btrfs-mknod",
-		OnlyFS:  "btrfs",
 		OnlyEnc: "none",
-		Run:     nodes,
+		Run:     testNodes,
 		Title: "requests of btrfs receive and of snapshots: a name goes to one of many threads that want it, folders inherit ACLs as others do, " +
 			"the driver forgets the files again, what a file is when it's opened by ID, an ACL that is removed and set again is still there after a remount",
 	})
 }
 
-func nodes(c *harness.Ctx) {
-	v := c.NewVolume(harness.VolumeSpec{ID: "b26", Size: 1024 * mib})
-	sddl := func(rel string) string {
-		return strings.TrimSpace(c.MustRunPS(fmt.Sprintf(`(Get-Acl -LiteralPath '%s' -ErrorAction Stop).Sddl`, v.Path(rel)), time.Minute))
-	}
-
-	c.MustRunPS(fmt.Sprintf(`$ErrorActionPreference = 'Stop'
-mkdir '%[1]s' | Out-Null
-icacls '%[1]s' /inheritance:r /grant '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(CI)RX' '*S-1-5-11:(OI)(IO)R' | Out-Null
-if ($LASTEXITCODE) { throw "icacls: $LASTEXITCODE" }
-mkdir '%[1]s\usual' | Out-Null
-[IO.File]::WriteAllText('%[1]s\usual.txt', '')
-[IO.File]::WriteAllText('%[2]s', 'an ACL set twice')`, v.Path("acls"), v.Path("again.txt")), time.Minute)
-
-	btrtest(c, "mknod", v.Path("acls")+" asked d")
-	btrtest(c, "mknod", v.Path("acls")+" asked.txt f")
-	btrtest(c, "aclagain", v.Path("again.txt")+" O:BAG:BAD:P(A;;FA;;;BA)(A;;FA;;;SY)(A;;0x1200a9;;;BG)")
-
-	again := sddl("again.txt")
-
-	c.Expect(strings.Contains(again, "D:P") && strings.Contains(again, ";;;BG)"), "B26: the ACL isn't the one that was set: %s", again)
-
-	var wrong []string // (each is a fault of its own: all of them are told)
-	try := func(what, command, args string) {
-		out, ok := tryBtrtest(c, command, args)
-
-		c.Logf("B26, %s: %s", what, out)
-
-		if !ok {
-			wrong = append(wrong, what+": "+out)
-		}
-	}
-
-	try("one name, many threads", "mknods", v.Letter+" 5000")
-
-	kinds := filesOfEachKind(c, v)
-
-	for _, when := range []string{"", " after a remount"} {
-		if when != "" {
-			v.Remount()
-			try("opened by ID", "byid", kinds)
-		}
-
-		for _, ext := range []string{"", ".txt"} {
-			// (the owner may differ: the stream gives it to a received file)
-			_, usual, _ := strings.Cut(sddl(`acls\usual`+ext), "D:")
-			_, asked, _ := strings.Cut(sddl(`acls\asked`+ext), "D:")
-
-			if usual != asked {
-				wrong = append(wrong, fmt.Sprintf("ACLs inherited%s, usual%s and asked%s:\n%s\n%s", when, ext, ext, usual, asked))
-			}
-		}
-
-		if now := sddl("again.txt"); now != again {
-			wrong = append(wrong, fmt.Sprintf("the ACL set again%s:\n%s\nnot\n%s", when, now, again))
-		}
-	}
-
-	try("a name shorter than the padding of the request's structure", "mknod", v.Path("acls")+" a f")
-	// last: it crashed Windows
-	c.Logf("B26: %s", strings.TrimSpace(btrtest(c, "snapvolume", v.Letter)))
-	c.Expect(len(wrong) == 0, "B26: %s", strings.Join(wrong, "\n"))
-	v.Finish()
+// nodesTest is the volume of B26. Each thing that is wrong is a fault of its own: all of them are told in the end.
+type nodesTest struct {
+	c     *harness.Ctx
+	v     *harness.Volume
+	wrong []string
 }
 
-// filesOfEachKind makes them in a folder, for btrtest byid.
-func filesOfEachKind(c *harness.Ctx, v *harness.Volume) string {
+const makeACLsScript = `
+$ErrorActionPreference = 'Stop'
+mkdir '{{l}}:\acls' | Out-Null
+icacls '{{l}}:\acls' /inheritance:r /grant '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(CI)RX' '*S-1-5-11:(OI)(IO)R' | Out-Null
+if ($LASTEXITCODE) { throw "icacls: $LASTEXITCODE" }
+mkdir '{{l}}:\acls\usual' | Out-Null
+[IO.File]::WriteAllText('{{l}}:\acls\usual.txt', '')
+[IO.File]::WriteAllText('{{l}}:\again.txt', 'an ACL set twice')`
+
+func testNodes(c *harness.Ctx) {
+	t := &nodesTest{c: c, v: c.NewVolume(harness.VolumeSpec{ID: "b26", Size: 1024 * mib})}
+
+	c.MustRunPS(renderPS(makeACLsScript, t.v.Letter), time.Minute)
+	runTool(c, "mknod", t.v.Path("acls")+" asked d")
+	runTool(c, "mknod", t.v.Path("acls")+" asked.txt f")
+	runTool(c, "aclagain", t.v.Path("again.txt")+" O:BAG:BAD:P(A;;FA;;;BA)(A;;FA;;;SY)(A;;0x1200a9;;;BG)")
+
+	again := t.readACL("again.txt")
+
+	c.Expect(strings.Contains(again, "D:P") && strings.Contains(again, ";;;BG)"),
+		"B26: the ACL isn't the one that was set: %s", again)
+
+	t.tryTool("one name, many threads", "mknods", t.v.Letter+" 5000")
+
+	kinds := makeFilesOfEachKind(c, t.v)
+
+	t.checkACLs(again, "")
+	t.v.Remount()
+	t.tryTool("opened by ID", "byid", kinds)
+	t.checkACLs(again, " after a remount")
+	t.tryTool("a name shorter than the padding of the request's structure", "mknod", t.v.Path("acls")+" a f")
+
+	// last: it crashed Windows
+	c.Logf("B26: %s", strings.TrimSpace(runTool(c, "snapvolume", t.v.Letter)))
+	c.Expect(len(t.wrong) == 0, "B26: %s", strings.Join(t.wrong, "\n"))
+	t.v.Finish()
+}
+
+func (t *nodesTest) tryTool(what, command, args string) {
+	out, ok := tryTool(t.c, command, args)
+
+	t.c.Logf("B26, %s: %s", what, out)
+
+	if !ok {
+		t.wrong = append(t.wrong, what+": "+out)
+	}
+}
+
+// readACL returns the security descriptor of a file, as SDDL.
+func (t *nodesTest) readACL(name string) string {
+	script := fmt.Sprintf(`(Get-Acl -LiteralPath '%s' -ErrorAction Stop).Sddl`, t.v.Path(name))
+
+	return strings.TrimSpace(t.c.MustRunPS(script, time.Minute))
+}
+
+// checkACLs: what the driver was asked for inherits as what is made as usual does, and again.txt has its ACL.
+func (t *nodesTest) checkACLs(again, when string) {
+	for _, extension := range []string{"", ".txt"} {
+		// (the owner may differ: the stream gives it to a received file)
+		_, usual, _ := strings.Cut(t.readACL(`acls\usual`+extension), "D:")
+		_, asked, _ := strings.Cut(t.readACL(`acls\asked`+extension), "D:")
+
+		if usual != asked {
+			t.wrong = append(t.wrong, fmt.Sprintf("ACLs inherited%s, usual%s and asked%s:\n%s\n%s",
+				when, extension, extension, usual, asked))
+		}
+	}
+
+	now := t.readACL("again.txt")
+
+	if now != again {
+		t.wrong = append(t.wrong, fmt.Sprintf("the ACL set again%s:\n%s\nnot\n%s", when, now, again))
+	}
+}
+
+// makeFilesOfEachKind makes them in a folder, for btrtest byid.
+func makeFilesOfEachKind(c *harness.Ctx, v *harness.Volume) string {
 	dir := v.Path("kinds")
 
-	c.MustRunPS(fmt.Sprintf(`mkdir '%[1]s','%[1]s\dir' -ErrorAction Stop | Out-Null
-[IO.File]::WriteAllText('%[1]s\file', 'x'); cmd /c mklink '%[1]s\sym' file | Out-Null`, dir), time.Minute)
+	c.MustRunPS(renderPS(`mkdir '{{l}}:\kinds', '{{l}}:\kinds\dir' -ErrorAction Stop | Out-Null
+[IO.File]::WriteAllText('{{l}}:\kinds\file', 'x')
+cmd /c mklink '{{l}}:\kinds\sym' file | Out-Null`, v.Letter), time.Minute)
 
 	for _, node := range []string{"chr c 1 3", "blk b 8 1", "fifo p", "sock s"} {
-		btrtest(c, "mknod", dir+" "+node)
+		runTool(c, "mknod", dir+" "+node)
 	}
 
 	return dir
