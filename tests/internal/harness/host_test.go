@@ -21,20 +21,20 @@ func TestWrittenToday(t *testing.T) {
 	}
 
 	// the day's first look: from here on it counts
-	if n := writtenToday(ledger, day); n != 0 {
+	if n := countWrittenToday(ledger, day); n != 0 {
 		t.Errorf("a new ledger: %d", n)
 	}
 
 	const before = 5 << 30
 
-	if written() > before {
-		put("2026-12-24", written()-before)
+	if countWritten() > before {
+		put("2026-12-24", countWritten()-before)
 
-		if n := writtenToday(ledger, day.Add(time.Hour/2)); n < before || n > before+1<<30 {
+		if n := countWrittenToday(ledger, day.Add(time.Hour/2)); n < before || n > before+1<<30 {
 			t.Errorf("5 GiB later: %d", n)
 		}
 
-		if n := writtenToday(ledger, day.Add(2*time.Hour)); n > 1<<30 {
+		if n := countWrittenToday(ledger, day.Add(2*time.Hour)); n > 1<<30 {
 			t.Errorf("the next day: %d", n)
 		}
 	}
@@ -42,7 +42,7 @@ func TestWrittenToday(t *testing.T) {
 	// a counter that is lower than at the day's start: the host has restarted since
 	put("2026-12-24", 1<<62)
 
-	if n := writtenToday(ledger, day); n != 0 {
+	if n := countWrittenToday(ledger, day); n != 0 {
 		t.Errorf("after a restart: %d", n)
 	}
 }

@@ -36,7 +36,7 @@ func repeatRounds(c *harness.Ctx, r *lrmRounds, seed int) (finish func(limit tim
 		var all strings.Builder
 
 		for k := 0; ; k++ {
-			res, err := c.G.PS(r.script(seed*100+k), 10*time.Minute)
+			res, err := c.Guest.RunPS(r.script(seed*100+k), 10*time.Minute)
 
 			all.WriteString(res.Stdout)
 

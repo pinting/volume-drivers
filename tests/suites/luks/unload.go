@@ -20,7 +20,7 @@ func init() {
 }
 
 func unload(c *harness.Ctx) {
-	ct := c.Container("l10", luks.Default(), 64*MiB, "")
+	ct := c.CreateContainer("l10", luks.Default(), 64*MiB, "")
 
 	c.ProtectHeader(ct)
 
@@ -33,7 +33,7 @@ func unload(c *harness.Ctx) {
 	rc, out = c.Winluks("uninstall", vm.WinluksOpts{})
 
 	c.Expect(rc == 4, "uninstall with a volume open: exit code %d, expected 4:\n%s", rc, out)
-	c.Expect(strings.Contains(c.Status(), "active"), "the volume went away")
+	c.Expect(strings.Contains(c.ReadStatus(), "active"), "the volume went away")
 	c.Close(fmt.Sprint(vol))
 
 	for _, s := range []struct{ verb, state string }{{"stop", "STOPPED"}, {"start", "RUNNING"}} {

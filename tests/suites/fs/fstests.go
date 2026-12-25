@@ -47,7 +47,7 @@ var (
 
 func runSuiteScript(c *harness.Ctx, tmpl, letter string) string {
 	script := harness.RenderPS(tmpl, map[string]string{"dir": fstGuest, "letter": letter})
-	r := c.PS(script, 2*time.Hour)
+	r := c.RunPS(script, 2*time.Hour)
 	out := strings.ReplaceAll(r.Stdout, "\r", "")
 
 	c.Expect(strings.Contains(out, "DONE"), "suite did not finish on %s::\n%s\n%s",
@@ -97,7 +97,7 @@ func runWinfspFsx(c *harness.Ctx, v *harness.Volume) Outcomes {
 
 	b.WriteString("\"DONE\"\n")
 
-	rr := c.PS(b.String(), 2*time.Hour)
+	rr := c.RunPS(b.String(), 2*time.Hour)
 	out := strings.ReplaceAll(rr.Stdout, "\r", "")
 
 	c.Expect(strings.Contains(out, "DONE"), "fsx did not finish on %s::\n%s\n%s",
@@ -133,11 +133,11 @@ func fstests(c *harness.Ctx) {
 	root := filepath.Dir(filepath.Dir(marker))
 
 	for _, sub := range []string{"winfsp", "winfstest", "python", "fsx"} {
-		c.Must(c.G.PushTree(filepath.Join(root, sub), fstGuest+`\`+sub), "pushing %s", sub)
+		c.Must(c.Guest.PushTree(filepath.Join(root, sub), fstGuest+`\`+sub), "pushing %s", sub)
 	}
 
 	// Configure embeddable Python's ._pth file so it can import winfstest.
-	c.MustPS(harness.RenderPS(`
+	c.MustRunPS(harness.RenderPS(`
 $pth = Get-ChildItem '{{dir}}\python\python3*._pth' | Select-Object -First 1
 if (-not (Select-String -LiteralPath $pth.FullName -SimpleMatch '{{dir}}\winfstest' -Quiet)) {
     Add-Content -LiteralPath $pth.FullName -Value '{{dir}}\winfstest'

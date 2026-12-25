@@ -10,11 +10,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
-	"volume-drivers.test/internal/common/hostexec"
 	"volume-drivers.test/internal/common/report"
 	"volume-drivers.test/internal/runtime/vm"
 	"volume-drivers.test/internal/targets/enc"
@@ -27,8 +25,23 @@ import (
 const installDir = `C:\install`
 
 // desktopLayer turns on what the base image goes without, for tests on a Windows as users have it.
-var desktopLayer = vm.Layer{Name: "desktop", Key: "2", Make: func(m *vm.Machine) error {
-	if _, err := m.Guest.MustPS(`$ErrorActionPreference = 'Stop'
+var desktopLayer = vm.Layer{Name: "desktop", Key: "2", Make: makeDesktop}
+
+func makeDesktop(m *vm.Machine) error {
+	if _, err := m.Guest.MustRunPS(enableDesktopScript, 5*time.Minute); err != nil {
+		return err
+	}
+
+	if err := m.Reboot(); err != nil {
+		return err
+	}
+
+	_, err := m.Guest.MustRunPS(checkDesktopScript, 5*time.Minute)
+
+	return err
+}
+
+const enableDesktopScript = `$ErrorActionPreference = 'Stop'
 foreach ($l in Get-Content C:\wl\services-off.txt) {
     $n, $mark = $l -split '\s+'
     if ($mark -ne 'desktop') { continue }
@@ -41,103 +54,141 @@ foreach ($l in Get-Content C:\wl\services-off.txt) {
 }
 $k = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
 Set-ItemProperty $k Shell explorer.exe
-Set-ItemProperty $k AutoRestartShell 1 -Type DWord`, 5*time.Minute); err != nil {
+Set-ItemProperty $k AutoRestartShell 1 -Type DWord`
+
+const checkDesktopScript = `for ($i = 0; $i -lt 60 -and -not (Get-Process explorer -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }
+if ($i -eq 60) { throw 'no Explorer' }
+if ((Get-Service WinDefend).Status -ne 'Running') { throw 'Defender does not run' }
+# freshly built drivers and test programs would look suspicious. The test volumes are scanned, also what
+# the programs that aren't named here open on them
+Add-MpPreference -ExclusionPath C:\install,C:\inst,C:\opt,C:\winluks,C:\fstests,C:\ifstest,C:\hlkstorage,C:\Windows\System32\drivers\winluks.sys,C:\Windows\System32\drivers\winext4.sys,C:\Windows\System32\drivers\btrfs.sys -ExclusionProcess winluks.exe,blktest.exe,fsx.exe,ejector.exe,e4diag.exe,e4test.exe,fsbench.exe,shared.exe,through.exe,lan.exe`
+
+// createDriversLayer has the drivers built in root, installed by the installer that users run, and the test programs.
+func createDriversLayer(root string) (vm.Layer, error) {
+	dist, build := filepath.Join(root, "dist"), filepath.Join(root, "build", "guest")
+	files, err := listFiles(dist)
+
+	if err != nil {
+		return vm.Layer{}, err
+	}
+
+	tools, err := listTools(build)
+
+	if err != nil {
+		return vm.Layer{}, err
+	}
+
+	key, err := hashFiles(append(files, tools...))
+
+	if err != nil {
+		return vm.Layer{}, err
+	}
+
+	tools = append(tools, filepath.Join(dist, "luks", "winluks.exe")) // (tests call it where their programs are)
+	layer := vm.Layer{
+		Name: "drivers",
+		Key:  "3 " + key,
+		Make: func(m *vm.Machine) error { return installDrivers(m, dist, tools) },
+	}
+
+	return layer, nil
+}
+
+func listFiles(dir string) ([]string, error) {
+	var files []string
+
+	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err == nil && !entry.IsDir() {
+			files = append(files, path)
+		}
+
 		return err
+	})
+
+	if err != nil {
+		return nil, fmt.Errorf("failed to list the drivers (run make build): %w", err)
+	}
+
+	return files, nil
+}
+
+// listTools returns the test programs and drivers in CMake's directory. The agent is in the base image.
+func listTools(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+
+	if err != nil {
+		return nil, fmt.Errorf("failed to list the test programs (run make build): %w", err)
+	}
+
+	var tools []string
+
+	for _, entry := range entries {
+		name := entry.Name()
+
+		if ext := filepath.Ext(name); (ext == ".exe" || ext == ".sys") && name != "wlagent.exe" {
+			tools = append(tools, filepath.Join(dir, name))
+		}
+	}
+
+	return tools, nil
+}
+
+// hashFiles returns a hash of the names and contents of files.
+func hashFiles(paths []string) (string, error) {
+	hash := sha256.New()
+
+	for _, path := range paths {
+		data, err := os.ReadFile(path)
+
+		if err != nil {
+			return "", err
+		}
+
+		fmt.Fprintf(hash, "%s %x\n", path, sha256.Sum256(data))
+	}
+
+	return hex.EncodeToString(hash.Sum(nil)), nil
+}
+
+func installDrivers(m *vm.Machine, dist string, tools []string) error {
+	guest := m.Guest
+
+	if err := guest.PushTree(dist, installDir); err != nil {
+		return err
+	}
+
+	if err := guest.Push(guest.ToolDir, tools...); err != nil {
+		return err
+	}
+
+	// Most test disks are USB ones, which the drivers leave alone by default.
+	code, out, err := guest.Run(`cmd /c "`+installDir+`\install.bat --uid 1000 --allow-removable 2>&1 <nul"`, 10*time.Minute)
+
+	if err != nil {
+		return err
+	}
+
+	if code != 0 {
+		return fmt.Errorf("install.bat failed (%d):\n%s", code, report.Tail(out, 3000))
 	}
 
 	if err := m.Reboot(); err != nil {
 		return err
 	}
 
-	// freshly built drivers and test programs would look suspicious. The test volumes are scanned, also what
-	// the programs that aren't named here open on them
-	_, err := m.Guest.MustPS(`for ($i = 0; $i -lt 60 -and -not (Get-Process explorer -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }
-if ($i -eq 60) { throw 'no Explorer' }
-if ((Get-Service WinDefend).Status -ne 'Running') { throw 'Defender does not run' }
-Add-MpPreference -ExclusionPath C:\install,C:\inst,C:\opt,C:\winluks,C:\fstests,C:\ifstest,C:\hlkstorage,C:\Windows\System32\drivers\winluks.sys,C:\Windows\System32\drivers\winext4.sys,C:\Windows\System32\drivers\btrfs.sys -ExclusionProcess winluks.exe,blktest.exe,fsx.exe,ejector.exe,e4diag.exe,e4test.exe,fsbench.exe,shared.exe,through.exe,lan.exe`, 5*time.Minute)
-
-	return err
-}}
-
-// driversLayer has the drivers built in root, installed by the installer that users run, and the test programs.
-func driversLayer(root string) (vm.Layer, error) {
-	dist, tools := filepath.Join(root, "dist"), filepath.Join(root, "build", "guest")
-	key := sha256.New()
-	var toolFiles []string
-
-	for _, dir := range []string{dist, tools} {
-		if err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
-				return err
-			}
-
-			isTool := filepath.Dir(p) == tools && slices.Contains([]string{".exe", ".sys"}, filepath.Ext(p)) && d.Name() != "wlagent.exe"
-
-			if dir == tools && !isTool {
-				if filepath.Dir(p) != tools {
-					return fs.SkipDir // (CMake's)
-				}
-
-				return nil
-			}
-
-			if isTool {
-				toolFiles = append(toolFiles, p)
-			}
-
-			b, err := os.ReadFile(p)
-
-			fmt.Fprintf(key, "%s %x\n", p, sha256.Sum256(b))
-
-			return err
-		}); err != nil {
-			return vm.Layer{}, fmt.Errorf("%w (run make build)", err)
-		}
-	}
-
-	// (the tests call it where their own programs are)
-	toolFiles = append(toolFiles, filepath.Join(dist, "luks", "winluks.exe"))
-
-	return vm.Layer{Name: "drivers", Key: "3 " + hex.EncodeToString(key.Sum(nil)), Make: func(m *vm.Machine) error {
-		g := m.Guest
-
-		if err := g.PushTree(dist, installDir); err != nil {
-			return err
-		}
-
-		if err := g.Push(g.ToolDir, toolFiles...); err != nil {
-			return err
-		}
-
-		// most test disks are USB ones, which the drivers leave alone by default
-		rc, out, err := g.Run(`cmd /c "`+installDir+`\install.bat --uid 1000 --allow-removable 2>&1 <nul"`, 10*time.Minute)
-
-		if err != nil {
-			return err
-		}
-
-		if rc != 0 {
-			return fmt.Errorf("install.bat failed (%d):\n%s", rc, report.Tail(out, 3000))
-		}
-
-		if err := m.Reboot(); err != nil {
-			return err
-		}
-
-		return Installed(g)
-	}}, nil
+	return CheckInstalled(guest)
 }
 
-// Installed checks that each of the drivers is there and has started well.
-func Installed(g *vm.Guest) error {
-	for _, l := range enc.All() {
-		if err := l.Installed(g); err != nil {
+// CheckInstalled checks that each of the drivers is there and has started well.
+func CheckInstalled(guest *vm.Guest) error {
+	for _, layer := range enc.All() {
+		if err := layer.Installed(guest); err != nil {
 			return err
 		}
 	}
 
-	for _, d := range targetfs.Drivers() {
-		if err := d.Installed(g); err != nil {
+	for _, driver := range targetfs.Drivers() {
+		if err := driver.Installed(guest); err != nil {
 			return err
 		}
 	}
@@ -154,36 +205,42 @@ const (
 	lowResources      = ` /faults 200 '""' '""' 1`
 )
 
-// verifierLayer has Driver Verifier watch drivers; low: and make their allocations fail.
-func verifierLayer(low bool, drivers []string) vm.Layer {
-	// (a single command: /faults alone resets /flags, and vice versa)
-	name, script := "verifier", "verifier /flags "+verifierFlags
+// createVerifierLayer has Driver Verifier watch drivers and, if low is set, make their allocations fail.
+func createVerifierLayer(low bool, drivers []string) vm.Layer {
+	name, options := "verifier", "/flags "+verifierFlags
 
 	if low {
-		name, script = "lowresources", "verifier /flags "+lowResourcesFlags+lowResources
+		name, options = "lowresources", "/flags "+lowResourcesFlags+lowResources
 	}
 
-	script += " /driver " + strings.Join(drivers, " ")
+	// (a single command: /faults alone resets /flags, and vice versa)
+	script := "verifier " + options + " /driver " + strings.Join(drivers, " ")
 
-	return vm.Layer{Name: name, Key: script, Make: func(m *vm.Machine) error {
-		if _, err := m.Guest.PS(script, 2*time.Minute); err != nil { // (it exits with 2: "reboot")
-			return err
+	return vm.Layer{
+		Name: name,
+		Key:  script,
+		Make: func(m *vm.Machine) error { return startVerifier(m, script, drivers) },
+	}
+}
+
+func startVerifier(m *vm.Machine, script string, drivers []string) error {
+	if _, err := m.Guest.RunPS(script, 2*time.Minute); err != nil { // (it exits with 2: "reboot")
+		return err
+	}
+
+	if err := m.Reboot(); err != nil {
+		return err
+	}
+
+	settings := m.Guest.ReadOutput("verifier /querysettings", 2*time.Minute)
+
+	for _, driver := range drivers {
+		if !strings.Contains(strings.ToLower(settings), driver) {
+			return fmt.Errorf("Driver Verifier doesn't watch %s:\n%s", driver, settings)
 		}
+	}
 
-		if err := m.Reboot(); err != nil {
-			return err
-		}
-
-		out := m.Guest.Out("verifier /querysettings", 2*time.Minute)
-
-		for _, d := range drivers {
-			if !strings.Contains(strings.ToLower(out), d) {
-				return fmt.Errorf("Driver Verifier doesn't watch %s:\n%s", d, out)
-			}
-		}
-
-		return nil
-	}}
+	return nil
 }
 
 // Profile says what kind of Windows the tests run on.
@@ -193,8 +250,8 @@ type Profile struct {
 	LowResources bool     // and whose allocations it makes fail
 }
 
-// profileOf is the kind of Windows that a test runs on.
-func (e *Env) profileOf(t *Test) Profile {
+// getProfile is the kind of Windows that a test runs on.
+func (e *Env) getProfile(t *Test) Profile {
 	p := e.Profile
 	p.Desktop = p.Desktop || t.Desktop
 
@@ -203,29 +260,30 @@ func (e *Env) profileOf(t *Test) Profile {
 
 // Use boots a Windows with the drivers.
 func (e *Env) Use(p Profile) error {
-	drivers, err := driversLayer(e.Root)
-
-	if err != nil {
-		return err
-	}
-
 	var layers []vm.Layer
 
 	if p.Desktop {
 		layers = append(layers, desktopLayer)
 	}
 
+	drivers, err := createDriversLayer(e.Root)
+
+	if err != nil {
+		return err
+	}
+
 	layers = append(layers, drivers)
 
 	if len(p.Verify) > 0 {
-		layers = append(layers, verifierLayer(p.LowResources, p.Verify))
+		layers = append(layers, createVerifierLayer(p.LowResources, p.Verify))
 	}
 
 	if err := e.VM.Use(layers...); err != nil {
 		return err
 	}
 
-	e.current, e.dirty = p, ""
+	e.current = p
+	e.dirty = ""
 
 	e.VM.Log()
 
@@ -237,21 +295,4 @@ func (e *Env) spoil(why string) {
 	if e.dirty == "" {
 		e.dirty = why
 	}
-}
-
-// FetchSuite ensures a third-party test suite is downloaded under build/, running its
-// fetch script from tests/thirdparty/ if marker is missing.
-func (c *Ctx) FetchSuite(script, marker string) string {
-	path := filepath.Join(c.Root, "build", marker)
-
-	if _, err := os.Stat(path); err == nil {
-		return path
-	}
-
-	r, err := hostexec.Run(nil, 2*time.Hour, filepath.Join(c.Root, "tests", "thirdparty", script))
-
-	c.Must(err, "%s", script)
-	c.Expect(r.Code == 0, "%s failed:\n%s", script, r.Output())
-
-	return path
 }

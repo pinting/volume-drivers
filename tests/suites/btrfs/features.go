@@ -62,11 +62,11 @@ func features(c *harness.Ctx) {
 
 	// a subvolume, and a writable and a read-only snapshot of it: each keeps its own files
 	btrtest(c, "subvol", l+`:\ work`)
-	c.MustPS(fmt.Sprintf(`Copy-Item %[1]s:\big.bin %[1]s:\work\a.bin; Copy-Item %[1]s:\text.txt %[1]s:\work\b.txt`, l), 5*time.Minute)
+	c.MustRunPS(fmt.Sprintf(`Copy-Item %[1]s:\big.bin %[1]s:\work\a.bin; Copy-Item %[1]s:\text.txt %[1]s:\work\b.txt`, l), 5*time.Minute)
 	btrtest(c, "snapshot", fmt.Sprintf(`%[1]s:\work %[1]s:\ snap`, l))
 	btrtest(c, "snapshot", fmt.Sprintf(`%[1]s:\work %[1]s:\ frozen ro`, l))
 
-	out := c.PS(fmt.Sprintf(`
+	out := c.RunPS(fmt.Sprintf(`
 [IO.File]::WriteAllText('%[1]s:\work\a.bin', 'changed')
 Remove-Item %[1]s:\work\b.txt
 [IO.File]::WriteAllText('%[1]s:\snap\c.txt', 'in the snapshot')
@@ -84,8 +84,8 @@ try { [IO.File]::Delete('%[1]s:\frozen\b.txt'); 'DELETED' } catch { 'REFUSED' }
 
 	// a clone: the file it was made from doesn't change with it
 	btrtest(c, "reflink", fmt.Sprintf(`%[1]s:\big.bin %[1]s:\clone.bin`, l))
-	c.Expect(c.SHA(v.Path("clone.bin")) == a, "B4: the clone differs")
-	c.MustPS(fmt.Sprintf(`$f = [IO.File]::OpenWrite('%s:\clone.bin'); $f.Position = 1000000; $f.Write((New-Object byte[] 500000), 0, 500000); $f.Close()`, l), 5*time.Minute)
+	c.Expect(c.HashFile(v.Path("clone.bin")) == a, "B4: the clone differs")
+	c.MustRunPS(fmt.Sprintf(`$f = [IO.File]::OpenWrite('%s:\clone.bin'); $f.Position = 1000000; $f.Write((New-Object byte[] 500000), 0, 500000); $f.Close()`, l), 5*time.Minute)
 
 	cl := bytes.Clone(files["big.bin"])
 
@@ -94,9 +94,9 @@ try { [IO.File]::Delete('%[1]s:\frozen\b.txt'); 'DELETED' } catch { 'REFUSED' }
 	want["clone.bin"] = image.BytesSHA256(cl)
 
 	// compression: the file takes less space (not a copy: Windows 11 shares the original's extents)
-	c.MustPS(fmt.Sprintf(`New-Item -ItemType Directory %s:\packed | Out-Null`, l), time.Minute)
+	c.MustRunPS(fmt.Sprintf(`New-Item -ItemType Directory %s:\packed | Out-Null`, l), time.Minute)
 	btrtest(c, "compress", l+`:\packed`)
-	c.MustPS(fmt.Sprintf(`[IO.File]::WriteAllBytes('%[1]s:\packed\text.txt', [IO.File]::ReadAllBytes('%[1]s:\text.txt')); Write-VolumeCache %[1]s`, l), 5*time.Minute)
+	c.MustRunPS(fmt.Sprintf(`[IO.File]::WriteAllBytes('%[1]s:\packed\text.txt', [IO.File]::ReadAllBytes('%[1]s:\text.txt')); Write-VolumeCache %[1]s`, l), 5*time.Minute)
 
 	want["packed/text.txt"] = b
 	m := regexp.MustCompile(`size=(\d+)/(\d+)/(\d+)/(\d+)`).FindStringSubmatch(btrtest(c, "info", l+`:\packed\text.txt`))
@@ -113,7 +113,7 @@ try { [IO.File]::Delete('%[1]s:\frozen\b.txt'); 'DELETED' } catch { 'REFUSED' }
 	c.Expect(sum < len(text)/4, "B4: the compressed file takes %d bytes of %d", sum, len(text))
 
 	// one snapshot goes again, everything is moved, and all checksums are right
-	c.MustPS(fmt.Sprintf(`Remove-Item -Recurse -Force %s:\snap`, l), 5*time.Minute)
+	c.MustRunPS(fmt.Sprintf(`Remove-Item -Recurse -Force %s:\snap`, l), 5*time.Minute)
 
 	for _, n := range []string{"a.bin", "b.txt", "c.txt"} {
 		delete(want, "snap/"+n)
@@ -129,7 +129,7 @@ try { [IO.File]::Delete('%[1]s:\frozen\b.txt'); 'DELETED' } catch { 'REFUSED' }
 func full(c *harness.Ctx) {
 	tree := c.PushTree()
 	v := c.NewVolume(harness.VolumeSpec{ID: "b6", Size: 500 * mib, HostFiles: image.Files{"kept.bin": pattern.Bytes(c.Seed, 7200, 2*mib)}})
-	kept := c.SHA(v.Path("kept.bin"))
+	kept := c.HashFile(v.Path("kept.bin"))
 	fillRE := regexp.MustCompile(`FILL bytes=(\d+)`)
 	first := 0
 
@@ -137,7 +137,7 @@ func full(c *harness.Ctx) {
 		m := fillRE.FindStringSubmatch(btrtest(c, "fill", v.Path("fill.bin")))
 		n, _ := strconv.Atoi(m[1])
 		// and small files, whose data is kept with the metadata
-		out := c.MustPS(fmt.Sprintf(`
+		out := c.MustRunPS(fmt.Sprintf(`
 $n = 0
 New-Item -ItemType Directory -Force '%[1]s:\small' | Out-Null
 try { for (; $n -lt 3000; $n++) { [IO.File]::WriteAllText("%[1]s:\small\$n.txt", 'x' * 900) } } catch { }
@@ -157,7 +157,7 @@ Start-Sleep 5
 		}
 
 		c.Expect(n > first*8/10, "B6 round %d: full after %d MiB, %d MiB the first time", i+1, n>>20, first>>20)
-		c.Expect(c.SHA(v.Path("kept.bin")) == kept, "B6: another file changed")
+		c.Expect(c.HashFile(v.Path("kept.bin")) == kept, "B6: another file changed")
 	}
 
 	c.CopyTree(v.Letter, "tree")
@@ -174,7 +174,7 @@ func stress(c *harness.Ctx) {
 	// files are written (B8 too). No balance: B8 has one during writes, and afterwards the chunks fill the 1 GiB,
 	// so it ends in "disk full" - as on Linux (B4 balances).
 	btrtest(c, "subvol", l+`:\ work`)
-	c.MustPS(fmt.Sprintf(`New-Item -ItemType Directory %s:\snaps | Out-Null`, l), time.Minute)
+	c.MustRunPS(fmt.Sprintf(`New-Item -ItemType Directory %s:\snaps | Out-Null`, l), time.Minute)
 
 	out := btrtest(c, "stress", fmt.Sprintf(`%[1]s:\work %[1]s:\snaps %[2]d 150 wutrdcvfs`, l, c.Seed))
 
@@ -183,14 +183,14 @@ func stress(c *harness.Ctx) {
 	}
 
 	expectClean(c, v.Letter, "in the end")
-	verify(c, v, c.GuestTree(l+`:\`), "B10")
+	verify(c, v, c.HashGuestTree(l+`:\`), "B10")
 
 	// several writers until the volume is full, twice: what each wrote stays. On a volume of its own: the snapshots
 	// kept above can take most of the space.
 	f := c.NewVolume(harness.VolumeSpec{ID: "b10f", Size: 1 << 30})
 	l = f.Letter
 
-	c.MustPS(fmt.Sprintf(`New-Item -ItemType Directory %[1]s:\full, %[1]s:\fullc | Out-Null`, l), time.Minute)
+	c.MustRunPS(fmt.Sprintf(`New-Item -ItemType Directory %[1]s:\full, %[1]s:\fullc | Out-Null`, l), time.Minute)
 
 	out = btrtest(c, "fullstress", l+`:\full`)
 
@@ -199,7 +199,7 @@ func stress(c *harness.Ctx) {
 	}
 
 	// again with compression (what's written compresses to about half, so the files stay compressed)
-	c.MustPS(fmt.Sprintf(`Remove-Item -Recurse -Force %s:\full`, l), 10*time.Minute)
+	c.MustRunPS(fmt.Sprintf(`Remove-Item -Recurse -Force %s:\full`, l), 10*time.Minute)
 	btrtest(c, "compress", l+`:\fullc`)
 
 	out = btrtest(c, "fullstress", l+`:\fullc half`)
@@ -209,7 +209,7 @@ func stress(c *harness.Ctx) {
 	}
 
 	expectClean(c, f.Letter, "in the end")
-	verify(c, f, c.GuestTree(l+`:\`), "B10")
+	verify(c, f, c.HashGuestTree(l+`:\`), "B10")
 }
 
 // ---- compression ----
@@ -231,13 +231,13 @@ func compression(c *harness.Ctx) {
 		btrtest(c, "rpointers", v.Path(`frag\000001`))
 
 		if mode == "flag" {
-			c.MustPS(harness.RenderPS(`New-Item -ItemType Directory '{{d}}' | Out-Null; & C:\opt\bin\btrfs.exe property set '{{d}}' compression zstd
+			c.MustRunPS(harness.RenderPS(`New-Item -ItemType Directory '{{d}}' | Out-Null; & C:\opt\bin\btrfs.exe property set '{{d}}' compression zstd
 if ($LASTEXITCODE) { throw 'setting the property failed' }`, map[string]string{"d": v.Path("fsx")}), time.Minute)
 
 			fs.FsxSmall(c, v.Path("fsx"))
 			fs.Fsx(c, v.Path(`fsx\large.bin`), c.Seed, 10000, 4*mib)
 		}
 
-		verify(c, v, c.GuestTree(v.Letter+`:\`), "B11 "+mode)
+		verify(c, v, c.HashGuestTree(v.Letter+`:\`), "B11 "+mode)
 	}
 }

@@ -57,9 +57,9 @@ func (a *refusingArray) tryWrite(name string, seed uint64) (image.Tree, string) 
 
 	defer os.RemoveAll(dir)
 
-	c.Must(c.G.PushTree(dir, `C:\wltree21`), "pushing files")
+	c.Must(c.Guest.PushTree(dir, `C:\wltree21`), "pushing files")
 
-	out := c.PS(fmt.Sprintf(`robocopy C:\wltree21 %[1]s:\ /E /R:0 /W:0 /NFL /NDL /NJH /NP | Out-Null; "copied=$($LASTEXITCODE -lt 8)"
+	out := c.RunPS(fmt.Sprintf(`robocopy C:\wltree21 %[1]s:\ /E /R:0 /W:0 /NFL /NDL /NJH /NP | Out-Null; "copied=$($LASTEXITCODE -lt 8)"
 Remove-Item -Recurse -Force C:\wltree21; %[3]s flush %[1]s | Select-Object -First 1
 try { [IO.File]::WriteAllText('%[1]s:\%[2]s.txt', 'x'); "writable=True" } catch { "writable=False: $_" }`, a.letter, name, c.Tool("btrtest.exe")), 5*time.Minute).Stdout
 

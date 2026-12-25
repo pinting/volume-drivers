@@ -37,7 +37,7 @@ func readonlyTrim(c *harness.Ctx) {
 
 	n := c.Attach("l9", ct.Path, harness.DiskOpts{NVMe: true})
 	vol := c.Open(fmt.Sprintf("disk%d", n), pw, "--no-letter").Volume
-	st := c.Status()
+	st := c.ReadStatus()
 
 	c.Expect(strings.Contains(st, "discards"), "the header's persistent allow-discards flag was ignored:\n%s", report.Tail(st, 1000))
 	c.Close(fmt.Sprint(vol))
@@ -45,7 +45,7 @@ func readonlyTrim(c *harness.Ctx) {
 
 // readOnlyRefused checks both kinds of read-only volumes, and returns the container, unchanged.
 func readOnlyRefused(c *harness.Ctx, seed uint64) *luks.Container {
-	ct := c.PatternContainer("l9", luks.Default(), roPayload, seed)
+	ct := c.CreatePatternContainer("l9", luks.Default(), roPayload, seed)
 
 	c.ProtectHeader(ct)
 
@@ -61,7 +61,7 @@ func readOnlyRefused(c *harness.Ctx, seed uint64) *luks.Container {
 		n := c.Attach("l9", ct.Path, ro.opts)
 		vol := c.Open(fmt.Sprintf("disk%d", n), pw, "--no-letter "+ro.args).Volume
 
-		c.Expect(strings.Contains(c.Status(), "read-only"), "%s: status doesn't show read-only", ro.what)
+		c.Expect(strings.Contains(c.ReadStatus(), "read-only"), "%s: status doesn't show read-only", ro.what)
 
 		dev := guesttools.VolumeDevice(vol)
 		out := blktest(c, guesttools.Region(dev, seed, 5, "write", MiB, 64<<10), 5*time.Minute)
@@ -85,7 +85,7 @@ func readOnlyRefused(c *harness.Ctx, seed uint64) *luks.Container {
 // treats as undefined.
 func trim(c *harness.Ctx, s uint64, allow bool) {
 	const payload, epochs, ios, maxSectors, trims = roPayload, 4, 100, 64, 40
-	tc := c.PatternContainer("l9t", luks.Default(), payload, s)
+	tc := c.CreatePatternContainer("l9t", luks.Default(), payload, s)
 
 	c.ProtectHeader(tc)
 
@@ -97,7 +97,7 @@ func trim(c *harness.Ctx, s uint64, allow bool) {
 	}
 
 	vol := c.Open(fmt.Sprintf("disk%d", n), pw, args).Volume
-	st := c.Status()
+	st := c.ReadStatus()
 
 	c.Expect(strings.Contains(st, "discards") == allow, "status: discards should be %v:\n%s", allow, st)
 	c.Expect(!strings.Contains(st, "no-TRIM-on-disk"), "the NVMe test disk doesn't offer TRIM:\n%s", st)
@@ -109,12 +109,12 @@ func trim(c *harness.Ctx, s uint64, allow bool) {
 
 	// a TRIM that doesn't waive zeros on later reads is refused: decrypted, trimmed sectors
 	// are garbage, whatever the disk below does
-	out := c.PS(fmt.Sprintf("& %s trim %s 0 1048576 0", c.Tool("blktest.exe"), guesttools.VolumeDevice(vol)), 0).Stdout
+	out := c.RunPS(fmt.Sprintf("& %s trim %s 0 1048576 0", c.Tool("blktest.exe"), guesttools.VolumeDevice(vol)), 0).Stdout
 
 	c.Expect(strings.Contains(out, "TRIM_FAILED"), "a TRIM asking for zeros afterwards wasn't refused: %s", out)
 
-	got := luks.TrimCount(c.Status())
-	mapText := c.Text(mapFile)
+	got := luks.TrimCount(c.ReadStatus())
+	mapText := c.ReadText(mapFile)
 
 	c.Close(fmt.Sprint(vol))
 	c.Detach("l9t")

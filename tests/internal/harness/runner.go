@@ -4,35 +4,16 @@
 package harness
 
 import (
-	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"runtime/debug"
-	"slices"
 	"strings"
 	"time"
 
-	"volume-drivers.test/internal/common/image"
 	"volume-drivers.test/internal/common/report"
-	"volume-drivers.test/internal/targets/enc"
-	"volume-drivers.test/internal/targets/fs"
 )
-
-// Result records the outcome of one test instance.
-type Result struct {
-	Test    string `json:"test"`
-	Layer   string `json:"layer"`
-	FS      string `json:"fs,omitempty"`
-	Enc     string `json:"enc,omitempty"`
-	Title   string `json:"title"`
-	Status  string `json:"status"` // PASS, FAIL, ERROR
-	Seconds int    `json:"seconds"`
-	WorkMiB int    `json:"work_mib"` // peak scratch disk usage
-	Message string `json:"message,omitempty"`
-}
 
 // Options control how a test run executes.
 type Options struct {
@@ -40,159 +21,80 @@ type Options struct {
 	Label     string // suffix appended to instance names (e.g. "+verifier")
 }
 
-// runDeferred runs the functions the test registered with Defer, last one first.
-func (c *Ctx) runDeferred() (problems []string) {
-	for _, fn := range slices.Backward(c.cleanupFns) {
-		func() {
-			defer func() {
-				if r := recover(); r != nil {
-					problems = append(problems, fmt.Sprintf("deferred cleanup failed: %v", r))
-				}
-			}()
+// RunInstances executes instances sequentially, persisting results.json after each one.
+func (e *Env) RunInstances(insts []Instance, o Options, prior []Result) ([]Result, error) {
+	results := prior
 
-			fn()
-		}()
+	if len(insts) == 0 {
+		return results, nil
 	}
 
-	return problems
-}
-
-// cleanup unplugs the test's disks and has every driver checked for what it left behind.
-func (c *Ctx) cleanup() []string {
-	problems := c.runDeferred()
-
-	if err := c.VM.DetachAll(); err != nil {
-		problems = append(problems, "detaching test disks failed: "+err.Error())
+	// (without Windows or the drivers there's no need to try them all)
+	if err := e.Use(e.getProfile(insts[0].Test)); err != nil {
+		return results, err
 	}
 
-	var logs []string
+	for _, inst := range insts {
+		if err := e.checkHost(); err != nil {
+			e.Stopped = err
 
-	for _, layer := range enc.All() {
-		left := layer.Cleanup(c.G)
-		logs = append(logs, left.Log)
-		problems = append(problems, left.Problems...)
+			report.Logf("stopping: %v", err)
 
-		if left.Known != "" {
-			// (Windows' own RAW mounts, after mounts that failed for want of memory)
-			if !c.Test.LowResources {
-				problems = append(problems, left.Known)
-			}
+			break
+		}
 
-			c.spoil(left.Known)
+		result := e.runOne(inst, o.Label)
+		results = append(results, result)
+
+		e.saveResults(results)
+
+		if result.Status != statusPass && !o.KeepGoing {
+			break
 		}
 	}
 
-	for _, drv := range fs.Drivers() {
-		logText, drvProblems := drv.Cleanup(c.G, c.ExpectDriverCorruption)
-		logs = append(logs, logText)
-		problems = append(problems, drvProblems...)
-	}
-
-	logs = slices.DeleteFunc(logs, func(l string) bool { return l == "" })
-	_ = os.WriteFile(filepath.Join(c.Env.Work, "driverlog_"+filepath.Base(c.Work)+".txt"), []byte(strings.Join(logs, "\n")+"\n"), 0o644)
-
-	problems = append(problems, c.stopCaches()...)
-
-	for _, p := range c.protected {
-		h, err := image.RegionSHA256(p.image, p.off, p.length)
-
-		switch {
-		case err != nil: // (images are removed with DoneWith, which checks them first)
-			problems = append(problems, fmt.Sprintf("protected region of %s: %v", p.desc, err))
-		case h != p.hash:
-			problems = append(problems, "protected region changed: "+p.desc)
-		}
-	}
-
-	return problems
-}
-
-// stopCaches ends the write-back disks, and says which of them failed on the host's side.
-func (c *Ctx) stopCaches() (problems []string) {
-	for _, cache := range c.caches {
-		cache.Stop()
-
-		if err := cache.Err(); err != nil {
-			problems = append(problems, "the test's disk failed, not the drivers: "+err.Error())
-		}
-	}
-
-	return problems
+	return results, nil
 }
 
 // failure is what Fatalf, Expect and Must end a test with.
 type failure struct {
-	msg   string
-	isErr bool
+	message string
+	isErr   bool // the harness or its setup is at fault, not what is tested
 }
 
 func (f failure) String() string {
-	return f.msg
+	return f.message
 }
 
 // execute runs the test's function and turns the way it ended into a status and a message.
-func (c *Ctx) execute() (status, msg string) {
+func (c *Ctx) execute() (status, message string) {
 	defer func() {
-		switch r := recover().(type) {
-		case nil:
-		case failure:
-			status, msg = "FAIL", r.msg
-
-			if r.isErr {
-				status = "ERROR"
-			}
-		default:
-			status, msg = "ERROR", fmt.Sprintf("%v\n%s", r, debug.Stack())
+		if r := recover(); r != nil {
+			status, message = describePanic(r)
 		}
 	}()
 
 	c.Test.Run(c)
 
-	return "PASS", ""
+	return statusPass, ""
 }
 
-// settle finds out what the test, however it ended, did to Windows, and cleans up. It returns what is wrong: a
-// crash, with the debugger's analysis; a hang; what the drivers left behind.
-func (c *Ctx) settle() (problems []string) {
-	m := c.VM
+func describePanic(r any) (string, string) {
+	f, ok := r.(failure)
 
-	if err := m.Responds(time.Minute); err != nil {
-		c.spoil("Windows went down")
-
-		problems = append(problems, err.Error())
-		var analysis string
-
-		if len(m.Crashes()) > 0 {
-			analysis, err = m.Autopsy()
-		} else if m.Up() == nil { // it hangs
-			problems = append(problems, m.Diagnose("hang"))
-			analysis, err = m.CrashDump("!locks", "!stacks 2")
-		} else {
-			err = errors.New("no crash to look at")
-		}
-
-		if err != nil {
-			problems = append(problems, "no analysis: "+err.Error())
-		}
-
-		problems = append(problems, report.Tail(analysis, 6000))
-		_ = os.WriteFile(filepath.Join(c.Env.Work, "crash_"+filepath.Base(c.Work)+".txt"), []byte(analysis), 0o644)
-		_ = c.runDeferred() // (for what they do on the host: in the guest there's nothing to clean up any more)
-
-		return append(problems, c.stopCaches()...)
+	if !ok {
+		return statusError, fmt.Sprintf("%v\n%s", r, debug.Stack())
 	}
 
-	problems = c.cleanup()
-
-	if crashes := m.Crashes(); len(crashes) > 0 {
-		problems = append(problems, "Windows crashed during the test: "+strings.Join(crashes, "; "))
+	if f.isErr {
+		return statusError, f.message
 	}
 
-	return problems
+	return statusFail, f.message
 }
 
-// ready gives the test a Windows that is as it needs it.
-func (e *Env) ready(t *Test) error {
+// prepareWindows gives the test a Windows that is as it needs it.
+func (e *Env) prepareWindows(t *Test) error {
 	memory := max(t.Memory, DefaultMemory)
 
 	switch top := e.VM.Written(); {
@@ -206,7 +108,7 @@ func (e *Env) ready(t *Test) error {
 		e.spoil(e.VM.Up().Error())
 	}
 
-	if p := e.profileOf(t); !reflect.DeepEqual(p, e.current) {
+	if p := e.getProfile(t); !reflect.DeepEqual(p, e.current) {
 		return e.Use(p)
 	}
 
@@ -227,22 +129,22 @@ func (e *Env) ready(t *Test) error {
 	return nil
 }
 
-// newCtx makes what a test gets, with an empty directory for its files.
-func (e *Env) newCtx(inst Instance, name string) *Ctx {
-	seed := e.Seed + uint64(idNum(inst.Test.ID))*7919
+// createCtx makes what a test gets, with an empty directory for its files.
+func (e *Env) createCtx(inst Instance, name string) *Ctx {
+	seed := e.Seed + uint64(parseIDNumber(inst.Test.ID))*7919
 
 	if !inst.Test.RawBlock {
 		seed += 1000003
 	}
 
 	c := &Ctx{
-		Env:  e,
-		Test: inst.Test,
-		Enc:  inst.Enc,
-		FS:   inst.FS,
-		G:    e.VM.Guest,
-		Seed: seed,
-		Work: filepath.Join(e.Work, "t", safeName(name)),
+		Env:   e,
+		Test:  inst.Test,
+		Enc:   inst.Enc,
+		FS:    inst.FS,
+		Guest: e.VM.Guest,
+		Seed:  seed,
+		Work:  filepath.Join(e.Work, "t", safeName(name)),
 	}
 
 	e.pruneFailedWork(minWork)
@@ -256,148 +158,93 @@ func (e *Env) newCtx(inst Instance, name string) *Ctx {
 	return c
 }
 
+// runOne runs a test in a Windows that suits it, cleans up after it and logs how it went.
 func (e *Env) runOne(inst Instance, label string) Result {
 	name := inst.Name() + label
 
 	report.Logf("===== %s: %s", name, inst.Test.Title)
 
-	c := e.newCtx(inst, name)
-	t0, before := time.Now(), written()
-	status, msg := "ERROR", ""
+	c := e.createCtx(inst, name)
+	started, writtenBefore := time.Now(), countWritten()
 	peakUsage := e.watchUsage(c.Work)
-
-	if err := e.ready(inst.Test); err != nil {
-		msg = "starting the VM: " + err.Error()
-
-		e.spoil(msg)
-	} else {
-		status, msg = c.execute()
-	}
-
-	if problems := c.settle(); len(problems) > 0 {
-		if status == "PASS" {
-			status = "FAIL"
-		}
-
-		msg = strings.TrimSpace(msg + "\n" + strings.Join(problems, "\n"))
-	}
-
-	if len(e.VM.Events) > 0 {
-		msg = strings.TrimSpace(msg + "\n" + strings.Join(e.VM.Events, "\n"))
-		e.VM.Events = nil
-	}
-
+	status, message := e.runInWindows(c)
 	peak := peakUsage()
-	note := fmt.Sprintf("%.0f MiB of test disks", float64(peak.work)/(1<<20))
-
-	if status == "PASS" {
-		_ = os.RemoveAll(c.Work)
-	} else {
-		note += " kept in " + c.Work
-	}
-
-	note += fmt.Sprintf(", %d MiB on C:", peak.top>>20)
-
-	if n := written() - before; n > 256<<20 {
-		note += fmt.Sprintf(", %d MiB written to the host's SSDs", n>>20)
-	}
-
-	switch {
-	case status != "PASS":
-		e.spoil("the last test failed")
-	case inst.Test.Reboots:
-		e.spoil("the last test changed Windows")
-	case !e.OneWindows:
-		e.spoil("each test gets its own")
-	}
-
-	dt := time.Since(t0)
-
-	report.Logf("%s", strings.TrimSpace(fmt.Sprintf("===== %s: %s (%.0f s, %s)\n%s", name, status, dt.Seconds(), note, msg)))
-
-	r := Result{
+	result := Result{
 		Test:    name,
 		Layer:   inst.LayerLabel(),
 		Enc:     inst.Enc.Name(),
 		Title:   inst.Test.Title,
 		Status:  status,
-		Seconds: int(dt.Seconds()),
+		Seconds: int(time.Since(started).Seconds()),
 		WorkMiB: int(peak.work >> 20),
-		Message: msg,
+		Message: message,
 	}
 
 	if inst.FS != nil {
-		r.FS = inst.FS.Name()
+		result.FS = inst.FS.Name()
 	}
 
-	return r
+	note := describeUsage(peak, countWritten()-writtenBefore)
+
+	if status == statusPass {
+		_ = os.RemoveAll(c.Work)
+	} else {
+		note += ", test disks kept in " + c.Work
+	}
+
+	e.spoilAfter(inst.Test, status)
+
+	report.Logf("%s", strings.TrimSpace(fmt.Sprintf("===== %s: %s (%d s, %s)\n%s", name, status, result.Seconds, note, message)))
+
+	return result
 }
 
-func safeName(s string) string {
-	return strings.NewReplacer("[", "_", "]", "", "@", "_", "+", "_").Replace(s)
+// runInWindows returns how the test ended and all that went wrong, in it or after it.
+func (e *Env) runInWindows(c *Ctx) (string, string) {
+	status, message := statusError, ""
+
+	if err := e.prepareWindows(c.Test); err != nil {
+		message = "starting the VM: " + err.Error()
+
+		e.spoil(message)
+	} else {
+		status, message = c.execute()
+	}
+
+	problems := c.settle()
+
+	if len(problems) > 0 && status == statusPass {
+		status = statusFail
+	}
+
+	problems = append(problems, e.VM.Events...)
+	e.VM.Events = nil
+
+	return status, strings.TrimSpace(message + "\n" + strings.Join(problems, "\n"))
 }
 
-// RunInstances executes instances sequentially, persisting results.json after each one.
-func (e *Env) RunInstances(insts []Instance, o Options, prior []Result) ([]Result, error) {
-	results := prior
-
-	if len(insts) == 0 {
-		return results, nil
+// spoilAfter decides whether the next test can have the same Windows.
+func (e *Env) spoilAfter(test *Test, status string) {
+	switch {
+	case status != statusPass:
+		e.spoil("the last test failed")
+	case test.Reboots:
+		e.spoil("the last test changed Windows")
+	case !e.OneWindows:
+		e.spoil("each test gets its own")
 	}
-
-	// (without Windows or the drivers there's no need to try them all)
-	if err := e.Use(e.profileOf(insts[0].Test)); err != nil {
-		return results, err
-	}
-
-	for _, inst := range insts {
-		if err := e.checkHost(); err != nil {
-			e.Stopped = err
-
-			report.Logf("stopping: %v", err)
-
-			break
-		}
-
-		r := e.runOne(inst, o.Label)
-		results = append(results, r)
-
-		e.saveResults(results)
-
-		if r.Status != "PASS" && !o.KeepGoing {
-			break
-		}
-	}
-
-	return results, nil
 }
 
-func (e *Env) saveResults(results []Result) {
-	b, _ := json.MarshalIndent(results, "", "  ")
-	_ = os.WriteFile(filepath.Join(e.Work, "results.json"), b, 0o644)
+func describeUsage(peak usage, writtenToSSD int64) string {
+	text := fmt.Sprintf("%d MiB of test disks, %d MiB on C:", peak.work>>20, peak.top>>20)
+
+	if writtenToSSD > 256<<20 {
+		text += fmt.Sprintf(", %d MiB written to the host's SSDs", writtenToSSD>>20)
+	}
+
+	return text
 }
 
-// Summary logs a tabular summary of all results and returns the count of non-PASS tests.
-func Summary(results []Result, started time.Time) int {
-	report.Logf("===== summary")
-
-	bad := 0
-
-	for _, r := range results {
-		report.Logf("%-24s %-5s %5d s %6d MiB  %s", r.Test, r.Status, r.Seconds, r.WorkMiB, report.Head(r.Title, 120))
-	}
-
-	for _, r := range results {
-		if r.Status != "PASS" {
-			bad++
-
-			if r.Message != "" {
-				report.Logf("%s: %s", r.Test, report.Tail(r.Message, 3000))
-			}
-		}
-	}
-
-	report.Logf("%d/%d passed in %.0f min", len(results)-bad, len(results), time.Since(started).Minutes())
-
-	return bad
+func safeName(name string) string {
+	return strings.NewReplacer("[", "_", "]", "", "@", "_", "+", "_").Replace(name)
 }

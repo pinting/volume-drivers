@@ -81,14 +81,14 @@ func oplocks(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "f35", Size: 256 * MiB, NVMe: fsxOnNVMe(c)})
 	const ref = `C:\opt\oplocks`
 
-	c.Defer(func() { c.PS("Remove-Item -Recurse -Force "+ref, time.Minute) })
+	c.Defer(func() { c.RunPS("Remove-Item -Recurse -Force "+ref, time.Minute) })
 
 	// run returns what failed in every run of a kind's tests, and how many tests there are
 	run := func(root, kind string) (failed map[string]string, total int) {
 		for i := range oplockRuns {
 			dir := fmt.Sprintf(`%s\%s%d`, root, kind, i) // (the program's own directory is named after the second)
 
-			c.MustPS(fmt.Sprintf("New-Item -ItemType Directory -Force '%s' | Out-Null", dir), time.Minute)
+			c.MustRunPS(fmt.Sprintf("New-Item -ItemType Directory -Force '%s' | Out-Null", dir), time.Minute)
 
 			res := WinBtrfsTests(c, "oplock_"+kind, dir)
 			total = max(total, len(res))

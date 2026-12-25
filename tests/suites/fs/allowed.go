@@ -52,7 +52,7 @@ func newLowresContainer(c *harness.Ctx, name string, ct *luks.Container) *lowres
 	c.ProtectHeader(ct)
 
 	return &lowresContainer{c: c, ct: ct, dev: fmt.Sprintf("disk%d", c.Attach(name, ct.Path, harness.DiskOpts{})),
-		letter: c.Letter(), failures: allowed{}}
+		letter: c.NextLetter(), failures: allowed{}}
 }
 
 func (l *lowresContainer) winluks(args string, o vm.WinluksOpts) error {

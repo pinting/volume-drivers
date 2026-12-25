@@ -94,7 +94,7 @@ func (m *Machine) BuildBase(iso, agentExe string) error {
 			return err
 		}
 
-		out, err := g.MustPS(string(text), 2*time.Hour)
+		out, err := g.MustRunPS(string(text), 2*time.Hour)
 
 		report.Logf("%s", strings.ReplaceAll(strings.TrimSpace(out), "\r", ""))
 
@@ -116,7 +116,7 @@ func (m *Machine) BuildBase(iso, agentExe string) error {
 		}
 	}
 
-	out, err := g.MustPS(`$os = Get-CimInstance Win32_OperatingSystem
+	out, err := g.MustRunPS(`$os = Get-CimInstance Win32_OperatingSystem
 "$($os.Caption) $([Environment]::OSVersion.Version): $([int](($os.TotalVisibleMemorySize - $os.FreePhysicalMemory) / 1024)) MiB of memory in use, " +
 "$(@(Get-Service | Where-Object Status -eq Running).Count) services, $(@(Get-Process).Count) processes, " +
 "$([int]((Get-Volume C).Size / 1MB - (Get-Volume C).SizeRemaining / 1MB)) MiB on C:"

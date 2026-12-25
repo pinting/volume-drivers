@@ -35,7 +35,7 @@ func failedAppend(c *harness.Ctx) {
 	at := int64(-1)
 
 	for off := int64(0); off < v.Size() && at < 0; off += 16 * mib {
-		b, err := v.HostRead(off, min(16*mib, v.Size()-off))
+		b, err := v.ReadOnHost(off, min(16*mib, v.Size()-off))
 
 		c.Must(err, "reading the file system")
 
@@ -55,7 +55,7 @@ func failedAppend(c *harness.Ctx) {
 	v.Insert()
 
 	size := func() string {
-		return strings.TrimSpace(c.PS(fmt.Sprintf(`(Get-Item '%s').Length`, v.Path("tail.bin")), time.Minute).Stdout)
+		return strings.TrimSpace(c.RunPS(fmt.Sprintf(`(Get-Item '%s').Length`, v.Path("tail.bin")), time.Minute).Stdout)
 	}
 
 	want := fmt.Sprint(len(files["tail.bin"]))
@@ -65,7 +65,7 @@ func failedAppend(c *harness.Ctx) {
 		length        int
 	}{{"cached", "None", 100}, {"write-through", "WriteThrough", 100}, {"a long one", "None", 3 * mib}} {
 		// typed: New-Object takes 'None' for useAsync = true, and such a stream sets the new size before it writes
-		out := c.PS(fmt.Sprintf(`$f = [IO.FileStream]::new('%[1]s', [IO.FileMode]::Open, [IO.FileAccess]::Write, [IO.FileShare]::ReadWrite, 1, [IO.FileOptions]::%[2]s)
+		out := c.RunPS(fmt.Sprintf(`$f = [IO.FileStream]::new('%[1]s', [IO.FileMode]::Open, [IO.FileAccess]::Write, [IO.FileShare]::ReadWrite, 1, [IO.FileOptions]::%[2]s)
 $null = $f.Seek(0, 'End'); $b = [byte[]]::new(%[3]d)
 try { $f.Write($b, 0, $b.Length); $f.Flush(); 'WRITTEN' } catch { "FAILED $($_.Exception.GetBaseException().HResult -band 0xffff)" }
 try { $f.Close() } catch { }; "LENGTH $((Get-Item '%[1]s').Length)"`, v.Path("tail.bin"), how.options, how.length), 5*time.Minute).Stdout

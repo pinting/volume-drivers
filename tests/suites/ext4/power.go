@@ -69,7 +69,7 @@ type powerOff struct {
 }
 
 func testHibernation(c *harness.Ctx) {
-	c.NeedHibernation()
+	c.RequireHibernation()
 
 	// an internal disk and a USB one
 	vols := []*sleeper{{id: "e18n"}, {id: "e18u"}}
@@ -95,7 +95,7 @@ func testHibernation(c *harness.Ctx) {
 
 		if resumed && p.tag == "s4" { // (a hybrid shutdown ended them)
 			for _, pid := range pids {
-				c.G.Kill(pid)
+				c.Guest.Kill(pid)
 			}
 		}
 
@@ -125,7 +125,7 @@ func (p powerOff) what(v *sleeper) string {
 // deleted file that is open, and changes that go on during the transition. It returns the processes that do that.
 func (p powerOff) keepBusy() (pids []int) {
 	for _, v := range p.vols {
-		p.MustPS(fmt.Sprintf(`$r = New-Object byte[] 8MB; (New-Object Random 5).NextBytes($r)
+		p.MustRunPS(fmt.Sprintf(`$r = New-Object byte[] 8MB; (New-Object Random 5).NextBytes($r)
 [IO.File]::WriteAllBytes('%[1]s:\old_%[2]s.bin', $r)
 [IO.File]::WriteAllText('%[1]s:\kept_%[2]s.txt', 'just before')
 [IO.Directory]::GetFileSystemEntries('%[1]s:\') | Out-Null`, v.letter, p.tag), 2*time.Minute)
@@ -142,7 +142,7 @@ func (p powerOff) keepBusy() (pids []int) {
 // cycle turns Windows off and on again; meanwhile another system changes the volumes, which must be clean then.
 // It says whether Windows resumed; else it booted afresh.
 func (p powerOff) cycle() (resumed bool) {
-	boot := p.BootTime()
+	boot := p.ReadBootTime()
 	var offErr error
 	_, err := p.VM.Hibernate(vm.Hibernation{Command: p.command,
 		AtPowerOff: func() (err error) {
@@ -165,7 +165,7 @@ func (p powerOff) cycle() (resumed bool) {
 	p.Expect(err == nil, "%v", err)
 	p.Expect(offErr == nil, "%v", offErr)
 
-	resumed = p.BootTime() == boot
+	resumed = p.ReadBootTime() == boot
 
 	p.Logf("E18 %s: Windows resumed: %v", p.tag, resumed)
 	p.Expect(resumed || p.tag == "hybrid", "E18 %s: Windows booted afresh instead of resuming", p.tag)
@@ -175,33 +175,33 @@ func (p powerOff) cycle() (resumed bool) {
 
 // expectLinuxChanges checks that Windows sees what linuxOn did, and not what it had cached.
 func (p powerOff) expectLinuxChanges(v *sleeper) {
-	got := p.MustPS(fmt.Sprintf(`"$(Test-Path '%[1]s:\old_%[2]s.bin') $((Get-Item '%[1]s:\from_%[2]s.txt').Length) " +
+	got := p.MustRunPS(fmt.Sprintf(`"$(Test-Path '%[1]s:\old_%[2]s.bin') $((Get-Item '%[1]s:\from_%[2]s.txt').Length) " +
 "$([IO.File]::ReadAllText('%[1]s:\linux_%[2]s\file.txt').StartsWith('linux %[2]s')) $([IO.File]::ReadAllText('%[1]s:\kept_%[2]s.txt'))"`,
 		v.letter, p.tag), 2*time.Minute)
 
 	want := fmt.Sprintf("False %d True just before", len("linux "+p.tag+"\n")*100000)
 
 	p.Expect(strings.TrimSpace(got) == want, "%s: Windows doesn't see what is on the disk: got %q, want %q\n%s",
-		p.what(v), report.Head(got, 200), want, report.Tail(ext4fs.ReadLog(p.G), 2000))
+		p.what(v), report.Head(got, 200), want, report.Tail(ext4fs.ReadLog(p.Guest), 2000))
 }
 
 // expectReadOnly checks that a volume mounted while hibernation is on can't be written to; mounted again with it off, it
 // can. The volume stays mounted like that.
 func (p powerOff) expectReadOnly(v *sleeper) {
 	try := func() string {
-		return strings.TrimSpace(p.PS(fmt.Sprintf(`try { [IO.File]::WriteAllText('%s:\try.txt', 'x'); 'written' } catch { 'refused' }`, v.letter), 2*time.Minute).Stdout)
+		return strings.TrimSpace(p.RunPS(fmt.Sprintf(`try { [IO.File]::WriteAllText('%s:\try.txt', 'x'); 'written' } catch { 'refused' }`, v.letter), 2*time.Minute).Stdout)
 	}
 
 	got := try()
 
 	p.Expect(got == "refused", "%s: writing with hibernation on: %s", p.what(v), got)
 	p.SetHibernation(false)
-	p.PS(fmt.Sprintf("fsutil volume dismount %s:", v.letter), 2*time.Minute)
+	p.RunPS(fmt.Sprintf("fsutil volume dismount %s:", v.letter), 2*time.Minute)
 
 	got = try()
 
 	p.Expect(got == "written", "%s: writing with hibernation off again: %s", p.what(v), got)
 	p.SetHibernation(true) // (for the other volume)
-	p.MustPS(fmt.Sprintf(`1..200 | %% { [IO.File]::WriteAllText("%[1]s:\after_%[2]s_$_.txt", "x" * 5000) }
+	p.MustRunPS(fmt.Sprintf(`1..200 | %% { [IO.File]::WriteAllText("%[1]s:\after_%[2]s_$_.txt", "x" * 5000) }
 Remove-Item -Recurse '%[1]s:\storm_%[2]s'`, v.letter, p.tag), 2*time.Minute)
 }

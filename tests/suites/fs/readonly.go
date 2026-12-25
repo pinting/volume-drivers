@@ -63,14 +63,14 @@ func testReadOnlyMounts(c *harness.Ctx, v *harness.Volume, sums image.Tree) {
 		diskNum := c.Attach("f9", v.Image, tc.diskOpts)
 
 		c.Open(fmt.Sprintf("disk%d", diskNum), pw, "--letter "+v.Letter+" "+tc.openArgs)
-		c.Expect(strings.Contains(c.Status(), "read-only"), "%s: status does not report read-only", tc.desc)
+		c.Expect(strings.Contains(c.ReadStatus(), "read-only"), "%s: status does not report read-only", tc.desc)
 
-		out := c.PS(fmt.Sprintf(`Set-Content %[1]s:\new.txt 'x' -ErrorAction SilentlyContinue; Test-Path %[1]s:\new.txt`, v.Letter), 0).Stdout
+		out := c.RunPS(fmt.Sprintf(`Set-Content %[1]s:\new.txt 'x' -ErrorAction SilentlyContinue; Test-Path %[1]s:\new.txt`, v.Letter), 0).Stdout
 
 		c.Expect(strings.Contains(out, "False"), "%s: allowed write to read-only volume", tc.desc)
 
 		for name, wantHash := range sums {
-			c.Expect(c.SHA(v.Path(name)) == wantHash, "%s: %s read back wrong", tc.desc, name)
+			c.Expect(c.HashFile(v.Path(name)) == wantHash, "%s: %s read back wrong", tc.desc, name)
 		}
 
 		c.Close(v.Letter + ":")
@@ -95,14 +95,14 @@ func testTrimPropagation(c *harness.Ctx, v *harness.Volume, sums image.Tree) {
 
 		c.Open(fmt.Sprintf("disk%d", diskNum), pw, args)
 
-		st := c.Status()
+		st := c.ReadStatus()
 
 		c.Expect(strings.Contains(st, "discards") == allow, "status discards mismatch (want %v):\n%s", allow, st)
 
 		unmaps, zeros, trims := trimmedByDelete(c, v, allow)
 
 		c.ExpectChkdsk(v.Letter)
-		c.Expect(c.SHA(v.Path("big.bin")) == sums["big.bin"], "big.bin damaged by TRIM")
+		c.Expect(c.HashFile(v.Path("big.bin")) == sums["big.bin"], "big.bin damaged by TRIM")
 		c.Close(v.Letter + ":")
 		c.Detach("f9")
 
@@ -126,7 +126,7 @@ func trimmedByDelete(c *harness.Ctx, v *harness.Volume, allow bool) (unmaps, zer
 	before, err := c.VM.BlockStats("f9")
 
 	c.Must(err, "block stats")
-	c.MustPS(harness.RenderPS(`
+	c.MustRunPS(harness.RenderPS(`
 $buf = New-Object byte[] 1048576
 (New-Object Random 5).NextBytes($buf)
 $f = [IO.File]::Create('{{path}}')
@@ -137,7 +137,7 @@ $f.Close()
 
 	zerosBefore = zeroBlocks(c, v)
 
-	c.MustPS(fmt.Sprintf(`Remove-Item %s`, v.Path("trimme.bin")), 2*time.Minute)
+	c.MustRunPS(fmt.Sprintf(`Remove-Item %s`, v.Path("trimme.bin")), 2*time.Minute)
 
 	patience := 45 * time.Second
 
@@ -146,13 +146,13 @@ $f.Close()
 	}
 
 	if wait.Until(patience, 5*time.Second, func() bool {
-		trims = luks.TrimCount(c.Status())
+		trims = luks.TrimCount(c.ReadStatus())
 
 		return trims > 0
 	}) {
 		time.Sleep(10 * time.Second) // for the rest of them
 
-		trims = luks.TrimCount(c.Status())
+		trims = luks.TrimCount(c.ReadStatus())
 	}
 
 	after, err := c.VM.BlockStats("f9")
@@ -178,6 +178,6 @@ func testPersistentAllowDiscardsFlag(c *harness.Ctx, v *harness.Volume) {
 	diskNum := c.Attach("f9", v.Image, harness.DiskOpts{})
 
 	c.Open(fmt.Sprintf("disk%d", diskNum), pw, "--letter "+v.Letter)
-	c.Expect(strings.Contains(c.Status(), "discards"), "persistent allow-discards LUKS2 header flag was ignored")
+	c.Expect(strings.Contains(c.ReadStatus(), "discards"), "persistent allow-discards LUKS2 header flag was ignored")
 	c.Close(v.Letter + ":")
 }

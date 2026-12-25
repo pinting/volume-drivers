@@ -32,7 +32,7 @@ func everyday(c *harness.Ctx) {
 
 	c.PushTree()
 
-	out := c.PS(fmt.Sprintf("$V = '%s:'; $Tools = '%s'\n%s", v.Letter, strings.TrimSuffix(c.Tool(""), `\`), everydayScript), 30*time.Minute).Stdout
+	out := c.RunPS(fmt.Sprintf("$V = '%s:'; $Tools = '%s'\n%s", v.Letter, strings.TrimSuffix(c.Tool(""), `\`), everydayScript), 30*time.Minute).Stdout
 
 	c.Logf("F29:\n%s", strings.TrimSpace(out))
 	c.Expect(strings.Contains(out, "EVERYDAY_DONE") && !strings.Contains(out, "FAIL"), "F29: %s", report.Tail(out, 4000))

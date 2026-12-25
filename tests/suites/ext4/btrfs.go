@@ -26,7 +26,7 @@ func init() {
 
 // btrfsState is what the installer leaves on the machine, one line per item.
 func btrfsState(c *harness.Ctx) string {
-	return strings.ReplaceAll(strings.TrimSpace(c.MustPS(`
+	return strings.ReplaceAll(strings.TrimSpace(c.MustRunPS(`
 'service ' + [bool](Get-Service btrfs -ErrorAction SilentlyContinue)
 foreach ($f in 'drivers\btrfs.sys','shellbtrfs.dll','ubtrfs.dll','mkbtrfs.exe') { "file $f " + (Test-Path "$env:SystemRoot\System32\$f") }
 'command ' + (Test-Path C:\opt\bin\btrfs.exe)
@@ -82,7 +82,7 @@ func (t btrfsInstaller) must(path string, args ...string) {
 
 // settings checks the uid, the gid, the permissions of new files and folders, and AllowRemovable.
 func (t btrfsInstaller) settings(when, want string) {
-	got := strings.TrimSpace(t.c.MustPS(`$p = Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\btrfs
+	got := strings.TrimSpace(t.c.MustRunPS(`$p = Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\btrfs
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 '{0} {1} {2} {3} {4}' -f (Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\btrfs\Mappings).$sid, (Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\btrfs\GroupMappings).$sid, [Convert]::ToString($p.DefaultFileMode, 8), [Convert]::ToString($p.DefaultDirMode, 8), $p.AllowRemovable`, time.Minute))
 
@@ -93,7 +93,7 @@ $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 func (t btrfsInstaller) prepare() {
 	c := t.c
 
-	c.Must(btrfsfs.PushInstaller(c.G, c.Root, `C:\inst\btrfs`), "pushing WinBtrfs")
+	c.Must(btrfsfs.PushInstaller(c.Guest, c.Root, `C:\inst\btrfs`), "pushing WinBtrfs")
 
 	if strings.Contains(btrfsState(c), "service True") { // (from tests of Btrfs)
 		t.must(`C:\opt\bin\uninstall-winbtrfs.bat`)
@@ -101,7 +101,7 @@ func (t btrfsInstaller) prepare() {
 	}
 
 	// The PATH has to go with the last tool. What the harness and WinExt4 have there is put aside meanwhile.
-	c.MustPS(`if (Test-Path C:\opt\bin) { Rename-Item C:\opt\bin bin.e20 }
+	c.MustRunPS(`if (Test-Path C:\opt\bin) { Rename-Item C:\opt\bin bin.e20 }
 $p = [Environment]::GetEnvironmentVariable('Path', 'Machine')
 [Environment]::SetEnvironmentVariable('Path', (($p -split ';' | Where-Object { $_ -and $_.TrimEnd('\') -ne 'C:\opt\bin' }) -join ';'), 'Machine')`, time.Minute)
 
@@ -113,10 +113,10 @@ func (t btrfsInstaller) install() {
 	// as uninstall.bat leaves it, if nobody has logged on after the restart
 	const runOnce = `HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce`
 
-	c.MustPS(`if (-not (Test-Path `+runOnce+`)) { New-Item `+runOnce+` | Out-Null }; Set-ItemProperty `+runOnce+` WinBtrfs 'cmd /c rem'`, time.Minute)
+	c.MustRunPS(`if (-not (Test-Path `+runOnce+`)) { New-Item `+runOnce+` | Out-Null }; Set-ItemProperty `+runOnce+` WinBtrfs 'cmd /c rem'`, time.Minute)
 	t.must(`C:\inst\btrfs\install.bat`, "<nul")
 	t.settings("after install.bat and Enter", "1000 1000 644 755 0")
-	c.Expect(strings.TrimSpace(c.PS(`(Get-Item `+runOnce+`).Property -contains 'WinBtrfs'`, time.Minute).Stdout) == "False",
+	c.Expect(strings.TrimSpace(c.RunPS(`(Get-Item `+runOnce+`).Property -contains 'WinBtrfs'`, time.Minute).Stdout) == "False",
 		"E20: install.bat left the removal of the device for the next logon")
 
 	t.expect("after installing", true)
@@ -130,9 +130,9 @@ func (t btrfsInstaller) install() {
 	c.Expect(rc != 0 && strings.Contains(out, "not permissions"), "E20: install.bat --dir-mode rwx: exit code %d\n%s", rc, out)
 	t.expect("after installing again", true)
 	expectLocked(c, "E20 after installing", makeLockUser(c), `C:\opt\bin`, `btrfs.exe`)
-	c.Expect(!strings.Contains(c.MustPS(`Test-Path C:\opt\bin\winbtrfs-setup`, time.Minute), "True"), "E20: install.bat left its temporary folder")
+	c.Expect(!strings.Contains(c.MustRunPS(`Test-Path C:\opt\bin\winbtrfs-setup`, time.Minute), "True"), "E20: install.bat left its temporary folder")
 	c.Must(c.VM.Reboot(), "rebooting")
-	c.Expect(strings.TrimSpace(c.MustPS(`(Get-Service btrfs).Status`, time.Minute)) == "Running", "E20: WinBtrfs doesn't run")
+	c.Expect(strings.TrimSpace(c.MustRunPS(`(Get-Service btrfs).Status`, time.Minute)) == "Running", "E20: WinBtrfs doesn't run")
 }
 
 // useVolume makes a volume with mkbtrfs.exe, checks whose its new files are, and returns the disk's image.
@@ -143,7 +143,7 @@ func (t btrfsInstaller) useVolume() (img string) {
 	c.Must(image.Sparse(img, 512<<20), "creating the disk")
 
 	n := c.Attach("e20", img, harness.DiskOpts{NVMe: true})
-	out := c.MustPS(fmt.Sprintf(`$ErrorActionPreference = 'Stop'
+	out := c.MustRunPS(fmt.Sprintf(`$ErrorActionPreference = 'Stop'
 Initialize-Disk %[1]d -PartitionStyle GPT
 $p = New-Partition -DiskNumber %[1]d -UseMaximumSize -AssignDriveLetter
 $l = $p.DriveLetter
@@ -175,7 +175,7 @@ public static string Owner(string name) {
 	c.Expect(len(got) > 1 && got[len(got)-2] == "file 1234 1234 600" && got[len(got)-1] == "dir 1234 1234 711",
 		"E20: owner and mode of new files after install.bat --uid 1234 --file-mode 0600 --dir-mode 711:\n%s", out)
 
-	c.MustPS(fmt.Sprintf("Set-Disk -Number %d -IsOffline $true", n), time.Minute)
+	c.MustRunPS(fmt.Sprintf("Set-Disk -Number %d -IsOffline $true", n), time.Minute)
 	c.Detach("e20")
 
 	return img
@@ -194,7 +194,7 @@ func (t btrfsInstaller) removableDisks(img string) {
 
 	c.Must(btrfsfs.Btrfs{}.Mkfs(plain, 128<<20, "E20C", 512, nil), "making a file system")
 
-	ct := c.ContainerWith("e20c", luks.Default(), 128<<20, plain, harness.Passphrase)
+	ct := c.CreateContainerWith("e20c", luks.Default(), 128<<20, plain, harness.Passphrase)
 
 	c.Open(fmt.Sprintf("disk%d", c.Attach("e20c", ct.Path, harness.DiskOpts{NVMe: true})), harness.Passphrase, "")
 	c.Expect(volumeOf(c, "Btrfs"), "E20: Btrfs in a container on an internal disk isn't mounted")

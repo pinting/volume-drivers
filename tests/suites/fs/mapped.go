@@ -36,7 +36,7 @@ var mappedStep = regexp.MustCompile(`(?m)^(.+): error (\d+), (\d+) of \d+ pages 
 func mappedDeleted(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "f31", Size: 700 * MiB, NVMe: fsxOnNVMe(c)})
 	before := freeSpace(c, v)
-	out := c.PS(fmt.Sprintf("%s mapped %s 2>&1 | Out-String", c.Tool("shared.exe"), v.Path("")), 10*time.Minute).Stdout
+	out := c.RunPS(fmt.Sprintf("%s mapped %s 2>&1 | Out-String", c.Tool("shared.exe"), v.Path("")), 10*time.Minute).Stdout
 
 	c.Logf("F31:\n%s", strings.TrimSpace(out))
 
@@ -72,7 +72,7 @@ func mappedDeleted(c *harness.Ctx) {
 }
 
 func freeSpace(c *harness.Ctx, v *harness.Volume) int64 {
-	n, err := strconv.ParseInt(strings.TrimSpace(c.MustPS(fmt.Sprintf("([IO.DriveInfo]'%s:').AvailableFreeSpace", v.Letter), time.Minute)), 10, 64)
+	n, err := strconv.ParseInt(strings.TrimSpace(c.MustRunPS(fmt.Sprintf("([IO.DriveInfo]'%s:').AvailableFreeSpace", v.Letter), time.Minute)), 10, 64)
 
 	c.Must(err, "reading the free space")
 
@@ -87,22 +87,22 @@ func pulledWhileRead(c *harness.Ctx) {
 	rng := rand.New(rand.NewPCG(c.Seed, 32))
 	v := c.NewVolume(harness.VolumeSpec{ID: "f32", Size: 512 * MiB})
 
-	c.MustPS(fmt.Sprintf(`for ($i = 0; $i -lt %d; $i++) { [IO.File]::WriteAllText("%s:\f$i", "file $i".PadRight(5000)) }`, files, v.Letter), 2*time.Minute)
+	c.MustRunPS(fmt.Sprintf(`for ($i = 0; $i -lt %d; $i++) { [IO.File]::WriteAllText("%s:\f$i", "file $i".PadRight(5000)) }`, files, v.Letter), 2*time.Minute)
 	v.Remount()
 	c.Spawn(fmt.Sprintf(`%s readers %s %d 1 %d`, c.Tool("shared.exe"), v.Path(""), files, rounds*30), c.Tool("readers.txt"))
 
-	defer c.PS("Stop-Process -Name shared -Force -ErrorAction SilentlyContinue", time.Minute)
+	defer c.RunPS("Stop-Process -Name shared -Force -ErrorAction SilentlyContinue", time.Minute)
 
 	for round := 0; round < rounds; round++ {
 		time.Sleep(time.Duration(rng.IntN(1200)) * time.Millisecond)
 		v.Unplug()
-		c.MustPS("'still there'", time.Minute)
+		c.MustRunPS("'still there'", time.Minute)
 		v.Insert()
 	}
 
-	c.PS("Stop-Process -Name shared -Force", time.Minute)
+	c.RunPS("Stop-Process -Name shared -Force", time.Minute)
 
-	out := strings.TrimSpace(c.MustPS(fmt.Sprintf(`$lost = 0
+	out := strings.TrimSpace(c.MustRunPS(fmt.Sprintf(`$lost = 0
 for ($i = 0; $i -lt %d; $i++) { try { if ([IO.File]::ReadAllText("%s:\f$i") -ne "file $i".PadRight(5000)) { $lost++ } } catch { $lost++ } }
 "lost $lost"`, files, v.Letter), 2*time.Minute))
 

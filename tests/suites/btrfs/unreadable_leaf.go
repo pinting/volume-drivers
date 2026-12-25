@@ -101,7 +101,7 @@ func unreadableLeaf(c *harness.Ctx) {
 	const blocks, names = 1500, 900
 	a := &leafTest{array: newArray(c, "b22", "single", 1), count: fmt.Sprint(names)}
 
-	c.MustPS(fmt.Sprintf(`$ErrorActionPreference = 'Stop'
+	c.MustRunPS(fmt.Sprintf(`$ErrorActionPreference = 'Stop'
 $f = [IO.File]::Create('%[1]s:\many.bin'); fsutil sparse setflag %[1]s:\many.bin | Out-Null
 $b = New-Object byte[] 4096; $r = New-Object Random %[2]d
 for ($i = 0; $i -lt %[3]d; $i++) { $r.NextBytes($b); $f.Position = $i * 8192; $f.Write($b, 0, 4096) }
@@ -143,7 +143,7 @@ for ($i = 0; $i -lt %[4]d; $i++) { [IO.File]::WriteAllText(('%[1]s:\names\a file
 
 // look reads the file and lists the folder: the hash and the number of files, or "ERROR".
 func (a *leafTest) look() (hash, count string) {
-	out := a.c.PS(fmt.Sprintf(`try { $s = [IO.File]::OpenRead('%[1]s:\many.bin'); (([Security.Cryptography.SHA256]::Create().ComputeHash($s)) | ForEach-Object { $_.ToString('x2') }) -join ''; $s.Close() } catch { 'ERROR' }
+	out := a.c.RunPS(fmt.Sprintf(`try { $s = [IO.File]::OpenRead('%[1]s:\many.bin'); (([Security.Cryptography.SHA256]::Create().ComputeHash($s)) | ForEach-Object { $_.ToString('x2') }) -join ''; $s.Close() } catch { 'ERROR' }
 try { "$([IO.Directory]::GetFiles('%[1]s:\names').Count)" } catch { 'ERROR' }`, a.letter), 5*time.Minute).Stdout
 
 	f := strings.Fields(out)
@@ -188,7 +188,7 @@ func (a *leafTest) withoutLeaf(what string, l *leaf, hash, count string) {
 	}
 
 	if what == "the end of the tree" {
-		out := strings.TrimSpace(c.PS(fmt.Sprintf(`try { [IO.File]::WriteAllText('%s:\new.txt', 'x'); 'written' } catch { 'refused' }`, a.letter), time.Minute).Stdout)
+		out := strings.TrimSpace(c.RunPS(fmt.Sprintf(`try { [IO.File]::WriteAllText('%s:\new.txt', 'x'); 'written' } catch { 'refused' }`, a.letter), time.Minute).Stdout)
 
 		c.Expect(out == "refused", "B22: a file is made, though it isn't known which numbers are free: %s", out)
 	}
@@ -197,7 +197,7 @@ func (a *leafTest) withoutLeaf(what string, l *leaf, hash, count string) {
 	a.works()
 	a.forget()
 	a.whole(what + " can be read again")
-	c.MustPS(fmt.Sprintf(`[IO.File]::WriteAllText('%[1]s:\after.txt', 'x'); Remove-Item %[1]s:\after.txt; Write-VolumeCache %[1]s`, a.letter), time.Minute)
+	c.MustRunPS(fmt.Sprintf(`[IO.File]::WriteAllText('%[1]s:\after.txt', 'x'); Remove-Item %[1]s:\after.txt; Write-VolumeCache %[1]s`, a.letter), time.Minute)
 	a.checkMedium(what)
 }
 

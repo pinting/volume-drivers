@@ -108,7 +108,7 @@ func testExtentFiles(c *harness.Ctx) {
 
 	defer os.Remove(disk)
 
-	c.MustPS(harness.RenderPS(verifyUnwrittenPS, map[string]string{"l": letter}), 2*time.Minute)
+	c.MustRunPS(harness.RenderPS(verifyUnwrittenPS, map[string]string{"l": letter}), 2*time.Minute)
 
 	for _, mode := range []string{"holes", "truncate", "frag", "16t"} {
 		e4test(c, "_OK", fmt.Sprintf(`files %s:\ %s`, letter, mode), 10*time.Minute)
@@ -129,7 +129,7 @@ func testIndirectBlockFiles(c *harness.Ctx) {
 	fs.FsxSmall(c, letter+":")
 
 	// (NTFS itself fails this one: it shows such bytes)
-	tail := c.PS(fmt.Sprintf(`%s tail %s:\tail.bin 2>&1 | Out-String`, c.Tool("fsx.exe"), letter), time.Minute).Stdout
+	tail := c.RunPS(fmt.Sprintf(`%s tail %s:\tail.bin 2>&1 | Out-String`, c.Tool("fsx.exe"), letter), time.Minute).Stdout
 
 	c.Expect(strings.Contains(tail, "TAIL_OK"), "E5: bytes past a file's end show when it grows:\n%s", tail)
 	dismountAndVerify(c, "e5b", diskNum, letter, disk, "E5 1k indirect", nil, 512)

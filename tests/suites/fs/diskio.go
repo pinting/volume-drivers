@@ -41,7 +41,7 @@ var (
 func diskio(c *harness.Ctx) {
 	bin := c.FetchSuite("fetch-hlk-storage.sh", "hlk-storage/bin/WTTlogcm.dll")
 
-	c.Must(c.G.PushTree(filepath.Dir(bin), hlkGuest), "pushing HLK DiskIO")
+	c.Must(c.Guest.PushTree(filepath.Dir(bin), hlkGuest), "pushing HLK DiskIO")
 
 	v := c.NewVolume(harness.VolumeSpec{
 		ID:     "f16",
@@ -58,7 +58,7 @@ New-Item -ItemType Directory -Force '{{dir}}' | Out-Null
 New-SmbShare -Name wldiskio -Path '{{dir}}' -FullAccess Everyone | Out-Null
 `, map[string]string{"dir": v.Path("dio")})
 
-	c.MustPS(setupShare, 5*time.Minute)
+	c.MustRunPS(setupShare, 5*time.Minute)
 
 	var problems []string
 
@@ -68,7 +68,7 @@ New-SmbShare -Name wldiskio -Path '{{dir}}' -FullAccess Everyone | Out-Null
 		}
 	}
 
-	c.PS(fmt.Sprintf("Remove-SmbShare -Name wldiskio -Force; Get-ChildItem %s -ErrorAction SilentlyContinue | Remove-Item -Force",
+	c.RunPS(fmt.Sprintf("Remove-SmbShare -Name wldiskio -Force; Get-ChildItem %s -ErrorAction SilentlyContinue | Remove-Item -Force",
 		v.Path("dio")), 5*time.Minute)
 
 	v.Finish()
@@ -89,7 +89,7 @@ func runDiskIOPass(c *harness.Ctx, v *harness.Volume, idx int, args string) stri
 	cmd := fmt.Sprintf(`cd /d %s && DiskIO.exe /d \\localhost\wldiskio\ %s /t %d /c %s > %s 2>&1`,
 		hlkGuest, args, diskioSeconds, diskioScenarios, outFile)
 
-	_, err := c.G.RunInteractive(cmd, false, time.Minute)
+	_, err := c.Guest.RunInteractive(cmd, false, time.Minute)
 
 	c.Must(err, "starting DiskIO")
 
@@ -97,7 +97,7 @@ func runDiskIOPass(c *harness.Ctx, v *harness.Volume, idx int, args string) stri
 	how := "didn't end in time"
 
 	wait.Until(3*diskioSeconds*time.Second+15*time.Minute, 5*time.Second, func() bool {
-		out = c.Text(outFile)
+		out = c.ReadText(outFile)
 
 		switch {
 		case strings.Contains(out, "Start Test: Butterfly"):
@@ -113,12 +113,12 @@ func runDiskIOPass(c *harness.Ctx, v *harness.Volume, idx int, args string) stri
 		return true
 	})
 
-	c.PS("Stop-Process -Name DiskIO -Force -ErrorAction SilentlyContinue", time.Minute)
+	c.RunPS("Stop-Process -Name DiskIO -Force -ErrorAction SilentlyContinue", time.Minute)
 	// the test file of a DiskIO stopped at butterfly seeks stays: the next pass gets the space back
-	c.PS(fmt.Sprintf(`for ($i = 0; $i -lt 30; $i++) { Get-ChildItem '%s' -Filter 'testfile_*' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue; if (!(Get-ChildItem '%[1]s' -Filter 'testfile_*' -ErrorAction SilentlyContinue)) { break }; Start-Sleep 1 }`,
+	c.RunPS(fmt.Sprintf(`for ($i = 0; $i -lt 30; $i++) { Get-ChildItem '%s' -Filter 'testfile_*' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue; if (!(Get-ChildItem '%[1]s' -Filter 'testfile_*' -ErrorAction SilentlyContinue)) { break }; Start-Sleep 1 }`,
 		v.Path("dio")), 2*time.Minute)
 
-	out = c.Text(outFile)
+	out = c.ReadText(outFile)
 	passed := strings.Count(out, "Result: Pass")
 	failed := diskioFailRE.FindAllString(out, -1)
 

@@ -45,7 +45,7 @@ const slowest = 0.1
 // runs: P1's columns are measured one after the other, and the buffered rows move with the
 // guest's memory state between them by more than the drivers differ.
 func benchAB(c *harness.Ctx) {
-	rounds := harness.EnvInt("AB_ROUNDS", 6)
+	rounds := harness.GetEnvInt("AB_ROUNDS", 6)
 	v := c.NewVolume(harness.VolumeSpec{ID: "p2v", Size: benchDisk, NVMe: true, Label: "BENCH", Preallocate: true})
 	img := c.Path("p2p.img")
 
@@ -53,9 +53,9 @@ func benchAB(c *harness.Ctx) {
 	c.Must(image.Preallocate(img), "preallocating the plain image")
 
 	disk := c.Attach("p2p", img, harness.DiskOpts{NVMe: true, NoDiscard: true})
-	pl := c.Letter()
+	pl := c.NextLetter()
 
-	c.MustPS(fmt.Sprintf(`$ErrorActionPreference='Stop'; Initialize-Disk -Number %d -PartitionStyle GPT; New-Partition -DiskNumber %d -UseMaximumSize -DriveLetter %s | Format-Volume -FileSystem NTFS -NewFileSystemLabel PLAIN -Confirm:$false | Out-Null`, disk, disk, pl), 5*time.Minute)
+	c.MustRunPS(fmt.Sprintf(`$ErrorActionPreference='Stop'; Initialize-Disk -Number %d -PartitionStyle GPT; New-Partition -DiskNumber %d -UseMaximumSize -DriveLetter %s | Format-Volume -FileSystem NTFS -NewFileSystemLabel PLAIN -Confirm:$false | Out-Null`, disk, disk, pl), 5*time.Minute)
 
 	res := map[string]map[string][]float64{"plain": {}, "this": {}}
 

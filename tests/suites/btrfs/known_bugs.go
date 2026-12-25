@@ -35,7 +35,7 @@ func knownBugs(c *harness.Ctx) {
 func staleTail(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "b8", Size: 200 * mib})
 
-	c.MustPS(fmt.Sprintf(`
+	c.MustRunPS(fmt.Sprintf(`
 $f = [IO.File]::Open('%s', 'Create', 'ReadWrite')
 $b = New-Object byte[] 20480
 for ($i = 0; $i -lt $b.Length; $i++) { $b[$i] = 0xAA }
@@ -48,7 +48,7 @@ $f.Close()`, v.Path("tail.bin")), time.Minute)
 	btrtest(c, "symwrite", v.Path("sym5"))
 	v.Remount()
 
-	out := strings.TrimSpace(c.MustPS(fmt.Sprintf(`$b = [IO.File]::ReadAllBytes('%s'); "$($b.Length) $(($b[17000..20479] | Where-Object { $_ }).Count)"`, v.Path("tail.bin")), time.Minute))
+	out := strings.TrimSpace(c.MustRunPS(fmt.Sprintf(`$b = [IO.File]::ReadAllBytes('%s'); "$($b.Length) $(($b[17000..20479] | Where-Object { $_ }).Count)"`, v.Path("tail.bin")), time.Minute))
 
 	c.Expect(out == "20480 0", "B8: stale data in a file cut short and extended: size and bytes of 3480 not zero: %s", out)
 	v.Eject()
@@ -60,7 +60,7 @@ func newStressed(c *harness.Ctx, id, options string) (v *harness.Volume, out str
 	v = c.NewVolume(harness.VolumeSpec{ID: id, Size: 1 << 30})
 
 	btrtest(c, "subvol", v.Letter+`:\ work`)
-	c.MustPS(fmt.Sprintf(`New-Item -ItemType Directory %s:\snaps | Out-Null`, v.Letter), time.Minute)
+	c.MustRunPS(fmt.Sprintf(`New-Item -ItemType Directory %s:\snaps | Out-Null`, v.Letter), time.Minute)
 
 	out, ok = tryBtrtest(c, "stress", fmt.Sprintf(`%[1]s:\work %[1]s:\snaps %[2]d %[3]s`, v.Letter, c.Seed, options))
 

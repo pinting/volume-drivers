@@ -38,7 +38,7 @@ func (r raid) id(test string) string {
 
 // tryBtrtest runs the guest tool, and says whether it succeeded.
 func tryBtrtest(c *harness.Ctx, command, args string) (out string, ok bool) {
-	out = strings.TrimSpace(c.PS(fmt.Sprintf(`cmd /c "%s %s %s 2>&1"`, c.Tool("btrtest.exe"), command, args), 20*time.Minute).Stdout)
+	out = strings.TrimSpace(c.RunPS(fmt.Sprintf(`cmd /c "%s %s %s 2>&1"`, c.Tool("btrtest.exe"), command, args), 20*time.Minute).Stdout)
 
 	return out, strings.Contains(out, strings.ToUpper(command)+"_OK")
 }
@@ -83,7 +83,7 @@ func hashes(c *harness.Ctx, letter string, names image.Tree) map[string]string {
 		quoted = append(quoted, vm.Quote(strings.ReplaceAll(n, "/", `\`)))
 	}
 
-	out := c.PS(fmt.Sprintf(`
+	out := c.RunPS(fmt.Sprintf(`
 $sha = [Security.Cryptography.SHA256]::Create(); $i = 0
 foreach ($n in %s) {
     try { $h = ($sha.ComputeHash([IO.File]::ReadAllBytes("%s:\$n")) | ForEach-Object { $_.ToString('x2') }) -join '' } catch { $h = 'ERROR' }
@@ -125,7 +125,7 @@ func expectFiles(c *harness.Ctx, letter string, want image.Tree, when string) {
 
 	name, _, _ := strings.Cut(bad[0], ": ")
 
-	c.Logf("%s, %s: %s", c.Test.ID, when, strings.TrimSpace(c.PS(fmt.Sprintf(
+	c.Logf("%s, %s: %s", c.Test.ID, when, strings.TrimSpace(c.RunPS(fmt.Sprintf(
 		`Get-ChildItem %[1]s:\ -ErrorVariable e -ErrorAction SilentlyContinue | ForEach-Object Name; "$e"; try { [void][IO.File]::ReadAllBytes('%[1]s:\%[2]s') } catch { "$_" }`,
 		letter, strings.ReplaceAll(name, "/", `\`)), time.Minute).Stdout))
 
@@ -150,7 +150,7 @@ if (-not (Test-Path %[1]s:\)) { throw 'the volume %[1]s: is not there' }
 `
 
 func awaitVolume(c *harness.Ctx, letter string) {
-	c.MustPS(fmt.Sprintf(awaitVolumePS, letter), 2*time.Minute)
+	c.MustRunPS(fmt.Sprintf(awaitVolumePS, letter), 2*time.Minute)
 }
 
 // putFiles copies files into folders of a volume ("" is its root), over those that are there, and flushes it.
@@ -162,8 +162,8 @@ func putFiles(c *harness.Ctx, letter string, files image.Files, folders ...strin
 
 	defer os.RemoveAll(dir)
 
-	c.Must(c.G.PushTree(dir, inGuest), "pushing files")
-	c.MustPS(fmt.Sprintf(`foreach ($d in '%[2]s') { robocopy %[1]s "%[3]s:\$d" /E /IS /IT /IM /R:0 /W:0 /NFL /NDL /NJH /NP | Out-Null; if ($LASTEXITCODE -ge 8) { throw "robocopy: $LASTEXITCODE" } }
+	c.Must(c.Guest.PushTree(dir, inGuest), "pushing files")
+	c.MustRunPS(fmt.Sprintf(`foreach ($d in '%[2]s') { robocopy %[1]s "%[3]s:\$d" /E /IS /IT /IM /R:0 /W:0 /NFL /NDL /NJH /NP | Out-Null; if ($LASTEXITCODE -ge 8) { throw "robocopy: $LASTEXITCODE" } }
 Remove-Item -Recurse -Force %[1]s; Write-VolumeCache %[3]s -ErrorAction Stop; exit 0`, inGuest, strings.Join(folders, "', '"), letter), 5*time.Minute)
 }
 

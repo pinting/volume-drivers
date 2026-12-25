@@ -77,7 +77,7 @@ func (Ext4) Cleanup(g *vm.Guest, expectCorruption bool) (string, []string) {
 // MountOwnVolume brings the disk online, waits for WinExt4's volume provider to mount
 // partition part, and reassigns its drive letter to letter.
 func (Ext4) MountOwnVolume(g *vm.Guest, disk, part int, letter string) error {
-	if _, err := g.MustPS(fmt.Sprintf("Set-Disk -Number %d -IsOffline $false -ErrorAction SilentlyContinue", disk), 5*time.Minute); err != nil {
+	if _, err := g.MustRunPS(fmt.Sprintf("Set-Disk -Number %d -IsOffline $false -ErrorAction SilentlyContinue", disk), 5*time.Minute); err != nil {
 		return err
 	}
 
@@ -98,7 +98,7 @@ func (Ext4) MountOwnVolume(g *vm.Guest, disk, part int, letter string) error {
 
 		fmt.Fprintf(&sb, "mountvol %s: '%s'; \"create %s: rc=$LASTEXITCODE\"\n", letter, vol.GUID, letter)
 
-		r, err := g.PS(sb.String(), time.Minute)
+		r, err := g.RunPS(sb.String(), time.Minute)
 
 		if err != nil {
 			return err
@@ -109,7 +109,7 @@ func (Ext4) MountOwnVolume(g *vm.Guest, disk, part int, letter string) error {
 
 	if err := g.WaitDrive(letter, 30*time.Second); err != nil {
 		return fmt.Errorf("%w after moving the letter of disk %d part %d:\n%s\n%s\n%s", err, disk, part, moveOut,
-			g.Out(g.ToolDir+`\e4diag.exe volumes; mountvol | Select-Object -Last 12`, time.Minute), report.Tail(ReadLog(g), 2000))
+			g.ReadOutput(g.ToolDir+`\e4diag.exe volumes; mountvol | Select-Object -Last 12`, time.Minute), report.Tail(ReadLog(g), 2000))
 	}
 
 	return nil

@@ -93,7 +93,7 @@ func testNames(c *harness.Ctx) {
 
 	expectManifest(c, "E3 names", want, guestWalk(c, letter+`:\`))
 
-	out := c.PS(harness.RenderPS(namesCheckPS, map[string]string{"l": letter}), 5*time.Minute).Stdout
+	out := c.RunPS(harness.RenderPS(namesCheckPS, map[string]string{"l": letter}), 5*time.Minute).Stdout
 
 	for _, wantLine := range []string{
 		"exact=" + indexOf["case"],
@@ -175,7 +175,7 @@ func testLinks(c *harness.Ctx) {
 	copyDeviceNodeMetadata(want, got)
 	expectManifest(c, "E6 links", want, got)
 
-	out := c.PS(harness.RenderPS(linksCheckPS, map[string]string{"l": letter}), 5*time.Minute).Stdout
+	out := c.RunPS(harness.RenderPS(linksCheckPS, map[string]string{"l": letter}), 5*time.Minute).Stdout
 
 	for _, wantText := range []string{
 		"rel=target", "dirlink=through a link", "up=target", "relattr=", "ReparsePoint",

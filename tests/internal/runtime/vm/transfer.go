@@ -34,8 +34,8 @@ func (g *Guest) Fetch(path string) ([]byte, error) {
 	return b.Bytes(), err
 }
 
-// Text returns a guest text file's content ("" if there is none, or it can't be read).
-func (g *Guest) Text(path string) string {
+// ReadText returns a guest text file's content ("" if there is none, or it can't be read).
+func (g *Guest) ReadText(path string) string {
 	b, err := g.Fetch(path)
 
 	if err != nil {

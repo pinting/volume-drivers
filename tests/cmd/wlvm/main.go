@@ -283,7 +283,7 @@ func ps(m *vm.Machine, args []string) error {
 		script = string(b)
 	}
 
-	res, err := g.PS(script, *timeout)
+	res, err := g.RunPS(script, *timeout)
 
 	os.Stdout.WriteString(res.Stdout)
 	os.Stderr.WriteString(res.Stderr)

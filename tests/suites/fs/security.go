@@ -24,7 +24,7 @@ func init() {
 }
 
 func aclTest(c *harness.Ctx) {
-	user := c.StandardUser()
+	user := c.CreateStandardUser()
 	v := c.NewVolume(harness.VolumeSpec{ID: "f8", Size: 128 * MiB})
 	letter := v.Letter
 
@@ -35,10 +35,10 @@ icacls '{{l}}:\private' /inheritance:r /grant 'Administrators:(OI)(CI)F' 'SYSTEM
 Set-Content '{{l}}:\private\secret.txt' 'classified-4711'
 `, map[string]string{"l": letter})
 
-	c.MustPS(setupACLs, 5*time.Minute)
+	c.MustRunPS(setupACLs, 5*time.Minute)
 
 	runAsUser := func(script string) string {
-		r, err := user.PS(script, 2*time.Minute)
+		r, err := user.RunPS(script, 2*time.Minute)
 
 		c.Must(err, "running PowerShell as standard user")
 

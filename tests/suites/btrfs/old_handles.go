@@ -57,12 +57,12 @@ func oldHandles(c *harness.Ctx) {
 	// chunks over two disks, then one over three
 	a := newArray(c, "b27r", "raid0", 2)
 	fill := func(name string, size int) {
-		c.MustPS(fmt.Sprintf(`$b = New-Object byte[] 1MB; (New-Object Random 1).NextBytes($b); $f = [IO.File]::Create('%s:\%s')
+		c.MustRunPS(fmt.Sprintf(`$b = New-Object byte[] 1MB; (New-Object Random 1).NextBytes($b); $f = [IO.File]::Create('%s:\%s')
 for ($i = 0; $i -lt %d; $i++) { $f.Write($b, 0, $b.Length) }; $f.Close()`, a.letter, name, size), 5*time.Minute)
 	}
 
 	// Windows restarts a disk by itself, too, when it first sees it after a boot: it goes, and comes back at once
-	out := c.PS(fmt.Sprintf(`$id = @(Get-PnpDevice -PresentOnly | Where-Object InstanceId -like 'USBSTOR*WLB27RD1*').InstanceId
+	out := c.RunPS(fmt.Sprintf(`$id = @(Get-PnpDevice -PresentOnly | Where-Object InstanceId -like 'USBSTOR*WLB27RD1*').InstanceId
 pnputil /restart-device "$id" | Out-Null; "restarted: $LASTEXITCODE"
 $there = $false; $why = ''
 for ($i = 0; $i -lt 30 -and -not $there; $i++) { Start-Sleep 1; try { $there = Test-Path %s:\ } catch { $why = "$_" } }

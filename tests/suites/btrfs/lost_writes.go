@@ -49,7 +49,7 @@ func nodatacow(c *harness.Ctx) {
 		files[name] = bytes.Repeat([]byte{b}, piece*pieces)
 	}
 
-	c.MustPS(fmt.Sprintf(`
+	c.MustRunPS(fmt.Sprintf(`
 $ErrorActionPreference = 'Stop'
 $f = @{}
 foreach ($n in @('nocow\a.bin', 0xA1), @('nocow\b.bin', 0xB2), @('cow.bin', 0xC3)) {
@@ -73,7 +73,7 @@ $f.Values | ForEach-Object { $_[0].Close() }`, v.Letter, piece, pieces), 10*time
 			copy(files[name][w[0]:w[0]+w[1]], bytes.Repeat([]byte{value}, w[1]))
 		}
 
-		c.MustPS(fmt.Sprintf(`
+		c.MustRunPS(fmt.Sprintf(`
 $ErrorActionPreference = 'Stop'
 $b = New-Object byte[] %[5]d
 for ($i = 0; $i -lt $b.Length; $i++) { $b[$i] = %[4]d }
@@ -96,14 +96,14 @@ func manyLinks(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "b15", Size: 400 * mib, HostFiles: image.Files{"links/many.txt": []byte("one file")}})
 	files := image.Files{"links/many.txt": []byte("one file")}
 
-	c.MustPS("Write-VolumeCache "+v.Letter, time.Minute)
+	c.MustRunPS("Write-VolumeCache "+v.Letter, time.Minute)
 
 	// all of this is one commit: the files that follow have higher inode numbers than the one with the links
 	script := []string{"$ErrorActionPreference = 'Stop'", `Add-Type -Namespace W -Name K -MemberDefinition '[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern bool CreateHardLink(string n, string e, IntPtr s);'`,
 		fmt.Sprintf(`foreach ($i in 0..%d) { if (-not [W.K]::CreateHardLink("%[2]s:\links\%[3]s$i.txt", '%[2]s:\links\many.txt', 0)) { throw "link $i" } }`, links-1, v.Letter, long),
 		fmt.Sprintf(`mkdir %[1]s:\after | Out-Null; foreach ($i in 0..99) { [IO.File]::WriteAllText("%[1]s:\after\f$i.txt", "file $i") }`, v.Letter)}
 
-	c.MustPS(strings.Join(script, "\n"), 5*time.Minute)
+	c.MustRunPS(strings.Join(script, "\n"), 5*time.Minute)
 
 	for i := 0; i < links; i++ {
 		files[fmt.Sprintf("links/%s%d.txt", long, i)] = []byte("one file")
@@ -116,7 +116,7 @@ func manyLinks(c *harness.Ctx) {
 	check := func(when string) {
 		v.Remount()
 
-		p := image.Compare(files.Tree(), c.GuestTree(v.Letter+`:\`))
+		p := image.Compare(files.Tree(), c.HashGuestTree(v.Letter+`:\`))
 
 		c.Expect(len(p) == 0, "B15, %s: the files differ: %s", when, report.Head(strings.Join(p, "; "), 1500))
 	}
@@ -124,7 +124,7 @@ func manyLinks(c *harness.Ctx) {
 	check("220 links made")
 
 	// most of them deleted again, in no order, with other files made in the same commit
-	c.MustPS(fmt.Sprintf(`
+	c.MustRunPS(fmt.Sprintf(`
 $ErrorActionPreference = 'Stop'
 foreach ($i in 0..%[1]d) { $k = ($i * 37) %% %[2]d; if ($k %% 11) { [IO.File]::Delete("%[3]s:\links\%[4]s$k.txt") } }
 foreach ($i in 0..49) { [IO.File]::WriteAllText("%[3]s:\after\late$i.txt", "late $i") }`, links-1, links, v.Letter, long), 5*time.Minute)

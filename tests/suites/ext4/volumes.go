@@ -26,7 +26,7 @@ func waitExt4Volumes(c *harness.Ctx, diskNum, wantCount int, what string) map[in
 	var found map[int]ext4fs.Volume
 
 	wait.Until(2*time.Minute, 2*time.Second, func() bool {
-		vols, err := ext4fs.ListVolumes(c.G)
+		vols, err := ext4fs.ListVolumes(c.Guest)
 
 		c.Must(err, "listing WinExt4 volumes")
 
@@ -48,7 +48,7 @@ func waitExt4Volumes(c *harness.Ctx, diskNum, wantCount int, what string) map[in
 	})
 
 	c.Expect(len(found) == wantCount, "%s: WinExt4 mounted %d volume(s) on disk %d, want %d: %v\n%s",
-		what, len(found), diskNum, wantCount, found, report.Tail(ext4fs.ReadLog(c.G), 3000))
+		what, len(found), diskNum, wantCount, found, report.Tail(ext4fs.ReadLog(c.Guest), 3000))
 
 	for part, v := range found {
 		c.Expect(v.Letter() != "", "%s: partition %d (%s) got no drive letter", what, part, v.GUID)
@@ -70,12 +70,12 @@ func e4test(c *harness.Ctx, ok, args string, timeout time.Duration) string {
 func ejectAndDetach(c *harness.Ctx, id string) {
 	c.EjectIdle(id)
 	c.Detach(id)
-	c.Must(c.G.WaitDiskGone(vm.SerialOf(id), time.Minute), "unplugging")
+	c.Must(c.Guest.WaitDiskGone(vm.SerialOf(id), time.Minute), "unplugging")
 }
 
 // dismountAndDetach locks, dismounts, offlines, and detaches a single-partition ext4 disk.
 func dismountAndDetach(c *harness.Ctx, id string, diskNum int, letter string) {
-	c.Must((ext4fs.Ext4{}).UnmountOwnVolume(c.G, diskNum, letter), "unmounting %s (%s:)", id, letter)
+	c.Must((ext4fs.Ext4{}).UnmountOwnVolume(c.Guest, diskNum, letter), "unmounting %s (%s:)", id, letter)
 	c.Detach(id)
 }
 

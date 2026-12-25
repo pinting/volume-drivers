@@ -36,7 +36,7 @@ func PushInstaller(g *vm.Guest, repoRoot, dir string) error {
 
 // Installed checks that the driver runs.
 func (Btrfs) Installed(g *vm.Guest) error {
-	if st := strings.TrimSpace(g.Out(`(Get-Service btrfs).Status`, time.Minute)); st != "Running" {
+	if st := strings.TrimSpace(g.ReadOutput(`(Get-Service btrfs).Status`, time.Minute)); st != "Running" {
 		return fmt.Errorf("WinBtrfs doesn't run: %q", st)
 	}
 
@@ -84,7 +84,7 @@ function Btrfs-Fsid([int]$disk, [long]$off) {
 // MountOwnVolume brings the disk online and gives its volume the drive letter: the one that
 // WinBtrfs made, or (removable disks) the partition's own, on which WinBtrfs mounts directly.
 func (Btrfs) MountOwnVolume(g *vm.Guest, disk, part int, letter string) error {
-	_, err := g.MustPS(volumesPS+fmt.Sprintf(`
+	_, err := g.MustRunPS(volumesPS+fmt.Sprintf(`
 $ErrorActionPreference = 'Stop'
 Set-Disk -Number %[1]d -IsOffline $false -ErrorAction SilentlyContinue
 $p = Get-Partition -DiskNumber %[1]d -PartitionNumber %[2]d
@@ -127,7 +127,7 @@ func (Btrfs) Cleanup(g *vm.Guest, expectCorruption bool) (string, []string) {
 	wait.Until(30*time.Second, time.Second, func() bool {
 		var r vm.PSResult
 
-		if r, err = g.PS(volumesPS+`"LEFT=" + (@(Btrfs-Volumes) -join ', ')`, 2*time.Minute); err != nil {
+		if r, err = g.RunPS(volumesPS+`"LEFT=" + (@(Btrfs-Volumes) -join ', ')`, 2*time.Minute); err != nil {
 			return true
 		}
 

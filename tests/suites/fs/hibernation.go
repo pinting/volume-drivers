@@ -55,7 +55,7 @@ func volumeStates(st string) map[string]string {
 }
 
 func hibernation(c *harness.Ctx) {
-	s3 := c.NeedHibernation()
+	s3 := c.RequireHibernation()
 
 	if !s3 {
 		// Windows' Basic Display Adapter (the VM's only display driver) disables S3
@@ -110,7 +110,7 @@ func (h *hibState) loadAndFiles(tag string) []int {
 
 	for _, v := range h.vols {
 		c.CopyTree(v.Letter, tag)
-		c.MustPS(fmt.Sprintf("[IO.File]::WriteAllText('%s', '%s')", v.Path(tag+".txt"), text), 0)
+		c.MustRunPS(fmt.Sprintf("[IO.File]::WriteAllText('%s', '%s')", v.Path(tag+".txt"), text), 0)
 
 		out := c.Tool(fmt.Sprintf("f12_%s_out.txt", v.Letter))
 
@@ -123,7 +123,7 @@ func (h *hibState) loadAndFiles(tag string) []int {
 	time.Sleep(15 * time.Second)
 
 	for _, p := range pids {
-		c.Expect(c.G.Alive(p), "fsx ended before the power transition")
+		c.Expect(c.Guest.Alive(p), "fsx ended before the power transition")
 	}
 
 	h.expect = image.Merge(h.expect, h.tree.Prefixed(tag), image.Files{tag + ".txt": []byte(text)}.Tree())
@@ -224,12 +224,12 @@ func (h *hibState) refusals() {
 	for _, fast := range []bool{true, false} {
 		c.SetFastStartup(fast)
 
-		rc, out := c.Winluks(fmt.Sprintf("open %s --letter %s", v0.Dev(), v0.Letter), vm.WinluksOpts{Passphrase: harness.Pass(pw)})
+		rc, out := c.Winluks(fmt.Sprintf("open %s --letter %s", v0.Device(), v0.Letter), vm.WinluksOpts{Passphrase: harness.Pass(pw)})
 
 		c.Expect(rc == 5 && strings.Contains(out, "hibernation is on") && !strings.Contains(out, "Enter passphrase"),
 			"open with hibernation on (fast startup %v): exit code %d, expected 5 and the reason:\n%s", fast, rc, out)
 
-		rc, out = c.Winluks(fmt.Sprintf("open %s --letter %s", v0.Dev(), v0.Letter),
+		rc, out = c.Winluks(fmt.Sprintf("open %s --letter %s", v0.Device(), v0.Letter),
 			vm.WinluksOpts{Passphrase: harness.Pass(pw), Env: map[string]string{"WINLUKS_TEST_SKIP_POWER_CHECK": "1"}})
 
 		c.Expect(rc == 5 && strings.Contains(out, "hibernation is on"), "the driver opened a container with hibernation on (fast startup %v): exit code %d:\n%s", fast, rc, out)
@@ -257,9 +257,9 @@ func (h *hibState) controlOpen() {
 func (h *hibState) afterResume(when, tBoot string, pids []int) {
 	c := h.c
 
-	c.Expect(c.BootTime() == tBoot, "Windows booted afresh instead of resuming after %s", when)
+	c.Expect(c.ReadBootTime() == tBoot, "Windows booted afresh instead of resuming after %s", when)
 
-	st := c.Status()
+	st := c.ReadStatus()
 
 	c.Expect(strings.Contains(st, "no containers are open"), "volumes are open after %s:\n%s", when, st)
 	c.Expect(strings.Contains(st, "closed before Windows went to sleep or hibernated"), "status doesn't say why the volumes closed:\n%s", st)
@@ -269,7 +269,7 @@ func (h *hibState) afterResume(when, tBoot string, pids []int) {
 	c.Expect(strings.Contains(logText, "may write the hibernation file: closing 2 volume(s)"), "driver log:\n%s", logText)
 
 	for _, p := range pids {
-		c.G.Kill(p)
+		c.Guest.Kill(p)
 	}
 }
 
@@ -279,7 +279,7 @@ func (h *hibState) hibernate() {
 
 	c.SetHibernation(true)
 
-	tBoot := c.BootTime()
+	tBoot := c.ReadBootTime()
 	pids := h.loadAndFiles("s4")
 	_, err := c.VM.Hibernate(vm.Hibernation{AtPowerOff: h.checkOff("hibernation")})
 
@@ -304,7 +304,7 @@ func (h *hibState) hybridShutdown() {
 
 	// Kernel-Boot event 27: boot type 0 cold boot, 1 hybrid boot (fast startup). Windows decides
 	// at boot whether it resumes the kernel; the closing was checked at the power-off above.
-	out := c.PS("$e = Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Microsoft-Windows-Kernel-Boot'; Id=27} "+
+	out := c.RunPS("$e = Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Microsoft-Windows-Kernel-Boot'; Id=27} "+
 		"-MaxEvents 1; \"BOOTTYPE=$($e.Properties[0].Value)\"", 0).Stdout
 
 	hybrid := strings.Contains(out, "BOOTTYPE=1")
@@ -320,7 +320,7 @@ func (h *hibState) hybridShutdown() {
 	}
 
 	for _, p := range pids {
-		c.G.Kill(p)
+		c.Guest.Kill(p)
 	}
 
 	c.SetFastStartup(false)
@@ -375,7 +375,7 @@ func (h *hibState) sleep() {
 	h.reopen()
 	c.Must(c.VM.Suspend(20*time.Second), "sleeping")
 
-	st := volumeStates(c.Status())
+	st := volumeStates(c.ReadStatus())
 
 	for _, v := range h.vols {
 		c.Expect(st[v.Letter] == "active", "volumes closed over a sleep with hibernation off: %v", st)

@@ -48,13 +48,13 @@ func failedCommit(c *harness.Ctx) {
 				c.Tool("btrtest.exe"), v.Letter)},
 	} {
 		if change.before != "" {
-			c.MustPS(change.before, 5*time.Minute)
+			c.MustRunPS(change.before, 5*time.Minute)
 		}
 
-		c.MustPS("Write-VolumeCache "+v.Letter, time.Minute)
+		c.MustRunPS("Write-VolumeCache "+v.Letter, time.Minute)
 
 		// what isn't committed yet: files made, changed, renamed and deleted all over the volume
-		c.PS(fmt.Sprintf(`
+		c.RunPS(fmt.Sprintf(`
 $ErrorActionPreference = 'Continue'
 foreach ($i in 0..19) {
     $d = '%[1]s:\dir{0:d2}' -f $i
@@ -65,7 +65,7 @@ mkdir %[1]s:\newdir\deeper | Out-Null
 
 		v.Cache.RefuseWrites(true)
 
-		out := c.PS(fmt.Sprintf(`%[1]s
+		out := c.RunPS(fmt.Sprintf(`%[1]s
 foreach ($k in 0..9) { try { [IO.File]::WriteAllText("%[2]s:\late$k.txt", 'late') } catch { "late$k.txt: $_" } }
 try { Write-VolumeCache %[2]s -ErrorAction Stop; 'FLUSHED' } catch { "flush: $_" }
 try { [IO.File]::WriteAllText('%[2]s:\after.txt', 'after'); 'WRITTEN' } catch { "after: $_" }`, change.script, v.Letter), 10*time.Minute).Stdout
@@ -77,7 +77,7 @@ try { [IO.File]::WriteAllText('%[2]s:\after.txt', 'after'); 'WRITTEN' } catch { 
 		c.Expect(!strings.Contains(out, "WRITTEN"), "B13, %s: the volume can still be written to after a failed commit:\n%s", change.name, report.Tail(out, 1500))
 
 		// Everything that the last commit has can be read, and every folder be listed.
-		list := c.PS(fmt.Sprintf(`
+		list := c.RunPS(fmt.Sprintf(`
 $e = @()
 $n = (Get-ChildItem %[1]s:\ -Recurse -Force -ErrorAction SilentlyContinue -ErrorVariable e | Measure-Object).Count
 "LISTED $n"
@@ -90,7 +90,7 @@ $e | Where-Object { "$($_.TargetObject)" -notmatch '\\(new|late|sub|snap|gone)' 
 		v.Cache.RefuseWrites(false)
 		v.Remount()
 		expectFiles(c, v.Letter, want, change.name+", after the next mount")
-		c.MustPS(fmt.Sprintf(`[IO.File]::WriteAllText('%[1]s:\round%[2]d.txt', 'works again'); Write-VolumeCache %[1]s`, v.Letter, i), time.Minute)
+		c.MustRunPS(fmt.Sprintf(`[IO.File]::WriteAllText('%[1]s:\round%[2]d.txt', 'works again'); Write-VolumeCache %[1]s`, v.Letter, i), time.Minute)
 	}
 
 	v.Eject()

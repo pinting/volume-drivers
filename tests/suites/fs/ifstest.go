@@ -147,10 +147,10 @@ func ifsParse(text string) Outcomes {
 func ifstest(c *harness.Ctx) {
 	kit := c.FetchSuite("fetch-ifstest.sh", "ifstest/kit/ntlog.dll")
 
-	c.Must(c.G.PushTree(filepath.Dir(kit), ifsGuest), "pushing IfsTest kit")
+	c.Must(c.Guest.PushTree(filepath.Dir(kit), ifsGuest), "pushing IfsTest kit")
 
 	// Prepare test user, group, privileges, and case-sensitive kernel object names (requires reboot).
-	c.MustPS(harness.RenderPS(`
+	c.MustRunPS(harness.RenderPS(`
 Set-Location '{{dir}}'
 & .\ifscfg.exe
 `, map[string]string{"dir": ifsGuest}), 5*time.Minute)
@@ -194,8 +194,8 @@ func runIfsTestOnVolume(c *harness.Ctx, v *harness.Volume, driverDev string) Out
 			"ms":       fmt.Sprint(3 * 3600 * 1000),
 		})
 
-		r := c.PS(script, 3*time.Hour+10*time.Minute)
-		text := c.Text(ifsGuest + `\` + tag + ".log")
+		r := c.RunPS(script, 3*time.Hour+10*time.Minute)
+		text := c.ReadText(ifsGuest + `\` + tag + ".log")
 		_ = os.WriteFile(c.Path(fmt.Sprintf("%s_ifstest%d.log", tag, attempt)), []byte(text), 0o644)
 		res = ifsParse(text)
 

@@ -29,7 +29,7 @@ func init() {
 func newChunk(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "b24", Size: 900 * mib, NVMe: true})
 	kinds := func() (kinds []string) { // of the chunks, in the order of their addresses
-		img := v.PlainImage()
+		img := v.ExtractImage()
 
 		defer os.Remove(img)
 
@@ -41,7 +41,7 @@ func newChunk(c *harness.Ctx) {
 		return
 	}
 
-	c.MustPS(fmt.Sprintf(`$b = New-Object byte[] 1MB; $f = [IO.File]::Create('%[1]s:\data.bin'); for ($i = 0; $i -lt 40; $i++) { $f.Write($b, 0, $b.Length) }; $f.Close()
+	c.MustRunPS(fmt.Sprintf(`$b = New-Object byte[] 1MB; $f = [IO.File]::Create('%[1]s:\data.bin'); for ($i = 0; $i -lt 40; $i++) { $f.Write($b, 0, $b.Length) }; $f.Close()
 Write-VolumeCache %[1]s`, v.Letter), 2*time.Minute)
 
 	before := kinds()
@@ -52,7 +52,7 @@ Write-VolumeCache %[1]s`, v.Letter), 2*time.Minute)
 
 	for i := 0; ; i++ {
 		c.Expect(i < 8, "B24: %d files, and no new chunk", i*round)
-		c.MustPS(fmt.Sprintf(`$d = '%[1]s:\d%[2]d'; [IO.Directory]::CreateDirectory($d) | Out-Null; $s = 'x' * 2000
+		c.MustRunPS(fmt.Sprintf(`$d = '%[1]s:\d%[2]d'; [IO.Directory]::CreateDirectory($d) | Out-Null; $s = 'x' * 2000
 for ($i = 0; $i -lt %[3]d; $i++) { [IO.File]::WriteAllText("$d\f$i", $s) }
 Write-VolumeCache %[1]s`, v.Letter, i, round), 10*time.Minute)
 

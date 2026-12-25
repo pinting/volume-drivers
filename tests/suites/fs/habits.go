@@ -63,7 +63,7 @@ func habits(c *harness.Ctx) {
 
 	for _, place := range slices.Sorted(maps.Keys(places)) {
 		dir := v.Path("habits_" + place[2:])
-		out := c.PS(fmt.Sprintf(places[place]+"; %[2]s '%[1]s' %[3]s 2>&1 | Out-String", dir, c.Tool("habits.exe"), habitWords(c)), 5*time.Minute).Stdout
+		out := c.RunPS(fmt.Sprintf(places[place]+"; %[2]s '%[1]s' %[3]s 2>&1 | Out-String", dir, c.Tool("habits.exe"), habitWords(c)), 5*time.Minute).Stdout
 
 		for _, line := range strings.Split(out, "\n") {
 			c.Expect(!strings.HasPrefix(line, "BAD "), "F37 in %s: %s", place, strings.TrimSpace(strings.TrimPrefix(line, "BAD ")))

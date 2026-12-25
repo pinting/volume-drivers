@@ -72,7 +72,7 @@ func (g *goodDisk) restore() {
 
 // load reads the whole file system, as it is without encryption.
 func (g *goodDisk) load() []byte {
-	p := g.v.PlainImage()
+	p := g.v.ExtractImage()
 
 	defer os.Remove(p)
 
@@ -164,7 +164,7 @@ func damagedData(disk *goodDisk, rng *rand.Rand, files image.Files) {
 
 	files["victim.bin"] = []byte("written again")
 
-	c.MustPS(fmt.Sprintf(`[IO.File]::WriteAllText('%s', 'written again'); Write-VolumeCache %s`, v.Path("victim.bin"), v.Letter), time.Minute)
+	c.MustRunPS(fmt.Sprintf(`[IO.File]::WriteAllText('%s', 'written again'); Write-VolumeCache %s`, v.Path("victim.bin"), v.Letter), time.Minute)
 
 	if again, _ := scrub(c, v.Letter); again != 0 {
 		c.Logf("B5: scrub finds %d errors (%d before) in a file that was written again", again, errors)
@@ -228,7 +228,7 @@ func damagedAnywhere(disk *goodDisk, rng *rand.Rand, want image.Tree) {
 
 		c.Expect(len(wrong) == 0, "B5 round %d: wrong contents: %s", round, strings.Join(wrong, "; "))
 		c.Logf("B5 round %d: %d blocks damaged: %d of %d files gave an error", round, 5*round, len(differences(want, got, false)), len(want))
-		c.PS(fmt.Sprintf(`try { [IO.File]::WriteAllText('%[1]s:\new.txt', 'new'); Remove-Item -Recurse -Force '%[1]s:\dir1'; Write-VolumeCache %[1]s } catch { }`, v.Letter), 5*time.Minute)
+		c.RunPS(fmt.Sprintf(`try { [IO.File]::WriteAllText('%[1]s:\new.txt', 'new'); Remove-Item -Recurse -Force '%[1]s:\dir1'; Write-VolumeCache %[1]s } catch { }`, v.Letter), 5*time.Minute)
 		v.Eject()
 	}
 }

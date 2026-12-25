@@ -43,7 +43,7 @@ func init() {
 // verify checks the files in the guest, reopens the volume, checks them again, and then on the host.
 func verify(c *harness.Ctx, v *harness.Volume, want image.Tree, what string) {
 	check := func(when string) {
-		p := image.Compare(want, c.GuestTree(v.Letter+`:\`))
+		p := image.Compare(want, c.HashGuestTree(v.Letter+`:\`))
 
 		c.Expect(len(p) == 0, "%s, %s: the files differ: %s", what, when, report.Head(strings.Join(p, "; "), 1500))
 	}
@@ -85,7 +85,7 @@ func linuxMade(c *harness.Ctx) {
 		c.Logf("B1 %s: %s", p.id, strings.TrimSpace(btrtest(c, "reread", v.Path("text.txt")+" 20")))
 
 		// changes in the middle of (compressed) files, in the root and in the subvolumes
-		c.MustPS(fmt.Sprintf(`
+		c.MustRunPS(fmt.Sprintf(`
 $ErrorActionPreference = 'Stop'
 foreach ($n in 'text.txt', 'home\text.txt', 'home\random.bin') {
     $f = [IO.File]::Open("%[1]s:\$n", 'Open', 'ReadWrite')
@@ -146,8 +146,8 @@ func formattedTwice(c *harness.Ctx) {
 	defer os.Remove(img)
 
 	n := c.Attach("b2two", img, harness.DiskOpts{})
-	l1, l2 := c.Letter(), c.Letter()
-	out := c.MustPS(fmt.Sprintf(`$ErrorActionPreference = 'Stop'
+	l1, l2 := c.NextLetter(), c.NextLetter()
+	out := c.MustRunPS(fmt.Sprintf(`$ErrorActionPreference = 'Stop'
 Initialize-Disk %[1]d -PartitionStyle MBR
 foreach ($l in '%[2]s', '%[3]s') { "offset " + (New-Partition -DiskNumber %[1]d -Size 64MB -DriveLetter $l).Offset }
 function Make { $o = cmd /c "mkbtrfs.exe $args 2>&1" | Out-String; if ($LASTEXITCODE) { throw "mkbtrfs $($args): $o" } }
@@ -167,7 +167,7 @@ Ready '%[3]s'
 if (Test-Path '%[3]s:\old.txt') { throw 'the file is still there after formatting' }
 [IO.File]::WriteAllText('%[3]s:\new.txt', 'new')`, n, l1, l2), 10*time.Minute)
 
-	c.MustPS(fmt.Sprintf("Set-Disk -Number %d -IsOffline $true", n), time.Minute)
+	c.MustRunPS(fmt.Sprintf("Set-Disk -Number %d -IsOffline $true", n), time.Minute)
 	c.Detach("b2two")
 
 	disk, err := os.ReadFile(img)

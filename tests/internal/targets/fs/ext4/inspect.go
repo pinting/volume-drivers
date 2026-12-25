@@ -41,7 +41,7 @@ var ext4VolLine = regexp.MustCompile(`^VOL (\S+) disk=(-?\d+) part=(-?\d+) paths
 
 // ListVolumes lists all volumes currently mounted by WinExt4.
 func ListVolumes(g *vm.Guest) ([]Volume, error) {
-	r, err := g.PS(g.ToolDir+`\e4diag.exe volumes`, time.Minute)
+	r, err := g.RunPS(g.ToolDir+`\e4diag.exe volumes`, time.Minute)
 
 	if err != nil {
 		return nil, err
@@ -106,7 +106,7 @@ func waitFor(g *vm.Guest, timeout time.Duration, wanted func(Volume) bool) (foun
 
 // ReadLog reads and drains WinExt4's in-kernel diagnostic log buffer.
 func ReadLog(g *vm.Guest) string {
-	r, err := g.PS(g.ToolDir+`\e4diag.exe log`, time.Minute)
+	r, err := g.RunPS(g.ToolDir+`\e4diag.exe log`, time.Minute)
 
 	if err != nil {
 		return "(couldn't read WinExt4 log: " + err.Error() + ")"

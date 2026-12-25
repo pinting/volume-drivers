@@ -32,7 +32,7 @@ func virtualDisk(c *harness.Ctx) {
 		letter = v.Letter()
 	}
 
-	out := c.PS(fmt.Sprintf(`
+	out := c.RunPS(fmt.Sprintf(`
 $vhd = '%s:\disk.vhdx'
 $dp = "$env:TEMP\e23.txt"
 "create vdisk file=$vhd maximum=100 type=expandable`+"`n"+`select vdisk file=$vhd`+"`n"+`attach vdisk" | Set-Content $dp -Encoding Ascii
@@ -42,8 +42,8 @@ diskpart.exe /s $dp; "DETACH=$LASTEXITCODE"
 Remove-Item $dp`, letter), 5*time.Minute).Stdout
 
 	c.Expect(strings.Contains(out, "ATTACH=0") && strings.Contains(out, "DETACH=0"), "E23: the virtual disk: %s", report.Tail(out, 2000))
-	c.PS("Write-VolumeCache "+letter, time.Minute)
+	c.RunPS("Write-VolumeCache "+letter, time.Minute)
 	c.Detach("e23")
-	c.Must(c.G.WaitDriveGone(letter, time.Minute), "E23: after the unplugging")
+	c.Must(c.Guest.WaitDriveGone(letter, time.Minute), "E23: after the unplugging")
 	fs.NVMeStarts(c)
 }

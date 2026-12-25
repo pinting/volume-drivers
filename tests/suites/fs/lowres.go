@@ -44,7 +44,7 @@ var lowresHashRE = regexp.MustCompile(`(?m)^(X|W|WRITTEN)=([0-9a-f]{64})`)
 
 // lowresRound runs lowresRoundPS; returns the hashes it printed (by name; none for what failed).
 func lowresRound(l *lowresContainer, seed int) (hashes map[string]string, out string) {
-	out = l.c.PS(harness.RenderPS(lowresRoundPS, map[string]string{"l": l.letter, "i": fmt.Sprint(seed)}), 5*time.Minute).Stdout
+	out = l.c.RunPS(harness.RenderPS(lowresRoundPS, map[string]string{"l": l.letter, "i": fmt.Sprint(seed)}), 5*time.Minute).Stdout
 	hashes = map[string]string{}
 
 	for _, m := range lowresHashRE.FindAllStringSubmatch(out, -1) {
@@ -59,7 +59,7 @@ func lowres(c *harness.Ctx) {
 
 	files := hostFiles(c, image.Files{"x.bin": pattern.Bytes(1, 1, 1<<20)})
 	hashX := files.Tree()["x.bin"]
-	l := newLowresContainer(c, "lowres", c.FSContainer("lowres", luks.Default(), 128*MiB, c.FS, files))
+	l := newLowresContainer(c, "lowres", c.CreateFSContainer("lowres", luks.Default(), 128*MiB, c.FS, files))
 
 	const rounds = 60
 	opened, forced, verified := 0, 0, 0
@@ -106,7 +106,7 @@ func lowres(c *harness.Ctx) {
 		if round%4 == 3 { // close with a file open
 			// an open that fails under low resources is allowed, as any other failure
 			_ = wait.Tries(3, 0, func() (err error) {
-				if holder, err = c.G.Hold(vm.OpenShared(l.letter + `:\held.txt`)); err != nil {
+				if holder, err = c.Guest.Hold(vm.OpenShared(l.letter + `:\held.txt`)); err != nil {
 					l.failures.add("hold", err.Error())
 				}
 
@@ -117,7 +117,7 @@ func lowres(c *harness.Ctx) {
 		l.forceClose(round)
 
 		if holder != 0 {
-			c.G.Kill(holder)
+			c.Guest.Kill(holder)
 
 			forced++
 		}

@@ -33,7 +33,7 @@ func remount(c *harness.Ctx) {
 	// a volume the mount manager knows fully has a volume GUID name besides its letter
 	// (WinLUKS once reused device names across driver loads, and a reopened volume had none)
 	guid := func(when string) {
-		out := strings.TrimSpace(c.PS(fmt.Sprintf(`mountvol %s:\ /L`, v.Letter), time.Minute).Stdout)
+		out := strings.TrimSpace(c.RunPS(fmt.Sprintf(`mountvol %s:\ /L`, v.Letter), time.Minute).Stdout)
 
 		c.Expect(strings.HasPrefix(out, `\\?\Volume{`), "%s: %s: has no volume GUID name: %q", when, v.Letter, out)
 	}
@@ -48,7 +48,7 @@ fsutil volume dismount %s: 2>&1 | Out-String`, v.Path(fmt.Sprintf("r%02d.txt", i
 		c.Expect(rc == 0, "round %d: fsutil volume dismount failed (%d):\n%s", i, rc, report.Tail(out, 1000))
 
 		// the next access mounts the volume again; everything written so far is there
-		got := c.PS(fmt.Sprintf(`
+		got := c.RunPS(fmt.Sprintf(`
 foreach ($j in 0..%d) { $p = '%s:\r{0:D2}.txt' -f $j; if (Test-Path -LiteralPath $p) { "$j=" + (Get-Content -LiteralPath $p -Raw) } else { "$j=MISSING" } }`,
 			i, v.Letter), 2*time.Minute).Stdout
 

@@ -58,7 +58,7 @@ func perf(c *harness.Ctx) {
 	c.Detach("l12r")
 	os.Remove(rawImg)
 
-	ct := c.Container("l12", luks.Default(), 2*GiB, "")
+	ct := c.CreateContainer("l12", luks.Default(), 2*GiB, "")
 
 	c.ProtectHeader(ct)
 

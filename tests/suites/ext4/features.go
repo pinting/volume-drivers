@@ -125,7 +125,7 @@ func verifyProfileDisk(c *harness.Ctx, id, disk string, baseOpts harness.DiskOpt
 		c.Expect(ok, "%s: not mounted for writing", name)
 
 		letter := vol.Letter()
-		out := c.PS(harness.RenderPS(featureWriteScript, map[string]string{"letter": letter}), 30*time.Minute).Stdout
+		out := c.RunPS(harness.RenderPS(featureWriteScript, map[string]string{"letter": letter}), 30*time.Minute).Stdout
 
 		c.Expect(strings.Contains(out, "ERRORS=0"), "%s: Windows write pass failed:\n%s", name, report.Tail(out, 3000))
 

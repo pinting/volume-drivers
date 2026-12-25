@@ -55,10 +55,10 @@ const lockUser = "e19user"
 func makeLockUser(c *harness.Ctx) string {
 	pw := fmt.Sprintf("E19-%d-x!", c.Seed)
 
-	c.MustPS(fmt.Sprintf(`Remove-LocalUser %[1]s -ErrorAction SilentlyContinue
+	c.MustRunPS(fmt.Sprintf(`Remove-LocalUser %[1]s -ErrorAction SilentlyContinue
 New-LocalUser %[1]s -Password (ConvertTo-SecureString '%[2]s' -AsPlainText -Force) -AccountNeverExpires -PasswordNeverExpires | Out-Null`, lockUser, pw), time.Minute)
 
-	c.Defer(func() { c.PS(`Remove-LocalUser `+lockUser+` -ErrorAction SilentlyContinue`, time.Minute) })
+	c.Defer(func() { c.RunPS(`Remove-LocalUser `+lockUser+` -ErrorAction SilentlyContinue`, time.Minute) })
 
 	return pw
 }
@@ -67,7 +67,7 @@ New-LocalUser %[1]s -Password (ConvertTo-SecureString '%[2]s' -AsPlainText -Forc
 // dir, and to rename dir's parent, then to read exe; it returns one line for each of these that
 // went otherwise than for an administrators' folder (nothing: dir is as it should be).
 func lockProbe(c *harness.Ctx, pw, dir, exe string) string {
-	return strings.TrimSpace(c.MustPS(fmt.Sprintf(`$ErrorActionPreference = 'Stop'
+	return strings.TrimSpace(c.MustRunPS(fmt.Sprintf(`$ErrorActionPreference = 'Stop'
 Add-Type -Namespace E19 -Name Logon -MemberDefinition @'
 [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] public static extern bool LogonUser(string user, string domain, string password, int type, int provider, out IntPtr token);
 [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string name, uint access, int share, IntPtr sa, int disposition, int flags, IntPtr template);
@@ -116,7 +116,7 @@ func expectLocked(c *harness.Ctx, when, pw, dir, exe string) {
 
 // installState is what the installers leave on the machine, one line per item.
 func installState(c *harness.Ctx) string {
-	return strings.ReplaceAll(strings.TrimSpace(c.MustPS(`
+	return strings.ReplaceAll(strings.TrimSpace(c.MustRunPS(`
 foreach ($s in 'winluks','winext4') { $v = Get-Service $s -ErrorAction SilentlyContinue; "service $s " + $(if ($v) { 'yes' } else { 'no' }) }
 foreach ($f in 'winluks','winext4') { "driver $f " + $(if (Test-Path "$env:SystemRoot\System32\drivers\$f.sys") { (Get-FileHash "$env:SystemRoot\System32\drivers\$f.sys").Hash.ToLower() } else { 'no' }) }
 foreach ($f in 'winluks.sys','winluks.exe','winlukstray.exe','uninstall-winluks.bat','winext4.sys','winext4.inf','uninstall-winext4.bat') { "file $f " + (Test-Path "C:\opt\bin\$f") }
@@ -151,7 +151,7 @@ const installPass = "e19 installers"
 // volumeOf waits a while for a volume with a file system to be there, and says whether one is.
 func volumeOf(c *harness.Ctx, fileSystem string) bool {
 	return wait.Until(20*time.Second, time.Second, func() bool {
-		return strings.Contains(c.PS(`[IO.DriveInfo]::GetDrives() | Where-Object IsReady | ForEach-Object DriveFormat`, time.Minute).Stdout, fileSystem)
+		return strings.Contains(c.RunPS(`[IO.DriveInfo]::GetDrives() | Where-Object IsReady | ForEach-Object DriveFormat`, time.Minute).Stdout, fileSystem)
 	})
 }
 
@@ -170,7 +170,7 @@ func (t *installers) push() {
 	c := t.c
 
 	// WinBtrfs' files in C:\opt\bin would keep it in the PATH
-	c.MustPS(`[void](New-Item -ItemType Directory -Force C:\e19); Get-Item C:\opt\bin\btrfs.exe,C:\opt\bin\uninstall-winbtrfs.bat -ErrorAction SilentlyContinue | Move-Item -Destination C:\e19 -Force; exit 0`, time.Minute)
+	c.MustRunPS(`[void](New-Item -ItemType Directory -Force C:\e19); Get-Item C:\opt\bin\btrfs.exe,C:\opt\bin\uninstall-winbtrfs.bat -ErrorAction SilentlyContinue | Move-Item -Destination C:\e19 -Force; exit 0`, time.Minute)
 
 	for _, d := range []struct {
 		name  string
@@ -191,7 +191,7 @@ func (t *installers) push() {
 			paths = append(paths, p)
 		}
 
-		c.Must(c.G.Push(`C:\inst\`+d.name, paths...), "pushing %s", d.name)
+		c.Must(c.Guest.Push(`C:\inst\`+d.name, paths...), "pushing %s", d.name)
 	}
 }
 
@@ -227,14 +227,14 @@ func (t *installers) install() {
 }
 
 func (t *installers) settings(when string, uid, file, dir, removable int) {
-	got := t.c.MustPS(`$p = Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\winext4\Parameters; '{0} {1} {2} {3} {4}' -f $p.DefaultUid, $p.DefaultGid, $p.DefaultFileMode, $p.DefaultDirMode, $p.AllowRemovable`, time.Minute)
+	got := t.c.MustRunPS(`$p = Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\winext4\Parameters; '{0} {1} {2} {3} {4}' -f $p.DefaultUid, $p.DefaultGid, $p.DefaultFileMode, $p.DefaultDirMode, $p.AllowRemovable`, time.Minute)
 
 	t.c.Expect(strings.TrimSpace(got) == fmt.Sprintf("%d %d %d %d %d", uid, uid, file, dir, removable),
 		"E19 %s: the uid, gid and permissions of new files and folders, and AllowRemovable, are %q", when, got)
 }
 
 func (t *installers) testSigning() bool {
-	return strings.Contains(t.c.MustPS(`(Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control).SystemStartOptions`, time.Minute), "TESTSIGNING")
+	return strings.Contains(t.c.MustRunPS(`(Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control).SystemStartOptions`, time.Minute), "TESTSIGNING")
 }
 
 // overRunningDrivers installs over the drivers that are installed and running, another winext4.sys first: the one in
@@ -242,7 +242,7 @@ func (t *installers) testSigning() bool {
 func (t *installers) overRunningDrivers() {
 	c := t.c
 
-	c.MustPS(`New-Item -ItemType Directory -Force C:\inst\other | Out-Null
+	c.MustRunPS(`New-Item -ItemType Directory -Force C:\inst\other | Out-Null
 Copy-Item C:\inst\ext4\* C:\inst\other
 Add-Content C:\inst\other\winext4.sys 'another'`, 2*time.Minute)
 
@@ -254,13 +254,13 @@ Add-Content C:\inst\other\winext4.sys 'another'`, 2*time.Minute)
 
 	c.Expect(rc != 0 && strings.Contains(out, "not permissions"), "E19: install.bat --file-mode 689: exit code %d\n%s", rc, out)
 	// (as an installation from before the settings for removable disks and permissions)
-	c.MustPS(`$k = 'HKLM:\SYSTEM\CurrentControlSet\Services\winext4\Parameters'
+	c.MustRunPS(`$k = 'HKLM:\SYSTEM\CurrentControlSet\Services\winext4\Parameters'
 foreach ($v in 'AllowRemovable','DefaultFileMode','DefaultDirMode') { Remove-ItemProperty $k $v -ErrorAction SilentlyContinue }`, time.Minute)
 
 	t.must(`C:\inst\other\install.bat`, "--uid", "1234", "<nul")
 	t.settings("over an older installation", 1234, 0o644, 0o755, 1)
 
-	same := c.MustPS(`(Get-FileHash C:\inst\other\winext4.sys).Hash -eq (Get-FileHash "$env:SystemRoot\System32\drivers\winext4.sys").Hash`, 2*time.Minute)
+	same := c.MustRunPS(`(Get-FileHash C:\inst\other\winext4.sys).Hash -eq (Get-FileHash "$env:SystemRoot\System32\drivers\winext4.sys").Hash`, 2*time.Minute)
 
 	c.Expect(strings.TrimSpace(same) == "True", "E19: install.bat over a running driver didn't copy winext4.sys")
 	t.install()
@@ -270,14 +270,14 @@ foreach ($v in 'AllowRemovable','DefaultFileMode','DefaultDirMode') { Remove-Ite
 
 	expectLocked(c, "E19 after installing over running drivers", t.userPass, `C:\opt\bin`, "winlukstray.exe")
 	// a file somebody else put there (a DLL the tray would load first): refused
-	c.MustPS(`New-Item -ItemType File -Force C:\opt\bin\version.dll | Out-Null
+	c.MustRunPS(`New-Item -ItemType File -Force C:\opt\bin\version.dll | Out-Null
 icacls C:\opt\bin\version.dll /setowner `+lockUser+` /Q | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'icacls /setowner failed' }`, time.Minute)
 
 	rc, out = batch(c, `C:\inst\luks\install.bat`, "<nul")
 
 	c.Expect(rc != 0 && strings.Contains(out, `C:\opt\bin\version.dll`), "E19: install.bat with a file of a standard user in C:\\opt\\bin: exit code %d\n%s", rc, out)
-	c.MustPS(`Remove-Item -Force C:\opt\bin\version.dll`, time.Minute)
+	c.MustRunPS(`Remove-Item -Force C:\opt\bin\version.dll`, time.Minute)
 	t.must(`C:\inst\ext4\install.bat`, "--uid", "1234", "--file-mode", "0660", "--dir-mode", "070", "--no-removable")
 	t.settings("after install.bat with all settings", 1234, 0o660, 0o070, 0)
 	t.must(`C:\inst\ext4\install.bat`, "<nul")
@@ -294,14 +294,14 @@ func (t *installers) remove() {
 	rc, out := batch(c, `C:\inst\ext4\install.bat`, "<nul")
 
 	c.Expect(rc != 0 && strings.Contains(out, "Restart Windows"), "E19: install.bat between uninstall.bat and the restart: exit code %d\n%s", rc, out)
-	c.Defer(func() { c.PS(`bcdedit /set testsigning on`, time.Minute) })
-	c.MustPS(`bcdedit /set testsigning off | Out-Null`, time.Minute)
+	c.Defer(func() { c.RunPS(`bcdedit /set testsigning on`, time.Minute) })
+	c.MustRunPS(`bcdedit /set testsigning off | Out-Null`, time.Minute)
 	c.Must(c.VM.Reboot(), "rebooting")
 	t.expect("after uninstalling", false)
 	c.Expect(!t.testSigning(), "E19: test signing is still on")
 	// the folders' rights as earlier installers left them: inherited from C:\, which lets every user write
-	c.MustPS(`icacls C:\opt /reset /Q | Out-Null; icacls C:\opt\bin /reset /T /Q | Out-Null`, 2*time.Minute)
-	c.MustPS(`New-Item -ItemType File -Force C:\opt\bin\probe.txt | Out-Null`, time.Minute)
+	c.MustRunPS(`icacls C:\opt /reset /Q | Out-Null; icacls C:\opt\bin /reset /T /Q | Out-Null`, 2*time.Minute)
+	c.MustRunPS(`New-Item -ItemType File -Force C:\opt\bin\probe.txt | Out-Null`, time.Minute)
 
 	out = lockProbe(c, t.userPass, `C:\opt\bin`, "probe.txt")
 	lines := strings.Split(strings.ReplaceAll(out, "\r", ""), "\n")
@@ -309,7 +309,7 @@ func (t *installers) remove() {
 	c.Expect(slices.Contains(lines, `ALLOWED: create a file in C:\opt\bin`) && slices.Contains(lines, `ALLOWED: rename C:\opt`),
 		"E19: with the old rights, the probe should have managed to plant a file and rename C:\\opt:\n%s", out)
 
-	c.MustPS(`Remove-Item -Force C:\opt\bin\probe.txt`, time.Minute)
+	c.MustRunPS(`Remove-Item -Force C:\opt\bin\probe.txt`, time.Minute)
 }
 
 // fresh installs both, then restarts.
@@ -326,7 +326,7 @@ func (t *installers) fresh() {
 	c.Expect(strings.Contains(out, "Restart Windows"), "E19: install.bat without test signing doesn't ask for a restart:\n%s", out)
 	c.Must(c.VM.Reboot(), "rebooting")
 	c.Expect(t.testSigning(), "E19: install.bat didn't turn on test signing")
-	c.Expect(strings.Contains(c.PS(`C:\winluks\e4diag.exe stats`, time.Minute).Stdout, "self_test_failures=0"), "E19: the freshly installed WinExt4 doesn't run")
+	c.Expect(strings.Contains(c.RunPS(`C:\winluks\e4diag.exe stats`, time.Minute).Stdout, "self_test_failures=0"), "E19: the freshly installed WinExt4 doesn't run")
 	t.expect("after a fresh installation", true)
 	expectLocked(c, "E19 after a fresh installation", t.userPass, `C:\opt\bin`, "winext4.sys")
 }
@@ -341,13 +341,13 @@ func (t *installers) useContainer() {
 	c.Expect(!volumeOf(c, "ext4"), "E19: ext4 on a USB disk is mounted, though removable disks are to be left alone")
 	c.Detach("e19r")
 
-	ct := c.ContainerWith("e19", luks.Default(), plain.size, plain.img, pw)
+	ct := c.CreateContainerWith("e19", luks.Default(), plain.size, plain.img, pw)
 	n := c.Attach("e19", ct.Path, harness.DiskOpts{NVMe: true})
 	rc, opened := installedWinluks(c, pw, fmt.Sprintf("open disk%d", n))
 
 	c.Expect(rc == 0, "E19: opening the container:\n%s", opened)
 
-	status := c.Status()
+	status := c.ReadStatus()
 	letter := ""
 
 	for _, l := range strings.Fields(status) {
@@ -357,7 +357,7 @@ func (t *installers) useContainer() {
 	}
 
 	c.Expect(letter != "", "E19: the container has no drive letter:\n%s\n%s", opened, status)
-	c.MustPS(fmt.Sprintf(`$ErrorActionPreference='Stop'; [IO.File]::WriteAllText('%[1]s:\file.txt', 'written by the installed drivers')
+	c.MustRunPS(fmt.Sprintf(`$ErrorActionPreference='Stop'; [IO.File]::WriteAllText('%[1]s:\file.txt', 'written by the installed drivers')
 New-Item -ItemType Directory '%[1]s:\dir' | Out-Null
 if ([IO.DriveInfo]::new('%[1]s').DriveFormat -ne 'ext4') { throw 'not ext4: ' + [IO.DriveInfo]::new('%[1]s').DriveFormat }`, letter), 2*time.Minute)
 
@@ -369,7 +369,7 @@ if ([IO.DriveInfo]::new('%[1]s').DriveFormat -ne 'ext4') { throw 'not ext4: ' + 
 	t.expect("after installing over an open container", true)
 	t.usbContainer()
 
-	got := c.MustPS(fmt.Sprintf(`[IO.File]::ReadAllText('%s:\file.txt')`, letter), 2*time.Minute)
+	got := c.MustRunPS(fmt.Sprintf(`[IO.File]::ReadAllText('%s:\file.txt')`, letter), 2*time.Minute)
 
 	c.Expect(strings.TrimSpace(got) == "written by the installed drivers", "E19: the file in the open container reads %q", got)
 
@@ -395,7 +395,7 @@ if ([IO.DriveInfo]::new('%[1]s').DriveFormat -ne 'ext4') { throw 'not ext4: ' + 
 func (t *installers) usbContainer() {
 	const pw = installPass
 	c := t.c
-	usb := c.ContainerWith("e19u", luks.Default(), 16<<20, "", pw)
+	usb := c.CreateContainerWith("e19u", luks.Default(), 16<<20, "", pw)
 	un := c.Attach("e19u", usb.Path, harness.DiskOpts{})
 
 	for _, x := range []struct {

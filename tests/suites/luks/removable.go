@@ -20,12 +20,12 @@ func init() {
 }
 
 func removableRule(c *harness.Ctx) {
-	ct := c.Container("l13", luks.Default(), 32*MiB, "")
+	ct := c.CreateContainer("l13", luks.Default(), 32*MiB, "")
 
 	c.ProtectHeader(ct)
-	c.Defer(func() { c.Must(enc.AllowRemovable(c.G, true), "allowing removable disks again") })
+	c.Defer(func() { c.Must(enc.AllowRemovable(c.Guest, true), "allowing removable disks again") })
 
-	allow := func(on bool) { c.Must(enc.AllowRemovable(c.G, on), "setting AllowRemovable") }
+	allow := func(on bool) { c.Must(enc.AllowRemovable(c.Guest, on), "setting AllowRemovable") }
 
 	for _, d := range []struct {
 		what    string

@@ -29,7 +29,7 @@ func sharedAppend(c *harness.Ctx) {
 			name    string
 			records int
 		}{{"cached", 4000}, {"through", 300}, {"direct", 500}} {
-			out := c.PS(fmt.Sprintf("%s append %s 8 %d %s", c.Tool("fsx.exe"), v.Path("log_"+mode.name+".bin"), mode.records, mode.name), 10*time.Minute).Stdout
+			out := c.RunPS(fmt.Sprintf("%s append %s 8 %d %s", c.Tool("fsx.exe"), v.Path("log_"+mode.name+".bin"), mode.records, mode.name), 10*time.Minute).Stdout
 
 			c.Expect(strings.Contains(out, "APPEND_OK"), "F26 round %d, %s: %s", round, mode.name, out)
 		}

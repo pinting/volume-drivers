@@ -20,13 +20,13 @@ func init() {
 }
 
 func access(c *harness.Ctx) {
-	u := c.StandardUser()
-	ct := c.Container("l8", luks.Default(), 64*MiB, "")
+	u := c.CreateStandardUser()
+	ct := c.CreateContainer("l8", luks.Default(), 64*MiB, "")
 
 	c.ProtectHeader(ct)
 
 	n := c.Attach("l8", ct.Path, harness.DiskOpts{})
-	letter := c.Letter()
+	letter := c.NextLetter()
 	o := c.Open(fmt.Sprintf("disk%d", n), pw, "--letter "+letter)
 
 	out := c.TryOpen(u, `\\.\WinLuks`, "Read")
@@ -41,7 +41,7 @@ func access(c *harness.Ctx) {
 	rc, out, err = u.Winluks("close --all --force", vm.WinluksOpts{})
 
 	c.Must(err, "winluks as a standard user")
-	c.Expect(rc != 0 && strings.Contains(c.Status(), "active"), "a standard user could close volumes: %s", out)
+	c.Expect(rc != 0 && strings.Contains(c.ReadStatus(), "active"), "a standard user could close volumes: %s", out)
 
 	for _, p := range []string{`\\.\` + letter + ":", guesttools.VolumeDevice(o.Volume)} {
 		out = c.TryOpen(u, p, "Read")
@@ -49,17 +49,17 @@ func access(c *harness.Ctx) {
 		c.Expect(strings.Contains(out, "DENIED"), "a standard user read the decrypted volume raw through %s: %s", p, out)
 	}
 
-	out = c.TryOpen(c.G, guesttools.VolumeDevice(o.Volume), "Read")
+	out = c.TryOpen(c.Guest, guesttools.VolumeDevice(o.Volume), "Read")
 
 	c.Expect(strings.Contains(out, "OPENED"), "an administrator can't read the decrypted volume: %s", out)
 
 	// the ciphertext disk is exclusive while unlocked: nobody writes under the volume's feet
-	out = c.TryOpen(c.G, fmt.Sprintf(`\\.\PhysicalDrive%d`, n), "ReadWrite")
+	out = c.TryOpen(c.Guest, fmt.Sprintf(`\\.\PhysicalDrive%d`, n), "ReadWrite")
 
 	c.Expect(strings.Contains(out, "DENIED"), "an administrator opened the ciphertext disk for writing while it was unlocked: %s", out)
 	c.Close(letter + ":")
 
-	out = c.TryOpen(c.G, fmt.Sprintf(`\\.\PhysicalDrive%d`, n), "ReadWrite")
+	out = c.TryOpen(c.Guest, fmt.Sprintf(`\\.\PhysicalDrive%d`, n), "ReadWrite")
 
 	c.Expect(strings.Contains(out, "OPENED"), "the ciphertext disk stayed locked after close: %s", out)
 }

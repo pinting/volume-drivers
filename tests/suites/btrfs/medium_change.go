@@ -48,26 +48,26 @@ func swapCards(c *harness.Ctx, what string, quiet time.Duration) {
 
 	c.Must(err, "preparing the second card")
 
-	c.MustPS(fmt.Sprintf(`[IO.File]::WriteAllText('%[1]s:\kept.txt', 'kept'); Write-VolumeCache %[1]s`, first.Letter), time.Minute)
+	c.MustRunPS(fmt.Sprintf(`[IO.File]::WriteAllText('%[1]s:\kept.txt', 'kept'); Write-VolumeCache %[1]s`, first.Letter), time.Minute)
 
 	// a handle that stays open over the swap, and data and metadata nobody flushed
 	holder := c.HoldFile(first.Path("big.bin"))
 
-	c.MustPS(fmt.Sprintf(`[IO.File]::WriteAllBytes('%[1]s:\later.bin', (New-Object byte[] 3000000)); mkdir %[1]s:\late | Out-Null`, first.Letter), time.Minute)
+	c.MustRunPS(fmt.Sprintf(`[IO.File]::WriteAllBytes('%[1]s:\later.bin', (New-Object byte[] 3000000)); mkdir %[1]s:\late | Out-Null`, first.Letter), time.Minute)
 	c.Must(c.VM.ChangeMedium("b12", second.Image), "swapping the card")
 	time.Sleep(quiet)
 
 	var list string
 
 	wait.Until(time.Minute, 3*time.Second, func() bool {
-		list = c.PS(fmt.Sprintf(`cmd /c dir /b %s:\ 2>&1 | Out-String`, first.Letter), time.Minute).Stdout
+		list = c.RunPS(fmt.Sprintf(`cmd /c dir /b %s:\ 2>&1 | Out-String`, first.Letter), time.Minute).Stdout
 
 		return strings.Contains(list, "only1")
 	})
 
-	c.G.Kill(holder)
+	c.Guest.Kill(holder)
 	// (removable media can't be taken offline, as Unmount does)
-	c.PS(fmt.Sprintf(`fsutil volume dismount %s: 2>&1 | Out-String`, first.Letter), time.Minute)
+	c.RunPS(fmt.Sprintf(`fsutil volume dismount %s: 2>&1 | Out-String`, first.Letter), time.Minute)
 	first.Unplug()
 	c.Expect(strings.Contains(list, "only1") && !strings.Contains(list, "only0"), "B12, %s: the second card's files don't show:\n%s", what, list)
 
@@ -103,18 +103,18 @@ func sameCard(c *harness.Ctx) {
 	for i := 0; i < 12; i++ {
 		fs.VerifyWanted(c, "same")
 		// (some of them meet a commit)
-		c.PS(fmt.Sprintf(`Write-VolumeCache %s -ErrorAction SilentlyContinue`, v.Letter), time.Minute)
+		c.RunPS(fmt.Sprintf(`Write-VolumeCache %s -ErrorAction SilentlyContinue`, v.Letter), time.Minute)
 		time.Sleep(time.Second)
-		c.Expect(c.G.Alive(writer), "B12: fsx stopped (medium check %d): %s", i, fs.FsxVerdict(c.Text(out)))
+		c.Expect(c.Guest.Alive(writer), "B12: fsx stopped (medium check %d): %s", i, fs.FsxVerdict(c.ReadText(out)))
 	}
 
-	c.G.Kill(writer)
-	c.MustPS(fmt.Sprintf(`[IO.File]::WriteAllText('%[1]s:\kept.txt', 'kept'); Write-VolumeCache %[1]s`, v.Letter), time.Minute)
-	c.PS(fmt.Sprintf(`fsutil volume dismount %s: 2>&1 | Out-String`, v.Letter), time.Minute)
+	c.Guest.Kill(writer)
+	c.MustRunPS(fmt.Sprintf(`[IO.File]::WriteAllText('%[1]s:\kept.txt', 'kept'); Write-VolumeCache %[1]s`, v.Letter), time.Minute)
+	c.RunPS(fmt.Sprintf(`fsutil volume dismount %s: 2>&1 | Out-String`, v.Letter), time.Minute)
 	v.Unplug()
 	v.HostCheck()
 
-	img := v.PlainImage()
+	img := v.ExtractImage()
 
 	c.Expect(c.HostReadFS(img)["kept.txt"] != "", "B12: kept.txt is missing on the card that was only looked at again")
 	c.DoneWith(img)

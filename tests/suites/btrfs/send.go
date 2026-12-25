@@ -226,7 +226,7 @@ func newSendTest(c *harness.Ctx) *sendTest {
 }
 
 func (s *sendTest) do(script string) {
-	s.c.MustPS(fmt.Sprintf(sendPS, s.v.Letter, s.c.Tool("btrtest.exe"))+script, 20*time.Minute)
+	s.c.MustRunPS(fmt.Sprintf(sendPS, s.v.Letter, s.c.Tool("btrtest.exe"))+script, 20*time.Minute)
 }
 
 // snapshotOf makes a read-only snapshot of a subvolume.
@@ -290,7 +290,7 @@ func (s *sendTest) stoppedSends() {
 	c.Logf("B17: %s", btrtest(c, "sendcancel", l+`:\spare 60`))
 	c.Logf("B17: %s", btrtest(c, "senddismount", fmt.Sprintf(`%[1]s %[1]s:\s1`, l)))
 	awaitVolume(c, l)
-	c.MustPS(fmt.Sprintf(`[IO.Directory]::Delete('%[1]s:\spare', $true); [void](mkdir %[1]s:\streams, %[1]s:\churn)`, l), 5*time.Minute)
+	c.MustRunPS(fmt.Sprintf(`[IO.Directory]::Delete('%[1]s:\spare', $true); [void](mkdir %[1]s:\streams, %[1]s:\churn)`, l), 5*time.Minute)
 }
 
 // sendAll sends the streams into files on the volume, which is written to meanwhile.
@@ -320,7 +320,7 @@ func (s *sendTest) sendAll() (names []string) {
 func readSnapshots(c *harness.Ctx, v *harness.Volume, names []string) (string, map[string]*btrfsfs.Subvolume) {
 	v.Eject()
 
-	img := v.PlainImage()
+	img := v.ExtractImage()
 
 	defer os.Remove(img)
 
@@ -418,14 +418,14 @@ func (s *sendTest) receivedByWindows(files image.Files) {
 	c.FS = btrfsfs.Btrfs{}
 	t := c.NewVolume(harness.VolumeSpec{ID: "b17r", Size: 1 << 30, HostFiles: files})
 	receive := func(file string) string {
-		return strings.TrimSpace(c.MustPS(fmt.Sprintf(`
+		return strings.TrimSpace(c.MustRunPS(fmt.Sprintf(`
 $e = "$env:TEMP\b17.txt"
 Start-Process rundll32.exe -ArgumentList 'shellbtrfs.dll,RecvSubvol %[1]s:\streams\%[2]s %[1]s:\' -Wait -RedirectStandardError $e
 Get-Content $e -Raw; Remove-Item $e`, t.Letter, file), 20*time.Minute))
 	}
 
 	out := receive("cut")
-	left := strings.TrimSpace(c.MustPS(fmt.Sprintf(`@(Get-ChildItem %s:\ -Force -Name | Where-Object { $_ -notmatch 'System Volume|RECYCLE' } | Sort-Object) -join ' '`, t.Letter), time.Minute))
+	left := strings.TrimSpace(c.MustRunPS(fmt.Sprintf(`@(Get-ChildItem %s:\ -Force -Name | Where-Object { $_ -notmatch 'System Volume|RECYCLE' } | Sort-Object) -join ' '`, t.Letter), time.Minute))
 
 	c.Expect(out != "" && left == "other streams", "B17: receiving a stream that was cut short said %q and left %q", out, left)
 

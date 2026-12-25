@@ -107,9 +107,9 @@ func holdRaw(c *harness.Ctx, dev, name string) int {
 	out := c.Tool(name + "_hold.txt")
 	pid := c.Spawn(fmt.Sprintf("%s hold %s 600", c.Tool("blktest.exe"), dev), out)
 	holding := wait.Until(time.Minute, 100*time.Millisecond, func() bool {
-		text := c.Text(out)
+		text := c.ReadText(out)
 
-		c.Expect(!strings.Contains(text, "HOLD_FAILED") && c.G.Alive(pid), "couldn't hold %s open: %s", dev, text)
+		c.Expect(!strings.Contains(text, "HOLD_FAILED") && c.Guest.Alive(pid), "couldn't hold %s open: %s", dev, text)
 
 		return strings.Contains(text, "HOLDING")
 	})
@@ -143,12 +143,12 @@ func startAckWriter(c *harness.Ctx, id string, vol int, seed uint64, payload int
 // runFor lets it write for a while, and checks that it still does afterwards.
 func (w *ackWriter) runFor(d time.Duration) {
 	time.Sleep(d)
-	w.c.Expect(w.c.G.Alive(w.pid), "blktest stopped by itself:\n%s", report.Tail(w.c.Text(w.out), 1500))
+	w.c.Expect(w.c.Guest.Alive(w.pid), "blktest stopped by itself:\n%s", report.Tail(w.c.ReadText(w.out), 1500))
 }
 
 // verify checks that the decrypted payload holds every acknowledged epoch, and returns how many there were.
 func (w *ackWriter) verify(what, img string) (acked int) {
-	acked = guesttools.LastAck(w.c.Text(w.ack))
+	acked = guesttools.LastAck(w.c.ReadText(w.ack))
 
 	w.c.Expect(acked > 0, "%s: no epoch was acknowledged before it", what)
 

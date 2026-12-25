@@ -56,11 +56,11 @@ foreach ($name in '\\.\{{l}}:', '{{l}}:\any', '{{l}}:\any\locked') {
 }`
 
 func anyRequest(c *harness.Ctx) {
-	seconds := harness.EnvInt("F45_SECONDS", 150)
-	user := c.StandardUser()
+	seconds := harness.GetEnvInt("F45_SECONDS", 150)
+	user := c.CreateStandardUser()
 	v := c.NewVolume(harness.VolumeSpec{ID: "f45", Size: 512 * MiB, NVMe: fsxOnNVMe(c)})
 
-	c.MustPS(harness.RenderPS(`
+	c.MustRunPS(harness.RenderPS(`
 New-Item -ItemType Directory '{{l}}:\any', '{{l}}:\kept' | Out-Null
 $r = New-Object Random 45
 foreach ($n in 1..40) { $b = New-Object byte[] ($n * 7001); $r.NextBytes($b); [IO.File]::WriteAllBytes("{{l}}:\kept\$n.bin", $b) }
@@ -68,9 +68,9 @@ icacls '{{l}}:\any' /grant 'Users:(OI)(CI)F' | Out-Null
 icacls '{{l}}:\kept' /inheritance:r /grant 'Administrators:(OI)(CI)F' 'SYSTEM:(OI)(CI)F' 'Users:(OI)(CI)RX' | Out-Null
 `, map[string]string{"l": v.Letter}), 5*time.Minute)
 
-	want := c.GuestTree(v.Path("kept"))
+	want := c.HashGuestTree(v.Path("kept"))
 
-	tried := strings.TrimSpace(user.Out(harness.RenderPS(lockAndDismount, map[string]string{"l": v.Letter}), 2*time.Minute))
+	tried := strings.TrimSpace(user.ReadOutput(harness.RenderPS(lockAndDismount, map[string]string{"l": v.Letter}), 2*time.Minute))
 
 	c.Expect(strings.Count(tried, "\n") == 17 && !strings.Contains(tried, "done") && !strings.Contains(tried, "read 4096"),
 		"F45: a user may lock, dismount or read the volume:\n%s", tried)
@@ -85,15 +85,15 @@ icacls '{{l}}:\kept' /inheritance:r /grant 'Administrators:(OI)(CI)F' 'SYSTEM:(O
 	var out string
 
 	for deadline := time.Now().Add(10 * time.Minute); ; {
-		ended := c.G.WaitExit(pid, time.Second) == nil
-		out = strings.TrimSpace(c.MustPS("Get-Content -Raw "+log, time.Minute))
+		ended := c.Guest.WaitExit(pid, time.Second) == nil
+		out = strings.TrimSpace(c.MustRunPS("Get-Content -Raw "+log, time.Minute))
 
 		if ended {
 			break
 		}
 
 		if strings.Contains(out, "STUCK") || time.Now().After(deadline) {
-			c.G.Stuck()
+			c.Guest.Stuck()
 
 			break
 		}
@@ -102,13 +102,13 @@ icacls '{{l}}:\kept' /inheritance:r /grant 'Administrators:(OI)(CI)F' 'SYSTEM:(O
 	c.Logf("F45: %s", out)
 	c.Expect(strings.Contains(out, "ANYREQ_DONE"), "F45: %s", out)
 
-	diffs := image.Compare(want, c.GuestTree(v.Path("kept")))
+	diffs := image.Compare(want, c.HashGuestTree(v.Path("kept")))
 
 	c.Expect(len(diffs) == 0, "F45: files that the user may only read changed: %s", report.Head(strings.Join(diffs, "; "), 1500))
 
 	// what the user made (in the root, too, by a rename to half a name) may have any owner, permissions and reparse
 	// points by now; it can still be deleted
-	left := c.PS(harness.RenderPS(`
+	left := c.RunPS(harness.RenderPS(`
 foreach ($i in Get-ChildItem -Force '{{l}}:\' | Where-Object Name -notin 'kept', 'System Volume Information', '$RECYCLE.BIN') {
     takeown /f $i.FullName /r /d y 2>&1 | Out-Null
     takeown /f $i.FullName 2>&1 | Out-Null

@@ -43,12 +43,12 @@ func pulledAfterCopy(c *harness.Ctx) {
 	const files = 300
 	v := c.NewVolume(harness.VolumeSpec{ID: "f30", Size: 512 * MiB})
 
-	c.MustPS(fmt.Sprintf(`$v = '%s:'
+	c.MustRunPS(fmt.Sprintf(`$v = '%s:'
 mkdir "$v\old" | Out-Null
 [IO.File]::WriteAllText("$v\gone.txt", 'gone'); [IO.File]::WriteAllText("$v\before.txt", 'renamed')`, v.Letter), time.Minute)
 
 	for round := 0; round < 3; round++ {
-		c.MustPS(fmt.Sprintf(`$v = '%s:'; $r = %d
+		c.MustRunPS(fmt.Sprintf(`$v = '%s:'; $r = %d
 mkdir "$v\copy$r" | Out-Null
 for ($i = 0; $i -lt %d; $i++) { [IO.File]::WriteAllText("$v\copy$r\f$i.txt", "round $r, file $i") }
 if ($r -eq 0) { [IO.File]::Delete("$v\gone.txt") }
@@ -59,7 +59,7 @@ Start-Sleep 1`, v.Letter, round, files), 2*time.Minute)
 		v.Unplug()
 		v.Insert()
 
-		out := c.MustPS(fmt.Sprintf(`$v = '%s:'; $r = %d; $lost = 0
+		out := c.MustRunPS(fmt.Sprintf(`$v = '%s:'; $r = %d; $lost = 0
 for ($i = 0; $i -lt %d; $i++) {
     try { if ([IO.File]::ReadAllText("$v\copy$r\f$i.txt") -ne "round $r, file $i") { $lost++ } } catch { $lost++ }
 }
@@ -79,12 +79,12 @@ if ($r -ge 2 -and -not (Test-Path "$v\new")) { 'the renamed directory has its ol
 func pulledWhileOpen(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "f43", Size: 512 * MiB})
 
-	c.MustPS(fmt.Sprintf(`[IO.File]::WriteAllBytes('%s', (New-Object byte[] 100000))`, v.Path("old.bin")), time.Minute)
+	c.MustRunPS(fmt.Sprintf(`[IO.File]::WriteAllBytes('%s', (New-Object byte[] 100000))`, v.Path("old.bin")), time.Minute)
 	time.Sleep(3 * time.Second)
 
 	for round := range 3 {
 		// (the handles go with the process, but only after the disk has)
-		c.MustPS(fmt.Sprintf(`$script = @'
+		c.MustRunPS(fmt.Sprintf(`$script = @'
 $r = %[2]d
 $share = [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
 $log = New-Object IO.FileStream("%[1]s:\log$r.txt", 'Create', 'Write', $share, 1)
@@ -104,10 +104,10 @@ Start-Sleep 3
 Set-Content C:\f43.pid $p.Id`, v.Letter, round), 2*time.Minute)
 
 		v.Unplug()
-		c.PS(`Stop-Process -Force (Get-Content C:\f43.pid) -ErrorAction SilentlyContinue; Remove-Item C:\f43.*`, time.Minute)
+		c.RunPS(`Stop-Process -Force (Get-Content C:\f43.pid) -ErrorAction SilentlyContinue; Remove-Item C:\f43.*`, time.Minute)
 		v.Insert()
 
-		out := strings.TrimSpace(c.MustPS(fmt.Sprintf(`$r = %[2]d
+		out := strings.TrimSpace(c.MustRunPS(fmt.Sprintf(`$r = %[2]d
 $t = ''; for ($i = 0; $i -lt 100; $i++) { $t += ('round {0}, line {1:d4}' -f $r, $i) + "`+"`n"+`" }
 function Is($what, $ok) { if (-not $ok) { "$what isn't what was written" } }
 Is 'the log' ((Test-Path '%[1]s:\log%[2]d.txt') -and [IO.File]::ReadAllText('%[1]s:\log%[2]d.txt') -ceq $t)

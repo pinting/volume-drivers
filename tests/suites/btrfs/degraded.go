@@ -76,7 +76,7 @@ func withoutADisk(c *harness.Ctx, r raid) {
 	a.key = `HKLM:\SYSTEM\CurrentControlSet\Services\btrfs\` + fsid
 
 	c.Defer(func() {
-		c.PS(fmt.Sprintf(`Remove-ItemProperty '%s' AllowDegraded -ErrorAction SilentlyContinue`, a.key), time.Minute)
+		c.RunPS(fmt.Sprintf(`Remove-ItemProperty '%s' AllowDegraded -ErrorAction SilentlyContinue`, a.key), time.Minute)
 	})
 
 	var all []int
@@ -97,7 +97,7 @@ func withoutADisk(c *harness.Ctx, r raid) {
 	a.attach(all[1:]...)
 	time.Sleep(5 * time.Second) // (nothing is to happen)
 
-	out := c.PS(fmt.Sprintf(`Test-Path %s:\`, a.letter), time.Minute).Stdout
+	out := c.RunPS(fmt.Sprintf(`Test-Path %s:\`, a.letter), time.Minute).Stdout
 
 	c.Expect(strings.Contains(out, "False"), "B20 %s: mounted without a disk, though that isn't allowed", a.profile)
 	a.detach()
@@ -135,7 +135,7 @@ func (a *degradedArray) attach(disks ...int) {
 }
 
 func (a *degradedArray) mount(by int) {
-	a.c.Must(btrfsfs.Btrfs{}.MountOwnVolume(a.c.G, a.numbers[by], 1, a.letter), "B20 %s: mounting", a.profile)
+	a.c.Must(btrfsfs.Btrfs{}.MountOwnVolume(a.c.Guest, a.numbers[by], 1, a.letter), "B20 %s: mounting", a.profile)
 }
 
 // detach unplugs all disks that are plugged in.
@@ -156,7 +156,7 @@ func (a *degradedArray) eject() {
 
 // allow sets, from the next mount on, whether the array may be mounted with disks missing.
 func (a *degradedArray) allow(degraded int) {
-	a.c.MustPS(fmt.Sprintf(`if (-not (Test-Path '%[1]s')) { [void](New-Item '%[1]s') }; Set-ItemProperty '%[1]s' AllowDegraded %[2]d -Type DWord`, a.key, degraded), time.Minute)
+	a.c.MustRunPS(fmt.Sprintf(`if (-not (Test-Path '%[1]s')) { [void](New-Item '%[1]s') }; Set-ItemProperty '%[1]s' AllowDegraded %[2]d -Type DWord`, a.key, degraded), time.Minute)
 }
 
 // missing waits until the driver takes so many disks to be missing.
@@ -183,7 +183,7 @@ func (a *degradedArray) makeGaps() {
 	}
 
 	putFiles(a.c, a.letter, files, "")
-	a.c.MustPS(fmt.Sprintf(`for ($i = 0; $i -lt %[2]d; $i++) { if ($i %% 4) { [IO.File]::Delete(('%[1]s:\gaps\{0:d4}.bin' -f $i)) } }
+	a.c.MustRunPS(fmt.Sprintf(`for ($i = 0; $i -lt %[2]d; $i++) { if ($i %% 4) { [IO.File]::Delete(('%[1]s:\gaps\{0:d4}.bin' -f $i)) } }
 Write-VolumeCache %[1]s -ErrorAction Stop`, a.letter, oldGaps), 5*time.Minute)
 
 	for i := range oldGaps {
@@ -215,7 +215,7 @@ func (a *degradedArray) change(name string) {
 }
 
 func (a *degradedArray) delete(name string) {
-	a.c.MustPS(fmt.Sprintf(`[IO.File]::Delete('%s:\%s'); Write-VolumeCache %[1]s`, a.letter, strings.ReplaceAll(name, "/", `\`)), time.Minute)
+	a.c.MustRunPS(fmt.Sprintf(`[IO.File]::Delete('%s:\%s'); Write-VolumeCache %[1]s`, a.letter, strings.ReplaceAll(name, "/", `\`)), time.Minute)
 	delete(a.want, name)
 }
 
@@ -231,7 +231,7 @@ func (a *degradedArray) usedWithoutFirst(others []int) {
 	a.delete("first/f03.bin")
 
 	for range 5 { // (it has to be well ahead of the other disk)
-		c.MustPS(fmt.Sprintf(`[IO.File]::WriteAllText('%[1]s:\ahead', 'x'); Write-VolumeCache %[1]s; [IO.File]::Delete('%[1]s:\ahead'); Write-VolumeCache %[1]s`, a.letter), time.Minute)
+		c.MustRunPS(fmt.Sprintf(`[IO.File]::WriteAllText('%[1]s:\ahead', 'x'); Write-VolumeCache %[1]s; [IO.File]::Delete('%[1]s:\ahead'); Write-VolumeCache %[1]s`, a.letter), time.Minute)
 	}
 
 	a.forget()
@@ -256,7 +256,7 @@ func (a *degradedArray) oldDiskFirst() {
 	a.attach(1)
 	time.Sleep(3 * time.Second) // (nothing is to happen)
 	a.missing(1, "the old disk mounted first")
-	c.Expect(strings.TrimSpace(c.PS(fmt.Sprintf(`Test-Path %s:\second`, a.letter), time.Minute).Stdout) == "False", "B20 %s: the old disk has the new files", a.profile)
+	c.Expect(strings.TrimSpace(c.RunPS(fmt.Sprintf(`Test-Path %s:\second`, a.letter), time.Minute).Stdout) == "False", "B20 %s: the old disk has the new files", a.profile)
 	a.eject()
 
 	_, after := superblock(c, a.images[1])

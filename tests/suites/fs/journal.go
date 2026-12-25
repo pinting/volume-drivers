@@ -31,7 +31,7 @@ func StartJournal(c *harness.Ctx, v *harness.Volume, mode, dir string, seed uint
 		ack: c.Tool(fmt.Sprintf("%s_%s_ack.txt", v.Spec.ID, dir)), out: c.Tool(fmt.Sprintf("%s_%s_out.txt", v.Spec.ID, dir))}
 
 	c.Remove(j.ack)
-	c.MustPS(fmt.Sprintf(`New-Item -ItemType Directory %s | Out-Null`, v.Path(dir)), time.Minute)
+	c.MustRunPS(fmt.Sprintf(`New-Item -ItemType Directory %s | Out-Null`, v.Path(dir)), time.Minute)
 
 	j.pid = c.Spawn(fmt.Sprintf("%s %s %s %s %d 3600", c.Tool("fsx.exe"), mode, v.Path(dir), j.ack, seed), j.out)
 
@@ -40,13 +40,13 @@ func StartJournal(c *harness.Ctx, v *harness.Volume, mode, dir string, seed uint
 
 // ExpectRunning fails the test if the program has stopped (call it right before the power cut).
 func (j *Journal) ExpectRunning() {
-	j.c.Expect(j.c.G.Alive(j.pid), "%s: fsx stopped before the power cut:\n%s", j.dir, report.Tail(j.c.Text(j.out), 1500))
+	j.c.Expect(j.c.Guest.Alive(j.pid), "%s: fsx stopped before the power cut:\n%s", j.dir, report.Tail(j.c.ReadText(j.out), 1500))
 }
 
 // Check compares the directory with what the program had been told, the volume being mounted again.
 func (j *Journal) Check() {
-	acks := strings.ReplaceAll(strings.ReplaceAll(j.c.Text(j.ack), "\r\n", "\n"), "\n", "\r\n")
-	problems, n, err := pattern.JournalCheck(j.seed, acks, j.c.GuestTree(j.v.Path(j.dir)), j.c.FS.Caps().SplitReplace)
+	acks := strings.ReplaceAll(strings.ReplaceAll(j.c.ReadText(j.ack), "\r\n", "\n"), "\n", "\r\n")
+	problems, n, err := pattern.JournalCheck(j.seed, acks, j.c.HashGuestTree(j.v.Path(j.dir)), j.c.FS.Caps().SplitReplace)
 
 	j.c.Must(err, "%s: reading fsx's journal", j.dir)
 	j.c.Expect(n > 0, "%s: no operation was acknowledged", j.dir)

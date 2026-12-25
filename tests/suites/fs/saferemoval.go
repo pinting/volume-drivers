@@ -51,8 +51,8 @@ func safeRemoval(c *harness.Ctx) {
 	out := c.Eject("f22")
 
 	c.Expect(strings.Contains(out, "EJECT_VETOED"), "safe removal not vetoed with a file open:\n%s", out)
-	c.Expect(c.SHA(v.Path("a.bin")) == files.Tree()["a.bin"], "a.bin unreadable or wrong after the vetoed removal")
-	c.G.Kill(holder)
+	c.Expect(c.HashFile(v.Path("a.bin")) == files.Tree()["a.bin"], "a.bin unreadable or wrong after the vetoed removal")
+	c.Guest.Kill(holder)
 
 	// idle: allowed, and a file written just before (not flushed) is on the disk
 	want := writeLate(c, v, files)
@@ -83,14 +83,14 @@ func politeUnplug(c *harness.Ctx) {
 	want := writeLate(c, v, files)
 
 	// Explorer showing a folder doesn't stand in the way: told that the disk is to go, it closes its handles
-	c.MustPS(fmt.Sprintf(`New-Item -ItemType Directory %s | Out-Null`, v.Path("shown")), time.Minute)
+	c.MustRunPS(fmt.Sprintf(`New-Item -ItemType Directory %s | Out-Null`, v.Path("shown")), time.Minute)
 	explorerOn(c, v.Letter, "shown")
 
 	if err := c.VM.Detach("f23"); err != nil {
 		c.Fatalf("the polite unplug of the disk, with Explorer showing its volume, failed (refused?): %v", err)
 	}
 
-	c.Must(c.G.WaitDriveGone(v.Letter, 30*time.Second), "after the unplug")
+	c.Must(c.Guest.WaitDriveGone(v.Letter, 30*time.Second), "after the unplug")
 
 	v.HostVerify(want)
 
@@ -104,7 +104,7 @@ func politeUnplug(c *harness.Ctx) {
 func writeLate(c *harness.Ctx, v *harness.Volume, files image.Files) image.Tree {
 	late := strings.Repeat("written just before the disk goes. ", 300)
 
-	c.MustPS(fmt.Sprintf("[IO.File]::WriteAllText('%s', '%s')", v.Path("late.txt"), late), time.Minute)
+	c.MustRunPS(fmt.Sprintf("[IO.File]::WriteAllText('%s', '%s')", v.Path("late.txt"), late), time.Minute)
 
 	return image.Merge(files.Tree(), image.Files{"late.txt": []byte(late)}.Tree())
 }
@@ -112,7 +112,7 @@ func writeLate(c *harness.Ctx, v *harness.Volume, files image.Files) image.Tree 
 // expectReadBack hashes the files on the volume; on a mismatch it says what was read, and reads again.
 func expectReadBack(c *harness.Ctx, v *harness.Volume, want image.Tree, when string) {
 	for _, name := range []string{"a.bin", "late.txt"} {
-		got := c.SHA(v.Path(name))
+		got := c.HashFile(v.Path(name))
 
 		if got == want[name] {
 			continue
@@ -120,7 +120,7 @@ func expectReadBack(c *harness.Ctx, v *harness.Volume, want image.Tree, when str
 
 		time.Sleep(5 * time.Second)
 
-		again := c.PS(fmt.Sprintf(`$p = '%s'; "LEN=$((Get-Item $p).Length)"; "HASH=$((Get-FileHash $p -Algorithm SHA256).Hash.ToLower())"`, v.Path(name)), 2*time.Minute)
+		again := c.RunPS(fmt.Sprintf(`$p = '%s'; "LEN=$((Get-Item $p).Length)"; "HASH=$((Get-FileHash $p -Algorithm SHA256).Hash.ToLower())"`, v.Path(name)), 2*time.Minute)
 
 		c.Fatalf("%s wrong %s: read %q, want %s; 5 s later:\n%s\n%s", name, when, got, want[name], again.Stdout, again.Stderr)
 	}

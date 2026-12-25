@@ -71,7 +71,7 @@ func testQuotaHardLimits(c *harness.Ctx) {
 
 	defer os.Remove(disk)
 
-	out := c.PS(harness.RenderPS(quotaLimitsPS, map[string]string{"l": letter}), 2*time.Minute).Stdout
+	out := c.RunPS(harness.RenderPS(quotaLimitsPS, map[string]string{"l": letter}), 2*time.Minute).Stdout
 
 	c.Expect(strings.Contains(out, "HALF_OK") && strings.Contains(out, "OVER_REFUSED") && strings.Contains(out, "ROOT_OK"),
 		"E12 quota limits:\n%s", out)
@@ -148,7 +148,7 @@ func testMMPCleanUnmount(c *harness.Ctx) {
 
 	defer os.Remove(disk)
 
-	c.MustPS(fmt.Sprintf(`[IO.File]::WriteAllText('%s:\mmp.txt', 'alive')`, letter), time.Minute)
+	c.MustRunPS(fmt.Sprintf(`[IO.File]::WriteAllText('%s:\mmp.txt', 'alive')`, letter), time.Minute)
 	ejectAndDetach(c, "e12m")
 	verifyAllClean(c, disk, "E12 MMP", true)
 }
@@ -216,7 +216,7 @@ func testEncryptAndVerityInodes(c *harness.Ctx) {
 
 	defer os.Remove(disk)
 
-	out := c.PS(harness.RenderPS(encryptVerityPS, map[string]string{"l": letter}), 2*time.Minute).Stdout
+	out := c.RunPS(harness.RenderPS(encryptVerityPS, map[string]string{"l": letter}), 2*time.Minute).Stdout
 
 	for _, token := range []string{
 		"enc.txt", "ver.txt", "encdir", "VER_READ_OK", "VER_WRITE_REFUSED",

@@ -51,7 +51,7 @@ func powerCut(c *harness.Ctx) {
 	for i := 0; i < 3; i++ {
 		dir := fmt.Sprintf("j%d", i)
 
-		c.MustPS("New-Item -ItemType Directory "+v.Path(dir)+" | Out-Null", time.Minute)
+		c.MustRunPS("New-Item -ItemType Directory "+v.Path(dir)+" | Out-Null", time.Minute)
 		time.Sleep(40 * time.Second)
 
 		j := fs.StartJournal(c, v, []string{"journal", "through"}[i%2], dir+"f", c.Seed+uint64(i))
@@ -66,15 +66,15 @@ func powerCut(c *harness.Ctx) {
 		v.Rediscover()
 		v.Mount()
 
-		got := c.GuestTree(v.Path("tree"))
+		got := c.HashGuestTree(v.Path("tree"))
 		p := image.Compare(tree, got)
 
 		c.Expect(len(p) == 0, "B9: files older than the commit interval differ after power cut %d: %s", i+1, report.Head(strings.Join(p, "; "), 1500))
-		c.Expect(strings.Contains(c.PS("Test-Path "+v.Path(dir), time.Minute).Stdout, "True"),
+		c.Expect(strings.Contains(c.RunPS("Test-Path "+v.Path(dir), time.Minute).Stdout, "True"),
 			"B9: a directory older than the commit interval is gone after power cut %d", i+1)
 
 		j.Check()
-		c.MustPS(fmt.Sprintf("Remove-Item -Recurse -Force %s, %sf", v.Path(dir), v.Path(dir)), 5*time.Minute)
+		c.MustRunPS(fmt.Sprintf("Remove-Item -Recurse -Force %s, %sf", v.Path(dir), v.Path(dir)), 5*time.Minute)
 	}
 
 	v.Eject()
@@ -89,7 +89,7 @@ func removal(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "b7", Size: 400 * mib, HostFiles: files})
 	want := files.Tree()
 	write := func(name string) {
-		c.MustPS(fmt.Sprintf(`$f = [IO.File]::Create('%s'); $b = New-Object byte[] 1000000; $f.Write($b, 0, $b.Length); $f.Flush($true); $f.Close(); Write-VolumeCache %s`, v.Path(name), v.Letter), 2*time.Minute)
+		c.MustRunPS(fmt.Sprintf(`$f = [IO.File]::Create('%s'); $b = New-Object byte[] 1000000; $f.Write($b, 0, $b.Length); $f.Flush($true); $f.Close(); Write-VolumeCache %s`, v.Path(name), v.Letter), 2*time.Minute)
 
 		want[name] = image.BytesSHA256(make([]byte, 1000000))
 	}
@@ -102,14 +102,14 @@ func removal(c *harness.Ctx) {
 		time.Sleep(10 * time.Second)
 		v.Unplug()
 		time.Sleep(15 * time.Second)
-		c.G.Kill(pid)
+		c.Guest.Kill(pid)
 	}
 
 	pull("flushed1.bin")
 	v.HostCheck()
 	v.Insert()
 
-	got := c.GuestTree(v.Letter + `:\`)
+	got := c.HashGuestTree(v.Letter + `:\`)
 
 	delete(got, "busy.bin")
 
@@ -125,7 +125,7 @@ func removal(c *harness.Ctx) {
 	c.Expect(rc == 0, "B7: uninstalling after the removal:\n%s", report.Tail(out, 2000))
 	c.Must(c.VM.Reboot(), "rebooting")
 
-	out = c.PS(`'SERVICE=' + [bool](Get-Service btrfs -ErrorAction SilentlyContinue)`, time.Minute).Stdout
+	out = c.RunPS(`'SERVICE=' + [bool](Get-Service btrfs -ErrorAction SilentlyContinue)`, time.Minute).Stdout
 
 	c.Expect(strings.Contains(out, "SERVICE=False"), "B7: WinBtrfs is still there: %s", out)
 	v.Done()

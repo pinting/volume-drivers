@@ -92,7 +92,7 @@ Get-Disk -Number %d | Initialize-Disk -PartitionStyle MBR -PassThru |
     New-Partition -UseMaximumSize -DriveLetter %s | Out-Null
 `, target.DiskNumber, target.Letter)
 
-		if _, err := g.MustPS(script, 10*time.Minute); err != nil {
+		if _, err := g.MustRunPS(script, 10*time.Minute); err != nil {
 			return nil, fmt.Errorf("initializing MBR disk %d: %w", target.DiskNumber, err)
 		}
 
@@ -120,7 +120,7 @@ if ($part.DriveLetter -ne '%[2]s') {
 }
 `, target.DiskNumber, target.Letter)
 
-	_, err := g.MustPS(script, 5*time.Minute)
+	_, err := g.MustRunPS(script, 5*time.Minute)
 
 	if err == nil {
 		err = g.WaitDrive(target.Letter, 30*time.Second)
@@ -147,12 +147,12 @@ func (None) Unmount(g *vm.Guest, target MountTarget) error {
 		// without any driver of ours. So let it go off first, then dismount the volume, as a user's "eject" does.
 		time.Sleep(exfatTimer)
 
-		if _, err := g.MustPS(fmt.Sprintf("fsutil volume dismount %s: | Out-Null", target.Letter), 5*time.Minute); err != nil {
+		if _, err := g.MustRunPS(fmt.Sprintf("fsutil volume dismount %s: | Out-Null", target.Letter), 5*time.Minute); err != nil {
 			return err
 		}
 	}
 
-	_, err := g.MustPS(fmt.Sprintf("Set-Disk -Number %d -IsOffline $true", target.DiskNumber), 5*time.Minute)
+	_, err := g.MustRunPS(fmt.Sprintf("Set-Disk -Number %d -IsOffline $true", target.DiskNumber), 5*time.Minute)
 
 	return err
 }

@@ -19,7 +19,7 @@ func init() {
 
 func flush(c *harness.Ctx) {
 	// a container that never held a file system, so nothing mounts and writes on dismount
-	ct := c.Container("l5", luks.Default(), 128*MiB, "")
+	ct := c.CreateContainer("l5", luks.Default(), 128*MiB, "")
 
 	c.ProtectHeader(ct)
 

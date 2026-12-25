@@ -58,14 +58,14 @@ func newArray(c *harness.Ctx, id, profile string, disks int) *array {
 		}
 	}
 
-	c.Must(btrfsfs.Btrfs{}.MountOwnVolume(c.G, first, 1, a.letter), "mounting %s", a.profile)
+	c.Must(btrfsfs.Btrfs{}.MountOwnVolume(c.Guest, first, 1, a.letter), "mounting %s", a.profile)
 
 	return a
 }
 
 // makeArray makes the images of its disks only.
 func makeArray(c *harness.Ctx, id, profile string, disks int) *array {
-	a := &array{c: c, id: id, profile: profile, letter: c.Letter()}
+	a := &array{c: c, id: id, profile: profile, letter: c.NextLetter()}
 	var parts []string
 
 	for i := range disks {
@@ -94,18 +94,18 @@ func (a *array) disk(i int) string {
 
 // forget has the driver read everything from the disks again: the volume is dismounted, and mounted by the next access.
 func (a *array) forget() {
-	a.c.MustPS(fmt.Sprintf(`Write-VolumeCache %[1]s -ErrorAction Stop; fsutil volume dismount %[1]s: | Out-Null; if ($LASTEXITCODE) { throw "dismounting: $LASTEXITCODE" }`+
+	a.c.MustRunPS(fmt.Sprintf(`Write-VolumeCache %[1]s -ErrorAction Stop; fsutil volume dismount %[1]s: | Out-Null; if ($LASTEXITCODE) { throw "dismounting: $LASTEXITCODE" }`+
 		awaitVolumePS, a.letter), 5*time.Minute)
 }
 
 // forgetFailed is forget for a volume that has turned read-only, which can't be flushed.
 func (a *array) forgetFailed() {
-	a.c.PS(fmt.Sprintf(`fsutil volume dismount %s:`, a.letter), 2*time.Minute)
+	a.c.RunPS(fmt.Sprintf(`fsutil volume dismount %s:`, a.letter), 2*time.Minute)
 	awaitVolume(a.c, a.letter)
 }
 
 func (a *array) dismount() {
-	a.c.MustPS(fmt.Sprintf(`Write-VolumeCache %[1]s -ErrorAction Stop; fsutil volume dismount %[1]s: | Out-Null; mountvol %[1]s: /D`, a.letter), 5*time.Minute)
+	a.c.MustRunPS(fmt.Sprintf(`Write-VolumeCache %[1]s -ErrorAction Stop; fsutil volume dismount %[1]s: | Out-Null; mountvol %[1]s: /D`, a.letter), 5*time.Minute)
 }
 
 // remove unplugs one of the disks for good and deletes its image.
@@ -199,7 +199,7 @@ func (a *array) failed() (n int) {
 
 // makeNoCOW makes a folder for files without copy on write and without checksums.
 func (a *array) makeNoCOW(name string) {
-	a.c.MustPS(fmt.Sprintf(`New-Item -ItemType Directory %s:\%s | Out-Null`, a.letter, name), time.Minute)
+	a.c.MustRunPS(fmt.Sprintf(`New-Item -ItemType Directory %s:\%s | Out-Null`, a.letter, name), time.Minute)
 	btrtest(a.c, "nocow", a.letter+`:\`+name)
 }
 

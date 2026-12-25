@@ -41,11 +41,11 @@ func init() {
 
 // settled checks that every file of v is the same after a remount, and on the host.
 func settled(c *harness.Ctx, v *harness.Volume) {
-	want := c.GuestTree(v.Path(""))
+	want := c.HashGuestTree(v.Path(""))
 
 	v.Remount()
 
-	diffs := image.Compare(want, c.GuestTree(v.Path("")))
+	diffs := image.Compare(want, c.HashGuestTree(v.Path("")))
 
 	c.Expect(len(diffs) == 0, "%s: files differ after a remount: %s", v.Spec.ID, report.Head(strings.Join(diffs, "; "), 1500))
 	v.FinishWith(want)
@@ -53,7 +53,7 @@ func settled(c *harness.Ctx, v *harness.Volume) {
 
 func pages(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "f36", Size: 512 * MiB, NVMe: fsxOnNVMe(c)})
-	out := c.PS(fmt.Sprintf("%s pages %s 90 %d 2>&1 | Out-String", c.Tool("shared.exe"), v.Path(""), c.Seed), 10*time.Minute).Stdout
+	out := c.RunPS(fmt.Sprintf("%s pages %s 90 %d 2>&1 | Out-String", c.Tool("shared.exe"), v.Path(""), c.Seed), 10*time.Minute).Stdout
 
 	c.Expect(strings.Contains(out, "PAGES_OK"), "F36: %s", out)
 	c.Logf("F36: %s", strings.TrimSpace(out))
@@ -65,7 +65,7 @@ func sharedRecords(c *harness.Ctx) {
 
 	for round := 0; round < 4; round++ {
 		threads := []int{2, 5, 8, 16}[round]
-		out := c.PS(fmt.Sprintf("%s records %s %d 20 %d 2>&1 | Out-String", c.Tool("shared.exe"),
+		out := c.RunPS(fmt.Sprintf("%s records %s %d 20 %d 2>&1 | Out-String", c.Tool("shared.exe"),
 			v.Path(fmt.Sprintf("records%d.bin", round)), threads, c.Seed+uint64(round)), 5*time.Minute).Stdout
 
 		c.Expect(strings.Contains(out, "SHARED_OK"), "F27 with %d threads: %s", threads, out)
@@ -79,7 +79,7 @@ func sharedDatabase(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "f28", Size: 1024 * MiB, NVMe: fsxOnNVMe(c)})
 
 	for _, mode := range []string{"wal", "delete", "truncate"} {
-		out := c.PS(fmt.Sprintf("%s sqlite %s 4 20 %s 2>&1 | Out-String", c.Tool("shared.exe"), v.Path(mode+".db"), mode), 10*time.Minute).Stdout
+		out := c.RunPS(fmt.Sprintf("%s sqlite %s 4 20 %s 2>&1 | Out-String", c.Tool("shared.exe"), v.Path(mode+".db"), mode), 10*time.Minute).Stdout
 
 		c.Expect(strings.Contains(out, "SQLITE_OK"), "F28 in %s mode: %s", mode, out)
 		c.Logf("F28 in %s mode: %s", mode, strings.TrimSpace(out))

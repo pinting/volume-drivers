@@ -133,7 +133,7 @@ func runOwnTests(c *harness.Ctx, id string, layer enc.Layer) (r ownResults) {
 
 	// the tests leave an inline extent behind that Linux finds too large (a bug of WinBtrfs,
 	// on a plain disk as well): the volumes are compared, not required to be perfect
-	img := v.PlainImage()
+	img := v.ExtractImage()
 
 	defer os.Remove(img)
 

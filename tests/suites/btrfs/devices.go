@@ -80,7 +80,7 @@ func devices(c *harness.Ctx) {
 	a.removeDevice(3, "c000007f") // STATUS_DISK_FULL
 	deviceIDs(c, a.array, 2, 3)
 	a.whole("after a removal there was no room for")
-	c.MustPS(fmt.Sprintf(`Remove-Item %s:\fill.bin -ErrorAction Stop; Write-VolumeCache %[1]s`, a.letter), time.Minute)
+	c.MustRunPS(fmt.Sprintf(`Remove-Item %s:\fill.bin -ErrorAction Stop; Write-VolumeCache %[1]s`, a.letter), time.Minute)
 	a.add("last.bin", 3*mib)
 
 	a.removeDevice(3, "00000000")

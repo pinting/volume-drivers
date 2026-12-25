@@ -28,9 +28,9 @@ func init() {
 // LoadVerifydisk loads the test VM's filter driver (tests/guest/verifydisk.c) on a disk, below a
 // volume mounted from now on. It goes at the end of the test.
 func LoadVerifydisk(c *harness.Ctx, disk int) {
-	c.Defer(func() { c.PS("sc.exe stop wlverify; sc.exe delete wlverify", 0) })
+	c.Defer(func() { c.RunPS("sc.exe stop wlverify; sc.exe delete wlverify", 0) })
 
-	out := c.PS(fmt.Sprintf(`
+	out := c.RunPS(fmt.Sprintf(`
 sc.exe stop wlverify > $null
 sc.exe query wlverify > $null; if ($LASTEXITCODE) { sc.exe create wlverify type= kernel start= demand binPath= %s }
 Set-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\wlverify Device '\Device\Harddisk%d\Partition0' -Type String
@@ -41,7 +41,7 @@ sc.exe start wlverify; "START=$LASTEXITCODE"`, c.Tool("verifydisk.sys"), disk), 
 
 // VerifyWanted has the disk want its medium verified: the "same" one, or an "other" one.
 func VerifyWanted(c *harness.Ctx, medium string) {
-	out := c.PS(`cmd.exe /c "echo x> \\.\wlverify\`+medium+`" 2>&1 | Out-String; (sc.exe query wlverify | Select-String STATE).Line`, time.Minute).Stdout
+	out := c.RunPS(`cmd.exe /c "echo x> \\.\wlverify\`+medium+`" 2>&1 | Out-String; (sc.exe query wlverify | Select-String STATE).Line`, time.Minute).Stdout
 
 	c.Expect(strings.Contains(out, "RUNNING"), "having the medium verified:\n%s", out)
 }
@@ -69,26 +69,26 @@ func mediumCheck(c *harness.Ctx) {
 	for i := 0; i < 12; i++ {
 		VerifyWanted(c, "same")
 		time.Sleep(time.Second)
-		c.Expect(c.G.Alive(writer), "fsx stopped (medium check %d): %s", i, FsxVerdict(c.Text(out)))
+		c.Expect(c.Guest.Alive(writer), "fsx stopped (medium check %d): %s", i, FsxVerdict(c.ReadText(out)))
 	}
 
-	c.Expect(strings.Contains(c.Status(), "active"), "the volume was closed although the medium was the same:\n%s", c.Status())
-	c.G.Kill(writer)
+	c.Expect(strings.Contains(c.ReadStatus(), "active"), "the volume was closed although the medium was the same:\n%s", c.ReadStatus())
+	c.Guest.Kill(writer)
 
 	// data that is still in the cache when it happens
 	text := strings.Repeat("written just before the medium check ", 400)
 
 	for i := 0; i < 5; i++ {
-		c.MustPS(fmt.Sprintf("[IO.File]::WriteAllText('%s', '%s')", v.Path(fmt.Sprintf("late%d.txt", i)), text), 2*time.Minute)
+		c.MustRunPS(fmt.Sprintf("[IO.File]::WriteAllText('%s', '%s')", v.Path(fmt.Sprintf("late%d.txt", i)), text), 2*time.Minute)
 		VerifyWanted(c, "same")
 	}
 
 	v.Unmount()
 	v.Mount()
-	c.Expect(c.SHA(v.Path("a.bin")) == hashA, "a file damaged by the medium checks")
+	c.Expect(c.HashFile(v.Path("a.bin")) == hashA, "a file damaged by the medium checks")
 
 	for i := 0; i < 5; i++ {
-		c.Expect(strings.TrimSpace(c.Text(v.Path(fmt.Sprintf("late%d.txt", i)))) == strings.TrimSpace(text), "late%d.txt lost or damaged", i)
+		c.Expect(strings.TrimSpace(c.ReadText(v.Path(fmt.Sprintf("late%d.txt", i)))) == strings.TrimSpace(text), "late%d.txt lost or damaged", i)
 	}
 
 	c.ExpectChkdsk(v.Letter)
@@ -99,13 +99,13 @@ func mediumCheck(c *harness.Ctx) {
 	time.Sleep(4 * time.Second)
 	VerifyWanted(c, "other")
 	c.WaitNoneOpen(time.Minute, "the volume is still open on another medium")
-	c.G.Kill(writer)
+	c.Guest.Kill(writer)
 	v.Unplug()
 
 	// the first one is intact
-	c.PS("sc.exe stop wlverify", 0)
+	c.RunPS("sc.exe stop wlverify", 0)
 	v.Insert()
-	c.Expect(c.SHA(v.Path("a.bin")) == hashA, "a file damaged by the change of the medium")
+	c.Expect(c.HashFile(v.Path("a.bin")) == hashA, "a file damaged by the change of the medium")
 	v.Eject()
 	v.LastCheck()
 }

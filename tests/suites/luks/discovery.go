@@ -45,7 +45,7 @@ func makeDiscoveryDisks(c *harness.Ctx) discoveryDisks {
 	mk := func(name string, f luks.Format, size int64, i uint64) cont {
 		seed := c.Seed*10 + i
 
-		return cont{c.PatternContainer(name, f, size, seed), seed}
+		return cont{c.CreatePatternContainer(name, f, size, seed), seed}
 	}
 
 	c1 := mk("l1_l2argon", luks.Default().WithKDF(luks.Argon2idSmall).WithExtra("--label", "WLDISC2"), 64*MiB, 1)
@@ -164,7 +164,7 @@ func (d discoveryDisks) dump(c *harness.Ctx) {
 // open opens by every name form, checks the data and closes by every name form.
 func (d discoveryDisks) open(c *harness.Ctx) {
 	na, nb, nc := d.na, d.nb, d.nc
-	letters := []string{c.Letter(), c.Letter(), c.Letter(), c.Letter()}
+	letters := []string{c.NextLetter(), c.NextLetter(), c.NextLetter(), c.NextLetter()}
 	opens := []struct {
 		dev, pass string
 		x         cont
@@ -178,23 +178,23 @@ func (d discoveryDisks) open(c *harness.Ctx) {
 		checkPattern(c, o.dev, op.Volume, o.x.seed, o.x.ct.PayloadSize)
 	}
 
-	st := c.Status()
+	st := c.ReadStatus()
 
 	c.Expect(strings.Count(st, "active") == 4, "status doesn't show 4 open volumes:\n%s", st)
 
-	c.OpenFails(fmt.Sprintf("disk%dp2", na), pw, "", 3)            // not LUKS
-	c.OpenFails(fmt.Sprintf("disk%dp1", na), pw, "--no-letter", 4) // already open (exclusively)
+	c.OpenExpecting(fmt.Sprintf("disk%dp2", na), pw, "", 3)            // not LUKS
+	c.OpenExpecting(fmt.Sprintf("disk%dp1", na), pw, "--no-letter", 4) // already open (exclusively)
 
 	c.Close(letters[0] + ":")
 	c.Close("UUID=" + d.c2.ct.UUID)
 
-	vols := regexp.MustCompile(`volume (\d+): active`).FindAllStringSubmatch(c.Status(), -1)
+	vols := regexp.MustCompile(`volume (\d+): active`).FindAllStringSubmatch(c.ReadStatus(), -1)
 
 	c.Close(fmt.Sprintf("disk%dp1", nb))
 	c.Close(vols[len(vols)-1][1])
 	c.ExpectNoneOpen("volumes left open")
 
 	for _, l := range letters {
-		c.Expect(strings.Contains(c.PS("Test-Path "+l+":\\", 0).Stdout, "False"), "drive %s: still exists after close", l)
+		c.Expect(strings.Contains(c.RunPS("Test-Path "+l+":\\", 0).Stdout, "False"), "drive %s: still exists after close", l)
 	}
 }

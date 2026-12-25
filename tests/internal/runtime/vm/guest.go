@@ -45,9 +45,9 @@ func (g *Guest) As(user, password string) *Guest {
 // PSResult is a finished PowerShell script.
 type PSResult = agent.PSResult
 
-// PS runs a PowerShell script; an error means it couldn't run or didn't finish in time.
+// RunPS runs a PowerShell script; an error means it couldn't run or didn't finish in time.
 // A zero timeout means ten minutes.
-func (g *Guest) PS(script string, timeout time.Duration) (PSResult, error) {
+func (g *Guest) RunPS(script string, timeout time.Duration) (PSResult, error) {
 	if timeout <= 0 {
 		timeout = 10 * time.Minute
 	}
@@ -61,9 +61,9 @@ func (g *Guest) PS(script string, timeout time.Duration) (PSResult, error) {
 	return r, err
 }
 
-// MustPS runs a script and fails unless it exits with 0; returns its output.
-func (g *Guest) MustPS(script string, timeout time.Duration) (string, error) {
-	r, err := g.PS(script, timeout)
+// MustRunPS runs a script and fails unless it exits with 0; returns its output.
+func (g *Guest) MustRunPS(script string, timeout time.Duration) (string, error) {
+	r, err := g.RunPS(script, timeout)
 
 	if err != nil {
 		return r.Stdout, err
@@ -82,7 +82,7 @@ var exitLine = regexp.MustCompile(`(?m)^RC=(-?\d*)\s*\z`)
 // Run runs a command line, in PowerShell's syntax, and returns the exit code of the last program in
 // it and what it printed. The code is -1 if no program ran; PowerShell's errors are in the output then.
 func (g *Guest) Run(command string, timeout time.Duration) (rc int, out string, err error) {
-	r, err := g.PS(command+"\n\"RC=$LASTEXITCODE\"", timeout)
+	r, err := g.RunPS(command+"\n\"RC=$LASTEXITCODE\"", timeout)
 
 	if err != nil {
 		return -1, r.Stdout, err
@@ -106,10 +106,10 @@ func (g *Guest) Run(command string, timeout time.Duration) (rc int, out string, 
 	return rc, strings.TrimSpace(out), nil
 }
 
-// Out runs a script and returns its output (empty on failure; for queries whose absence of
+// ReadOutput runs a script and returns its output (empty on failure; for queries whose absence of
 // output is an answer).
-func (g *Guest) Out(script string, timeout time.Duration) string {
-	r, _ := g.PS(script, timeout)
+func (g *Guest) ReadOutput(script string, timeout time.Duration) string {
+	r, _ := g.RunPS(script, timeout)
 
 	return r.Stdout
 }
@@ -154,7 +154,7 @@ func (g *Guest) Winluks(args string, o WinluksOpts) (int, string, error) {
 
 	b.WriteString("$rc = $LASTEXITCODE\n$out | ForEach-Object { \"$_\" }\nWrite-Output \"WINLUKS_RC=$rc\"\n")
 
-	r, err := g.PS(b.String(), o.Timeout)
+	r, err := g.RunPS(b.String(), o.Timeout)
 
 	if err != nil {
 		return -1, r.Stdout, err
@@ -236,7 +236,7 @@ func (g *Guest) Hold(script string) (int, error) {
 
 	wait.Until(time.Minute, 100*time.Millisecond, func() bool {
 		ended := !g.Alive(pid)
-		text = g.Text(said)
+		text = g.ReadText(said)
 
 		return ended || strings.Contains(text, "HELD")
 	})
@@ -255,9 +255,9 @@ func OpenShared(path string) string {
 	return `$f = [IO.File]::Open(` + Quote(path) + `, 'OpenOrCreate', 'ReadWrite', 'ReadWrite')`
 }
 
-// SHA256 hashes a guest file (opened sharing everything, so files in use can be hashed).
-func (g *Guest) SHA256(path string) (string, error) {
-	r, err := g.PS(fmt.Sprintf("$f = [IO.File]::Open(%s, 'Open', 'Read', 'ReadWrite, Delete')\n", Quote(path))+
+// HashFile hashes a guest file (opened sharing everything, so files in use can be hashed).
+func (g *Guest) HashFile(path string) (string, error) {
+	r, err := g.RunPS(fmt.Sprintf("$f = [IO.File]::Open(%s, 'Open', 'Read', 'ReadWrite, Delete')\n", Quote(path))+
 		"try { $h = [Security.Cryptography.SHA256]::Create().ComputeHash($f); -join ($h | ForEach-Object { $_.ToString('x2') }) }"+
 		" finally { $f.Close() }", 10*time.Minute)
 
@@ -272,9 +272,9 @@ func (g *Guest) SHA256(path string) (string, error) {
 	return strings.TrimSpace(r.Stdout), nil
 }
 
-// TreeHashes hashes every file under a guest directory: relative slash path -> sha256.
-func (g *Guest) TreeHashes(root string) (map[string]string, error) {
-	r, err := g.PS("$root = (Resolve-Path -LiteralPath "+Quote(root)+").ProviderPath.TrimEnd('\\')\n"+
+// HashTree hashes every file under a guest directory: relative slash path -> sha256.
+func (g *Guest) HashTree(root string) (map[string]string, error) {
+	r, err := g.RunPS("$root = (Resolve-Path -LiteralPath "+Quote(root)+").ProviderPath.TrimEnd('\\')\n"+
 		"Get-ChildItem -LiteralPath $root -Recurse -File -Force | Where-Object { $_.FullName -notlike '*System Volume Information*' -and $_.FullName -notlike '*$RECYCLE.BIN*' } | ForEach-Object {\n"+
 		"  $h = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash\n"+
 		"  $rel = $_.FullName.Substring($root.Length + 1).Replace('\\', '/')\n"+
@@ -317,7 +317,7 @@ func (g *Guest) WaitDriveGone(letter string, timeout time.Duration) error {
 }
 
 func (g *Guest) waitDrive(letter string, timeout time.Duration, waiting, problem string) error {
-	r, err := g.PS(fmt.Sprintf(`$d = '%s:\'
+	r, err := g.RunPS(fmt.Sprintf(`$d = '%s:\'
 for ($i = 0; $i -lt %d -and (%[3]s); $i++) { Start-Sleep -Milliseconds 100 }
 if (%[3]s) { 'NO' } else { 'YES' }`, letter, int(timeout.Milliseconds()/100), waiting), timeout+5*time.Minute)
 
@@ -348,7 +348,7 @@ func (g *Guest) WaitDisk(serial string, timeout time.Duration) (int, error) {
 }
 
 func (g *Guest) diskNumber(serial string) (int, bool) {
-	out := g.Out(fmt.Sprintf("(Get-Disk | Where-Object { $_.SerialNumber -like '*%s*' } | Select-Object -First 1).Number", serial), time.Minute)
+	out := g.ReadOutput(fmt.Sprintf("(Get-Disk | Where-Object { $_.SerialNumber -like '*%s*' } | Select-Object -First 1).Number", serial), time.Minute)
 	n, err := strconv.Atoi(strings.TrimSpace(out))
 
 	return n, err == nil
@@ -358,7 +358,7 @@ func (g *Guest) diskNumber(serial string) (int, bool) {
 func (g *Guest) WaitDiskGone(serial string, timeout time.Duration) error {
 	gone := wait.Until(timeout, 250*time.Millisecond, func() bool {
 		// (an answer, not the lack of one: a guest that doesn't answer still has the disk)
-		return strings.TrimSpace(g.Out(fmt.Sprintf("@(Get-Disk | Where-Object SerialNumber -like '*%s*').Count", serial), time.Minute)) == "0"
+		return strings.TrimSpace(g.ReadOutput(fmt.Sprintf("@(Get-Disk | Where-Object SerialNumber -like '*%s*').Count", serial), time.Minute)) == "0"
 	})
 
 	if !gone {
@@ -372,7 +372,7 @@ func (g *Guest) WaitDiskGone(serial string, timeout time.Duration) error {
 // removal"). This sets the "better performance" policy for the disk and restarts it, so
 // writes really sit in the (volatile-cache) disk's cache until flushed.
 func (g *Guest) EnableWriteCache(serial string) error {
-	out, err := g.MustPS(fmt.Sprintf(`
+	out, err := g.MustRunPS(fmt.Sprintf(`
 $ErrorActionPreference = 'Stop'
 $d = Get-PnpDevice -Class DiskDrive -PresentOnly | Where-Object InstanceId -like '*%[1]s*' | Select-Object -First 1
 if (-not $d) { throw 'disk not found' }
@@ -422,7 +422,7 @@ func (g *Guest) Stuck() {
 // AnalyzeDump runs the debugger's !analyze, and more commands, on the dump of the last crash.
 func (g *Guest) AnalyzeDump(commands ...string) (string, error) {
 	// (Windows makes MEMORY.DMP of what the crash has written during the next start, some of it after the logon)
-	r, err := g.PS(fmt.Sprintf(`
+	r, err := g.RunPS(fmt.Sprintf(`
 for ($i = 0; $i -lt 120; $i++) {
     try { [IO.File]::Open('%[1]s', 'Open', 'Read', 'None').Close(); break } catch { Start-Sleep 1 }
 }
@@ -462,5 +462,5 @@ $cmd = 3; [WlPurge]::NtSetSystemInformation(80, [ref]$cmd, 4) | Out-Null
 $cmd = 4; [WlPurge]::NtSetSystemInformation(80, [ref]$cmd, 4) | Out-Null
 `
 
-	g.Out(script, 2*time.Minute)
+	g.ReadOutput(script, 2*time.Minute)
 }

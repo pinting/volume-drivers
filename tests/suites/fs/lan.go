@@ -26,19 +26,19 @@ func sharedFolder(c *harness.Ctx) {
 	const share = `\\localhost\wllan`
 	dir := v.Path("shared")
 
-	c.MustPS(harness.RenderPS(`
+	c.MustRunPS(harness.RenderPS(`
 $ErrorActionPreference = 'Stop'
 Remove-SmbShare -Name wllan -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force '{{dir}}' | Out-Null
 New-SmbShare -Name wllan -Path '{{dir}}' -FullAccess Everyone | Out-Null
 `, map[string]string{"dir": dir}), 5*time.Minute)
 
-	unshare := func() { c.PS("Remove-SmbShare -Name wllan -Force -ErrorAction SilentlyContinue", 2*time.Minute) }
+	unshare := func() { c.RunPS("Remove-SmbShare -Name wllan -Force -ErrorAction SilentlyContinue", 2*time.Minute) }
 
 	c.Defer(unshare)
 
 	run := func(what, ok, cmd string) {
-		out := strings.TrimSpace(c.PS(cmd+" 2>&1 | Out-String", 10*time.Minute).Stdout)
+		out := strings.TrimSpace(c.RunPS(cmd+" 2>&1 | Out-String", 10*time.Minute).Stdout)
 
 		c.Expect(strings.Contains(out, ok), "F34, %s: %s", what, out)
 		c.Logf("F34, %s: %s", what, out)

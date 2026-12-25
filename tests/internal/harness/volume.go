@@ -58,10 +58,37 @@ func (v *Volume) Encrypted() bool {
 // NewVolume prepares a disk on the selected encryption layer, attaches it to the VM,
 // and mounts (and formats, if Windows-made) the file system at a fresh drive letter.
 func (c *Ctx) NewVolume(spec VolumeSpec) *Volume {
-	if c.FS == nil {
-		c.Fatalf("NewVolume requires a file system under test")
+	c.Expect(c.FS != nil, "NewVolume requires a file system under test")
+
+	spec = c.completeSpec(spec)
+	prepared := c.prepareDisk(spec)
+	v := &Volume{
+		c:         c,
+		Spec:      spec,
+		Enc:       spec.Enc,
+		FS:        c.FS,
+		Prepared:  prepared,
+		Image:     prepared.Image,
+		Container: prepared.Container,
+		Letter:    c.NextLetter(),
 	}
 
+	if v.Container != nil {
+		c.ProtectHeader(v.Container)
+	}
+
+	if spec.Cached {
+		v.Cache = c.CacheDisk(spec.ID, v.Image, v.atom())
+	}
+
+	v.Plug()
+	v.must(v.mount(true), "mounting")
+
+	return v
+}
+
+// completeSpec fills in what the test has left open.
+func (c *Ctx) completeSpec(spec VolumeSpec) VolumeSpec {
 	if spec.DiskSector == 0 {
 		spec.DiskSector = 512
 	}
@@ -70,20 +97,20 @@ func (c *Ctx) NewVolume(spec VolumeSpec) *Volume {
 		spec.Label = strings.ToUpper(spec.ID)
 	}
 
+	if spec.Enc == nil {
+		spec.Enc = c.Enc
+	}
+
+	caps := c.FS.Caps()
 	spec.Label = fs.Label(spec.Label)
+	spec.Size = max(spec.Size, caps.MinSize)
+	spec.HostMade = spec.HostMade || caps.HostOnly // (Windows can't format these)
 
-	if c.FS.Caps().HostOnly {
-		spec.HostMade = true // Windows cannot format this file system
-	}
+	return spec
+}
 
-	spec.Size = max(spec.Size, c.FS.Caps().MinSize)
-	layer := spec.Enc
-
-	if layer == nil {
-		layer = c.Enc
-	}
-
-	req := enc.DiskRequest{
+func (c *Ctx) prepareDisk(spec VolumeSpec) *enc.PreparedDisk {
+	prepared, err := spec.Enc.PrepareDisk(enc.DiskRequest{
 		WorkDir:    c.Work,
 		Name:       c.Test.ID + "_" + spec.ID,
 		Size:       spec.Size,
@@ -93,45 +120,24 @@ func (c *Ctx) NewVolume(spec VolumeSpec) *Volume {
 		HostFiles:  spec.HostFiles,
 		FS:         c.FS,
 		LUKSFormat: spec.Format,
-	}
+	})
 
-	prepared, err := layer.PrepareDisk(req)
-
-	c.Must(err, "preparing %s volume %s", layer.Name(), spec.ID)
+	c.Must(err, "preparing %s volume %s", spec.Enc.Name(), spec.ID)
 
 	if spec.Preallocate {
 		c.Must(image.Preallocate(prepared.Image), "preallocating %s", prepared.Image)
 	}
 
-	v := &Volume{
-		c:         c,
-		Spec:      spec,
-		Enc:       layer,
-		FS:        c.FS,
-		Prepared:  prepared,
-		Image:     prepared.Image,
-		Container: prepared.Container,
-		Letter:    c.Letter(),
+	return prepared
+}
+
+// atom is the size of the pieces that a power cut leaves whole on the disk.
+func (v *Volume) atom() int {
+	if v.Container == nil {
+		return v.Spec.DiskSector
 	}
 
-	if prepared.Container != nil {
-		c.ProtectHeader(prepared.Container)
-	}
-
-	if spec.Cached {
-		atom := spec.DiskSector
-
-		if prepared.Container != nil {
-			atom = max(prepared.Container.Sector, atom)
-		}
-
-		v.Cache = c.CacheDisk(spec.ID, v.Image, atom)
-	}
-
-	v.Plug()
-	v.must(v.mount(true), "mounting")
-
-	return v
+	return max(v.Container.Sector, v.Spec.DiskSector)
 }
 
 func (v *Volume) diskOpts() DiskOpts {
@@ -156,13 +162,14 @@ func (v *Volume) mountTarget(initialize bool) enc.MountTarget {
 }
 
 func (v *Volume) mount(initialize bool) error {
-	res, err := v.Enc.Mount(v.c.G, v.mountTarget(initialize))
+	mounted, err := v.Enc.Mount(v.c.Guest, v.mountTarget(initialize))
 
 	if err != nil {
 		return err
 	}
 
-	v.Number, v.Output = res.VolumeNumber, res.Output
+	v.Number = mounted.VolumeNumber
+	v.Output = mounted.Output
 
 	return nil
 }
@@ -198,8 +205,8 @@ func (v *Volume) Rediscover() {
 	v.Disk = v.c.DiskNumber(v.Spec.ID)
 }
 
-// Dev returns the guest disk device identifier in winluks.exe syntax (e.g. "disk2").
-func (v *Volume) Dev() string {
+// Device returns the guest disk device identifier in winluks.exe syntax (e.g. "disk2").
+func (v *Volume) Device() string {
 	return fmt.Sprintf("disk%d", v.Disk)
 }
 
@@ -222,7 +229,7 @@ func (v *Volume) Unmount() {
 // TryUnmount is Unmount that returns its error instead of failing the test (for a volume
 // that a probe of a known bug has corrupted: the caller unplugs it then).
 func (v *Volume) TryUnmount() error {
-	return v.Enc.Unmount(v.c.G, v.mountTarget(false))
+	return v.Enc.Unmount(v.c.Guest, v.mountTarget(false))
 }
 
 // Remount unmounts and mounts the volume again so cached data is re-read from disk.
@@ -245,13 +252,13 @@ func (v *Volume) Size() int64 {
 	return n
 }
 
-// PlainImage extracts/decrypts the plaintext file system image to a scratch file on the host.
+// ExtractImage extracts/decrypts the plaintext file system image to a scratch file on the host.
 // The caller is responsible for removing the returned file.
-func (v *Volume) PlainImage() string {
-	return v.plainImage(false)
+func (v *Volume) ExtractImage() string {
+	return v.extractImage(false)
 }
 
-func (v *Volume) plainImage(move bool) string {
+func (v *Volume) extractImage(move bool) string {
 	out := v.c.Path(v.c.Test.ID + "_" + v.Spec.ID + "_fs.img")
 
 	v.c.Must(v.Enc.ExtractFS(v.Prepared, out, move), "extracting file system image of %s", v.Spec.ID)
@@ -259,14 +266,14 @@ func (v *Volume) plainImage(move bool) string {
 	return out
 }
 
-// HostRead reads n plaintext bytes at offset off directly on the host (for multi-TiB volumes).
-func (v *Volume) HostRead(off, n int64) ([]byte, error) {
+// ReadOnHost reads n plaintext bytes at offset off directly on the host (for multi-TiB volumes).
+func (v *Volume) ReadOnHost(off, n int64) ([]byte, error) {
 	return v.Enc.ReadFSRegion(v.Prepared, off, n)
 }
 
 // HostCheck extracts the file system image and verifies consistency with the host checker.
 func (v *Volume) HostCheck() {
-	img := v.PlainImage()
+	img := v.ExtractImage()
 
 	defer os.Remove(img)
 
@@ -274,8 +281,8 @@ func (v *Volume) HostCheck() {
 }
 
 // HostCheckResult runs the host checker like HostCheck, but only returns what it found, for a known bug.
-func (v *Volume) HostCheckResult() (ok bool, out string) {
-	img := v.PlainImage()
+func (v *Volume) HostCheckResult() (bool, string) {
+	img := v.ExtractImage()
 
 	defer os.Remove(img)
 
@@ -288,7 +295,7 @@ func (v *Volume) HostCheckResult() (ok bool, out string) {
 
 // HostVerify runs the host checker and compares every file against expected (ignoring prefixes in ignore).
 func (v *Volume) HostVerify(expected image.Tree, ignore ...string) {
-	img := v.PlainImage()
+	img := v.ExtractImage()
 
 	defer os.Remove(img)
 
@@ -308,7 +315,7 @@ func (v *Volume) hostVerify(img string, expected image.Tree, ignore ...string) {
 // LastCheck is HostCheck, then Done. The disk's data isn't copied for the check but moved, so that it
 // isn't in memory twice. If the check fails, the file system's image is left in the work directory.
 func (v *Volume) LastCheck() {
-	img := v.plainImage(true)
+	img := v.extractImage(true)
 
 	v.c.HostCheckFS(img, v.Spec.ID)
 
@@ -319,7 +326,7 @@ func (v *Volume) LastCheck() {
 
 // LastVerify is HostVerify, then Done, as LastCheck does it.
 func (v *Volume) LastVerify(expected image.Tree, ignore ...string) {
-	img := v.plainImage(true)
+	img := v.extractImage(true)
 
 	v.hostVerify(img, expected, ignore...)
 

@@ -25,7 +25,7 @@ func powerCut(c *harness.Ctx) {
 	for rnd, delay := range []time.Duration{20 * time.Second, 45 * time.Second} {
 		seed := c.Seed*10 + uint64(rnd)
 		id := fmt.Sprintf("l6r%d", rnd)
-		ct := c.PatternContainer(id, luks.Default(), payload, seed)
+		ct := c.CreatePatternContainer(id, luks.Default(), payload, seed)
 
 		c.ProtectHeader(ct)
 

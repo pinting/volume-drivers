@@ -20,13 +20,13 @@ import (
 // LUKS-specific convenience helpers on Ctx, used by pure LUKS tests and LUKS-specific
 // volume lifecycle tests.
 
-// Container creates a LUKS container with the default passphrase.
-func (c *Ctx) Container(name string, f luks.Format, payload int64, plain string) *luks.Container {
-	return c.ContainerWith(name, f, payload, plain, Passphrase)
+// CreateContainer creates a LUKS container with the default passphrase.
+func (c *Ctx) CreateContainer(name string, f luks.Format, payload int64, plain string) *luks.Container {
+	return c.CreateContainerWith(name, f, payload, plain, Passphrase)
 }
 
-// ContainerWith creates a LUKS container with a custom passphrase.
-func (c *Ctx) ContainerWith(name string, f luks.Format, payload int64, plain, pass string) *luks.Container {
+// CreateContainerWith creates a LUKS container with a custom passphrase.
+func (c *Ctx) CreateContainerWith(name string, f luks.Format, payload int64, plain, pass string) *luks.Container {
 	ct, err := luks.Create(name, c.Path(name+".luks"), []byte(pass), f, payload, plain)
 
 	c.Must(err, "creating container %s", name)
@@ -34,26 +34,26 @@ func (c *Ctx) ContainerWith(name string, f luks.Format, payload int64, plain, pa
 	return ct
 }
 
-// PatternContainer creates a LUKS container whose payload contains blktest's gen-0 pattern.
-func (c *Ctx) PatternContainer(name string, f luks.Format, payload int64, seed uint64) *luks.Container {
+// CreatePatternContainer creates a LUKS container whose payload contains blktest's gen-0 pattern.
+func (c *Ctx) CreatePatternContainer(name string, f luks.Format, payload int64, seed uint64) *luks.Container {
 	plain := c.Path(name + "_plain.img")
 
 	c.Must(pattern.WriteImage(plain, payload, seed), "writing pattern image")
 
 	defer os.Remove(plain)
 
-	return c.Container(name, f, payload, plain)
+	return c.CreateContainer(name, f, payload, plain)
 }
 
-// FSContainer creates a LUKS container holding a host-made file system.
-func (c *Ctx) FSContainer(name string, f luks.Format, payload int64, fsys fs.FileSystem, files image.Files) *luks.Container {
+// CreateFSContainer creates a LUKS container holding a host-made file system.
+func (c *Ctx) CreateFSContainer(name string, f luks.Format, payload int64, fsys fs.FileSystem, files image.Files) *luks.Container {
 	plain := c.Path(name + "_plain.img")
 
 	defer os.Remove(plain)
 
 	c.Must(fsys.Mkfs(plain, payload, fs.Label(strings.ToUpper(name)), f.EncSector(), files), "making %s for %s", fsys.Windows(), name)
 
-	return c.Container(name, f, payload, plain)
+	return c.CreateContainer(name, f, payload, plain)
 }
 
 // ProtectHeader registers the container's LUKS header as a protected region.
@@ -93,7 +93,7 @@ var letterRE = regexp.MustCompile(` as ([A-Z]):`)
 
 // Winluks runs winluks.exe in the guest and returns its exit code and combined output.
 func (c *Ctx) Winluks(args string, o vm.WinluksOpts) (int, string) {
-	rc, out, err := c.G.Winluks(args, o)
+	rc, out, err := c.Guest.Winluks(args, o)
 
 	c.Must(err, "winluks %s", args)
 
@@ -119,8 +119,8 @@ func (c *Ctx) Open(dev, pass, args string) Opened {
 	return o
 }
 
-// OpenFails runs winluks open expecting a specific non-zero exit code.
-func (c *Ctx) OpenFails(dev, pass, args string, wantRC int) string {
+// OpenExpecting runs winluks open expecting a specific non-zero exit code.
+func (c *Ctx) OpenExpecting(dev, pass, args string, wantRC int) string {
 	got, out := c.Winluks("open "+dev+" "+args, vm.WinluksOpts{Passphrase: &pass})
 
 	c.Expect(got == wantRC, "open %s %s: exit code %d, expected %d:\n%s", dev, args, got, wantRC, out)
@@ -130,16 +130,16 @@ func (c *Ctx) OpenFails(dev, pass, args string, wantRC int) string {
 
 // Close closes a WinLUKS volume cleanly.
 func (c *Ctx) Close(target string) string {
-	return c.CloseRC(target, false, 0)
+	return c.CloseExpecting(target, false, 0)
 }
 
 // ForceClose forcibly closes a WinLUKS volume even while files are open.
 func (c *Ctx) ForceClose(target string) string {
-	return c.CloseRC(target, true, 0)
+	return c.CloseExpecting(target, true, 0)
 }
 
-// CloseRC runs winluks close expecting exit code wantRC.
-func (c *Ctx) CloseRC(target string, force bool, wantRC int) string {
+// CloseExpecting runs winluks close expecting exit code wantRC.
+func (c *Ctx) CloseExpecting(target string, force bool, wantRC int) string {
 	args := "close " + target
 
 	if force {
@@ -153,8 +153,8 @@ func (c *Ctx) CloseRC(target string, force bool, wantRC int) string {
 	return out
 }
 
-// Status returns the output of `winluks status`.
-func (c *Ctx) Status() string {
+// ReadStatus returns the output of `winluks status`.
+func (c *Ctx) ReadStatus() string {
 	_, out := c.Winluks("status", vm.WinluksOpts{Timeout: 2 * time.Minute})
 
 	return out
@@ -162,7 +162,7 @@ func (c *Ctx) Status() string {
 
 // NoneOpen reports whether no container is open, as "winluks status" shows it.
 func (c *Ctx) NoneOpen() bool {
-	return strings.Contains(c.Status(), "no containers are open")
+	return strings.Contains(c.ReadStatus(), "no containers are open")
 }
 
 // WaitNoneOpen fails the test unless the driver has let go of every container within timeout.
@@ -174,7 +174,7 @@ func (c *Ctx) WaitNoneOpen(timeout time.Duration, why string) {
 
 // ExpectNoneOpen asserts that no WinLUKS containers are currently open.
 func (c *Ctx) ExpectNoneOpen(why string) {
-	st := c.Status()
+	st := c.ReadStatus()
 
 	c.Expect(strings.Contains(st, "no containers are open"), "%s:\n%s", why, st)
 }

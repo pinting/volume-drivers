@@ -47,7 +47,7 @@ func AllowRemovable(g *vm.Guest, allow bool) error {
 		v = 1
 	}
 
-	_, err := g.MustPS(fmt.Sprintf(`$k = 'HKLM:\SYSTEM\CurrentControlSet\Services\winluks\Parameters'
+	_, err := g.MustRunPS(fmt.Sprintf(`$k = 'HKLM:\SYSTEM\CurrentControlSet\Services\winluks\Parameters'
 if (-not (Test-Path $k)) { New-Item $k | Out-Null }
 Set-ItemProperty $k AllowRemovable %d -Type DWord`, v), time.Minute)
 
@@ -151,13 +151,13 @@ for ($i = 0; $i -lt 60; $i++) {
 "DRIVER_STATE: $state"
 `
 
-	out := g.Out("sc.exe stop winluks | Out-Null\n"+waitStopped, 2*time.Minute)
+	out := g.ReadOutput("sc.exe stop winluks | Out-Null\n"+waitStopped, 2*time.Minute)
 
 	if !strings.Contains(out, "STOPPED") {
 		// Cached standby pages of a closed volume may still hold its device object.
 		g.PurgeStandbyList()
 
-		out = g.Out(waitStopped, 2*time.Minute)
+		out = g.ReadOutput(waitStopped, 2*time.Minute)
 
 		if strings.Contains(out, "STOPPED") {
 			report.Logf("WinLUKS unloaded after purging standby list (cached pages of a closed volume)")
@@ -167,13 +167,13 @@ for ($i = 0; $i -lt 60; $i++) {
 	if !strings.Contains(out, "STOPPED") {
 		// who still has it: open handles to its devices, and the volumes the filter manager still has (it once
 		// kept a reference to the disk device of a dismounted volume)
-		held := g.Out(vm.Handles+` -a WinLUKS 2>&1 | Select-Object -First 20
+		held := g.ReadOutput(vm.Handles+` -a WinLUKS 2>&1 | Select-Object -First 20
 '--- fltmc volumes'; fltmc volumes 2>&1 | Select-Object -First 30`, 3*time.Minute)
 
 		return "idle WinLUKS driver did not unload (leaked device object?): " + strings.TrimSpace(out) + "\nwhat holds it:\n" + report.Tail(held, 3000), ""
 	}
 
-	img := strings.TrimSpace(g.Out(imageLoaded, 3*time.Minute))
+	img := strings.TrimSpace(g.ReadOutput(imageLoaded, 3*time.Minute))
 
 	if secs, gone := strings.CutPrefix(img, "UNLOADED "); gone {
 		if secs != "0" {
@@ -205,7 +205,7 @@ const rawOnlyLinger = "WinLUKS's image stays loaded, held only by RAW volumes Wi
 // rawWinluksVolumes lists the filter manager's volumes on WinLUKS devices if there are some and
 // all of them are RAW; else "".
 func rawWinluksVolumes(g *vm.Guest) string {
-	out := g.Out(`fltmc volumes 2>&1`, time.Minute)
+	out := g.ReadOutput(`fltmc volumes 2>&1`, time.Minute)
 	var raw []string
 
 	for _, line := range strings.Split(out, "\n") {
@@ -318,7 +318,7 @@ func (LUKS) Unmount(g *vm.Guest, target MountTarget) error {
 	if err == nil && rc == inUse {
 		// Defender or the indexer may still hold files they opened when the volume came (seen: all
 		// files of a damaged Btrfs volume); a user would try again a little later.
-		if held := strings.TrimSpace(g.Out(fmt.Sprintf(`%s %s:\ 2>&1 | Select-Object -First 12`, vm.Handles, target.Letter), time.Minute)); held != "" {
+		if held := strings.TrimSpace(g.ReadOutput(fmt.Sprintf(`%s %s:\ 2>&1 | Select-Object -First 12`, vm.Handles, target.Letter), time.Minute)); held != "" {
 			report.Logf("winluks close %s: in use; handles:\n%s", target.Letter, held)
 		}
 

@@ -45,25 +45,21 @@ func NewEnv(root, work, ram string, seed uint64) (*Env, error) {
 		work = DefaultWorkDir
 	}
 
-	e := &Env{Root: root, Work: work, VM: vm.New(root, ram, work), Seed: seed, cache: map[string]any{}}
+	e := &Env{
+		Root:  root,
+		Work:  work,
+		VM:    vm.New(root, ram, work),
+		Seed:  seed,
+		cache: map[string]any{},
+	}
 
-	// The lock comes first: what is removed below may be the disks of a run that is going on.
+	// The lock comes first: what is removed then may be the disks of a run that is going on.
 	if err := e.VM.Lock(); err != nil {
 		return nil, err
 	}
 
-	shared := filepath.Join(work, "shared")
-
-	for _, left := range []string{filepath.Join(work, "t"), shared, e.SharedRAMPath("")} {
-		if err := os.RemoveAll(left); err != nil {
-			return nil, fmt.Errorf("removing what an earlier run left: %w", err)
-		}
-	}
-
-	for _, dir := range []string{shared, e.SharedRAMPath("")} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return nil, err
-		}
+	if err := e.clearDirectories(); err != nil {
+		return nil, err
 	}
 
 	for _, dir := range []string{work, filepath.Dir(e.VM.Dir)} {
@@ -72,7 +68,30 @@ func NewEnv(root, work, ram string, seed uint64) (*Env, error) {
 		}
 	}
 
-	_, e.swapped = memory()
+	_, e.swapped = readMemory()
 
-	return e, e.checkHost()
+	if err := e.checkHost(); err != nil {
+		return nil, err
+	}
+
+	return e, nil
+}
+
+// clearDirectories removes what an earlier run left.
+func (e *Env) clearDirectories() error {
+	shared := []string{e.SharedPath(""), e.SharedRAMPath("")}
+
+	for _, dir := range append(shared, filepath.Join(e.Work, "t")) {
+		if err := os.RemoveAll(dir); err != nil {
+			return fmt.Errorf("failed to remove what an earlier run left: %w", err)
+		}
+	}
+
+	for _, dir := range shared {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }

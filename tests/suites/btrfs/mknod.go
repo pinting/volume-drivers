@@ -26,10 +26,10 @@ func init() {
 func nodes(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "b26", Size: 1024 * mib})
 	sddl := func(rel string) string {
-		return strings.TrimSpace(c.MustPS(fmt.Sprintf(`(Get-Acl -LiteralPath '%s' -ErrorAction Stop).Sddl`, v.Path(rel)), time.Minute))
+		return strings.TrimSpace(c.MustRunPS(fmt.Sprintf(`(Get-Acl -LiteralPath '%s' -ErrorAction Stop).Sddl`, v.Path(rel)), time.Minute))
 	}
 
-	c.MustPS(fmt.Sprintf(`$ErrorActionPreference = 'Stop'
+	c.MustRunPS(fmt.Sprintf(`$ErrorActionPreference = 'Stop'
 mkdir '%[1]s' | Out-Null
 icacls '%[1]s' /inheritance:r /grant '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(CI)RX' '*S-1-5-11:(OI)(IO)R' | Out-Null
 if ($LASTEXITCODE) { throw "icacls: $LASTEXITCODE" }
@@ -92,7 +92,7 @@ mkdir '%[1]s\usual' | Out-Null
 func filesOfEachKind(c *harness.Ctx, v *harness.Volume) string {
 	dir := v.Path("kinds")
 
-	c.MustPS(fmt.Sprintf(`mkdir '%[1]s','%[1]s\dir' -ErrorAction Stop | Out-Null
+	c.MustRunPS(fmt.Sprintf(`mkdir '%[1]s','%[1]s\dir' -ErrorAction Stop | Out-Null
 [IO.File]::WriteAllText('%[1]s\file', 'x'); cmd /c mklink '%[1]s\sym' file | Out-Null`, dir), time.Minute)
 
 	for _, node := range []string{"chr c 1 3", "blk b 8 1", "fifo p", "sock s"} {

@@ -111,7 +111,7 @@ func testTimestamps(c *harness.Ctx) {
 [IO.File]::SetLastWriteTimeUtc('%[1]s:\t128.txt', [DateTime]::new(2025, 6, 15, 12, 0, 0, [DateTimeKind]::Utc))
 `, letter)
 
-			c.MustPS(script, time.Minute)
+			c.MustRunPS(script, time.Minute)
 		}
 
 		dismountAndVerify(c, id, diskNum, letter, disk, fmt.Sprintf("E10 %d-byte inodes", inodeSize), guestWalk(c, letter+`:\`), 512)

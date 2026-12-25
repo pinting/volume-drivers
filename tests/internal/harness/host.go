@@ -4,7 +4,6 @@
 package harness
 
 import (
-	"bufio"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -29,70 +28,90 @@ const (
 	maxTop           = 3 << 30    // what Windows may have written to its disk before it gets a new one
 )
 
-// written is how much was written to the host's SSDs since it started, in bytes.
-func written() (total int64) {
+// countWritten returns how many bytes were written to the host's SSDs since it started.
+func countWritten() int64 {
+	var total int64
+
 	stats, _ := filepath.Glob("/sys/block/*/stat")
 
-	for _, p := range stats {
-		if name := filepath.Base(filepath.Dir(p)); !strings.HasPrefix(name, "nvme") && !strings.HasPrefix(name, "sd") {
+	for _, path := range stats {
+		name := filepath.Base(filepath.Dir(path))
+
+		if !strings.HasPrefix(name, "nvme") && !strings.HasPrefix(name, "sd") {
 			continue
 		}
 
-		b, _ := os.ReadFile(p)
+		data, _ := os.ReadFile(path)
 
-		if f := strings.Fields(string(b)); len(f) > 6 {
-			n, _ := strconv.ParseInt(f[6], 10, 64)
-			total += n * 512
+		if fields := strings.Fields(string(data)); len(fields) > 6 {
+			sectors, _ := strconv.ParseInt(fields[6], 10, 64)
+			total += sectors * 512
 		}
 	}
 
 	return total
 }
 
-// writtenToday is how much of it is today's: what ledger, a file, says was there when the day's first test began
-// is subtracted.
-func writtenToday(ledger string, now time.Time) int64 {
-	var l struct {
+// countWrittenToday returns how much of it is today's. The file ledger remembers how much it was when the day's first
+// test began.
+func countWrittenToday(ledger string, now time.Time) int64 {
+	var entry struct {
 		Day   string
 		Start int64
 	}
 
-	b, _ := os.ReadFile(ledger)
-	_ = json.Unmarshal(b, &l)
-	total, day := written(), now.Format("2006-01-02")
+	data, _ := os.ReadFile(ledger)
+	_ = json.Unmarshal(data, &entry)
+	total, day := countWritten(), now.Format("2006-01-02")
 
-	if l.Day != day || total < l.Start { // (less: the host has restarted)
-		l.Day, l.Start = day, total
-		b, _ := json.Marshal(l)
-		_ = os.WriteFile(ledger, b, 0o644)
+	if entry.Day == day && total >= entry.Start { // (less: the host has restarted)
+		return total - entry.Start
 	}
 
-	return total - l.Start
+	entry.Day = day
+	entry.Start = total
+	data, _ = json.Marshal(entry)
+	_ = os.WriteFile(ledger, data, 0o644)
+
+	return 0
 }
 
-// memory returns the host's available memory, and how much of its swap space on disks is in use.
-func memory() (available, swapped int64) {
-	kib := func(s string) int64 { n, _ := strconv.ParseInt(s, 10, 64); return n << 10 }
+// readMemory returns the host's available memory and how much of its swap space on disks is in use.
+func readMemory() (int64, int64) {
+	return readAvailable(), readSwapped()
+}
 
-	if f, err := os.Open("/proc/meminfo"); err == nil {
-		defer f.Close()
+func readAvailable() int64 {
+	data, _ := os.ReadFile("/proc/meminfo")
 
-		for s := bufio.NewScanner(f); s.Scan(); {
-			if w := strings.Fields(s.Text()); len(w) > 1 && w[0] == "MemAvailable:" {
-				available = kib(w[1])
-			}
+	for _, line := range strings.Split(string(data), "\n") {
+		if fields := strings.Fields(line); len(fields) > 1 && fields[0] == "MemAvailable:" {
+			return parseKiB(fields[1])
 		}
 	}
 
-	b, _ := os.ReadFile("/proc/swaps")
+	return 0
+}
 
-	for _, line := range strings.Split(string(b), "\n") {
-		if w := strings.Fields(line); len(w) > 3 && !strings.Contains(w[0], "zram") && w[0] != "Filename" {
-			swapped += kib(w[3])
+// readSwapped leaves out zram, which is memory.
+func readSwapped() int64 {
+	var swapped int64
+
+	data, _ := os.ReadFile("/proc/swaps")
+
+	for _, line := range strings.Split(string(data), "\n") {
+		if fields := strings.Fields(line); len(fields) > 3 && !strings.Contains(fields[0], "zram") && fields[0] != "Filename" {
+			swapped += parseKiB(fields[3])
 		}
 	}
 
-	return available, swapped
+	return swapped
+}
+
+func parseKiB(text string) int64 {
+	n, _ := strconv.ParseInt(text, 10, 64)
+
+	return n << 10
 }
 
 // checkPlace refuses directories for test disks that are on an SSD.
@@ -110,11 +129,11 @@ func checkPlace(path string) error {
 
 // checkHost says why the host has no room for another test.
 func (e *Env) checkHost() error {
-	if n := writtenToday(filepath.Join(e.Root, "build", "written.json"), time.Now()); n > maxWrittenPerDay {
+	if n := countWrittenToday(filepath.Join(e.Root, "build", "written.json"), time.Now()); n > maxWrittenPerDay {
 		return fmt.Errorf("%.1f GiB were written to the host's SSDs today", float64(n)/(1<<30))
 	}
 
-	available, swapped := memory()
+	available, swapped := readMemory()
 
 	if swapped > e.swapped+(64<<20) {
 		return fmt.Errorf("the host swaps to a disk (%d MiB)", swapped>>20)
@@ -124,14 +143,14 @@ func (e *Env) checkHost() error {
 		return fmt.Errorf("the host has only %d MiB of memory left", available>>20)
 	}
 
-	if f := freeBytes(filepath.Dir(e.VM.Dir)); f >= 0 && f < minRAM {
+	if f := getFreeBytes(filepath.Dir(e.VM.Dir)); f >= 0 && f < minRAM {
 		return fmt.Errorf("only %d MiB are left in %s", f>>20, filepath.Dir(e.VM.Dir))
 	}
 
 	return nil
 }
 
-func freeBytes(path string) int64 {
+func getFreeBytes(path string) int64 {
 	var st syscall.Statfs_t
 
 	if syscall.Statfs(path, &st) != nil {
@@ -141,8 +160,8 @@ func freeBytes(path string) int64 {
 	return int64(st.Bavail) * int64(st.Bsize)
 }
 
-// diskUsage returns the bytes allocated under path (sparse files count only what they hold).
-func diskUsage(path string) int64 {
+// measureUsage returns the bytes allocated under path (sparse files count only what they hold).
+func measureUsage(path string) int64 {
 	var total int64
 	_ = filepath.Walk(path, func(_ string, fi os.FileInfo, err error) error {
 		if err == nil {
@@ -170,7 +189,7 @@ func (e *Env) pruneFailedWork(minFree int64) {
 	})
 
 	for _, d := range dirs {
-		if f := freeBytes(e.Work); f < 0 || f >= minFree {
+		if f := getFreeBytes(e.Work); f < 0 || f >= minFree {
 			return
 		}
 
@@ -183,30 +202,34 @@ func (e *Env) pruneFailedWork(minFree int64) {
 }
 
 // usage is the most that a test took of the host.
-type usage struct{ work, top int64 }
+type usage struct {
+	work int64 // on the test disks
+	top  int64 // of Windows' own disk
+}
 
 // watchUsage samples what a test takes every few seconds until the returned function is called.
-func (e *Env) watchUsage(dir string) (peak func() usage) {
+func (e *Env) watchUsage(dir string) func() usage {
 	stop, result := make(chan struct{}), make(chan usage)
 
 	go func() {
-		var most usage
-		sample := func() { most = usage{max(most.work, diskUsage(dir)), max(most.top, e.VM.Written())} }
-		t := time.NewTicker(3 * time.Second)
+		var peak usage
 
-		defer t.Stop()
+		ticker := time.NewTicker(3 * time.Second)
 
-		for {
+		defer ticker.Stop()
+
+		for running := true; running; {
 			select {
 			case <-stop:
-				sample()
-				result <- most
-
-				return
-			case <-t.C:
-				sample()
+				running = false
+			case <-ticker.C:
 			}
+
+			peak.work = max(peak.work, measureUsage(dir))
+			peak.top = max(peak.top, e.VM.Written())
 		}
+
+		result <- peak
 	}()
 
 	return func() usage {

@@ -203,7 +203,7 @@ func crafted(c *harness.Ctx) {
 
 // somethingOfEverything makes a snapshot, a compressed file, a stream, a hole, a hard link and a symlink.
 func somethingOfEverything(c *harness.Ctx, v *harness.Volume) {
-	c.MustPS(fmt.Sprintf(`
+	c.MustRunPS(fmt.Sprintf(`
 $r = '%s:\'
 & C:\opt\bin\btrfs.exe subvolume create "${r}sub" | Out-Null
 [IO.File]::WriteAllText("${r}sub\in.txt", 'x' * 9000)
@@ -316,7 +316,7 @@ func (d *craftedDisk) spoiledBlocks() {
 		c.Logf("B30 round %d: %s", round, strings.Join(what, "; "))
 		v.Insert()
 
-		out := c.PS(fmt.Sprintf(`
+		out := c.RunPS(fmt.Sprintf(`
 $r = '%s:\'
 $n = 0; $bad = 0
 foreach ($f in Get-ChildItem $r -Recurse -Force -File -ErrorAction SilentlyContinue) {
@@ -380,7 +380,7 @@ func (d *craftedDisk) unlistedTrees() {
 
 		d.c.Logf("B30: without tree %d", tree)
 		d.v.Insert()
-		d.c.PS(fmt.Sprintf(`Get-ChildItem %s:\ -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object { try { [void][IO.File]::ReadAllBytes($_.FullName) } catch { } }
+		d.c.RunPS(fmt.Sprintf(`Get-ChildItem %s:\ -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object { try { [void][IO.File]::ReadAllBytes($_.FullName) } catch { } }
 [IO.File]::WriteAllBytes('%[1]s:\new.bin', (New-Object byte[] 300000)); Write-VolumeCache %[1]s`, d.v.Letter), 3*time.Minute)
 
 		d.v.Eject()
@@ -520,7 +520,7 @@ func (d *craftedDisk) damagedACL() {
 		c.Logf("B30: the root's ACL, %s", how)
 		v.Insert()
 
-		out := c.PS(fmt.Sprintf(`$r = '%s:\'
+		out := c.RunPS(fmt.Sprintf(`$r = '%s:\'
 foreach ($p in $r, "${r}dir0", "${r}dir0\f00.bin") { [void](Get-Acl $p -ErrorAction SilentlyContinue) }
 try { [IO.File]::WriteAllText("${r}inherits.txt", 'x') } catch { }
 mkdir "${r}inherits" -ErrorAction SilentlyContinue | Out-Null
@@ -547,7 +547,7 @@ func (d *craftedDisk) failingMounts() {
 
 	v.Insert()
 
-	out := c.PS(fmt.Sprintf("%s %s 100 open_root 2>&1 | Out-String -Width 400", c.Tool("pool.exe"), v.Path("pool")), 20*time.Minute).Stdout
+	out := c.RunPS(fmt.Sprintf("%s %s 100 open_root 2>&1 | Out-String -Width 400", c.Tool("pool.exe"), v.Path("pool")), 20*time.Minute).Stdout
 
 	c.Expect(strings.Contains(out, "POOL_DONE") && !strings.Contains(out, "LEAK"), "B30: a volume that can't be mounted, tried again and again: %s", out)
 	v.Eject()

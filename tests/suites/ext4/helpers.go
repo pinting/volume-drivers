@@ -178,7 +178,7 @@ func hostManifest(c *harness.Ctx, img string, sector int) ext4img.Tree {
 }
 
 func guestWalk(c *harness.Ctx, root string) ext4img.Tree {
-	tree, err := ext4fs.WalkTree(c.G, root)
+	tree, err := ext4fs.WalkTree(c.Guest, root)
 
 	c.Must(err, "walking %s in guest", root)
 

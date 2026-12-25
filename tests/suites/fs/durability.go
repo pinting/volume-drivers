@@ -46,7 +46,7 @@ func init() {
 func throughFS(c *harness.Ctx) {
 	tool := c.Tool("through.exe")
 	run := func(what string, v *harness.Volume) string {
-		out := strings.TrimSpace(c.PS(fmt.Sprintf("%s %s %s: 2>&1 | Out-String", tool, what, v.Letter), 5*time.Minute).Stdout)
+		out := strings.TrimSpace(c.RunPS(fmt.Sprintf("%s %s %s: 2>&1 | Out-String", tool, what, v.Letter), 5*time.Minute).Stdout)
 
 		c.Expect(what == "check" || out == "THROUGH_OK", "F33: %s: %s", what, out)
 
@@ -58,7 +58,7 @@ func throughFS(c *harness.Ctx) {
 
 	run("prepare", v)
 
-	changes := strings.Fields(c.MustPS(tool+" list", time.Minute))
+	changes := strings.Fields(c.MustRunPS(tool+" list", time.Minute))
 	copies := make([]string, len(changes))
 
 	for i, change := range changes {
@@ -114,7 +114,7 @@ func flushFS(c *harness.Ctx) {
 	// 1. FlushFileBuffers must propagate a cache flush down to the disk.
 	s0 := cache.Stats()
 
-	c.MustPS(harness.RenderPS(`
+	c.MustRunPS(harness.RenderPS(`
 $f = [IO.File]::Open('{{path}}', 'Create', 'ReadWrite', 'None')
 $buf = New-Object byte[] 1048576
 $f.Write($buf, 0, $buf.Length)
@@ -128,7 +128,7 @@ $f.Close()
 	c.Logf("file flush: flushes %d -> %d, pending atoms %d", s0.Flushes, s1.Flushes, s1.PendingAtoms)
 
 	// 2. FILE_FLAG_WRITE_THROUGH must reach the disk as FUA or with a flush.
-	out := c.MustPS(harness.RenderPS(`
+	out := c.MustRunPS(harness.RenderPS(`
 $f = New-Object IO.FileStream('{{path}}', [IO.FileMode]::Create, [IO.FileAccess]::ReadWrite,
     [IO.FileShare]::None, 4096, [IO.FileOptions]::WriteThrough)
 $buf = New-Object byte[] 262144
@@ -148,7 +148,7 @@ $f.Close()
 		"write-through reached disk neither as FUA nor flush: %+v -> %+v", s1, s2)
 
 	// 3. Clean unmount must flush the disk. It needs something to flush: the write-through may have left nothing.
-	c.MustPS(harness.RenderPS(`[IO.File]::WriteAllBytes('{{path}}', (New-Object byte[] 1048576))`,
+	c.MustRunPS(harness.RenderPS(`[IO.File]::WriteAllBytes('{{path}}', (New-Object byte[] 1048576))`,
 		map[string]string{"path": v.Path("unflushed.bin")}), 0)
 
 	v.Unmount()

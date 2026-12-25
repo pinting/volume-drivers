@@ -33,7 +33,7 @@ func plainDisk(c *harness.Ctx, id string, size int64, letter string) string {
 
 	n := c.Attach(id, img, harness.DiskOpts{})
 
-	c.MustPS(fmt.Sprintf("Get-Disk -Number %d | Initialize-Disk -PartitionStyle MBR -PassThru | "+
+	c.MustRunPS(fmt.Sprintf("Get-Disk -Number %d | Initialize-Disk -PartitionStyle MBR -PassThru | "+
 		"New-Partition -UseMaximumSize -DriveLetter %s | Format-Volume -FileSystem NTFS -NewFileSystemLabel BASE -Confirm:$false | Out-Null",
 		n, letter), 10*time.Minute)
 
@@ -51,20 +51,20 @@ func wrongDevice(c *harness.Ctx, pw string) {
 	const tries = 3
 
 	for try := 1; ; try++ {
-		pl := c.Letter()
+		pl := c.NextLetter()
 		id := fmt.Sprintf("l2plain%d", try)
 		plain := plainDisk(c, id, 64*MiB, pl)
 		np := c.DiskNumber(id)
 		var before string
 
 		for i := 0; ; i++ {
-			c.MustPS("Write-VolumeCache "+pl, time.Minute)
+			c.MustRunPS("Write-VolumeCache "+pl, time.Minute)
 
 			h1, err := image.FileSHA256(plain)
 
 			c.Must(err, "hashing the plain disk")
 			time.Sleep(3 * time.Second)
-			c.MustPS("Write-VolumeCache "+pl, time.Minute)
+			c.MustRunPS("Write-VolumeCache "+pl, time.Minute)
 
 			h2, err := image.FileSHA256(plain)
 
@@ -188,7 +188,7 @@ var kdfSlots = []struct {
 // manyKeys makes a container with a passphrase, a part of a key file, a unicode passphrase and the kdfSlots; the key
 // file and a backup of its header (l2_header.img) are put into the guest.
 func manyKeys(c *harness.Ctx, seed uint64) *luks.Container {
-	base := c.PatternContainer("l2_base", luks.Default(), unlockPayload, seed)
+	base := c.CreatePatternContainer("l2_base", luks.Default(), unlockPayload, seed)
 	kf := c.Path("l2_keyfile.bin")
 
 	c.Must(os.WriteFile(kf, pattern.Bytes(c.Seed, 77, 4096), 0o644), "writing the key file")
@@ -335,7 +335,7 @@ func badHeaders(c *harness.Ctx, part map[string]string) {
 	for _, r := range []struct{ name, why string }{{"reencrypt", "reencryption in progress"}, {"serpent", "serpent cipher"},
 		{"integrity", "dm-integrity"}, {"future", "unknown mandatory requirement"}, {"badboth", "both headers damaged"}, {"wiped", "no header"},
 		{"reformatted", "another file system now, only the second header left"}} {
-		out := c.OpenFails(part[r.name], pw, "--no-letter", 3)
+		out := c.OpenExpecting(part[r.name], pw, "--no-letter", 3)
 		lines := strings.Split(strings.TrimSpace(out), "\n")
 
 		c.Logf("%s: refused: %s", r.why, strings.TrimSpace(lines[len(lines)-1]))
@@ -356,7 +356,7 @@ func waysIn(c *harness.Ctx, part map[string]string, seed uint64) {
 		checkPattern(c, "opened through "+w.what, o.Volume, seed, unlockPayload)
 
 		if strings.Contains(w.what, "detached") {
-			c.Expect(strings.Contains(c.Status(), "detached-header"), "status doesn't show the detached header")
+			c.Expect(strings.Contains(c.ReadStatus(), "detached-header"), "status doesn't show the detached header")
 		}
 
 		c.Close(strconv.Itoa(o.Volume))
@@ -365,7 +365,7 @@ func waysIn(c *harness.Ctx, part map[string]string, seed uint64) {
 
 // openByPartUUID uses the GPT partition's own GUID, stable when disk numbers change.
 func openByPartUUID(c *harness.Ctx, nd int, seed uint64) {
-	out := c.MustPS(fmt.Sprintf("(Get-Partition -DiskNumber %d -PartitionNumber 1).Guid", nd), 2*time.Minute)
+	out := c.MustRunPS(fmt.Sprintf("(Get-Partition -DiskNumber %d -PartitionNumber 1).Guid", nd), 2*time.Minute)
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	guid := strings.Trim(strings.TrimSpace(lines[len(lines)-1]), "{}")
 	o := c.Open("PARTUUID="+guid, pw, "--no-letter")

@@ -65,13 +65,13 @@ func fileSet(c *harness.Ctx, stream uint64, sizes ...int) image.Files {
 // expectFiles checks files on the volume against their contents.
 func expectFiles(c *harness.Ctx, v *harness.Volume, files image.Files, what string) {
 	for name, h := range files.Tree() {
-		c.Expect(c.SHA(v.Path(name)) == h, "%s: %s reads back wrong", what, name)
+		c.Expect(c.HashFile(v.Path(name)) == h, "%s: %s reads back wrong", what, name)
 	}
 }
 
 // expectTree compares a guest directory with a tree.
 func expectTree(c *harness.Ctx, root string, want image.Tree, what string, ignore ...string) {
-	p := image.Compare(want, c.GuestTree(root), ignore...)
+	p := image.Compare(want, c.HashGuestTree(root), ignore...)
 
 	c.Expect(len(p) == 0, "%s: the files differ: %s", what, report.Head(strings.Join(p, "; "), 1500))
 }
@@ -128,9 +128,9 @@ func FsxVerdict(out string) string {
 // until Explorer holds handles on the drive and is done with opening the window: while it still
 // looks at files, a safe removal is refused, rightly.
 func explorerOn(c *harness.Ctx, letter, folder string) int {
-	c.PS(fmt.Sprintf(`New-Item -ItemType Directory %s:\%s -Force | Out-Null`, letter, folder), time.Minute)
+	c.RunPS(fmt.Sprintf(`New-Item -ItemType Directory %s:\%s -Force | Out-Null`, letter, folder), time.Minute)
 
-	_, err := c.G.RunInteractive(fmt.Sprintf(`explorer.exe %s:\%s`, letter, folder), false, time.Minute)
+	_, err := c.Guest.RunInteractive(fmt.Sprintf(`explorer.exe %s:\%s`, letter, folder), false, time.Minute)
 
 	c.Must(err, "starting Explorer")
 
@@ -155,7 +155,7 @@ func explorerOn(c *harness.Ctx, letter, folder string) int {
 }
 
 func explorerHandles(c *harness.Ctx, letter string) int {
-	return guesttools.Handles(c.PS(fmt.Sprintf("& %s handles explorer.exe %s:", c.Tool("fsx.exe"), letter), 2*time.Minute).Stdout)
+	return guesttools.Handles(c.RunPS(fmt.Sprintf("& %s handles explorer.exe %s:", c.Tool("fsx.exe"), letter), 2*time.Minute).Stdout)
 }
 
 // putFiles copies files (plain ASCII names) onto a mounted volume through the guest.
@@ -173,7 +173,7 @@ func putFiles(c *harness.Ctx, v *harness.Volume, files image.Files) {
 	c.Push(paths...)
 
 	for name := range files {
-		c.MustPS(fmt.Sprintf("Copy-Item %s %s", c.Tool("put_"+name), v.Path(name)), 5*time.Minute)
+		c.MustRunPS(fmt.Sprintf("Copy-Item %s %s", c.Tool("put_"+name), v.Path(name)), 5*time.Minute)
 		os.Remove(c.Path("put_" + name))
 	}
 }

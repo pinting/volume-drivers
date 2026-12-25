@@ -58,7 +58,7 @@ func bigDiskOracle(c *harness.Ctx) {
 	for i, cfg := range BigConfigs {
 		const size = 8 * MiB
 		seed := c.Seed + 2000 + uint64(i)
-		ct := c.PatternContainer("l11o_"+strings.ReplaceAll(cfg.Name, "-", "_"), cfg.Format, size, seed)
+		ct := c.CreatePatternContainer("l11o_"+strings.ReplaceAll(cfg.Name, "-", "_"), cfg.Format, size, seed)
 
 		for _, r := range [][2]int64{{0, 64 << 10}, {3 * MiB, 128 << 10}, {size - 64<<10, 64 << 10}} {
 			got, err := ct.DecryptRegion(r[0], r[1], "", 0)
@@ -79,7 +79,7 @@ func bigDiskOracle(c *harness.Ctx) {
 
 func bigDiskConfig(c *harness.Ctx, cfg BigConfig, seed uint64) {
 	const twoTiB = int64(1) << 41 // 2^32 512-byte units
-	ct := c.Container("l11_"+strings.ReplaceAll(cfg.Name, "-", "_"), cfg.Format, bigPayload, "")
+	ct := c.CreateContainer("l11_"+strings.ReplaceAll(cfg.Name, "-", "_"), cfg.Format, bigPayload, "")
 
 	c.ProtectHeader(ct)
 
@@ -103,7 +103,7 @@ func bigDiskConfig(c *harness.Ctx, cfg BigConfig, seed uint64) {
 		c.Expect(strings.Contains(o.Output, "repeats its IVs every 2 TiB"), "%s: no warning about the IVs that repeat past 2 TiB:\n%s", cfg.Name, o.Output)
 	}
 
-	st := c.Status()
+	st := c.ReadStatus()
 
 	c.Expect(strings.Contains(st, fmt.Sprintf("(%d bytes", int64(bigPayload))), "%s: the volume should be %d bytes:\n%s", cfg.Name, int64(bigPayload), st)
 

@@ -55,7 +55,7 @@ func rawOracle(c *harness.Ctx) {
 		c.Logf("L3 %s", cfg.name)
 
 		seed := c.Seed*100 + uint64(i)
-		ct := c.PatternContainer("l3_"+strings.ReplaceAll(cfg.name, "-", "_"), cfg.format, payload, seed)
+		ct := c.CreatePatternContainer("l3_"+strings.ReplaceAll(cfg.name, "-", "_"), cfg.format, payload, seed)
 		img, base := ct.Path, int64(0)
 
 		if cfg.layout != "whole" {
@@ -87,7 +87,7 @@ func rawOracle(c *harness.Ctx) {
 
 		vol := c.Open(dev, pw, "--no-letter").Volume
 		sector := sectorOf(ct, cfg.diskSector)
-		st := c.Status()
+		st := c.ReadStatus()
 
 		c.Expect(strings.Contains(st, fmt.Sprintf("%d-byte sectors", sector)), "%s: the volume should have %d-byte sectors:\n%s", cfg.name, sector, st)
 
@@ -118,7 +118,7 @@ func rawOracle(c *harness.Ctx) {
 
 		c.Logf("%s: edges fine; odd-address buffers %s, %d big transfer(s) exact", cfg.name, strings.Join(kinds, "/"), big)
 
-		mapText := c.Text(mapFile)
+		mapText := c.ReadText(mapFile)
 
 		c.Close(fmt.Sprint(vol))
 		c.Detach(id)

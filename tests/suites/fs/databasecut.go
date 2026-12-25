@@ -41,7 +41,7 @@ func databaseCut(c *harness.Ctx) {
 	}
 
 	programs := make([]program, len(modes))
-	told := func(p program) int { n, _ := strconv.Atoi(strings.TrimSpace(c.Text(p.ack))); return n }
+	told := func(p program) int { n, _ := strconv.Atoi(strings.TrimSpace(c.ReadText(p.ack))); return n }
 
 	for i, mode := range modes {
 		p := program{ack: c.Tool("f40_" + mode + "_ack.txt"), out: c.Tool("f40_" + mode + "_out.txt")}
@@ -53,7 +53,7 @@ func databaseCut(c *harness.Ctx) {
 	}
 
 	for i, p := range programs {
-		c.Expect(wait.Until(time.Minute, time.Second, func() bool { return told(p) > 0 }), "F40: %s: nothing committed: %s", modes[i], c.Text(p.out))
+		c.Expect(wait.Until(time.Minute, time.Second, func() bool { return told(p) > 0 }), "F40: %s: nothing committed: %s", modes[i], c.ReadText(p.out))
 	}
 
 	r := rand.New(rand.NewPCG(c.Seed, 40))
@@ -75,8 +75,8 @@ func databaseCut(c *harness.Ctx) {
 	}
 
 	for i, p := range programs {
-		c.Expect(c.G.Alive(p.pid), "F40: %s: the program stopped: %s", modes[i], report.Tail(c.Text(p.out), 1500))
-		c.G.Kill(p.pid)
+		c.Expect(c.Guest.Alive(p.pid), "F40: %s: the program stopped: %s", modes[i], report.Tail(c.ReadText(p.out), 1500))
+		c.Guest.Kill(p.pid)
 	}
 
 	v.Eject()
@@ -96,7 +96,7 @@ func databaseCut(c *harness.Ctx) {
 				n--
 			}
 
-			out := strings.TrimSpace(c.PS(fmt.Sprintf("%s sqlite-check %s %d 2>&1 | Out-String", tool, v.Path(mode+".db"), n), 5*time.Minute).Stdout)
+			out := strings.TrimSpace(c.RunPS(fmt.Sprintf("%s sqlite-check %s %d 2>&1 | Out-String", tool, v.Path(mode+".db"), n), 5*time.Minute).Stdout)
 
 			c.Logf("F40: cut %d: %s: %s", i, mode, out)
 

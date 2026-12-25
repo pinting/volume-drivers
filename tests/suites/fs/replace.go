@@ -82,7 +82,7 @@ func replaceByRename(c *harness.Ctx) {
 		}
 	}
 
-	out := c.MustPS(fmt.Sprintf("$root = '%s'\n", v.Path(""))+replaceScript, 5*time.Minute)
+	out := c.MustRunPS(fmt.Sprintf("$root = '%s'\n", v.Path(""))+replaceScript, 5*time.Minute)
 	got := map[string]string{}
 
 	for _, l := range strings.Split(strings.ReplaceAll(out, "\r", ""), "\n") {

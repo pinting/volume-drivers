@@ -63,7 +63,7 @@ var (
 func lowresMeta(c *harness.Ctx) {
 	c.WaitFaults()
 
-	l := newLowresContainer(c, "lowresmeta", c.FSContainer("lowresmeta", luks.Default(), 160*MiB, c.FS, nil))
+	l := newLowresContainer(c, "lowresmeta", c.CreateFSContainer("lowresmeta", luks.Default(), 160*MiB, c.FS, nil))
 	r := newLRMRounds(c, l.letter)
 	l.failures = r.failures
 	opened := 0
@@ -112,7 +112,7 @@ func (r *lrmRounds) script(seed int) string {
 
 // run does a round and judges it.
 func (r *lrmRounds) run(round int) {
-	r.judge(round, r.c.PS(r.script(round), 10*time.Minute).Stdout)
+	r.judge(round, r.c.RunPS(r.script(round), 10*time.Minute).Stdout)
 }
 
 func (r *lrmRounds) judge(round int, out string) {
@@ -186,7 +186,7 @@ type lrmPlain struct {
 
 // view is what Windows shows of the volume, after a failed mount or dismount.
 func (r *lrmPlain) view() string {
-	return r.c.PS(fmt.Sprintf(`
+	return r.c.RunPS(fmt.Sprintf(`
 Add-Type -Namespace LRM -Name Dev -MemberDefinition '[DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern uint QueryDosDevice(string name, System.Text.StringBuilder target, int max);'
 $sb = New-Object System.Text.StringBuilder 1024
 "--- %[1]s: -> " + $(if ([LRM.Dev]::QueryDosDevice('%[1]s:', $sb, 1024)) { $sb.ToString() } else { "(none)" })
@@ -207,7 +207,7 @@ func (r *lrmPlain) mount(round int) bool {
 	r.c.Logf("round %d: mount failed (%s); the guest shows:\n%s", round, report.Head(err.Error(), 1500), r.view())
 	// a mount that failed leaves the disk online, maybe without a drive letter: the disk goes offline
 	// by its number (a user's eject), so the next mount is the disk's arrival again
-	r.c.PS(fmt.Sprintf("Set-Disk -Number %d -IsOffline $true", r.v.Disk), 5*time.Minute)
+	r.c.RunPS(fmt.Sprintf("Set-Disk -Number %d -IsOffline $true", r.v.Disk), 5*time.Minute)
 
 	return false
 }

@@ -110,16 +110,16 @@ func fsxTest(c *harness.Ctx) {
 	want := map[string]string{}
 
 	for file, model := range models {
-		want[file] = c.SHA(model)
+		want[file] = c.HashFile(model)
 
-		c.Expect(c.SHA(v.Path(file)) == want[file], "%s differs from its model after a remount", file)
+		c.Expect(c.HashFile(v.Path(file)) == want[file], "%s differs from its model after a remount", file)
 	}
 
 	c.ExpectChkdsk(v.Letter)
 
 	v.Eject()
 
-	img := v.PlainImage()
+	img := v.ExtractImage()
 
 	defer os.Remove(img)
 
@@ -154,7 +154,7 @@ func reboot(c *harness.Ctx) {
 		v.Rediscover()
 		v.Mount()
 
-		dirtyOut := c.PS(fmt.Sprintf("fsutil dirty query %s:", v.Letter), 0).Stdout
+		dirtyOut := c.RunPS(fmt.Sprintf("fsutil dirty query %s:", v.Letter), 0).Stdout
 
 		c.Expect(strings.Contains(dirtyOut, "NOT Dirty"), "%s: is dirty after orderly reboot: %s",
 			v.Letter, report.Tail(dirtyOut, 300))

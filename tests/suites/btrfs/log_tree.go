@@ -72,15 +72,15 @@ func logTree(c *harness.Ctx) {
 
 	c.Must(err, "hashing the disk")
 
-	letter := c.Letter()
+	letter := c.NextLetter()
 	mount := func() {
 		n := c.Attach("b23", disk, harness.DiskOpts{NVMe: true})
 
-		c.Must(b.MountOwnVolume(c.G, n, 1, letter), "mounting")
+		c.Must(b.MountOwnVolume(c.Guest, n, 1, letter), "mounting")
 	}
 
 	unmount := func() {
-		c.Must(b.UnmountOwnVolume(c.G, c.DiskNumber("b23"), letter), "unmounting")
+		c.Must(b.UnmountOwnVolume(c.Guest, c.DiskNumber("b23"), letter), "unmounting")
 		c.Detach("b23")
 	}
 
@@ -91,7 +91,7 @@ $r -join ' '`, letter)
 	mount()
 	expectFiles(c, letter, files.Tree(), "with a log tree")
 
-	out := strings.TrimSpace(c.PS(try, time.Minute).Stdout)
+	out := strings.TrimSpace(c.RunPS(try, time.Minute).Stdout)
 
 	c.Expect(out == "refused refused refused refused", "B23: changes to a volume with a log tree: %s", out)
 	unmount()
@@ -104,7 +104,7 @@ $r -join ' '`, letter)
 	setLogRoot(c, disk, offs[0], 0) // (as once Linux has replayed it)
 	mount()
 
-	out = strings.TrimSpace(c.PS(fmt.Sprintf(`[IO.File]::WriteAllText('%s:\new.txt', 'x'); 'done'`, letter), time.Minute).Stdout)
+	out = strings.TrimSpace(c.RunPS(fmt.Sprintf(`[IO.File]::WriteAllText('%s:\new.txt', 'x'); 'done'`, letter), time.Minute).Stdout)
 
 	c.Expect(out == "done", "B23: the volume can't be written to without the log: %s", out)
 	unmount()

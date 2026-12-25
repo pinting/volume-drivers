@@ -62,7 +62,7 @@ func (t *commands) run(code int, pat, args string) string {
 }
 
 func (t *commands) ps(script string) string {
-	return strings.TrimSpace(t.c.MustPS(strings.ReplaceAll(script, "@", t.letter+":"), 5*time.Minute))
+	return strings.TrimSpace(t.c.MustRunPS(strings.ReplaceAll(script, "@", t.letter+":"), 5*time.Minute))
 }
 
 // mistakes tries what the command says of itself, and of mistakes.

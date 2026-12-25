@@ -29,10 +29,10 @@ func largeVolume(c *harness.Ctx) {
 		Format: luks.LUKS2("aes-xts-plain64", 512, 4096),
 	})
 
-	c.MustPS("Set-Content -LiteralPath "+v.Path("big.txt")+" -Value 'on a 3 TiB volume'", 2*time.Minute)
+	c.MustRunPS("Set-Content -LiteralPath "+v.Path("big.txt")+" -Value 'on a 3 TiB volume'", 2*time.Minute)
 	c.ExpectChkdsk(v.Letter)
 
 	v.Eject()
-	c.Must(c.FS.VerifyLayout(v.HostRead, size, v.Container.Sector), "%s layout on 3 TiB volume", c.FS.Windows())
+	c.Must(c.FS.VerifyLayout(v.ReadOnHost, size, v.Container.Sector), "%s layout on 3 TiB volume", c.FS.Windows())
 	v.Done()
 }

@@ -33,7 +33,7 @@ var benchKV = regexp.MustCompile(`(\w+)=([0-9.]+)`)
 
 // benchRun runs fsbench.exe on dir and returns its metrics.
 func benchRun(c *harness.Ctx, dir string, runs int) map[string]float64 {
-	r := c.PS(fmt.Sprintf(`& '%s' '%s' %d 2>&1`, c.Tool("fsbench.exe"), dir, runs), 2*time.Hour)
+	r := c.RunPS(fmt.Sprintf(`& '%s' '%s' %d 2>&1`, c.Tool("fsbench.exe"), dir, runs), 2*time.Hour)
 	out := r.Stdout
 	var line string
 
@@ -74,7 +74,7 @@ func benchSave(c *harness.Ctx, column string, m map[string]float64) {
 }
 
 func bench(c *harness.Ctx) {
-	runs := harness.EnvInt("BENCH_RUNS", 3)
+	runs := harness.GetEnvInt("BENCH_RUNS", 3)
 	column := c.FS.Name() + "_" + c.Enc.Name()
 	// BENCH_USB=1: a USB disk instead (Windows' quick-removal policy, as external disks get)
 	nvme := os.Getenv("BENCH_USB") != "1"
@@ -96,7 +96,7 @@ func bench(c *harness.Ctx) {
 	// the same NTFS volume under BitLocker, fully encrypted (not used-space-only)
 	bl := c.NewVolume(harness.VolumeSpec{ID: "p1bl", Size: benchDisk, NVMe: true, Label: "BENCHBL", Preallocate: true})
 
-	c.MustPS(fmt.Sprintf(`
+	c.MustRunPS(fmt.Sprintf(`
 $ErrorActionPreference = 'Stop'
 $pw = ConvertTo-SecureString 'BenchPass123!' -AsPlainText -Force
 Enable-BitLocker -MountPoint %[1]s: -EncryptionMethod XtsAes256 -PasswordProtector -Password $pw -SkipHardwareTest | Out-Null
@@ -111,7 +111,7 @@ if ($bv.VolumeStatus -ne 'FullyEncrypted') { throw "BitLocker: $($bv.VolumeStatu
 `, bl.Letter), 15*time.Minute)
 
 	benchSave(c, "ntfs_bitlocker", benchRun(c, bl.Letter+":", runs))
-	c.PS(fmt.Sprintf(`Disable-BitLocker -MountPoint %s: | Out-Null`, bl.Letter), time.Minute)
+	c.RunPS(fmt.Sprintf(`Disable-BitLocker -MountPoint %s: | Out-Null`, bl.Letter), time.Minute)
 	bl.Unplug()
 	c.DoneWith(bl.Image)
 }

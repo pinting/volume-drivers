@@ -50,10 +50,10 @@ func testDirtyLinuxJournalReplay(c *harness.Ctx) {
 
 	defer os.Remove(disk)
 
-	got := c.MustPS(fmt.Sprintf(`[IO.File]::ReadAllText('%s:\a.txt')`, letter), time.Minute)
+	got := c.MustRunPS(fmt.Sprintf(`[IO.File]::ReadAllText('%s:\a.txt')`, letter), time.Minute)
 
 	c.Expect(strings.HasPrefix(got, "JJJJJJ"), "E8 dirty journal not replayed on rw mount: got %q", report.Head(got, 80))
-	c.MustPS(fmt.Sprintf(`[IO.File]::WriteAllText('%s:\after_replay.txt', 'ok')`, letter), time.Minute)
+	c.MustRunPS(fmt.Sprintf(`[IO.File]::WriteAllText('%s:\after_replay.txt', 'ok')`, letter), time.Minute)
 	dismountAndVerify(c, "e8a", diskNum, letter, disk, "E8 dirty replay rw", guestWalk(c, letter+`:\`), 512)
 }
 
@@ -80,7 +80,7 @@ func testPowerCutDuringMetadataStorm(c *harness.Ctx) {
 	pid := c.Spawn(fmt.Sprintf(`%s storm %s:\storm %s %d 600`, c.Tool("e4test.exe"), letter, ackFile, c.Seed+88), outFile)
 
 	time.Sleep(25 * time.Second)
-	c.Expect(c.G.Alive(pid), "e4test storm exited before power cut:\n%s", report.Tail(c.Text(outFile), 1500))
+	c.Expect(c.Guest.Alive(pid), "e4test storm exited before power cut:\n%s", report.Tail(c.ReadText(outFile), 1500))
 
 	res, err := c.VM.PowerCut([]*nbdcache.Server{cache}, c.Seed+88, 0.5)
 
@@ -90,7 +90,7 @@ func testPowerCutDuringMetadataStorm(c *harness.Ctx) {
 	diskNum = c.DiskNumber("e8b")
 	letter = waitExt4Volumes(c, diskNum, 1, "E8 after power cut")[1].Letter()
 
-	wantFiles := parseStormAckLog(c.Text(ackFile))
+	wantFiles := parseStormAckLog(c.ReadText(ackFile))
 
 	c.Expect(len(wantFiles) > 0, "E8 storm acknowledged 0 operations")
 	c.Logf("E8 verifying %d acknowledged metadata-storm files", len(wantFiles))
@@ -198,7 +198,7 @@ func testPowerCutWithOpenUnlinkedFile(c *harness.Ctx) {
 
 	diskNum = c.DiskNumber("e9cut")
 	letter = waitExt4Volumes(c, diskNum, 1, "E9 after power cut")[1].Letter()
-	exists := strings.TrimSpace(c.MustPS(fmt.Sprintf(`Test-Path %s:\unlinked.bin`, letter), time.Minute))
+	exists := strings.TrimSpace(c.MustRunPS(fmt.Sprintf(`Test-Path %s:\unlinked.bin`, letter), time.Minute))
 
 	c.Expect(exists == "False", "E9 unlinked file reappeared after power cut (%s)", exists)
 
