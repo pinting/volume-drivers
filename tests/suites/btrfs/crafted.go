@@ -244,6 +244,34 @@ Write-VolumeCache %[1]s -ErrorAction SilentlyContinue`, v.Letter), 3*time.Minute
 	}
 	c.Logf("B30: %d of %d damaged volumes could be read", mounted, rounds)
 
+	// one of the trees that every volume has isn't listed: its ROOT_ITEM is an item of an unknown type
+	const rootTree, rootItem = 1, 0x84
+	for _, tree := range []uint64{2, 4, 5, 7} {
+		c.Must(image.CopyRegion(keep, 0, v.Image, 0, fileSize(c, keep), true), "restoring the disk")
+		found := false
+		for _, t := range trees[rootTree] {
+			b := bytes.Clone(t.data)
+			for i := range int(binary.LittleEndian.Uint32(b[96:])) {
+				if item := b[headerSize+i*itemSize:]; b[100] == 0 && binary.LittleEndian.Uint64(item) == tree && item[8] == rootItem {
+					item[8]++
+					found = true
+				}
+			}
+			sign(b)
+			for _, at := range t.at {
+				write(at, b)
+			}
+		}
+		c.Expect(found, "B30: tree %d isn't in the root tree", tree)
+		c.Logf("B30: without tree %d", tree)
+		v.Plug()
+		v.Mount()
+		c.PS(fmt.Sprintf(`Get-ChildItem %s:\ -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object { try { [void][IO.File]::ReadAllBytes($_.FullName) } catch { } }
+[IO.File]::WriteAllBytes('%[1]s:\new.bin', (New-Object byte[] 300000)); Write-VolumeCache %[1]s`, v.Letter), 3*time.Minute)
+		v.Unmount()
+		v.Unplug()
+	}
+
 	// a volume whose mount fails late, tried again and again: that must cost no memory
 	const devTree = 4
 	c.Must(image.CopyRegion(keep, 0, v.Image, 0, fileSize(c, keep), true), "restoring the disk")
