@@ -65,7 +65,7 @@ try { [IO.File]::WriteAllText('%[1]s:\%[2]s.txt', 'x'); "writable=True" } catch 
 
 	files[name+".txt"] = []byte("x")
 
-	return files.Tree(), oneLine(out)
+	return files.Hash(), oneLine(out)
 }
 
 // write is tryWrite where nothing may fail.

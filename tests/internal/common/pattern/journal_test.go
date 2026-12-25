@@ -21,7 +21,7 @@ func TestJournalCheckSplitReplace(t *testing.T) {
 	ack.WriteString("START 77\r\n")
 
 	for k := 0; k <= 9; k++ {
-		for _, op := range journalSchedule(k) {
+		for _, op := range scheduleStep(k) {
 			if k == 9 && op.op == 'R' {
 				break
 			}
@@ -32,7 +32,7 @@ func TestJournalCheckSplitReplace(t *testing.T) {
 		}
 	}
 
-	files, config := journalReplay(seed, acks)
+	files, config := replayJournal(seed, acks)
 
 	if config == nil {
 		t.Fatal("no replace acknowledged before step 9")
@@ -42,12 +42,12 @@ func TestJournalCheckSplitReplace(t *testing.T) {
 
 	maps.Copy(got, files)
 
-	got["config.tmp"] = hexSHA(journalConfig(seed, 9))
+	got["config.tmp"] = hash(journalConfig(seed, 9))
 
 	check := func(split bool, want int) {
 		t.Helper()
 
-		p, n, err := JournalCheck(seed, ack.String(), got, split)
+		p, n, err := CheckJournal(seed, ack.String(), got, split)
 
 		if err != nil || len(p) != want || n != len(acks) {
 			t.Errorf("split %v: problems %v (want %d), acks %d of %d, err %v", split, p, want, n, len(acks), err)
@@ -57,11 +57,11 @@ func TestJournalCheckSplitReplace(t *testing.T) {
 	check(true, 0)
 	check(false, 1)
 
-	got["config.tmp"] = hexSHA([]byte("torn"))
+	got["config.tmp"] = hash([]byte("torn"))
 
 	check(true, 1)
 
-	got["config.dat"] = hexSHA(config)
+	got["config.dat"] = hash(config)
 
 	check(false, 0)
 }

@@ -26,7 +26,7 @@ func TestMoveRegion(t *testing.T) {
 	dir := t.TempDir()
 	src, copied, moved := filepath.Join(dir, "src"), filepath.Join(dir, "copied"), filepath.Join(dir, "moved")
 
-	if err := Sparse(src, size); err != nil {
+	if err := CreateSparse(src, size); err != nil {
 		t.Fatal(err)
 	}
 
@@ -44,13 +44,13 @@ func TestMoveRegion(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	a, err := FileSHA256(copied)
+	a, err := HashFile(copied)
 
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	b, err := FileSHA256(moved)
+	b, err := HashFile(moved)
 
 	if err != nil {
 		t.Fatal(err)

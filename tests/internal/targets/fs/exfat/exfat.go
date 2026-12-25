@@ -43,7 +43,7 @@ func (ExFAT) Mkfs(img string, size int64, label string, sector int, files image.
 		return fs.ErrNoHostFiles
 	}
 
-	if err := image.Sparse(img, size); err != nil {
+	if err := image.CreateSparse(img, size); err != nil {
 		return err
 	}
 
@@ -87,7 +87,7 @@ func (ExFAT) Read(img, work string) (image.Tree, error) {
 
 		clear(data[e.valid:]) // (never written: Windows reads zeros there)
 
-		t[path] = image.BytesSHA256(data)
+		t[path] = image.HashBytes(data)
 
 		return nil
 	})

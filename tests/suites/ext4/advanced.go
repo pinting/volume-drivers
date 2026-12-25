@@ -248,7 +248,7 @@ func testLargeVolume(c *harness.Ctx) {
 
 	defer os.Remove(disk)
 
-	offs, err := image.GPTDisk(disk, []image.Part{{Size: partSize, GPT: "8300"}}, partSize+8*image.MiB)
+	offs, err := image.CreateGPTDisk(disk, []image.Part{{Size: partSize, GPT: "8300"}}, partSize+8*image.MiB)
 
 	c.Must(err, "creating 18 TiB sparse GPT disk")
 

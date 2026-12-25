@@ -63,12 +63,12 @@ func logTree(c *harness.Ctx) {
 
 	c.Must(b.Mkfs(part, size, "B23", 512, files), "making the file system")
 
-	offs, err := image.GPTDisk(disk, []image.Part{{Source: part, Size: size, GPT: "8300"}}, size+4*mib)
+	offs, err := image.CreateGPTDisk(disk, []image.Part{{Source: part, Size: size, GPT: "8300"}}, size+4*mib)
 
 	c.Must(err, "making the disk")
 	setLogRoot(c, disk, offs[0], 30<<20) // (nobody follows it)
 
-	before, err := image.FileSHA256(disk)
+	before, err := image.HashFile(disk)
 
 	c.Must(err, "hashing the disk")
 
@@ -89,14 +89,14 @@ func logTree(c *harness.Ctx) {
 $r -join ' '`, letter)
 
 	mount()
-	expectFiles(c, letter, files.Tree(), "with a log tree")
+	expectFiles(c, letter, files.Hash(), "with a log tree")
 
 	out := strings.TrimSpace(c.RunPS(try, time.Minute).Stdout)
 
 	c.Expect(out == "refused refused refused refused", "B23: changes to a volume with a log tree: %s", out)
 	unmount()
 
-	after, err := image.FileSHA256(disk)
+	after, err := image.HashFile(disk)
 
 	c.Must(err, "hashing the disk")
 	c.Expect(after == before, "B23: the disk was written to")

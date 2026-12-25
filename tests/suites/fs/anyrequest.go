@@ -102,7 +102,7 @@ icacls '{{l}}:\kept' /inheritance:r /grant 'Administrators:(OI)(CI)F' 'SYSTEM:(O
 	c.Logf("F45: %s", out)
 	c.Expect(strings.Contains(out, "ANYREQ_DONE"), "F45: %s", out)
 
-	diffs := image.Compare(want, c.HashGuestTree(v.Path("kept")))
+	diffs := image.CompareTrees(want, c.HashGuestTree(v.Path("kept")))
 
 	c.Expect(len(diffs) == 0, "F45: files that the user may only read changed: %s", report.Head(strings.Join(diffs, "; "), 1500))
 

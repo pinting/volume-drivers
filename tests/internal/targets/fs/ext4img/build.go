@@ -30,7 +30,7 @@ func run(argv ...string) (string, error) {
 func Build(p Profile, src, img string) error {
 	os.Remove(img)
 
-	if err := image.Sparse(img, int64(p.SizeMB)<<20); err != nil {
+	if err := image.CreateSparse(img, int64(p.SizeMB)<<20); err != nil {
 		return err
 	}
 

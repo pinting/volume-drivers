@@ -48,7 +48,7 @@ func VerifyWanted(c *harness.Ctx, medium string) {
 
 func mediumCheck(c *harness.Ctx) {
 	files := image.Files{"a.bin": pattern.Bytes(c.Seed, 20, 777777)}
-	hashA := files.Tree()["a.bin"]
+	hashA := files.Hash()["a.bin"]
 	v := c.NewVolume(harness.VolumeSpec{ID: "f20", Size: 128 * MiB, Removable: true})
 
 	putFiles(c, v, files)

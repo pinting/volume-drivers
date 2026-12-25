@@ -45,7 +45,7 @@ func (a *array) added(i int) string {
 
 // plugIn attaches a new, empty disk to be added as device i, and returns Windows' number of it.
 func (a *array) plugIn(i int) int {
-	a.c.Must(image.Sparse(a.added(i), addedDisk), "making a disk")
+	a.c.Must(image.CreateSparse(a.added(i), addedDisk), "making a disk")
 
 	return a.c.Attach(fmt.Sprintf("%sa%d", a.id, i), a.added(i), harness.DiskOpts{})
 }
@@ -97,7 +97,7 @@ func (a *movingArray) add(name string, size int) {
 	files := image.Files{name: pattern.Bytes(a.c.Seed, uint64(8100+len(a.want)), size)}
 
 	putFiles(a.c, a.letter, files, "")
-	maps.Copy(a.want, files.Tree())
+	maps.Copy(a.want, files.Hash())
 }
 
 func (a *movingArray) whole(when string) {

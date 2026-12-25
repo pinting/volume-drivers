@@ -41,7 +41,7 @@ func fsOffset(c *harness.Ctx, v *harness.Volume) int64 {
 		return v.Container.DataOffset
 	}
 
-	off, _, err := image.MBRPartition(v.Image, 1, v.Spec.DiskSector)
+	off, _, err := image.FindMBRPartition(v.Image, 1, v.Spec.DiskSector)
 
 	c.Must(err, "reading the partition table")
 
@@ -127,13 +127,13 @@ func damage(c *harness.Ctx) {
 	disk := keepGood(c, v)
 
 	damagedData(disk, rng, files)
-	damagedMetadata(disk, rng, files.Tree())
+	damagedMetadata(disk, rng, files.Hash())
 
 	// (the volume may not mount at all, which only WinLUKS' volumes show without failing)
 	if c.Enc.Encrypted() {
 		files["victim.bin"] = pattern.Bytes(c.Seed, 7401, 3*mib)
 
-		damagedAnywhere(disk, rng, files.Tree())
+		damagedAnywhere(disk, rng, files.Hash())
 	}
 
 	v.Done()
@@ -148,7 +148,7 @@ func damagedData(disk *goodDisk, rng *rand.Rand, files image.Files) {
 	disk.junk(rng, int64(at), 1)
 	v.Insert()
 
-	want := files.Tree()
+	want := files.Hash()
 	got := hashes(c, v.Letter, want)
 
 	c.Expect(got["victim.bin"] == "ERROR", "B5: a damaged file reads as %s", got["victim.bin"])
@@ -173,7 +173,7 @@ func damagedData(disk *goodDisk, rng *rand.Rand, files image.Files) {
 	}
 
 	v.Eject()
-	v.HostVerify(files.Tree())
+	v.HostVerify(files.Hash())
 }
 
 // damagedMetadata damages one copy of each metadata block: the other one is read, and a scrub repairs the first.
@@ -209,7 +209,7 @@ func damagedAnywhere(disk *goodDisk, rng *rand.Rand, want image.Tree) {
 	var used []int64
 
 	for off := int64(0); off < int64(len(plain)); off += 4096 {
-		if off != superblockAt && !image.AllZero(plain[off:off+4096]) {
+		if off != superblockAt && !image.IsZero(plain[off:off+4096]) {
 			used = append(used, off)
 		}
 	}

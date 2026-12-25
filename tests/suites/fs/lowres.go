@@ -58,7 +58,7 @@ func lowres(c *harness.Ctx) {
 	c.WaitFaults()
 
 	files := hostFiles(c, image.Files{"x.bin": pattern.Bytes(1, 1, 1<<20)})
-	hashX := files.Tree()["x.bin"]
+	hashX := files.Hash()["x.bin"]
 	l := newLowresContainer(c, "lowres", c.CreateFSContainer("lowres", luks.Default(), 128*MiB, c.FS, files))
 
 	const rounds = 60

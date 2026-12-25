@@ -61,9 +61,9 @@ const UnitSize = 512
 // Trimmed marks a unit whose content is undefined (TRIMmed) in a generation map.
 const Trimmed = 0xFFFFFFFF
 
-// Unit writes the content of unit u at generation g into dst (512 bytes): word w is
+// FillUnit writes the content of unit u at generation g into dst (512 bytes): word w is
 // splitmix64(seed*K1 + u*K2 + g*K3 + w), as blktest.c writes it.
-func Unit(dst []byte, seed, u, g uint64) {
+func FillUnit(dst []byte, seed, u, g uint64) {
 	base := seed*0x9E3779B97F4A7C15 + u*0xD1B54A32D192ED03 + g*0x94D049BB133111EB
 
 	for w := uint64(0); w < 64; w++ {
@@ -84,7 +84,7 @@ func Block(seed, firstUnit uint64, gens []uint64) []byte {
 	b := make([]byte, len(gens)*UnitSize)
 
 	for i, g := range gens {
-		Unit(b[i*UnitSize:], seed, firstUnit+uint64(i), g)
+		FillUnit(b[i*UnitSize:], seed, firstUnit+uint64(i), g)
 	}
 
 	return b
@@ -95,7 +95,7 @@ func Uniform(seed, firstUnit uint64, n int, g uint64) []byte {
 	b := make([]byte, n*UnitSize)
 
 	for i := 0; i < n; i++ {
-		Unit(b[i*UnitSize:], seed, firstUnit+uint64(i), g)
+		FillUnit(b[i*UnitSize:], seed, firstUnit+uint64(i), g)
 	}
 
 	return b

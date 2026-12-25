@@ -53,7 +53,7 @@ const TreeGuest = `C:\wltree`
 // PushTree generates the deterministic test tree on the host, pushes it to TreeGuest,
 // and returns its expected SHA-256 manifest.
 func (c *Ctx) PushTree() image.Tree {
-	t, err := image.MakeTree(c.Path("tree"), c.Seed)
+	t, err := image.CreateTree(c.Path("tree"), c.Seed)
 
 	c.Must(err, "making test tree")
 	c.Must(c.Guest.PushTree(c.Path("tree"), TreeGuest), "pushing test tree")

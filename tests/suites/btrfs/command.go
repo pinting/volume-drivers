@@ -181,8 +181,8 @@ func (t *commands) deleting() {
 
 // expected puts together what is on the volume after all that.
 func (t *commands) expected() {
-	files := t.files.Tree()
-	t.want = image.Tree{"clone.bin": files["d3/f39.bin"], "writable/x": image.BytesSHA256([]byte("x"))}
+	files := t.files.Hash()
+	t.want = image.Tree{"clone.bin": files["d3/f39.bin"], "writable/x": image.HashBytes([]byte("x"))}
 
 	for name, h := range files {
 		for _, sub := range []string{"one", "snap1", "snap2", "writable", "back/snap1", "back/snap2", "piped/snap2"} {
@@ -193,7 +193,7 @@ func (t *commands) expected() {
 	}
 
 	for _, sub := range []string{"one", "snap2", "back/snap2", "piped/snap2"} {
-		t.want[sub+"/later.txt"] = image.BytesSHA256([]byte("later"))
+		t.want[sub+"/later.txt"] = image.HashBytes([]byte("later"))
 	}
 }
 

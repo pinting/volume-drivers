@@ -208,7 +208,7 @@ func copyFile(t *testing.T, src, dst string) {
 func needsMemory(t *testing.T) {
 	t.Helper()
 
-	if ok, what := image.InMemory(os.TempDir()); !ok && os.Getenv("CRASH_TEST_ON_DISK") == "" {
+	if ok, what := image.IsInMemory(os.TempDir()); !ok && os.Getenv("CRASH_TEST_ON_DISK") == "" {
 		t.Skipf("%s is on a disk (%s): point TMPDIR at a tmpfs (or set CRASH_TEST_ON_DISK=1)", os.TempDir(), what)
 	}
 }

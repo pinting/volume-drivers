@@ -130,7 +130,7 @@ func TestSparsePayload(t *testing.T) {
 	dir := t.TempDir()
 	plain := filepath.Join(dir, "plain.img")
 
-	if err := image.Sparse(plain, size); err != nil {
+	if err := image.CreateSparse(plain, size); err != nil {
 		t.Fatal(err)
 	}
 
@@ -177,7 +177,7 @@ func TestSparsePayload(t *testing.T) {
 
 		raw, _ := image.ReadAt(c.Path, c.DataOffset+r[0], r[1])
 
-		if image.AllZero(raw) {
+		if image.IsZero(raw) {
 			t.Errorf("%d+%d wasn't encrypted", r[0], r[1])
 		}
 	}
@@ -194,7 +194,7 @@ func TestSparsePayload(t *testing.T) {
 
 	// MoveTo gives the same, keeps the header and frees the rest
 	header := func() string {
-		h, err := image.RegionSHA256(c.Path, 0, c.DataOffset)
+		h, err := image.HashRegion(c.Path, 0, c.DataOffset)
 
 		if err != nil {
 			t.Fatal(err)
@@ -217,7 +217,7 @@ func TestSparsePayload(t *testing.T) {
 		t.Errorf("MoveTo changed the header")
 	}
 
-	if err := image.DataRanges(c.Path, c.DataOffset, size, func(off, n int64) error {
+	if err := image.VisitData(c.Path, c.DataOffset, size, func(off, n int64) error {
 		t.Errorf("MoveTo left %d bytes at %d", n, off)
 
 		return nil
@@ -227,7 +227,7 @@ func TestSparsePayload(t *testing.T) {
 }
 
 func mustHash(t *testing.T, p string) string {
-	h, err := image.FileSHA256(p)
+	h, err := image.HashFile(p)
 
 	if err != nil {
 		t.Fatal(err)

@@ -115,7 +115,7 @@ func TestRead(t *testing.T) {
 	want := image.Files{"folder/whole": data, "folder/" + long: data, "folder/empty": nil,
 		"folder/partly": append(bytes.Repeat([]byte("x"), 10), make([]byte, 90)...)}
 
-	if p := image.Compare(want.Tree(), got); len(p) > 0 {
+	if p := image.CompareTrees(want.Hash(), got); len(p) > 0 {
 		t.Error(p)
 	}
 }

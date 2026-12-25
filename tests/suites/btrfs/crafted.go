@@ -194,7 +194,7 @@ func crafted(c *harness.Ctx) {
 
 	d.spoiledBlocks()
 	d.unlistedTrees()
-	d.lyingExtents(files.Tree())
+	d.lyingExtents(files.Hash())
 	d.wrongKinds(kinds)
 	d.damagedACL()
 	d.failingMounts()
@@ -416,7 +416,7 @@ func lies() []lie {
 // others can be read.
 func (d *craftedDisk) lyingExtents(files image.Tree) {
 	c, v := d.c, d.v
-	all := image.Merge(files, image.Tree{"c/c.txt": image.BytesSHA256([]byte(strings.Repeat("compress me ", 30000)))})
+	all := image.MergeTrees(files, image.Tree{"c/c.txt": image.HashBytes([]byte(strings.Repeat("compress me ", 30000)))})
 
 	for _, k := range lies() {
 		var inode uint64

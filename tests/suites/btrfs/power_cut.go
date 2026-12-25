@@ -46,7 +46,7 @@ func powerCut(c *harness.Ctx) {
 
 	c.CopyTree(v.Letter, "tree")
 
-	want := tree.Prefixed("tree")
+	want := tree.AddPrefix("tree")
 
 	for i := 0; i < 3; i++ {
 		dir := fmt.Sprintf("j%d", i)
@@ -67,7 +67,7 @@ func powerCut(c *harness.Ctx) {
 		v.Mount()
 
 		got := c.HashGuestTree(v.Path("tree"))
-		p := image.Compare(tree, got)
+		p := image.CompareTrees(tree, got)
 
 		c.Expect(len(p) == 0, "B9: files older than the commit interval differ after power cut %d: %s", i+1, report.Head(strings.Join(p, "; "), 1500))
 		c.Expect(strings.Contains(c.RunPS("Test-Path "+v.Path(dir), time.Minute).Stdout, "True"),
@@ -87,11 +87,11 @@ func removal(c *harness.Ctx) {
 	// a USB disk that isn't removable media: Windows takes it for a fixed disk, and QEMU pulls it out at once (an
 	// NVMe disk's unplug only asks the guest, which refuses while fsx has its file open)
 	v := c.NewVolume(harness.VolumeSpec{ID: "b7", Size: 400 * mib, HostFiles: files})
-	want := files.Tree()
+	want := files.Hash()
 	write := func(name string) {
 		c.MustRunPS(fmt.Sprintf(`$f = [IO.File]::Create('%s'); $b = New-Object byte[] 1000000; $f.Write($b, 0, $b.Length); $f.Flush($true); $f.Close(); Write-VolumeCache %s`, v.Path(name), v.Letter), 2*time.Minute)
 
-		want[name] = image.BytesSHA256(make([]byte, 1000000))
+		want[name] = image.HashBytes(make([]byte, 1000000))
 	}
 
 	pull := func(name string) {
@@ -113,7 +113,7 @@ func removal(c *harness.Ctx) {
 
 	delete(got, "busy.bin")
 
-	p := image.Compare(want, got)
+	p := image.CompareTrees(want, got)
 
 	c.Expect(len(p) == 0, "B7: back again, the files differ: %s", report.Head(strings.Join(p, "; "), 1500))
 

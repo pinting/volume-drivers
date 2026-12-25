@@ -58,7 +58,7 @@ func features(c *harness.Ctx) {
 	files := image.Files{"big.bin": pattern.Bytes(c.Seed, 7100, 5*mib+123), "text.txt": text}
 	v := c.NewVolume(harness.VolumeSpec{ID: "b4", Size: 700 * mib, HostFiles: files})
 	l := v.Letter
-	want := files.Tree()
+	want := files.Hash()
 
 	// a subvolume, and a writable and a read-only snapshot of it: each keeps its own files
 	btrtest(c, "subvol", l+`:\ work`)
@@ -77,9 +77,9 @@ try { [IO.File]::Delete('%[1]s:\frozen\b.txt'); 'DELETED' } catch { 'REFUSED' }
 	c.Expect(strings.Count(out, "REFUSED") == 2, "B4: the read-only snapshot took changes: %s", out)
 
 	a, b := want["big.bin"], want["text.txt"]
-	want["work/a.bin"] = image.BytesSHA256([]byte("changed"))
+	want["work/a.bin"] = image.HashBytes([]byte("changed"))
 	want["snap/a.bin"], want["snap/b.txt"] = a, b
-	want["snap/c.txt"] = image.BytesSHA256([]byte("in the snapshot"))
+	want["snap/c.txt"] = image.HashBytes([]byte("in the snapshot"))
 	want["frozen/a.bin"], want["frozen/b.txt"] = a, b
 
 	// a clone: the file it was made from doesn't change with it
@@ -91,7 +91,7 @@ try { [IO.File]::Delete('%[1]s:\frozen\b.txt'); 'DELETED' } catch { 'REFUSED' }
 
 	copy(cl[1000000:], make([]byte, 500000))
 
-	want["clone.bin"] = image.BytesSHA256(cl)
+	want["clone.bin"] = image.HashBytes(cl)
 
 	// compression: the file takes less space (not a copy: Windows 11 shares the original's extents)
 	c.MustRunPS(fmt.Sprintf(`New-Item -ItemType Directory %s:\packed | Out-Null`, l), time.Minute)
@@ -161,7 +161,7 @@ Start-Sleep 5
 	}
 
 	c.CopyTree(v.Letter, "tree")
-	verify(c, v, image.Merge(tree.Prefixed("tree"), image.Tree{"kept.bin": kept}), "B6")
+	verify(c, v, image.MergeTrees(tree.AddPrefix("tree"), image.Tree{"kept.bin": kept}), "B6")
 }
 
 // ---- stress ----

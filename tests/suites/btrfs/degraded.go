@@ -192,7 +192,7 @@ Write-VolumeCache %[1]s -ErrorAction Stop`, a.letter, oldGaps), 5*time.Minute)
 		}
 	}
 
-	maps.Copy(a.want, files.Tree())
+	maps.Copy(a.want, files.Hash())
 }
 
 // change adds a folder of files, some of which fill gaps, and one that takes the place of an old one.
@@ -211,7 +211,7 @@ func (a *degradedArray) change(name string) {
 	a.changes++
 
 	putFiles(a.c, a.letter, files, "")
-	maps.Copy(a.want, files.Tree())
+	maps.Copy(a.want, files.Hash())
 }
 
 func (a *degradedArray) delete(name string) {

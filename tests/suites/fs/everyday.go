@@ -49,7 +49,7 @@ func everyday(c *harness.Ctx) {
 func NVMeStarts(c *harness.Ctx) {
 	img := c.Path("next.img")
 
-	c.Must(image.Sparse(img, 64*MiB), "creating %s", img)
+	c.Must(image.CreateSparse(img, 64*MiB), "creating %s", img)
 	c.Attach("f29next", img, harness.DiskOpts{NVMe: true})
 	c.Detach("f29next")
 }

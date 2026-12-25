@@ -46,7 +46,7 @@ func (j *Journal) ExpectRunning() {
 // Check compares the directory with what the program had been told, the volume being mounted again.
 func (j *Journal) Check() {
 	acks := strings.ReplaceAll(strings.ReplaceAll(j.c.ReadText(j.ack), "\r\n", "\n"), "\n", "\r\n")
-	problems, n, err := pattern.JournalCheck(j.seed, acks, j.c.HashGuestTree(j.v.Path(j.dir)), j.c.FS.Caps().SplitReplace)
+	problems, n, err := pattern.CheckJournal(j.seed, acks, j.c.HashGuestTree(j.v.Path(j.dir)), j.c.FS.Caps().SplitReplace)
 
 	j.c.Must(err, "%s: reading fsx's journal", j.dir)
 	j.c.Expect(n > 0, "%s: no operation was acknowledged", j.dir)

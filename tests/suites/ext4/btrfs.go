@@ -140,7 +140,7 @@ func (t btrfsInstaller) useVolume() (img string) {
 	c := t.c
 	img = c.Path("e20.img")
 
-	c.Must(image.Sparse(img, 512<<20), "creating the disk")
+	c.Must(image.CreateSparse(img, 512<<20), "creating the disk")
 
 	n := c.Attach("e20", img, harness.DiskOpts{NVMe: true})
 	out := c.MustRunPS(fmt.Sprintf(`$ErrorActionPreference = 'Stop'

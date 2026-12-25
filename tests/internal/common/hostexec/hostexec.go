@@ -6,6 +6,7 @@ package hostexec
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -33,37 +34,39 @@ const DefaultTimeout = 30 * time.Minute
 
 // Run runs argv with stdin (may be nil) and returns its result; a non-zero exit is not an error.
 func Run(stdin []byte, timeout time.Duration, argv ...string) (Result, error) {
-	if timeout == 0 {
-		timeout = DefaultTimeout
-	}
-
+	timeout = cmp.Or(timeout, DefaultTimeout)
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 
 	defer cancel()
 
+	var stdout, stderr bytes.Buffer
+
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
 
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
 	}
 
-	var out, errb bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &errb
 	err := cmd.Run()
-	res := Result{Stdout: out.Bytes(), Stderr: errb.Bytes()}
-	var ee *exec.ExitError
+	result := Result{Stdout: stdout.Bytes(), Stderr: stderr.Bytes()}
 
-	switch {
-	case err == nil:
-	case errors.As(err, &ee) && ctx.Err() == nil:
-		res.Code = ee.ExitCode()
-	case ctx.Err() != nil:
-		return res, fmt.Errorf("%s: timed out after %s", argv[0], timeout)
-	default:
-		return res, fmt.Errorf("%s: %w", argv[0], err)
+	if ctx.Err() != nil && err != nil {
+		return result, fmt.Errorf("%s: timed out after %s", argv[0], timeout)
 	}
 
-	return res, nil
+	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
+		result.Code = exit.ExitCode()
+
+		return result, nil
+	}
+
+	if err != nil {
+		return result, fmt.Errorf("%s: %w", argv[0], err)
+	}
+
+	return result, nil
 }
 
 // Must runs argv and fails unless it exits with 0.

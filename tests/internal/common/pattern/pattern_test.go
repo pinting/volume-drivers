@@ -82,7 +82,7 @@ func TestJournal(t *testing.T) {
 		}
 	}
 
-	if ops := journalSchedule(4); len(ops) != 2 || ops[1].op != 'R' {
+	if ops := scheduleStep(4); len(ops) != 2 || ops[1].op != 'R' {
 		t.Errorf("journalSchedule(4) = %v", ops)
 	}
 }
@@ -92,12 +92,12 @@ func journalLog(seed uint64, n int) (log string, files map[string]string, next j
 	var acks []journalOp
 
 	for k := 0; ; k++ {
-		for _, op := range journalSchedule(k) {
+		for _, op := range scheduleStep(k) {
 			if len(acks) == n {
-				files, config := journalReplay(seed, acks)
+				files, config := replayJournal(seed, acks)
 
 				if config != nil {
-					files["config.dat"] = hexSHA(config)
+					files["config.dat"] = hash(config)
 				}
 
 				return log, files, op
@@ -122,7 +122,7 @@ func TestJournalCheck(t *testing.T) {
 
 			change(got)
 
-			problems, acks, err := JournalCheck(seed, log+"F 9", got, split) // (a line that was cut off)
+			problems, acks, err := CheckJournal(seed, log+"F 9", got, split) // (a line that was cut off)
 
 			if err != nil || acks != n || len(problems) != wrong {
 				t.Errorf("%d operations, then %c: %s: %d acknowledged, %v, %v", n, next.op, what, acks, err, problems)
@@ -142,7 +142,7 @@ func TestJournalCheck(t *testing.T) {
 		check("config.dat torn", 1, true, func(got map[string]string) { got["config.dat"] = "torn" })
 
 		if next.op == 'R' {
-			pending := hexSHA(journalConfig(seed, next.k))
+			pending := hash(journalConfig(seed, next.k))
 
 			check("replaced", 0, false, func(got map[string]string) { got["config.dat"] = pending })
 
@@ -165,7 +165,7 @@ func TestJournalCheck(t *testing.T) {
 		}
 	}
 
-	if _, _, err := JournalCheck(seed, "F 0\r\nF 2\r\n", nil, false); err == nil {
+	if _, _, err := CheckJournal(seed, "F 0\r\nF 2\r\n", nil, false); err == nil {
 		t.Error("a log with a gap passes")
 	}
 }

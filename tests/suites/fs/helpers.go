@@ -64,14 +64,14 @@ func fileSet(c *harness.Ctx, stream uint64, sizes ...int) image.Files {
 
 // expectFiles checks files on the volume against their contents.
 func expectFiles(c *harness.Ctx, v *harness.Volume, files image.Files, what string) {
-	for name, h := range files.Tree() {
+	for name, h := range files.Hash() {
 		c.Expect(c.HashFile(v.Path(name)) == h, "%s: %s reads back wrong", what, name)
 	}
 }
 
 // expectTree compares a guest directory with a tree.
 func expectTree(c *harness.Ctx, root string, want image.Tree, what string, ignore ...string) {
-	p := image.Compare(want, c.HashGuestTree(root), ignore...)
+	p := image.CompareTrees(want, c.HashGuestTree(root), ignore...)
 
 	c.Expect(len(p) == 0, "%s: the files differ: %s", what, report.Head(strings.Join(p, "; "), 1500))
 }

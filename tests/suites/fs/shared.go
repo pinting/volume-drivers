@@ -45,7 +45,7 @@ func settled(c *harness.Ctx, v *harness.Volume) {
 
 	v.Remount()
 
-	diffs := image.Compare(want, c.HashGuestTree(v.Path("")))
+	diffs := image.CompareTrees(want, c.HashGuestTree(v.Path("")))
 
 	c.Expect(len(diffs) == 0, "%s: files differ after a remount: %s", v.Spec.ID, report.Head(strings.Join(diffs, "; "), 1500))
 	v.FinishWith(want)

@@ -49,7 +49,7 @@ func (None) PrepareDisk(req DiskRequest) (*PreparedDisk, error) {
 	size := req.Size + 2*plainPartitionStart
 
 	if !req.HostMade || req.FS == nil {
-		if err := image.Sparse(disk.Image, size); err != nil {
+		if err := image.CreateSparse(disk.Image, size); err != nil {
 			return nil, fmt.Errorf("creating sparse plain disk: %w", err)
 		}
 
@@ -66,7 +66,7 @@ func (None) PrepareDisk(req DiskRequest) (*PreparedDisk, error) {
 
 	partType := cmp.Or(req.FS.Caps().PartType, 0x07)
 
-	if _, err := image.MBRDisk(disk.Image, []image.Part{{Source: part, Size: req.Size, MBR: partType}}, size, req.DiskSector); err != nil {
+	if _, err := image.CreateMBRDisk(disk.Image, []image.Part{{Source: part, Size: req.Size, MBR: partType}}, size, req.DiskSector); err != nil {
 		return nil, fmt.Errorf("wrapping %s in MBR disk: %w", req.FS.Windows(), err)
 	}
 
@@ -158,7 +158,7 @@ func (None) Unmount(g *vm.Guest, target MountTarget) error {
 }
 
 func (None) ExtractFS(disk *PreparedDisk, outPath string, move bool) error {
-	off, size, err := image.MBRPartition(disk.Image, 1, disk.DiskSector)
+	off, size, err := image.FindMBRPartition(disk.Image, 1, disk.DiskSector)
 
 	if err != nil {
 		return fmt.Errorf("reading MBR partition table: %w", err)
@@ -172,7 +172,7 @@ func (None) ExtractFS(disk *PreparedDisk, outPath string, move bool) error {
 }
 
 func (None) ReadFSRegion(disk *PreparedDisk, off, n int64) ([]byte, error) {
-	partOff, _, err := image.MBRPartition(disk.Image, 1, disk.DiskSector)
+	partOff, _, err := image.FindMBRPartition(disk.Image, 1, disk.DiskSector)
 
 	if err != nil {
 		return nil, err
@@ -182,7 +182,7 @@ func (None) ReadFSRegion(disk *PreparedDisk, off, n int64) ([]byte, error) {
 }
 
 func (None) FSSize(disk *PreparedDisk) (int64, error) {
-	_, size, err := image.MBRPartition(disk.Image, 1, disk.DiskSector)
+	_, size, err := image.FindMBRPartition(disk.Image, 1, disk.DiskSector)
 
 	return size, err
 }

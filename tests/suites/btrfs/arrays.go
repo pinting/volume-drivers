@@ -78,7 +78,7 @@ func makeArray(c *harness.Ctx, id, profile string, disks int) *array {
 
 	for i, p := range parts {
 		img := c.Path(fmt.Sprintf("%s_disk%d.img", id, i))
-		_, err := image.MBRDisk(img, []image.Part{{Source: p, Size: arrayDisk, MBR: 0x83}}, arrayDisk+2*mib, 512)
+		_, err := image.CreateMBRDisk(img, []image.Part{{Source: p, Size: arrayDisk, MBR: 0x83}}, arrayDisk+2*mib, 512)
 
 		c.Must(err, "making disk %d", i)
 
@@ -222,7 +222,7 @@ func unreadableDisk(c *harness.Ctx) {
 		a.makeNoCOW("nocow")
 		putFiles(c, a.letter, files, "cow", "nocow")
 
-		want := image.Merge(files.Tree().Prefixed("cow"), files.Tree().Prefixed("nocow"))
+		want := image.MergeTrees(files.Hash().AddPrefix("cow"), files.Hash().AddPrefix("nocow"))
 
 		a.forget()
 		a.expect(want, "nothing failing")
@@ -276,7 +276,7 @@ func oneAfterTheOther(a *array, r raid, want image.Tree) {
 		written := image.Files{fmt.Sprintf("written%d.bin", i): pattern.Bytes(c.Seed, uint64(7900+i), 300000+i)}
 
 		putFiles(c, a.letter, written, "cow")
-		maps.Copy(want, written.Tree().Prefixed("cow"))
+		maps.Copy(want, written.Hash().AddPrefix("cow"))
 		c.Logf("B16 %s, %s: %d reads failed", r.profile, when, a.failed()-before)
 		c.Expect(a.failed() > before, "B16 %s, %s: no read failed", r.profile, when)
 		a.works()

@@ -65,9 +65,9 @@ func rawOracle(c *harness.Ctx) {
 			var err error
 
 			if cfg.layout == "gpt" {
-				offs, err = image.GPTDisk(img, parts, ct.TotalSize()+4*MiB)
+				offs, err = image.CreateGPTDisk(img, parts, ct.TotalSize()+4*MiB)
 			} else {
-				offs, err = image.MBRDisk(img, parts, ct.TotalSize()+2*MiB, 512)
+				offs, err = image.CreateMBRDisk(img, parts, ct.TotalSize()+2*MiB, 512)
 			}
 
 			c.Must(err, "making the %s disk", cfg.layout)

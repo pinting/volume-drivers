@@ -10,27 +10,27 @@ import "time"
 // Until calls done until it returns true, every interval, and reports whether it did before
 // timeout was over. done is called at least once.
 func Until(timeout, interval time.Duration, done func() bool) bool {
-	for deadline := time.Now().Add(timeout); ; time.Sleep(interval) {
-		if done() {
-			return true
-		}
+	deadline := time.Now().Add(timeout)
 
+	for !done() {
 		if !time.Now().Add(interval).Before(deadline) {
 			return false
 		}
+
+		time.Sleep(interval)
 	}
+
+	return true
 }
 
 // Tries calls try up to n times, interval apart, until it succeeds; returns the last error.
-func Tries(n int, interval time.Duration, try func() error) (err error) {
-	for i := 0; i < n; i++ {
-		if i > 0 {
-			time.Sleep(interval)
-		}
+func Tries(n int, interval time.Duration, try func() error) error {
+	err := try()
 
-		if err = try(); err == nil {
-			return nil
-		}
+	for i := 1; i < n && err != nil; i++ {
+		time.Sleep(interval)
+
+		err = try()
 	}
 
 	return err

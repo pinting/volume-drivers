@@ -266,7 +266,7 @@ func (n *Node) readXattrs(it item) error {
 func (n *Node) readContents(path string) (err error) {
 	switch n.Type {
 	case 'f':
-		n.Hash, err = image.FileSHA256(path)
+		n.Hash, err = image.HashFile(path)
 	case 'l':
 		n.Target, err = os.Readlink(path)
 	default:

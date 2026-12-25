@@ -49,7 +49,7 @@ func benchAB(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "p2v", Size: benchDisk, NVMe: true, Label: "BENCH", Preallocate: true})
 	img := c.Path("p2p.img")
 
-	c.Must(image.Sparse(img, benchDisk), "plain image")
+	c.Must(image.CreateSparse(img, benchDisk), "plain image")
 	c.Must(image.Preallocate(img), "preallocating the plain image")
 
 	disk := c.Attach("p2p", img, harness.DiskOpts{NVMe: true, NoDiscard: true})

@@ -53,7 +53,7 @@ func (Ext4) Caps() fs.Caps {
 // Mkfs makes the file system; files (paths with / for subdirectories) are put in by
 // mkfs.ext4 -d. The block size is at least the sector size.
 func (e Ext4) Mkfs(img string, size int64, label string, sector int, files image.Files) error {
-	if err := image.Sparse(img, size); err != nil {
+	if err := image.CreateSparse(img, size); err != nil {
 		return err
 	}
 

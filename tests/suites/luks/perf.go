@@ -50,7 +50,7 @@ func bench(c *harness.Ctx, dev string) [][2]int {
 func perf(c *harness.Ctx) {
 	rawImg := c.Path("l12_raw.img")
 
-	c.Must(image.Sparse(rawImg, 2*GiB), "making the raw disk")
+	c.Must(image.CreateSparse(rawImg, 2*GiB), "making the raw disk")
 
 	n := c.Attach("l12r", rawImg, harness.DiskOpts{NVMe: true})
 	raw := bench(c, fmt.Sprintf(`\\.\PhysicalDrive%d`, n))

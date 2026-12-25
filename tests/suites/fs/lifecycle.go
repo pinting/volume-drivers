@@ -61,7 +61,7 @@ func init() {
 
 func closeSemantics(c *harness.Ctx) {
 	files := image.Files{"keep.bin": pattern.Bytes(c.Seed, 5, 2*MiB+17)}
-	keepHash := files.Tree()["keep.bin"]
+	keepHash := files.Hash()["keep.bin"]
 
 	v := c.NewVolume(harness.VolumeSpec{ID: "f3", Size: 256 * MiB})
 
@@ -170,7 +170,7 @@ func testForcedCloseRacingCreation(c *harness.Ctx, v *harness.Volume, keepHash s
 
 func removal(c *harness.Ctx) {
 	files := image.Files{"a.bin": pattern.Bytes(c.Seed, 11, 777777)}
-	hashA := files.Tree()["a.bin"]
+	hashA := files.Hash()["a.bin"]
 
 	v := c.NewVolume(harness.VolumeSpec{ID: "f6", Size: 128 * MiB, Removable: true})
 

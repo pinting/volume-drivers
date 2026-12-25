@@ -63,7 +63,7 @@ func testAutomount(c *harness.Ctx) {
 	a, b, other := partA, partB, otherPart
 	mbr := func(typ byte, sector int) func(string) error {
 		return func(d string) error {
-			_, err := image.MBRDisk(d, diskParts(typ, a), diskSizeFor([]ext4Part{a}), sector)
+			_, err := image.CreateMBRDisk(d, diskParts(typ, a), diskSizeFor([]ext4Part{a}), sector)
 
 			return err
 		}
@@ -74,13 +74,13 @@ func testAutomount(c *harness.Ctx) {
 		{name: "MBR 0x83", verifyReplug: true, build: mbr(0x83, 512), expected: map[int]ext4img.Tree{1: wantA}},
 		{name: "GPT Linux (two ext4 + one non-ext4)", verifyReplug: true, expected: map[int]ext4img.Tree{1: wantA, 3: wantB},
 			build: func(d string) error {
-				_, err := image.GPTDisk(d, diskParts(0x83, a, other, b), diskSizeFor([]ext4Part{a, b, other}))
+				_, err := image.CreateGPTDisk(d, diskParts(0x83, a, other, b), diskSizeFor([]ext4Part{a, b, other}))
 
 				return err
 			}},
 		{name: "MBR logical partitions", expected: map[int]ext4img.Tree{1: wantB, 3: wantA},
 			build: func(d string) error {
-				_, err := image.MBRLogicalDisk(d, diskParts(0x83, b, other, a), diskSizeFor([]ext4Part{a, b, other})+4*image.MiB, 512)
+				_, err := image.CreateLogicalDisk(d, diskParts(0x83, b, other, a), diskSizeFor([]ext4Part{a, b, other})+4*image.MiB, 512)
 
 				return err
 			}},

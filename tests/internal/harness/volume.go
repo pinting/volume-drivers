@@ -306,7 +306,7 @@ func (v *Volume) hostVerify(img string, expected image.Tree, ignore ...string) {
 	v.c.HostCheckFS(img, v.Spec.ID)
 
 	got := v.c.HostReadFS(img)
-	diffs := image.Compare(expected, got, ignore...)
+	diffs := image.CompareTrees(expected, got, ignore...)
 
 	v.c.Expect(len(diffs) == 0, "%s: files read on host differ from expected: %s",
 		v.Spec.ID, report.Head(strings.Join(diffs, "; "), 1500))

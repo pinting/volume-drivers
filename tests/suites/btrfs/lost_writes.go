@@ -87,7 +87,7 @@ $f.Close()`, v.Letter, strings.ReplaceAll(name, "/", `\`), flags, value, mib, "@
 	overwrite("nocow/a.bin", unbuffered, 0x11, [][2]int{{32 << 10, 512 << 10}, {1*mib + 4096, 1 * mib}, {3*mib + (60 << 10), 128 << 10}})
 	overwrite("nocow/b.bin", 0, 0x22, [][2]int{{32 << 10, 700 << 10}, {2*mib + 1000, 1*mib - 5000}})
 	overwrite("nocow/linux.bin", unbuffered, 0x33, [][2]int{{1*mib - 4096, 1 * mib}})
-	verify(c, v, files.Tree(), "B14")
+	verify(c, v, files.Hash(), "B14")
 }
 
 func manyLinks(c *harness.Ctx) {
@@ -116,7 +116,7 @@ func manyLinks(c *harness.Ctx) {
 	check := func(when string) {
 		v.Remount()
 
-		p := image.Compare(files.Tree(), c.HashGuestTree(v.Letter+`:\`))
+		p := image.CompareTrees(files.Hash(), c.HashGuestTree(v.Letter+`:\`))
 
 		c.Expect(len(p) == 0, "B15, %s: the files differ: %s", when, report.Head(strings.Join(p, "; "), 1500))
 	}
@@ -141,5 +141,5 @@ foreach ($i in 0..49) { [IO.File]::WriteAllText("%[3]s:\after\late$i.txt", "late
 
 	check("most of them deleted")
 	v.Eject()
-	v.LastVerify(files.Tree())
+	v.LastVerify(files.Hash())
 }

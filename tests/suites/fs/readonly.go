@@ -32,7 +32,7 @@ func readonlyTrimFS(c *harness.Ctx) {
 		"big.bin": pattern.Bytes(c.Seed, 14, 3*MiB),
 	}
 
-	sums := files.Tree()
+	sums := files.Hash()
 
 	v := c.NewVolume(harness.VolumeSpec{ID: "f9", Size: 256 * MiB})
 
@@ -46,7 +46,7 @@ func readonlyTrimFS(c *harness.Ctx) {
 }
 
 func testReadOnlyMounts(c *harness.Ctx, v *harness.Volume, sums image.Tree) {
-	origHash, err := image.FileSHA256(v.Image)
+	origHash, err := image.HashFile(v.Image)
 
 	c.Must(err, "hashing container image")
 
@@ -76,7 +76,7 @@ func testReadOnlyMounts(c *harness.Ctx, v *harness.Volume, sums image.Tree) {
 		c.Close(v.Letter + ":")
 		c.Detach("f9")
 
-		gotHash, err := image.FileSHA256(v.Image)
+		gotHash, err := image.HashFile(v.Image)
 
 		c.Must(err, "hashing container image")
 		c.Expect(gotHash == origHash, "%s: read-only container image was modified", tc.desc)
@@ -163,7 +163,7 @@ $f.Close()
 }
 
 func zeroBlocks(c *harness.Ctx, v *harness.Volume) int64 {
-	n, err := image.ZeroBlocks(v.Image, luks.DataOffset)
+	n, err := image.CountZeroBlocks(v.Image, luks.DataOffset)
 
 	c.Must(err, "counting zero blocks")
 

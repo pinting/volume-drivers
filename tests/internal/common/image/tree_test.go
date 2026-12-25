@@ -15,7 +15,7 @@ import (
 
 // The tree must be the one the earlier Python suite made (same names, sizes and content).
 func TestMakeTree(t *testing.T) {
-	tree, err := MakeTree(filepath.Join(t.TempDir(), "tree"), 99)
+	tree, err := CreateTree(filepath.Join(t.TempDir(), "tree"), 99)
 
 	if err != nil {
 		t.Fatal(err)
@@ -55,11 +55,11 @@ func TestCompare(t *testing.T) {
 
 	diffs := []string{"content differs: b", "missing: dir/c", "unexpected: new"}
 
-	if p := Compare(want, got, "tmp/"); !slices.Equal(p, diffs) {
+	if p := CompareTrees(want, got, "tmp/"); !slices.Equal(p, diffs) {
 		t.Errorf("Compare: %q, want %q", p, diffs)
 	}
 
-	if p := Compare(want, want); len(p) != 0 {
+	if p := CompareTrees(want, want); len(p) != 0 {
 		t.Errorf("Compare of equal trees: %q", p)
 	}
 }

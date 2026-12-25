@@ -35,7 +35,7 @@ func failedCommit(c *harness.Ctx) {
 	}
 
 	files["big.bin"] = pattern.Bytes(c.Seed, 7599, 5*mib)
-	want := files.Tree()
+	want := files.Hash()
 	v := c.NewVolume(harness.VolumeSpec{ID: "b13", Size: 700 * mib, HostFiles: files, Cached: true})
 
 	for i, change := range []struct{ name, before, script string }{

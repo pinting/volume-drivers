@@ -96,7 +96,7 @@ func (g *gen) format(name string, pw []byte, args ...string) string {
 	p := g.path(name)
 	_ = os.Remove(p)
 
-	check(image.Sparse(p, 40<<20))
+	check(image.CreateSparse(p, 40<<20))
 
 	_, err := run(pw, append(append([]string{"cryptsetup", "luksFormat", "--batch-mode", "--key-file", "-"}, args...), p)...)
 
@@ -257,7 +257,7 @@ func luksImages(dir string) (err error) {
 	g.ivTweak()
 	g.damagedHeaders()
 
-	check(image.Sparse(g.path("zero.img"), 1<<20)) // not LUKS at all
+	check(image.CreateSparse(g.path("zero.img"), 1<<20)) // not LUKS at all
 	g.add("zero.img", "format", pass, nil)
 
 	check(os.WriteFile(g.path("manifest.txt"), []byte(strings.Join(g.manifest, "\n")+"\n"), 0o644))

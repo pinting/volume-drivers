@@ -126,7 +126,7 @@ func (h *hibState) loadAndFiles(tag string) []int {
 		c.Expect(c.Guest.Alive(p), "fsx ended before the power transition")
 	}
 
-	h.expect = image.Merge(h.expect, h.tree.Prefixed(tag), image.Files{tag + ".txt": []byte(text)}.Tree())
+	h.expect = image.MergeTrees(h.expect, h.tree.AddPrefix(tag), image.Files{tag + ".txt": []byte(text)}.Hash())
 
 	return pids
 }

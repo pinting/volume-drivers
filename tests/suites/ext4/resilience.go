@@ -325,7 +325,7 @@ Start-Sleep 1`, map[string]string{"l": letter, "n": fmt.Sprint(files)}), 2*time.
 func testVetoedByAnother(c *harness.Ctx) {
 	fat := c.Path("e15_fat.img")
 
-	c.Must(image.Sparse(fat, 64*image.MiB), "creating %s", fat)
+	c.Must(image.CreateSparse(fat, 64*image.MiB), "creating %s", fat)
 
 	defer os.Remove(fat)
 
@@ -355,7 +355,7 @@ func testVetoedByAnother(c *harness.Ctx) {
 
 		defer os.Remove(disk)
 
-		_, err := image.MBRDisk(disk, parts, 160*image.MiB, 512)
+		_, err := image.CreateMBRDisk(disk, parts, 160*image.MiB, 512)
 
 		c.Must(err, "creating %s", disk)
 		os.Remove(part.img)

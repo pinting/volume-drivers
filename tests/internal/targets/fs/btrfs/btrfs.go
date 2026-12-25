@@ -55,7 +55,7 @@ func (Btrfs) ChkdskTolerates(string) (bool, string) {
 
 // Mkfs makes the file system, with files (paths with / for subdirectories) by --rootdir.
 func (b Btrfs) Mkfs(img string, size int64, label string, sector int, files image.Files) error {
-	if err := image.Sparse(img, size); err != nil {
+	if err := image.CreateSparse(img, size); err != nil {
 		return err
 	}
 
@@ -88,7 +88,7 @@ func (b Btrfs) Mkfs(img string, size int64, label string, sector int, files imag
 // MkfsArray makes one file system on several images; profile is that of the data and the metadata.
 func MkfsArray(imgs []string, size int64, label, profile string) error {
 	for _, img := range imgs {
-		if err := image.Sparse(img, size); err != nil {
+		if err := image.CreateSparse(img, size); err != nil {
 			return err
 		}
 	}

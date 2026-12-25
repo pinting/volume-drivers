@@ -73,7 +73,7 @@ func mkfsExt4(c *harness.Ctx, name, srcDir string, sizeMB int, extra ...string) 
 	img := c.Path("e4_" + name + ".img")
 
 	os.Remove(img)
-	c.Must(image.Sparse(img, int64(sizeMB)<<20), "creating sparse image %s", img)
+	c.Must(image.CreateSparse(img, int64(sizeMB)<<20), "creating sparse image %s", img)
 
 	args := append([]string{"mkfs.ext4", "-F", "-q", "-L", name}, extra...)
 
@@ -140,7 +140,7 @@ func wrapMBR(c *harness.Ctx, id string, part ext4Part, sector int) string {
 
 	os.Remove(disk)
 
-	_, err := image.MBRDisk(disk, []image.Part{{Source: part.img, Size: part.size, MBR: 0x83}}, diskSizeFor([]ext4Part{part}), sector)
+	_, err := image.CreateMBRDisk(disk, []image.Part{{Source: part.img, Size: part.size, MBR: 0x83}}, diskSizeFor([]ext4Part{part}), sector)
 
 	c.Must(err, "creating MBR disk %s", disk)
 
@@ -158,7 +158,7 @@ func wrapGPT(c *harness.Ctx, id string, parts []ext4Part, gptType string) string
 		ps = append(ps, image.Part{Source: p.img, Size: p.size, GPT: gptType})
 	}
 
-	_, err := image.GPTDisk(disk, ps, diskSizeFor(parts))
+	_, err := image.CreateGPTDisk(disk, ps, diskSizeFor(parts))
 
 	c.Must(err, "creating GPT disk %s", disk)
 
@@ -186,7 +186,7 @@ func guestWalk(c *harness.Ctx, root string) ext4img.Tree {
 }
 
 func imageHash(c *harness.Ctx, path string) string {
-	h, err := image.FileSHA256(path)
+	h, err := image.HashFile(path)
 
 	c.Must(err, "hashing %s", path)
 

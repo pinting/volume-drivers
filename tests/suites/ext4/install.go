@@ -183,7 +183,7 @@ func (t *installers) push() {
 
 		for _, f := range d.files {
 			p := filepath.Join(c.Root, d.name, "dist", f)
-			h, err := image.FileSHA256(p)
+			h, err := image.HashFile(p)
 
 			c.Must(err, "hashing %s", p)
 

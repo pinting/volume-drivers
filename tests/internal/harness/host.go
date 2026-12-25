@@ -116,7 +116,7 @@ func parseKiB(text string) int64 {
 
 // checkPlace refuses directories for test disks that are on an SSD.
 func checkPlace(path string) error {
-	ok, what := image.InMemory(path)
+	ok, what := image.IsInMemory(path)
 
 	report.Logf("%s: %s", path, what)
 

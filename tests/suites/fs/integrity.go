@@ -86,12 +86,12 @@ func interop(c *harness.Ctx) {
 
 		v := c.NewVolume(spec)
 
-		want := tree.Prefixed("tree")
+		want := tree.AddPrefix("tree")
 
 		if tc.hostMade && files != nil {
 			expectFiles(c, v, files, desc+": host-written files")
 
-			want = image.Merge(want, files.Tree())
+			want = image.MergeTrees(want, files.Hash())
 		}
 
 		c.CopyTree(v.Letter, "tree")
@@ -165,6 +165,6 @@ func reboot(c *harness.Ctx) {
 
 	for _, v := range vols {
 		v.Eject()
-		v.LastVerify(tree.Prefixed("tree"))
+		v.LastVerify(tree.AddPrefix("tree"))
 	}
 }

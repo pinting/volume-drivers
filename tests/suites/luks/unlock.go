@@ -29,7 +29,7 @@ func init() {
 func plainDisk(c *harness.Ctx, id string, size int64, letter string) string {
 	img := c.Path(id + ".img")
 
-	c.Must(image.Sparse(img, size), "making %s", id)
+	c.Must(image.CreateSparse(img, size), "making %s", id)
 
 	n := c.Attach(id, img, harness.DiskOpts{})
 
@@ -60,13 +60,13 @@ func wrongDevice(c *harness.Ctx, pw string) {
 		for i := 0; ; i++ {
 			c.MustRunPS("Write-VolumeCache "+pl, time.Minute)
 
-			h1, err := image.FileSHA256(plain)
+			h1, err := image.HashFile(plain)
 
 			c.Must(err, "hashing the plain disk")
 			time.Sleep(3 * time.Second)
 			c.MustRunPS("Write-VolumeCache "+pl, time.Minute)
 
-			h2, err := image.FileSHA256(plain)
+			h2, err := image.HashFile(plain)
 
 			c.Must(err, "hashing the plain disk")
 
@@ -100,7 +100,7 @@ func wrongDevice(c *harness.Ctx, pw string) {
 		c.ExpectNoneOpen("a refused open left a volume behind")
 		c.Detach(id)
 
-		after, err := image.FileSHA256(plain)
+		after, err := image.HashFile(plain)
 
 		c.Must(err, "hashing the plain disk")
 
@@ -120,7 +120,7 @@ func wrongDevice(c *harness.Ctx, pw string) {
 func btrfsDevice(c *harness.Ctx, pw string) {
 	img := c.Path("l2btrfs.img")
 
-	c.Must(image.Sparse(img, 64*MiB), "making the Btrfs disk")
+	c.Must(image.CreateSparse(img, 64*MiB), "making the Btrfs disk")
 
 	f, err := os.OpenFile(img, os.O_WRONLY, 0)
 
@@ -130,7 +130,7 @@ func btrfsDevice(c *harness.Ctx, pw string) {
 
 	c.Must(errors.Join(err, f.Close()), "writing Btrfs' magic")
 
-	before, err := image.FileSHA256(img)
+	before, err := image.HashFile(img)
 
 	c.Must(err, "hashing the Btrfs disk")
 
@@ -147,7 +147,7 @@ func btrfsDevice(c *harness.Ctx, pw string) {
 	c.ExpectNoneOpen("a refused open left a volume behind")
 	c.Detach("l2btrfs")
 
-	after, err := image.FileSHA256(img)
+	after, err := image.HashFile(img)
 
 	c.Must(err, "hashing the Btrfs disk")
 	c.Expect(after == before, "a refused open changed the Btrfs disk")
@@ -269,7 +269,7 @@ func headerVariants(c *harness.Ctx, base *luks.Container) (nd int, part map[stri
 	}
 
 	disk := c.Path("l2_gpt.img")
-	offs, err := image.GPTDisk(disk, parts, base.TotalSize()*int64(len(parts))+4*MiB)
+	offs, err := image.CreateGPTDisk(disk, parts, base.TotalSize()*int64(len(parts))+4*MiB)
 
 	c.Must(err, "making the GPT disk")
 

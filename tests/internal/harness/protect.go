@@ -22,7 +22,7 @@ type protectedRegion struct {
 
 // Protect records the SHA-256 of a byte range that must remain unchanged until the test ends.
 func (c *Ctx) Protect(description, img string, offset, length int64) {
-	hash, err := image.RegionSHA256(img, offset, length)
+	hash, err := image.HashRegion(img, offset, length)
 
 	c.Must(err, "hashing %s", img)
 
@@ -71,7 +71,7 @@ func (c *Ctx) findChangedRegions() []string {
 }
 
 func (r protectedRegion) findProblem() string {
-	hash, err := image.RegionSHA256(r.image, r.offset, r.length)
+	hash, err := image.HashRegion(r.image, r.offset, r.length)
 
 	if err != nil {
 		return fmt.Sprintf("protected region of %s: %v", r.description, err)

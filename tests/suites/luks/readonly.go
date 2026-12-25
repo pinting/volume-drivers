@@ -49,7 +49,7 @@ func readOnlyRefused(c *harness.Ctx, seed uint64) *luks.Container {
 
 	c.ProtectHeader(ct)
 
-	whole, err := image.FileSHA256(ct.Path)
+	whole, err := image.HashFile(ct.Path)
 
 	c.Must(err, "hashing")
 
@@ -71,7 +71,7 @@ func readOnlyRefused(c *harness.Ctx, seed uint64) *luks.Container {
 		c.Close(fmt.Sprint(vol))
 		c.Detach("l9")
 
-		h, err := image.FileSHA256(ct.Path)
+		h, err := image.HashFile(ct.Path)
 
 		c.Must(err, "hashing")
 		c.Expect(h == whole, "%s: the container changed", ro.what)
@@ -157,7 +157,7 @@ func trim(c *harness.Ctx, s uint64, allow bool) {
 
 		c.Must(err, "reading the image")
 
-		if image.AllZero(b) {
+		if image.IsZero(b) {
 			zero++
 		}
 	}

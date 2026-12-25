@@ -62,14 +62,14 @@ func makeDiscoveryDisks(c *harness.Ctx) discoveryDisks {
 	c.Must(ntfs.NTFS{}.Mkfs(plain, 32*MiB, "PLAINNTFS", 512, nil), "making a plain partition")
 
 	diskA := c.Path("l1_gpt.img")
-	offA, err := image.GPTDisk(diskA, []image.Part{{Source: c1.ct.Path, Size: c1.ct.TotalSize(), GPT: "8300"},
+	offA, err := image.CreateGPTDisk(diskA, []image.Part{{Source: c1.ct.Path, Size: c1.ct.TotalSize(), GPT: "8300"},
 		{Source: plain, Size: 32 * MiB, GPT: "0700"}, {Source: c2.ct.Path, Size: c2.ct.TotalSize(), GPT: "0700"}},
 		c1.ct.TotalSize()+c2.ct.TotalSize()+36*MiB)
 
 	c.Must(err, "making the GPT disk")
 
 	diskB := c.Path("l1_mbr.img")
-	offB, err := image.MBRDisk(diskB, []image.Part{{Source: c3.ct.Path, Size: c3.ct.TotalSize(), MBR: 0x83}}, c3.ct.TotalSize()+2*MiB, 512)
+	offB, err := image.CreateMBRDisk(diskB, []image.Part{{Source: c3.ct.Path, Size: c3.ct.TotalSize(), MBR: 0x83}}, c3.ct.TotalSize()+2*MiB, 512)
 
 	c.Must(err, "making the MBR disk")
 	c.Protect("c1 (GPT p1)", diskA, offA[0], luks.DataOffset)

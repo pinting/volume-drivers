@@ -43,7 +43,7 @@ func (NTFS) Caps() fs.Caps {
 }
 
 func (NTFS) Mkfs(img string, size int64, label string, sector int, files image.Files) error {
-	if err := image.Sparse(img, size); err != nil {
+	if err := image.CreateSparse(img, size); err != nil {
 		return err
 	}
 

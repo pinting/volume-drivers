@@ -82,6 +82,6 @@ try { $f.Close() } catch { }; "LENGTH $((Get-Item '%[1]s').Length)"`, v.Path("ta
 	v.Eject()
 	c.Must(image.WriteAt(v.Image, at, good), "repairing the block")
 	v.HostCheck()
-	v.HostVerify(files.Tree())
+	v.HostVerify(files.Hash())
 	v.Done()
 }

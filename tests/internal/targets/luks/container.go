@@ -62,7 +62,7 @@ func Create(name, path string, pass []byte, f Format, payload int64, plain strin
 
 	defer os.Remove(vk)
 
-	if err := image.Sparse(path, c.TotalSize()); err != nil {
+	if err := image.CreateSparse(path, c.TotalSize()); err != nil {
 		return nil, err
 	}
 
@@ -157,7 +157,7 @@ const cryptChunk = 64 << 10
 func (c *Container) payloadRanges(path string, base int64, fn func(off, n int64) error) error {
 	next := int64(0) // runs can share a chunk: convert it once
 
-	return image.DataRanges(path, base, c.PayloadSize, func(off, n int64) error {
+	return image.VisitData(path, base, c.PayloadSize, func(off, n int64) error {
 		start := max(next, (off-base)&^(cryptChunk-1))
 		end := min(c.PayloadSize, (off-base+n+cryptChunk-1)&^(cryptChunk-1))
 
@@ -318,11 +318,11 @@ func (c *Container) decryptTo(plain, disk string, base int64, move bool) error {
 		return c.DecryptWithCryptsetup(plain, disk, base)
 	}
 
-	if err := image.Sparse(plain, c.PayloadSize); err != nil {
+	if err := image.CreateSparse(plain, c.PayloadSize); err != nil {
 		return err
 	}
 
-	return c.convert(cr, disk, base+c.DataOffset, plain, 0, false, image.AllZero, move)
+	return c.convert(cr, disk, base+c.DataOffset, plain, 0, false, image.IsZero, move)
 }
 
 // DecryptWithCryptsetup is DecryptTo by cryptsetup (offline reencrypt --decrypt): an image

@@ -115,8 +115,8 @@ func (b *sectorTest) change() {
 	b.changes++
 
 	putFiles(b.c, b.letter, files, "cow", "nocow")
-	maps.Copy(b.want, files.Tree().Prefixed("cow"))
-	maps.Copy(b.want, files.Tree().Prefixed("nocow"))
+	maps.Copy(b.want, files.Hash().AddPrefix("cow"))
+	maps.Copy(b.want, files.Hash().AddPrefix("nocow"))
 }
 
 // round has sectors go bad, uses the file system in one way or another, scrubs it and then has whole disks fail.

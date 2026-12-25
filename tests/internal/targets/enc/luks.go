@@ -253,7 +253,7 @@ func (LUKS) PrepareDisk(req DiskRequest) (*PreparedDisk, error) {
 		return nil, fmt.Errorf("creating LUKS container %s: %w", req.Name, err)
 	}
 
-	hdrHash, err := image.RegionSHA256(ct.Path, 0, ct.DataOffset)
+	hdrHash, err := image.HashRegion(ct.Path, 0, ct.DataOffset)
 
 	if err != nil {
 		return nil, fmt.Errorf("hashing LUKS header for %s: %w", req.Name, err)
@@ -370,7 +370,7 @@ func (LUKS) CheckIntegrity(disk *PreparedDisk) error {
 		return nil
 	}
 
-	got, err := image.RegionSHA256(disk.Container.Path, 0, disk.Container.DataOffset)
+	got, err := image.HashRegion(disk.Container.Path, 0, disk.Container.DataOffset)
 
 	if err != nil {
 		return fmt.Errorf("hashing LUKS header %s: %w", disk.Container.Name, err)

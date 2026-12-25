@@ -62,7 +62,7 @@ func TestHostRoundTrip(t *testing.T) {
 					t.Fatal(err)
 				}
 
-				if p := image.Compare(files.Tree(), got); len(p) > 0 {
+				if p := image.CompareTrees(files.Hash(), got); len(p) > 0 {
 					t.Errorf("read back: %v", p)
 				}
 

@@ -43,7 +43,7 @@ func init() {
 // verify checks the files in the guest, reopens the volume, checks them again, and then on the host.
 func verify(c *harness.Ctx, v *harness.Volume, want image.Tree, what string) {
 	check := func(when string) {
-		p := image.Compare(want, c.HashGuestTree(v.Letter+`:\`))
+		p := image.CompareTrees(want, c.HashGuestTree(v.Letter+`:\`))
 
 		c.Expect(len(p) == 0, "%s, %s: the files differ: %s", what, when, report.Head(strings.Join(p, "; "), 1500))
 	}
@@ -81,7 +81,7 @@ func linuxMade(c *harness.Ctx) {
 		c.FS = btrfsfs.With(p.opts...)
 		v := c.NewVolume(harness.VolumeSpec{ID: "b1" + p.id, Size: 400 * mib, HostFiles: files})
 
-		expectFiles(c, v.Letter, files.Tree(), p.id)
+		expectFiles(c, v.Letter, files.Hash(), p.id)
 		c.Logf("B1 %s: %s", p.id, strings.TrimSpace(btrtest(c, "reread", v.Path("text.txt")+" 20")))
 
 		// changes in the middle of (compressed) files, in the root and in the subvolumes
@@ -113,7 +113,7 @@ Move-Item "%[1]s:\empty" "%[1]s:\moved"
 
 		delete(files, "home/gone.txt")
 		delete(files, "empty")
-		verify(c, v, files.Tree(), "B1 "+p.id)
+		verify(c, v, files.Hash(), "B1 "+p.id)
 	}
 }
 
@@ -130,7 +130,7 @@ func formatted(c *harness.Ctx) {
 		c.Expect(rc == 0, "B2 %s failed:\n%s", p.id, report.Tail(out, 2000))
 		awaitVolume(c, v.Letter)
 		c.CopyTree(v.Letter, "tree")
-		verify(c, v, tree.Prefixed("tree"), "B2 "+p.id)
+		verify(c, v, tree.AddPrefix("tree"), "B2 "+p.id)
 	}
 
 	formattedTwice(c)
@@ -141,7 +141,7 @@ func formatted(c *harness.Ctx) {
 func formattedTwice(c *harness.Ctx) {
 	img := c.Path("b2two.img")
 
-	c.Must(image.Sparse(img, 140*mib), "creating the disk")
+	c.Must(image.CreateSparse(img, 140*mib), "creating the disk")
 
 	defer os.Remove(img)
 

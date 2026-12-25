@@ -51,7 +51,7 @@ func safeRemoval(c *harness.Ctx) {
 	out := c.Eject("f22")
 
 	c.Expect(strings.Contains(out, "EJECT_VETOED"), "safe removal not vetoed with a file open:\n%s", out)
-	c.Expect(c.HashFile(v.Path("a.bin")) == files.Tree()["a.bin"], "a.bin unreadable or wrong after the vetoed removal")
+	c.Expect(c.HashFile(v.Path("a.bin")) == files.Hash()["a.bin"], "a.bin unreadable or wrong after the vetoed removal")
 	c.Guest.Kill(holder)
 
 	// idle: allowed, and a file written just before (not flushed) is on the disk
@@ -106,7 +106,7 @@ func writeLate(c *harness.Ctx, v *harness.Volume, files image.Files) image.Tree 
 
 	c.MustRunPS(fmt.Sprintf("[IO.File]::WriteAllText('%s', '%s')", v.Path("late.txt"), late), time.Minute)
 
-	return image.Merge(files.Tree(), image.Files{"late.txt": []byte(late)}.Tree())
+	return image.MergeTrees(files.Hash(), image.Files{"late.txt": []byte(late)}.Hash())
 }
 
 // expectReadBack hashes the files on the volume; on a mismatch it says what was read, and reads again.

@@ -195,7 +195,7 @@ func (r *Receiver) Receive(stream []byte) (*Subvolume, Commands, error) {
 	var hash func(n *Node)
 	hash = func(n *Node) {
 		if n.Type == 'f' {
-			n.Size, n.Hash = int64(len(n.data)), image.BytesSHA256(n.data)
+			n.Size, n.Hash = int64(len(n.data)), image.HashBytes(n.data)
 		}
 
 		for _, e := range n.Entries {
