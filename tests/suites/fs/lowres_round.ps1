@@ -1,24 +1,47 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# Copyright (C) 2026 Dénes Tornyi
+
+# F17: a round of reading and writing while Windows is short of memory. Failures are allowed, and printed: each step is
+# tried a few times (the mount takes the most memory).
 $ErrorActionPreference = 'Stop'
-function Get-Sha($path) {
-    $h = [Security.Cryptography.SHA256]::Create()
-    [BitConverter]::ToString($h.ComputeHash([IO.File]::ReadAllBytes($path))).Replace('-', '').ToLower()
+$written = '{{l}}:\w.bin'
+
+function Get-Hash($bytes) {
+    [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($bytes)).Replace('-', '').ToLower()
 }
-# failures are allowed: each step is tried a few times (the mount takes the most memory)
-function Attempt($name, $step) {
-    for ($k = 1; ; $k++) {
-        try { & $step; return } catch {
-            $m = "$($_.Exception.Message)"; if ($k -eq 1) { $first = $m }
-            if ($k -eq 8 -or $m -match 'ould not find file') { if ($k -gt 1 -and $first -ne $m) { "${name}: $m (first: $first)" } else { "${name}: $m" }; return }
-        }
+
+function Invoke-Attempts($failure, $step) {
+    for ($attempt = 1; ; $attempt++) {
+        try { return & $step } catch { $message = $_.Exception.Message }
+
+        if ($attempt -eq 1) { $first = $message }
+        if ($attempt -eq 8 -or $message -match 'ould not find file') { break }
+    }
+
+    if ($message -eq $first) { "${failure}: $message" } else { "${failure}: $message (first: $first)" }
+}
+
+function Write-File($bytes) {
+    $file = New-Object IO.FileStream $written, 'Create', 'Write', 'None'
+
+    try {
+        $file.Write($bytes, 0, $bytes.Length)
+        $file.Flush($true)
+    } finally {
+        $file.Dispose()
     }
 }
-for ($k = 0; $k -lt 60 -and -not [IO.Directory]::Exists('{{l}}:\'); $k++) { Start-Sleep -Milliseconds 50 }
-Attempt 'XFAIL' { "X=$(Get-Sha '{{l}}:\x.bin')" }
-Attempt 'WFAIL' { "W=$(Get-Sha '{{l}}:\w.bin')" }
-$buf = New-Object byte[] 4194304
-(New-Object Random {{i}}).NextBytes($buf)
-Attempt 'WRITEFAIL' {
-    $fs = New-Object IO.FileStream('{{l}}:\w.bin', 'Create', 'Write', 'None')
-    try { $fs.Write($buf, 0, $buf.Length); $fs.Flush($true) } finally { $fs.Dispose() }
-    "WRITTEN=$([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($buf)).Replace('-', '').ToLower())"
+
+for ($i = 0; $i -lt 60 -and -not [IO.Directory]::Exists('{{l}}:\'); $i++) { Start-Sleep -Milliseconds 50 }
+
+Invoke-Attempts 'XFAIL' { "X=$(Get-Hash ([IO.File]::ReadAllBytes('{{l}}:\x.bin')))" }
+Invoke-Attempts 'WFAIL' { "W=$(Get-Hash ([IO.File]::ReadAllBytes($written)))" }
+
+$bytes = New-Object byte[] 4194304
+
+(New-Object Random {{i}}).NextBytes($bytes)
+
+Invoke-Attempts 'WRITEFAIL' {
+    Write-File $bytes
+    "WRITTEN=$(Get-Hash $bytes)"
 }
