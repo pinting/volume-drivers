@@ -995,6 +995,18 @@ static void reparse_through_a_stream(void) {
     CloseHandle(h);
     if (set && !(GetFileAttributesW(in_dir(L"has a stream")) & FILE_ATTRIBUTE_REPARSE_POINT))
         wrong("a reparse point set through a stream isn't there");
+    if (set) { /* (Btrfs gives a symlink of Linux as one of Windows) */
+        BYTE through[2][512] = { 0 };
+
+        for (int i = 0; i < 2; i++) {
+            h = open_as(i ? L"has a stream:s" : L"has a stream", GENERIC_READ, SHARE_ALL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT);
+            if (!DeviceIoControl(h, FSCTL_GET_REPARSE_POINT, NULL, 0, through[i], sizeof(through[i]), &n, NULL))
+                wrong("reading it through the %s: error %lu", i ? "stream" : "file", GetLastError());
+            CloseHandle(h);
+        }
+        if (memcmp(through[0], through[1], sizeof(through[0])))
+            wrong("through the stream the file has another reparse point");
+    }
     if (!set && !says(L"has a stream", "contents"))
         wrong("the file's contents are gone after a reparse point was refused");
     DeleteFileW(in_dir(L"has a stream"));
@@ -1394,6 +1406,183 @@ static void length_of_a_streams_name(void) {
     DeleteFileW(in_dir(L"how long:is the stream's")); /* (the harness doesn't compare streams) */
 }
 
+/* space allocated for a file says nothing about its size, and what's behind its small beginning stays zeros */
+static void space_allocated(void) {
+    static const ULONG allocated[] = { 100, 1 << 20 };
+    static const char zeros[4096];
+
+    for (int i = 0; i < 2; i++) {
+        LARGE_INTEGER space = { .QuadPart = allocated[i] }, size = { 0 };
+        UNICODE_STRING us;
+        OBJECT_ATTRIBUTES oa;
+        IO_STATUS_BLOCK iosb;
+        wchar_t path[MAX_PATH + 8];
+        NTSTATUS st;
+        HANDLE h;
+
+        swprintf(path, MAX_PATH + 8, L"\\??\\%ls", in_dir(L"allocated"));
+        RtlInitUnicodeString(&us, path);
+        InitializeObjectAttributes(&oa, &us, OBJ_CASE_INSENSITIVE, NULL, NULL);
+        st = NtCreateFile(&h, GENERIC_READ | GENERIC_WRITE | SYNCHRONIZE, &oa, &iosb, &space, 0, SHARE_ALL, FILE_CREATE,
+                          FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE, NULL, 0);
+        if (st < 0) {
+            wrong("creating it with %lu bytes allocated: %08lx", allocated[i], (unsigned long)st);
+            continue;
+        }
+        GetFileSizeEx(h, &size);
+        if (size.QuadPart != 0)
+            wrong("with %lu bytes allocated its size is %lld", allocated[i], size.QuadPart);
+        put(h, 0, "beginning", 9);
+        FlushFileBuffers(h);
+        put(h, 900000, "end", 3);
+        FlushFileBuffers(h);
+        put(h, 3, "INN", 3);
+        FlushFileBuffers(h);
+        CloseHandle(h);
+        h = open_as(L"allocated", GENERIC_READ | GENERIC_WRITE, SHARE_ALL, OPEN_EXISTING, 0);
+        if (!holds(h, 0, "begINNing", 9) || !holds(h, 9, zeros, sizeof(zeros)) || !holds(h, 900000 - 4096, zeros, sizeof(zeros)) ||
+            !holds(h, 900000, "end", 3))
+            wrong("with %lu bytes allocated it has other contents", allocated[i]);
+        size.QuadPart = 5;
+        if (!SetFilePointerEx(h, size, NULL, FILE_BEGIN) || !SetEndOfFile(h))
+            wrong("cutting it short: error %lu", GetLastError());
+        CloseHandle(h);
+        if (!says(L"allocated", "begIN"))
+            wrong("with %lu bytes allocated and cut short it has other contents", allocated[i]);
+        DeleteFileW(in_dir(L"allocated"));
+    }
+}
+
+/* a file is there until its last handle is closed, whichever of its names that is by */
+static void deleted_by_both_names(void) {
+    HANDLE one, two;
+
+    make(L"one name", "still here");
+    if (!CreateHardLinkW(in_dir(L"two names"), in_dir(L"one name"), NULL)) {
+        DeleteFileW(in_dir(L"one name"));
+        return; /* there are no links here */
+    }
+    one = open_as(L"one name", GENERIC_READ | GENERIC_WRITE, SHARE_ALL, OPEN_EXISTING, 0);
+    two = open_as(L"two names", GENERIC_READ | GENERIC_WRITE, SHARE_ALL, OPEN_EXISTING, 0);
+    if (!DeleteFileW(in_dir(L"one name")) || !DeleteFileW(in_dir(L"two names")))
+        wrong("deleting both names: error %lu", GetLastError());
+    CloseHandle(one);
+    if (!holds(two, 0, "still here", 10))
+        wrong("its data went with the handle by the other name");
+    put(two, 100000, "more", 4);
+    FlushFileBuffers(two);
+    if (!holds(two, 100000, "more", 4))
+        wrong("what was written after that isn't there");
+    CloseHandle(two);
+}
+
+/* the right to add files to a folder is the one to write to a file */
+static void size_of_a_folder(void) {
+    static const ULONG classes[] = { 19, 20, 39 }; /* FileAllocation-, FileEndOfFile- and FileValidDataLengthInformation */
+    LARGE_INTEGER size = { 0 };
+    IO_STATUS_BLOCK iosb;
+    DWORD n;
+    HANDLE h;
+
+    CreateDirectoryW(in_dir(L"sized"), NULL);
+    make(L"sized\\inside", "x");
+    h = open_as(L"sized", FILE_WRITE_DATA | SYNCHRONIZE, SHARE_ALL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS);
+    for (int i = 0; i < 3; i++) {
+        NTSTATUS st = NtSetInformationFile(h, &iosb, &size, sizeof(size), (FILE_INFORMATION_CLASS)classes[i]);
+
+        if (st >= 0)
+            wrong("class %lu set a folder's size", classes[i]);
+    }
+    if (WriteFile(h, "x", 1, &n, NULL))
+        wrong("writing to a folder worked");
+    CloseHandle(h);
+    if (RemoveDirectoryW(in_dir(L"sized")))
+        wrong("a folder with a file in it was deleted");
+    if (!says(L"sized\\inside", "x"))
+        wrong("the file in it isn't what it was");
+    DeleteFileW(in_dir(L"sized\\inside"));
+    RemoveDirectoryW(in_dir(L"sized"));
+}
+
+/* the file is made for the stream: that it's read-only from then on doesn't keep the stream from being written */
+static void read_only_from_the_start(void) {
+    HANDLE h = CreateFileW(in_dir(L"born read-only:stream"), GENERIC_WRITE, SHARE_ALL, NULL, CREATE_NEW, FILE_ATTRIBUTE_READONLY, NULL);
+
+    if (h == INVALID_HANDLE_VALUE)
+        wrong("creating it: error %lu", GetLastError());
+    else {
+        put(h, 0, "text", 4);
+        CloseHandle(h);
+        if (!says(L"born read-only:stream", "text"))
+            wrong("the stream has other contents");
+        if (!says(L"born read-only", ""))
+            wrong("the file isn't empty");
+    }
+    SetFileAttributesW(in_dir(L"born read-only"), FILE_ATTRIBUTE_NORMAL);
+    DeleteFileW(in_dir(L"born read-only"));
+}
+
+/* a folder's stream is data like a file's */
+static void stream_of_a_folder(void) {
+    UNICODE_STRING us;
+    OBJECT_ATTRIBUTES oa;
+    IO_STATUS_BLOCK iosb;
+    HANDLE h, h2;
+    NTSTATUS st;
+    BYTE out[1024];
+
+    CreateDirectoryW(in_dir(L"has a stream"), NULL);
+    h = open_as(L"has a stream:stream", GENERIC_READ | GENERIC_WRITE, SHARE_ALL, CREATE_ALWAYS, 0);
+    put(h, 0, "text", 4);
+    if (!FlushFileBuffers(h))
+        wrong("flushing it: error %lu", GetLastError());
+    /* it isn't a folder: nothing is in it, or can be created there */
+    RtlInitUnicodeString(&us, L"file");
+    InitializeObjectAttributes(&oa, &us, OBJ_CASE_INSENSITIVE, h, NULL);
+    st = NtCreateFile(&h2, GENERIC_WRITE | SYNCHRONIZE, &oa, &iosb, NULL, 0, SHARE_ALL, FILE_OPEN_IF, FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0);
+    if (st >= 0) {
+        wrong("a file was created in it");
+        CloseHandle(h2);
+    }
+    if (GetFileInformationByHandleEx(h, FileIdBothDirectoryInfo, out, sizeof(out)))
+        wrong("it could be listed");
+    if (!holds(h, 0, "text", 4))
+        wrong("it has other contents");
+    CloseHandle(h);
+    if (!says(L"has a stream:stream", "text"))
+        wrong("it has other contents after it was closed");
+    RemoveDirectoryW(in_dir(L"has a stream"));
+}
+
+/* Requests that have to wait, with a buffer that isn't there: whoever queues them has to find out. */
+static void wild_pointers_that_wait(void) {
+    char* gone = VirtualAlloc(NULL, 1 << 16, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    char* block = VirtualAlloc(NULL, 1 << 16, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    HANDLE event = CreateEventW(NULL, TRUE, FALSE, NULL), h;
+
+    h = open_as(L"waited for", GENERIC_READ | GENERIC_WRITE, SHARE_ALL, CREATE_ALWAYS, 0);
+    for (int i = 0; i < 16; i++)
+        put(h, (uint64_t)i << 16, block, 1 << 16);
+    CloseHandle(h);
+    VirtualFree(gone, 0, MEM_RELEASE);
+    for (int unbuffered = 0; unbuffered < 2; unbuffered++) {
+        h = open_as(L"waited for", GENERIC_READ | GENERIC_WRITE, SHARE_ALL, OPEN_EXISTING,
+                    FILE_FLAG_OVERLAPPED | (unbuffered ? FILE_FLAG_NO_BUFFERING : 0));
+        for (int i = 0; i < 64; i++) {
+            OVERLAPPED o = { .Offset = (DWORD)(i / 4) << 16, .hEvent = event };
+            BOOL ok = i & 1 ? WriteFile(h, gone, 1 << 16, NULL, &o) : ReadFile(h, gone, 1 << 16, NULL, &o);
+            DWORD n;
+
+            if (ok || (GetLastError() == ERROR_IO_PENDING && GetOverlappedResult(h, &o, &n, TRUE)))
+                wrong("a %s with no buffer worked", i & 1 ? "write" : "read");
+        }
+        CloseHandle(h);
+    }
+    VirtualFree(block, 0, MEM_RELEASE);
+    CloseHandle(event);
+    DeleteFileW(in_dir(L"waited for"));
+}
+
 int wmain(int argc, wchar_t** argv) {
     static const struct {
         const char* name;
@@ -1438,6 +1627,12 @@ int wmain(int argc, wchar_t** argv) {
         { "the caller's list of attributes", L"posix", callers_eas },
         { "the length of a name", NULL, length_of_a_name },
         { "the length of a stream's name", L"streams", length_of_a_streams_name },
+        { "space allocated for a file", NULL, space_allocated },
+        { "a file deleted by both its names", L"posix", deleted_by_both_names },
+        { "the size of a folder", NULL, size_of_a_folder },
+        { "a file that's read-only from the start", L"streams", read_only_from_the_start },
+        { "a stream of a folder", L"streams", stream_of_a_folder },
+        { "wild pointers of requests that wait", NULL, wild_pointers_that_wait },
     };
 
     setvbuf(stdout, NULL, _IONBF, 0);

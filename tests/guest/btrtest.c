@@ -2168,11 +2168,47 @@ static int cmd_oldhandles(const wchar_t* letter) {
     return 0;
 }
 
+static NTSTATUS set_xattr(HANDLE h, const char* name, const void* value, USHORT len) {
+    const USHORT n = (USHORT)strlen(name);
+    btrfs_set_xattr* x = calloc(1, sizeof(*x) + n + len);
+    NTSTATUS status;
+
+    x->namelen = n;
+    x->valuelen = len;
+    memcpy(x->data, name, n);
+    if (len)
+        memcpy(x->data + n, value, len);
+    status = ctl(h, FSCTL_BTRFS_SET_XATTR, x, (ULONG)(offsetof(btrfs_set_xattr, data) + n + len), NULL, 0);
+    free(x);
+    return status;
+}
+
+static NTSTATUS set_acl_xattr(HANDLE h, const void* sd, USHORT len) {
+    return set_xattr(h, "security.NTACL", sd, len);
+}
+
+// Whether what path belongs to has the xattr, with that value.
+static bool has_xattr(const wchar_t* path, const char* name, const char* value) {
+    static char buf[1 << 16];
+    btrfs_set_xattr* x = (btrfs_set_xattr*)buf;
+    HANDLE h = open_path(path, GENERIC_READ, OPEN_EXISTING);
+
+    memset(buf, 0, sizeof(buf));
+    check(ctl(h, FSCTL_BTRFS_GET_XATTRS, NULL, 0, buf, sizeof(buf)), "FSCTL_BTRFS_GET_XATTRS");
+    CloseHandle(h);
+    for (; x->valuelen; x = (btrfs_set_xattr*)&x->data[x->namelen + x->valuelen]) {
+        if (x->namelen == strlen(name) && !memcmp(x->data, name, x->namelen))
+            return x->valuelen == strlen(value) && !memcmp(x->data + x->namelen, value, x->valuelen);
+    }
+    return false;
+}
+
 // A stream that becomes the file's data, and data that become a stream. What else the file has stays: its name, its other
 // streams, its attributes. The second half is for after the volume has been mounted again.
 static int cmd_streams(const wchar_t* letter, bool again) {
     wchar_t to_data[24], to_stream[24], gone[24], name[40];
     NTSTATUS status;
+    HANDLE h;
 
     swprintf(to_data, 24, L"%lc:\\to_data", letter[0]);
     swprintf(to_stream, 24, L"%lc:\\to_stream", letter[0]);
@@ -2182,6 +2218,10 @@ static int cmd_streams(const wchar_t* letter, bool again) {
         put_text((swprintf(name, 40, L"%ls:first", to_data), name), "of the first stream");
         put_text((swprintf(name, 40, L"%ls:second", to_data), name), "of the second stream");
         SetFileAttributesW(to_data, FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_ARCHIVE);
+        h = CreateFileW((swprintf(name, 40, L"%ls:second", to_data), name), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+        status = set_xattr(h, "trusted.through a stream", "value", 5);
+        expect(status >= 0, "an xattr set through a stream's handle", status);
+        CloseHandle(h);
         put_text(to_stream, "of the file");
         put_text((swprintf(name, 40, L"%ls:second", to_stream), name), "of another stream");
         put_text(gone, "of a file to be deleted");
@@ -2199,6 +2239,8 @@ static int cmd_streams(const wchar_t* letter, bool again) {
     expect(text_is(to_data, "of the first stream"), "the data that were a stream", 0);
     expect(GetFileAttributesW((swprintf(name, 40, L"%ls:first", to_data), name)) == INVALID_FILE_ATTRIBUTES, "the stream that is the data now", 0);
     expect(text_is((swprintf(name, 40, L"%ls:second", to_data), name), "of the second stream"), "the other stream of the same file", 0);
+    expect(has_xattr(to_data, "trusted.through a stream", "value"), "the xattr that was set through a stream's handle", 0);
+    expect(has_xattr((swprintf(name, 40, L"%ls:second", to_data), name), "trusted.through a stream", "value"), "the xattr, asked for through a stream", 0);
     expect(GetFileAttributesW(to_data) == (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_ARCHIVE), "the file's attributes",
            (NTSTATUS)GetFileAttributesW(to_data));
     expect(text_is(to_stream, ""), "the file whose data became a stream", 0);
@@ -2235,22 +2277,6 @@ static int cmd_usage(const wchar_t* letter) {
         return 1;
     printf("USAGE_OK\n");
     return 0;
-}
-
-static NTSTATUS set_acl_xattr(HANDLE h, const void* sd, USHORT len) {
-    static const char name[] = "security.NTACL";
-    const USHORT n = sizeof(name) - 1;
-    btrfs_set_xattr* x = calloc(1, sizeof(*x) + n + len);
-    NTSTATUS status;
-
-    x->namelen = n;
-    x->valuelen = len;
-    memcpy(x->data, name, n);
-    if (len)
-        memcpy(x->data + n, sd, len);
-    status = ctl(h, FSCTL_BTRFS_SET_XATTR, x, (ULONG)(offsetof(btrfs_set_xattr, data) + n + len), NULL, 0);
-    free(x);
-    return status;
 }
 
 static int cmd_aclagain(const wchar_t* path, const wchar_t* sddl) {
