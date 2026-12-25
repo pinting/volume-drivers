@@ -188,6 +188,13 @@ func runCrashRound(t *testing.T, walker, work, base, empty string, orig ext4img.
 	rw := walkImage(t, walker, 0, img)
 	treesEqual(t, what+": read-only vs read-write mount", ro, rw, false)
 
+	// (a volume of one group has no backup of the superblock: if the cut tore it, only the core can go on)
+	info, _ := exec.Command("dumpe2fs", linux).CombinedOutput()
+	torn := strings.Contains(string(info), "Superblock checksum does not match") && !strings.Contains(string(info), "Backup superblock")
+	if torn {
+		t.Logf("%s: the superblock is torn, and there's no backup", what)
+		copyFile(img, linux)
+	}
 	if out, err := exec.Command("e2fsck", "-fy", linux).CombinedOutput(); err != nil {
 		if ee, ok := err.(*exec.ExitError); !ok || ee.ExitCode() > 1 {
 			t.Fatalf("%s: e2fsck -fy: %v\n%s", what, err, tail(string(out)))

@@ -3,11 +3,11 @@
 //
 // The ext4 core's OS interface for host tests: POSIX file I/O on an image, pthread
 // locks. Optional fault injection: E4_FAIL_READ_AFTER=n fails reads after n of them;
-// E4_CRASH_AFTER_WRITES=n cuts the power instead of the write after n (exit code 99):
+// E4_CRASH_AFTER_WRITES=n cuts the power during the write after n (exit code 99):
 // until then the device acts like a disk with a volatile write cache - writes stay
 // pending until a flush, FUA writes are durable at once - and at the cut a random
-// subset of the pending writes (E4_CRASH_SEED) reaches the image. E4_REPORT_WRITES
-// prints the number of writes at exit.
+// subset of the pending writes (E4_CRASH_SEED) reaches the image, and of the one under way,
+// whole or only some of their sectors. E4_REPORT_WRITES prints the number of writes at exit.
 
 #define _GNU_SOURCE
 #include <pthread.h>
@@ -72,14 +72,28 @@ static int cache_flush(int fd) {
 
 static void report_writes(void) { fprintf(stderr, "writes %ld\n", writes_done); }
 
-static void power_cut(int fd) {
+/* what a cut leaves of a write: all of it, nothing, or some of its sectors */
+static void torn_write(int fd, uint64_t off, const uint8_t *data, size_t len, uint32_t sector, unsigned *seed) {
+    unsigned how = (*seed = *seed * 1103515245u + 12345u) >> 16 & 3;
+    if (how == 0)
+        return;
+    if (how == 1) {
+        raw_write(fd, off, data, len);
+        return;
+    }
+    for (size_t i = 0; i < len; i += sector) {
+        *seed = *seed * 1103515245u + 12345u;
+        if (*seed >> 16 & 1)
+            raw_write(fd, off + i, data + i, sector);
+    }
+}
+
+static void power_cut(struct e4h_dev *d, uint64_t off, const void *buf, size_t len) {
     const char *e = getenv("E4_CRASH_SEED");
     unsigned seed = e ? (unsigned)atol(e) : 1;
-    for (size_t i = 0; i < cache_n; i++) {
-        seed = seed * 1103515245u + 12345u;
-        if ((seed >> 16) & 1)
-            raw_write(fd, cache[i].off, cache[i].data, cache[i].len);
-    }
+    for (size_t i = 0; i < cache_n; i++)
+        torn_write(d->fd, cache[i].off, cache[i].data, cache[i].len, d->sector, &seed);
+    torn_write(d->fd, off, buf, len, d->sector, &seed);
     if (getenv("E4_REPORT_WRITES"))
         report_writes();
     _exit(99);
@@ -299,7 +313,7 @@ int e4_os_write(void *dev, uint64_t off, const void *buf, size_t len, unsigned f
             atexit(report_writes);
     }
     if (writes_left >= 0 && writes_left-- == 0)
-        power_cut(d->fd); /* this write and everything after it never happen */
+        power_cut(d, off, buf, len); /* everything after this write never happens */
     __atomic_add_fetch(&writes_done, 1, __ATOMIC_RELAXED);
     __atomic_add_fetch(&d->writes, 1, __ATOMIC_RELAXED);
     if (writes_left < 0)
