@@ -895,8 +895,14 @@ static void sverify(int w, int f, const wchar_t* dir, bool exists, uint32_t len,
         sfail("%ls: differs from what the file held when the snapshot was taken", path);
 }
 
+// Some of the files stay small: Btrfs keeps up to 2 KiB within its metadata.
+static uint32_t smax(uint32_t i) {
+    return i % 3 ? SMAX : 3 * SECTOR;
+}
+
 static void sop(swriter* w) {
     uint32_t op = below(&w->rng, 100), i = below(&w->rng, SFILES);
+    uint32_t max = smax(i);
     sfile* f = &w->f[i];
     wchar_t path[MAX_PATH], tmp[MAX_PATH];
     HANDLE h;
@@ -910,15 +916,16 @@ static void sop(swriter* w) {
 
     if (op < 35) { // a write; one in five unbuffered (aligned: the file's size ends up at the write's end, if past it)
         bool direct = sdo('u') && below(&w->rng, 5) == 0;
-        uint32_t lim = (f->len < SMAX - (64 << 10) ? f->len : SMAX - (64 << 10)) + (64 << 10);
-        uint32_t n = 1 + below(&w->rng, 256 << 10), off = below(&w->rng, lim);
+        uint32_t past = max == SMAX ? 64 << 10 : SECTOR; // (how far behind the end it may start)
+        uint32_t lim = (f->len < max - past ? f->len : max - past) + past;
+        uint32_t n = 1 + below(&w->rng, max == SMAX ? 256 << 10 : 2 * SECTOR), off = below(&w->rng, lim);
 
         if (direct) {
             off &= ~(SECTOR - 1);
             n = (n + SECTOR - 1) & ~(SECTOR - 1);
         }
-        if (off + n > SMAX)
-            n = SMAX - off;
+        if (off + n > max)
+            n = max - off;
         h = sopen(path, GENERIC_READ | GENERIC_WRITE, OPEN_ALWAYS, direct ? FILE_FLAG_NO_BUFFERING : 0);
         if (h == INVALID_HANDLE_VALUE) {
             sfail("%ls: open for a write", path);
@@ -935,7 +942,7 @@ static void sop(swriter* w) {
         }
         CloseHandle(h);
     } else if (op < 45) { // truncate or extend
-        uint32_t len = below(&w->rng, SMAX + 1);
+        uint32_t len = below(&w->rng, max + 1);
         h = sopen(path, GENERIC_WRITE, OPEN_ALWAYS, 0);
         if (h == INVALID_HANDLE_VALUE || !sset_size(h, len)) {
             sfail("%ls: set the size to %lu", path, (unsigned long)len);
@@ -946,7 +953,7 @@ static void sop(swriter* w) {
         if (h != INVALID_HANDLE_VALUE)
             CloseHandle(h);
     } else if (op < 55) { // replace: a new file renamed over it
-        uint32_t len = below(&w->rng, 1u << 20);
+        uint32_t len = below(&w->rng, max < 1u << 20 ? max : 1u << 20);
         spath(tmp, ssub, w->id, i, L"tmp");
         h = sopen(tmp, GENERIC_WRITE, CREATE_ALWAYS, 0);
         randbytes(&w->rng, w->buf, len);
@@ -975,27 +982,33 @@ static void sop(swriter* w) {
         f->exists = false;
     } else if (op < 75) { // a range of another of its files, cloned (FSCTL_DUPLICATE_EXTENTS_TO_FILE)
         struct { HANDLE file; LARGE_INTEGER from, to, count; } d;
-        uint32_t j = below(&w->rng, SFILES), slen, soff, cnt, doff;
+        uint32_t j = below(&w->rng, SFILES), slen, soff, cnt, doff, len;
         sfile* g = &w->f[j];
         wchar_t src[MAX_PATH];
         DWORD ret;
 
-        slen = g->len & ~(SECTOR - 1);
+        slen = (g->len + SECTOR - 1) & ~(SECTOR - 1); // (zeros follow the data in its last sector)
         if (j == i || !g->exists || slen == 0)
             return;
         soff = below(&w->rng, slen / SECTOR) * SECTOR;
         cnt = (1 + below(&w->rng, (slen - soff) / SECTOR)) * SECTOR;
-        doff = below(&w->rng, (SMAX - cnt) / SECTOR + 1) * SECTOR;
+        if (cnt > max)
+            cnt = max;
+        doff = below(&w->rng, (max - cnt) / SECTOR + 1) * SECTOR;
+        // how far the target has to go: to the end of the range, or as CopyFile does, only to that of the data
+        len = doff + cnt;
+        if (soff + cnt > g->len && below(&w->rng, 2))
+            len -= soff + cnt - g->len;
         spath(src, ssub, w->id, j, L"bin");
         h = sopen(path, GENERIC_READ | GENERIC_WRITE, OPEN_ALWAYS, 0);
         d.file = sopen(src, GENERIC_READ, OPEN_EXISTING, 0);
         if (h == INVALID_HANDLE_VALUE || d.file == INVALID_HANDLE_VALUE) {
             sfail("%ls, %ls: open for a clone", path, src);
-        } else if (doff + cnt > f->len && !sset_size(h, doff + cnt)) {
+        } else if (len > f->len && !sset_size(h, len)) {
             sfail("%ls: extend for a clone", path);
         } else {
-            if (doff + cnt > f->len)
-                f->len = doff + cnt;
+            if (len > f->len)
+                f->len = len;
             f->exists = true;
             d.from.QuadPart = soff;
             d.to.QuadPart = doff;
@@ -1003,7 +1016,7 @@ static void sop(swriter* w) {
             if (!DeviceIoControl(h, CTL_CODE(FILE_DEVICE_FILE_SYSTEM, 209, METHOD_BUFFERED, FILE_WRITE_DATA), &d, sizeof(d), NULL, 0, &ret, NULL))
                 sfail("%ls: clone %lu bytes at %lu of %ls to %lu", path, (unsigned long)cnt, (unsigned long)soff, src, (unsigned long)doff);
             else
-                memcpy(f->data + doff, g->data + soff, cnt);
+                memcpy(f->data + doff, g->data + soff, f->len - doff < cnt ? f->len - doff : cnt);
         }
         if (h != INVALID_HANDLE_VALUE)
             CloseHandle(h);
