@@ -21,7 +21,7 @@ func init() {
 	harness.Register(harness.Test{
 		ID:    "F16",
 		Name:  "diskio",
-		Run:   diskio,
+		Run:   testDiskIO,
 		Title: "HLK DiskIO through loopback SMB share: alternating-pattern, random, and sequential write-and-verify at 64 KiB QD8 and 4 KiB QD32; zero corruption",
 	})
 }
@@ -38,7 +38,7 @@ var (
 	diskioBwRE    = regexp.MustCompile(`Bandwidth: ([\d.]+) MB/s`)
 )
 
-func diskio(c *harness.Ctx) {
+func testDiskIO(c *harness.Ctx) {
 	bin := c.FetchSuite("fetch-hlk-storage.sh", "hlk-storage/bin/WTTlogcm.dll")
 
 	c.Must(c.Guest.PushTree(filepath.Dir(bin), hlkGuest), "pushing HLK DiskIO")
@@ -62,9 +62,9 @@ New-SmbShare -Name wldiskio -Path '{{dir}}' -FullAccess Everyone | Out-Null
 
 	var problems []string
 
-	for idx, args := range []string{"/b 64KB /q 8", "/b 4KB /q 32"} {
-		if msg := runDiskIOPass(c, v, idx, args); msg != "" {
-			problems = append(problems, msg)
+	for pass, args := range []string{"/b 64KB /q 8", "/b 4KB /q 32"} {
+		if problem := runDiskIO(c, v, pass, args); problem != "" {
+			problems = append(problems, problem)
 		}
 	}
 
@@ -75,8 +75,9 @@ New-SmbShare -Name wldiskio -Path '{{dir}}' -FullAccess Everyone | Out-Null
 	c.Expect(len(problems) == 0, "DiskIO found problems:\n%s", strings.Join(problems, "\n"))
 }
 
-func runDiskIOPass(c *harness.Ctx, v *harness.Volume, idx int, args string) string {
-	outFile := fmt.Sprintf(`%s\diskio_%d.txt`, hlkGuest, idx)
+// runDiskIO runs DiskIO with the arguments and returns what is wrong, or nothing.
+func runDiskIO(c *harness.Ctx, v *harness.Volume, pass int, args string) string {
+	log := fmt.Sprintf(`%s\diskio_%d.txt`, hlkGuest, pass)
 
 	if v.FS.Name() == "btrfs" {
 		// DiskIO's file takes nearly all the free space by default. Btrfs writes a rewritten block somewhere
@@ -86,18 +87,25 @@ func runDiskIOPass(c *harness.Ctx, v *harness.Volume, idx int, args string) stri
 		args += fmt.Sprintf(" /s %dMB", v.Spec.Size/MiB/3)
 	}
 
-	cmd := fmt.Sprintf(`cd /d %s && DiskIO.exe /d \\localhost\wldiskio\ %s /t %d /c %s > %s 2>&1`,
-		hlkGuest, args, diskioSeconds, diskioScenarios, outFile)
-
-	_, err := c.Guest.RunInteractive(cmd, false, time.Minute)
+	_, err := c.Guest.RunInteractive(fmt.Sprintf(`cd /d %s && DiskIO.exe /d \\localhost\wldiskio\ %s /t %d /c %s > %s 2>&1`,
+		hlkGuest, args, diskioSeconds, diskioScenarios, log), false, time.Minute)
 
 	c.Must(err, "starting DiskIO")
 
-	var out string
+	how := waitDiskIO(c, log)
+
+	c.RunPS("Stop-Process -Name DiskIO -Force -ErrorAction SilentlyContinue", time.Minute)
+	deleteTestFiles(c, v.Path("dio"))
+
+	return judgeDiskIO(c, fmt.Sprintf("DiskIO (%s, %s)", args, v.Enc.Name()), how, c.ReadText(log))
+}
+
+// waitDiskIO waits until DiskIO has nothing more to do, and returns how it ended.
+func waitDiskIO(c *harness.Ctx, log string) string {
 	how := "didn't end in time"
 
 	wait.Until(3*diskioSeconds*time.Second+15*time.Minute, 5*time.Second, func() bool {
-		out = c.ReadText(outFile)
+		out := c.ReadText(log)
 
 		switch {
 		case strings.Contains(out, "Start Test: Butterfly"):
@@ -113,44 +121,46 @@ func runDiskIOPass(c *harness.Ctx, v *harness.Volume, idx int, args string) stri
 		return true
 	})
 
-	c.RunPS("Stop-Process -Name DiskIO -Force -ErrorAction SilentlyContinue", time.Minute)
-	// the test file of a DiskIO stopped at butterfly seeks stays: the next pass gets the space back
-	c.RunPS(fmt.Sprintf(`for ($i = 0; $i -lt 30; $i++) { Get-ChildItem '%s' -Filter 'testfile_*' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue; if (!(Get-ChildItem '%[1]s' -Filter 'testfile_*' -ErrorAction SilentlyContinue)) { break }; Start-Sleep 1 }`,
-		v.Path("dio")), 2*time.Minute)
+	return how
+}
 
-	out = c.ReadText(outFile)
+// deleteTestFiles: the test file of a DiskIO stopped at butterfly seeks stays; the next pass gets the space back.
+func deleteTestFiles(c *harness.Ctx, folder string) {
+	c.RunPS(harness.RenderPS(`for ($i = 0; $i -lt 30; $i++) {
+    Get-ChildItem '{{dir}}' -Filter 'testfile_*' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+    if (!(Get-ChildItem '{{dir}}' -Filter 'testfile_*' -ErrorAction SilentlyContinue)) { break }
+    Start-Sleep 1
+}`, map[string]string{"dir": folder}), 2*time.Minute)
+}
+
+func judgeDiskIO(c *harness.Ctx, what, how, out string) string {
 	passed := strings.Count(out, "Result: Pass")
 	failed := diskioFailRE.FindAllString(out, -1)
 
 	var moved int64
 
-	for _, m := range diskioMovedRE.FindAllStringSubmatch(out, -1) {
-		n, _ := strconv.ParseInt(m[1], 10, 64)
-		moved += n
+	for _, found := range diskioMovedRE.FindAllStringSubmatch(out, -1) {
+		bytes, _ := strconv.ParseInt(found[1], 10, 64)
+		moved += bytes
 	}
 
-	var bws []string
+	var bandwidths []string
 
-	for _, m := range diskioBwRE.FindAllStringSubmatch(out, -1) {
-		bws = append(bws, m[1])
+	for _, found := range diskioBwRE.FindAllStringSubmatch(out, -1) {
+		bandwidths = append(bandwidths, found[1])
 	}
 
-	c.Logf("DiskIO (%s, %s): %s, %d passed, %d failure line(s), %d MiB moved; bandwidths (MB/s): %s",
-		args, v.Enc.Name(), how, passed, len(failed), moved>>20, strings.Join(bws, ", "))
+	c.Logf("%s: %s, %d passed, %d failure line(s), %d MiB moved; bandwidths (MB/s): %s",
+		what, how, passed, len(failed), moved/MiB, strings.Join(bandwidths, ", "))
 
-	if moved < 1<<30 {
+	if moved < GiB {
 		failed = append(failed, fmt.Sprintf("moved only %d bytes", moved))
 	}
 
-	if len(failed) > 0 || passed < 5 {
-		msg := fmt.Sprintf("%s: %s, %d passed; %s", args, how, passed, strings.Join(failed[:min(10, len(failed))], " | "))
-
-		if len(failed) == 0 {
-			msg += "\n" + report.Tail(out, 2500)
-		}
-
-		return msg
+	if len(failed) == 0 && passed >= 5 {
+		return ""
 	}
 
-	return ""
+	return fmt.Sprintf("%s: %s, %d passed; %s\n%s",
+		what, how, passed, strings.Join(failed[:min(10, len(failed))], " | "), report.Tail(out, 2500))
 }

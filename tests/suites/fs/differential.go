@@ -34,9 +34,9 @@ type Outcome struct {
 //go:embed known
 var knownFailures embed.FS
 
-// expectKnown compares what failed on a plain disk with the list of known failures. The list as it
+// checkKnown compares what failed on a plain disk with the list of known failures. The list as it
 // would be after this run is left in the work directory.
-func expectKnown(c *harness.Ctx, suite string, base Outcomes) {
+func checkKnown(c *harness.Ctx, suite string, base Outcomes) {
 	name := suite + "_" + c.FS.Name() + ".txt"
 	text, err := knownFailures.ReadFile("known/" + name)
 
@@ -75,7 +75,8 @@ func expectKnown(c *harness.Ctx, suite string, base Outcomes) {
 
 	now := filepath.Join(c.Env.Work, "known_"+name)
 
-	c.Must(os.WriteFile(now, fmt.Appendf(nil, "tests %d\n%s\n", len(base), strings.Join(failing, "\n")), 0o644), "writing %s", now)
+	c.Must(os.WriteFile(now, fmt.Appendf(nil, "tests %d\n%s\n", len(base), strings.Join(failing, "\n")), 0o644),
+		"writing %s", now)
 
 	if len(better) > 0 {
 		c.Logf("%s on plain %s: known to fail, but passed: %s", suite, c.FS.Windows(), strings.Join(better, ", "))
@@ -90,7 +91,7 @@ func expectKnown(c *harness.Ctx, suite string, base Outcomes) {
 // Outcomes maps third-party test names to their outcomes.
 type Outcomes map[string]Outcome
 
-func (o Outcomes) passing() map[string]bool {
+func (o Outcomes) listPassing() map[string]bool {
 	pass := map[string]bool{}
 
 	for k, v := range o {
@@ -124,14 +125,14 @@ func runBaseline(c *harness.Ctx, suite string, size int64, run func(v *harness.V
 	}).(Outcomes)
 }
 
-// differential compares third-party suite outcomes on c.Enc against the enc.None baseline.
+// runDifferential compares third-party suite outcomes on c.Enc against the enc.None baseline.
 // On enc.None there is only the baseline, whose failures have to be known ones.
-func differential(c *harness.Ctx, suite string, size int64, run func(v *harness.Volume) Outcomes) []string {
+func runDifferential(c *harness.Ctx, suite string, size int64, run func(v *harness.Volume) Outcomes) []string {
 	base := runBaseline(c, suite, size, run)
-	basePass := base.passing()
+	basePass := base.listPassing()
 
 	c.Logf("%s on plain %s: %d tests, %d pass", suite, c.FS.Windows(), len(base), len(basePass))
-	expectKnown(c, suite, base)
+	checkKnown(c, suite, base)
 
 	if !c.Enc.IsEncrypted() {
 		return nil
@@ -170,7 +171,7 @@ func differential(c *harness.Ctx, suite string, size int64, run func(v *harness.
 
 	slices.Sort(regressions)
 	c.Logf("%s: %d tests; plain %s passes %d, %s %d; plain-only: %d, %s-only: %d",
-		suite, len(base), c.FS.Windows(), len(basePass), c.Enc.Name(), len(actual.passing()),
+		suite, len(base), c.FS.Windows(), len(basePass), c.Enc.Name(), len(actual.listPassing()),
 		len(regressions), c.Enc.Name(), onlyEncrypted)
 
 	v.Finish()

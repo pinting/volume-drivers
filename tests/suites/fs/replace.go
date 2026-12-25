@@ -18,7 +18,7 @@ func init() {
 	harness.Register(harness.Test{
 		ID:   "F42",
 		Name: "replace-by-rename",
-		Run:  replaceByRename,
+		Run:  testReplaceByRename,
 		SkipOn: func(fileSystem string, _ bool) string {
 			if fileSystem == "exfat" {
 				return "exFAT has neither POSIX semantics nor hard links"
@@ -42,8 +42,8 @@ const (
 	noFolder = "c0000103"
 )
 
-// replaceResult is the status with which a file or folder takes the place of another.
-func replaceResult(fileSystem string, posix, folder bool, over string) string {
+// predictReplace is the status with which a file or folder takes the place of another.
+func predictReplace(fileSystem string, posix, folder bool, over string) string {
 	const replaced = "0"
 	ext4 := fileSystem == "ext4"
 
@@ -69,15 +69,15 @@ func replaceResult(fileSystem string, posix, folder bool, over string) string {
 	return replaced
 }
 
-// replaceByRename: the expected results are NTFS'.
-func replaceByRename(c *harness.Ctx) {
+// testReplaceByRename: the expected results are NTFS'.
+func testReplaceByRename(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "f42", Size: 128 * MiB, NVMe: true})
 	want := map[string]string{}
 
 	for _, flags := range []string{"plain", "posix"} {
 		for _, how := range []string{"file", "link", "folder"} {
 			for _, over := range []string{"file", "empty", "full", "open", "openshared", "readonly", "stream"} {
-				want[flags+" "+how+" over "+over] = replaceResult(c.FS.Name(), flags == "posix", how == "folder", over)
+				want[flags+" "+how+" over "+over] = predictReplace(c.FS.Name(), flags == "posix", how == "folder", over)
 			}
 		}
 	}
@@ -106,6 +106,8 @@ func replaceByRename(c *harness.Ctx) {
 	}
 
 	slices.Sort(wrong)
-	c.Expect(len(wrong) == 0, "F42: %d of %d are wrong:\n%s", len(wrong), len(want), report.Head(strings.Join(wrong, "\n"), 3000))
+	c.Expect(len(wrong) == 0,
+		"F42: %d of %d are wrong:\n%s", len(wrong), len(want), report.Head(strings.Join(wrong, "\n"), 3000))
+
 	v.Finish()
 }

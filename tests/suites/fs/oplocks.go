@@ -19,7 +19,7 @@ func init() {
 	harness.Register(harness.Test{
 		ID:   "F35",
 		Name: "oplocks",
-		Run:  oplocks,
+		Run:  testOplocks,
 		Title: "every kind of oplock against every kind of access by others (WinBtrfs' own test program): what passes on Windows' " +
 			"system disk passes on the volume",
 	})
@@ -27,15 +27,16 @@ func init() {
 
 var ownResultRE = regexp.MustCompile(`^(.*), (PASS|FAIL)(?: \((.*)\))?$`)
 
-// WinBtrfsTests runs a test (or "all") of WinBtrfs' own test program, which works on any file system, in a
+// RunWinBtrfsTests runs a test (or "all") of WinBtrfs' own test program, which works on any file system, in a
 // directory of the guest's. It returns the results by "group: test" (with a number, for tests of the same
 // name): "" for a pass.
-func WinBtrfsTests(c *harness.Ctx, test, dir string) map[string]string {
+func RunWinBtrfsTests(c *harness.Ctx, test, dir string) map[string]string {
 	c.Push(filepath.Join(c.Root, "btrfs", "build", "Release", "tools", "test.exe")) // (run make build)
 
 	rc, out := c.Run(fmt.Sprintf(`cmd /c "%s %s %s 2>&1"`, c.Tool("test.exe"), test, dir), 40*time.Minute)
 
-	c.Expect(rc == 0, "WinBtrfs' test program (%s) didn't finish in %s (%d):\n%s", test, dir, rc, report.Tail(out, 2000))
+	c.Expect(rc == 0,
+		"WinBtrfs' test program (%s) didn't finish in %s (%d):\n%s", test, dir, rc, report.Tail(out, 2000))
 
 	res := map[string]string{}
 	seen := map[string]int{}
@@ -77,48 +78,27 @@ var noOplocksOnDirs = map[string]string{
 // in 1 of 60 runs, on a faster file system more often.
 const oplockRuns = 6
 
-func oplocks(c *harness.Ctx) {
-	v := c.NewVolume(harness.VolumeSpec{ID: "f35", Size: 256 * MiB, NVMe: fsxOnNVMe(c)})
-	const ref = `C:\opt\oplocks`
+func testOplocks(c *harness.Ctx) {
+	const reference = `C:\opt\oplocks`
 
-	c.Defer(func() { c.RunPS("Remove-Item -Recurse -Force "+ref, time.Minute) })
+	v := c.NewVolume(harness.VolumeSpec{ID: "f35", Size: 256 * MiB, NVMe: canUseNVMe(c)})
 
-	// run returns what failed in every run of a kind's tests, and how many tests there are
-	run := func(root, kind string) (failed map[string]string, total int) {
-		for i := range oplockRuns {
-			dir := fmt.Sprintf(`%s\%s%d`, root, kind, i) // (the program's own directory is named after the second)
-
-			c.MustRunPS(fmt.Sprintf("New-Item -ItemType Directory -Force '%s' | Out-Null", dir), time.Minute)
-
-			res := WinBtrfsTests(c, "oplock_"+kind, dir)
-			total = max(total, len(res))
-			again := map[string]string{}
-
-			for t, r := range res {
-				if _, before := failed[t]; r != "" && (i == 0 || before) {
-					again[t] = r
-				}
-			}
-
-			if failed = again; len(failed) == 0 {
-				break
-			}
-		}
-
-		return
-	}
+	c.Defer(func() { c.RunPS("Remove-Item -Recurse -Force "+reference, time.Minute) })
 
 	var worse []string
 	total := 0
 
 	for _, kind := range []string{"i", "ii", "batch", "filter", "r", "rw", "rh", "rwh", "share"} {
-		onNTFS, _ := run(ref, kind)
-		failed, n := run(v.Letter+":", kind)
-		total += n
+		onNTFS, _ := runOplocks(c, reference, kind)
+		failed, count := runOplocks(c, v.Letter+":", kind)
+		total += count
 
-		for t, r := range failed {
-			if _, ntfsToo := onNTFS[t]; !ntfsToo && (v.FS.Name() == "ntfs" || noOplocksOnDirs[t] != r) {
-				worse = append(worse, t+": "+r)
+		for test, result := range failed {
+			_, onNTFSToo := onNTFS[test]
+			known := v.FS.Name() != "ntfs" && noOplocksOnDirs[test] == result
+
+			if !onNTFSToo && !known {
+				worse = append(worse, test+": "+result)
 			}
 		}
 	}
@@ -128,4 +108,35 @@ func oplocks(c *harness.Ctx) {
 	c.Expect(total > 700, "F35: only %d results", total)
 	c.Expect(len(worse) == 0, "F35: %d tests pass on C:, but not here:\n%s", len(worse), strings.Join(worse, "\n"))
 	v.Finish()
+}
+
+// runOplocks returns what failed in every run of a kind's tests, and how many tests there are.
+func runOplocks(c *harness.Ctx, root, kind string) (map[string]string, int) {
+	var failed map[string]string
+
+	total := 0
+
+	for i := range oplockRuns {
+		dir := fmt.Sprintf(`%s\%s%d`, root, kind, i) // (the program's own directory is named after the second)
+
+		c.MustRunPS(fmt.Sprintf("New-Item -ItemType Directory -Force '%s' | Out-Null", dir), time.Minute)
+
+		results := RunWinBtrfsTests(c, "oplock_"+kind, dir)
+		total = max(total, len(results))
+		again := map[string]string{}
+
+		for test, result := range results {
+			if _, before := failed[test]; result != "" && (i == 0 || before) {
+				again[test] = result
+			}
+		}
+
+		failed = again
+
+		if len(failed) == 0 {
+			break
+		}
+	}
+
+	return failed, total
 }

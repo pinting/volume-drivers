@@ -20,16 +20,16 @@ import (
 
 // The low-resources tests (F17, F21, F24, F25) allow any step to fail, and log how often each did.
 
-// allowed counts the failures the simulation caused, by what failed and why.
-type allowed map[string]int
+// failureCounts counts the failures the simulation caused, by what failed and why.
+type failureCounts map[string]int
 
 // add counts a failure of a step, by the last line of what it said.
-func (a allowed) add(step, text string) {
+func (a failureCounts) add(step, text string) {
 	lines := strings.Split(strings.TrimSpace(text), "\n")
 	a[step+": "+report.Head(strings.TrimSpace(lines[len(lines)-1]), 260)]++
 }
 
-func (a allowed) log(c *harness.Ctx) {
+func (a failureCounts) log(c *harness.Ctx) {
 	reasons := slices.Collect(maps.Keys(a))
 
 	slices.SortFunc(reasons, func(x, y string) int { return a[y] - a[x] })
@@ -45,14 +45,14 @@ type lowresContainer struct {
 	ct       *luks.Container
 	dev      string // in winluks.exe's syntax
 	letter   string
-	failures allowed
+	failures failureCounts
 }
 
 func newLowresContainer(c *harness.Ctx, name string, ct *luks.Container) *lowresContainer {
 	c.ProtectHeader(ct)
 
 	return &lowresContainer{c: c, ct: ct, dev: fmt.Sprintf("disk%d", c.Attach(name, ct.Path, harness.DiskOpts{})),
-		letter: c.NextLetter(), failures: allowed{}}
+		letter: c.NextLetter(), failures: failureCounts{}}
 }
 
 func (l *lowresContainer) winluks(args string, o vm.WinluksOpts) error {
@@ -66,7 +66,7 @@ func (l *lowresContainer) winluks(args string, o vm.WinluksOpts) error {
 }
 
 func (l *lowresContainer) open() error {
-	return l.winluks(fmt.Sprintf("open %s --letter %s", l.dev, l.letter), vm.WinluksOpts{Passphrase: harness.Pass(pw)})
+	return l.winluks(fmt.Sprintf("open %s --letter %s", l.dev, l.letter), vm.WinluksOpts{Passphrase: harness.Pass(passphrase)})
 }
 
 func (l *lowresContainer) close() error {

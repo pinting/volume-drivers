@@ -8,9 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"volume-drivers.test/internal/common/image"
-	"volume-drivers.test/internal/common/report"
 	"volume-drivers.test/internal/harness"
+	"volume-drivers.test/internal/runtime/vm"
 )
 
 func init() {
@@ -18,9 +17,9 @@ func init() {
 		ID:   "F45",
 		Name: "any-request",
 		// (without them the disk is anyone's: exFAT lets any user dismount the volume under the others all the time)
-		Needs:     acls,
+		Needs:     hasACLs,
 		NeedsWhat: "permissions",
-		Run:       anyRequest,
+		Run:       testAnyRequest,
 		Title: "a program of a standard user that sends random requests of every kind, with buffers that are too short, missing, " +
 			"the kernel's, or taken away meanwhile: Windows goes on, every request ends, and nothing changes where the user may not write",
 	})
@@ -55,60 +54,18 @@ foreach ($name in '\\.\{{l}}:', '{{l}}:\any', '{{l}}:\any\locked') {
     }
 }`
 
-func anyRequest(c *harness.Ctx) {
-	seconds := harness.GetEnvInt("F45_SECONDS", 150)
-	user := c.CreateStandardUser()
-	v := c.NewVolume(harness.VolumeSpec{ID: "f45", Size: 512 * MiB, NVMe: fsxOnNVMe(c)})
-
-	c.MustRunPS(harness.RenderPS(`
+// prepareFolders makes a folder where users may do anything, and one with files that they may only read.
+const prepareFolders = `
 New-Item -ItemType Directory '{{l}}:\any', '{{l}}:\kept' | Out-Null
 $r = New-Object Random 45
 foreach ($n in 1..40) { $b = New-Object byte[] ($n * 7001); $r.NextBytes($b); [IO.File]::WriteAllBytes("{{l}}:\kept\$n.bin", $b) }
 icacls '{{l}}:\any' /grant 'Users:(OI)(CI)F' | Out-Null
 icacls '{{l}}:\kept' /inheritance:r /grant 'Administrators:(OI)(CI)F' 'SYSTEM:(OI)(CI)F' 'Users:(OI)(CI)RX' | Out-Null
-`, map[string]string{"l": v.Letter}), 5*time.Minute)
+`
 
-	want := c.HashGuestTree(v.Path("kept"))
-
-	tried := strings.TrimSpace(user.ReadOutput(harness.RenderPS(lockAndDismount, map[string]string{"l": v.Letter}), 2*time.Minute))
-
-	c.Expect(strings.Count(tried, "\n") == 17 && !strings.Contains(tried, "done") && !strings.Contains(tried, "read 4096"),
-		"F45: a user may lock, dismount or read the volume:\n%s", tried)
-
-	// (its output is watched, for a request that doesn't end has to be looked at while it is there)
-	const log = `C:\Users\Public\anyreq.txt`
-	pid, err := user.Spawn(fmt.Sprintf(`cmd /c %s %s %d %d \Device\WinLUKS \Device\WinExt4 \Btrfs > %s 2>&1`,
-		c.Tool("anyreq.exe"), v.Path("any"), c.Seed, seconds, log))
-
-	c.Must(err, "sending random requests")
-
-	var out string
-
-	for deadline := time.Now().Add(10 * time.Minute); ; {
-		ended := c.Guest.WaitExit(pid, time.Second) == nil
-		out = strings.TrimSpace(c.MustRunPS("Get-Content -Raw "+log, time.Minute))
-
-		if ended {
-			break
-		}
-
-		if strings.Contains(out, "STUCK") || time.Now().After(deadline) {
-			c.Guest.MarkStuck()
-
-			break
-		}
-	}
-
-	c.Logf("F45: %s", out)
-	c.Expect(strings.Contains(out, "ANYREQ_DONE"), "F45: %s", out)
-
-	diffs := image.CompareTrees(want, c.HashGuestTree(v.Path("kept")))
-
-	c.Expect(len(diffs) == 0, "F45: files that the user may only read changed: %s", report.Head(strings.Join(diffs, "; "), 1500))
-
-	// what the user made (in the root, too, by a rename to half a name) may have any owner, permissions and reparse
-	// points by now; it can still be deleted
-	left := c.RunPS(harness.RenderPS(`
+// deleteUsers deletes what the user made (in the root, too, by a rename to half a name), and prints what is left. It
+// may have any owner, permissions and reparse points by now.
+const deleteUsers = `
 foreach ($i in Get-ChildItem -Force '{{l}}:\' | Where-Object Name -notin 'kept', 'System Volume Information', '$RECYCLE.BIN') {
     takeown /f $i.FullName /r /d y 2>&1 | Out-Null
     takeown /f $i.FullName 2>&1 | Out-Null
@@ -117,9 +74,63 @@ foreach ($i in Get-ChildItem -Force '{{l}}:\' | Where-Object Name -notin 'kept',
     attrib -r -s -h "$($i.FullName)\*" /s /d /l 2>&1 | Out-Null
     if ($i.Attributes -band 16) { cmd /c rmdir /s /q $i.FullName 2>&1 | Out-Null } else { cmd /c del /f /q /a $i.FullName 2>&1 | Out-Null }
 }
-Get-ChildItem -Force -Name '{{l}}:\' | Where-Object { $_ -notin 'kept', 'System Volume Information', '$RECYCLE.BIN' }`,
-		map[string]string{"l": v.Letter}), 5*time.Minute).Stdout
+Get-ChildItem -Force -Name '{{l}}:\' | Where-Object { $_ -notin 'kept', 'System Volume Information', '$RECYCLE.BIN' }`
+
+func testAnyRequest(c *harness.Ctx) {
+	user := c.CreateStandardUser()
+	v := c.NewVolume(harness.VolumeSpec{ID: "f45", Size: 512 * MiB, NVMe: canUseNVMe(c)})
+	letter := map[string]string{"l": v.Letter}
+
+	c.MustRunPS(harness.RenderPS(prepareFolders, letter), 5*time.Minute)
+
+	kept := c.HashGuestTree(v.Path("kept"))
+	tried := strings.TrimSpace(user.ReadOutput(harness.RenderPS(lockAndDismount, letter), 2*time.Minute))
+
+	c.Expect(strings.Count(tried, "\n") == 17 && !strings.Contains(tried, "done") && !strings.Contains(tried, "read 4096"),
+		"F45: a user may lock, dismount or read the volume:\n%s", tried)
+
+	// (fsutil's handle has few rights, and in an elevated prompt the privilege to manage volumes is off)
+	code, dismounted := c.Run(fmt.Sprintf("fsutil volume dismount %s: 2>&1 | Out-String", v.Letter), 2*time.Minute)
+
+	c.Expect(code == 0, "F45: an administrator can't dismount the volume: %s", dismounted)
+
+	out := sendRequests(c, user, v.Path("any"))
+
+	c.Logf("F45: %s", out)
+	c.Expect(strings.Contains(out, "ANYREQ_DONE"), "F45: %s", out)
+	checkTree(c, v.Path("kept"), kept, "F45: what the user may only read")
+
+	left := c.RunPS(harness.RenderPS(deleteUsers, letter), 5*time.Minute).Stdout
 
 	c.Expect(strings.TrimSpace(left) == "", "F45: the user's files can't be deleted: %s", left)
-	settled(c, v)
+	checkSettled(c, v)
+}
+
+// sendRequests runs the program as the user and returns its output, which is watched: a request that doesn't end has to
+// be looked at while it is there.
+func sendRequests(c *harness.Ctx, user *vm.Guest, folder string) string {
+	const log = `C:\Users\Public\anyreq.txt`
+
+	seconds := harness.GetEnvInt("F45_SECONDS", 150)
+	pid, err := user.Spawn(fmt.Sprintf(`cmd /c %s %s %d %d \Device\WinLUKS \Device\WinExt4 \Btrfs > %s 2>&1`,
+		c.Tool("anyreq.exe"), folder, c.Seed, seconds, log))
+
+	c.Must(err, "sending random requests")
+
+	deadline := time.Now().Add(time.Duration(seconds)*time.Second + 10*time.Minute)
+
+	for {
+		ended := c.Guest.WaitExit(pid, time.Second) == nil
+		out := strings.TrimSpace(c.MustRunPS("Get-Content -Raw "+log, time.Minute))
+
+		if ended {
+			return out
+		}
+
+		if strings.Contains(out, "STUCK") || time.Now().After(deadline) {
+			c.Guest.MarkStuck()
+
+			return out
+		}
+	}
 }

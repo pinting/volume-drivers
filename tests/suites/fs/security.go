@@ -16,14 +16,14 @@ func init() {
 	harness.Register(harness.Test{
 		ID:        "F8",
 		Name:      "acl",
-		Run:       aclTest,
-		Needs:     acls,
+		Run:       testACL,
+		Needs:     hasACLs,
 		NeedsWhat: "file ACLs",
 		Title:     "file security: standard user can list root and write in allowed dir, cannot read denied file, and cannot open volume raw",
 	})
 }
 
-func aclTest(c *harness.Ctx) {
+func testACL(c *harness.Ctx) {
 	user := c.CreateStandardUser()
 	v := c.NewVolume(harness.VolumeSpec{ID: "f8", Size: 128 * MiB})
 	letter := v.Letter
@@ -52,7 +52,8 @@ Set-Content '{{l}}:\private\secret.txt' 'classified-4711'
 	out = runAsUser(fmt.Sprintf(`Get-Content %s:\private\secret.txt -ErrorAction SilentlyContinue; 'DONE'`, letter))
 
 	// the content, not "secret": an error message naming the file's path contains that word
-	c.Expect(!strings.Contains(out, "classified-4711"), "standard user read ACL-denied file: %s", report.Tail(out, 1000))
+	c.Expect(!strings.Contains(out, "classified-4711"),
+		"standard user read ACL-denied file: %s", report.Tail(out, 1000))
 
 	out = runAsUser(fmt.Sprintf(`Get-ChildItem %s:\ | Select-Object -ExpandProperty Name`, letter))
 

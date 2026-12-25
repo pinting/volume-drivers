@@ -17,7 +17,7 @@ func init() {
 	harness.Register(harness.Test{
 		ID:         "F22",
 		Name:       "safe-removal",
-		Run:        safeRemoval,
+		Run:        testSafeRemoval,
 		OnlyEnc:    "none",
 		OnlyEncWhy: "plain USB disks (F6 covers WinLUKS's)",
 		// The harness can't set NTFS or exFAT up on a removable plain disk (Initialize-Disk: "already
@@ -30,7 +30,7 @@ func init() {
 	harness.Register(harness.Test{
 		ID:         "F23",
 		Name:       "polite-unplug",
-		Run:        politeUnplug,
+		Run:        testPoliteUnplug,
 		Desktop:    true,
 		OnlyEnc:    "none",
 		OnlyEncWhy: "a plain NVMe disk (WinLUKS's volumes aren't PnP)",
@@ -40,11 +40,11 @@ func init() {
 	})
 }
 
-func safeRemoval(c *harness.Ctx) {
+func testSafeRemoval(c *harness.Ctx) {
 	files := image.Files{"a.bin": pattern.Bytes(c.Seed, 22, 777777)}
 	v := c.NewVolume(harness.VolumeSpec{ID: "f22", Size: 128 * MiB, Removable: true})
 
-	putFiles(c, v, files)
+	copyFiles(c, v, files)
 
 	// vetoed while a file is open; the volume stays as it was
 	holder := c.HoldOpen(v.Path("held.txt"))
@@ -63,7 +63,7 @@ func safeRemoval(c *harness.Ctx) {
 
 	// replugged, it mounts and reads back
 	v.Insert()
-	expectReadBack(c, v, want, "after the replug")
+	checkReadBack(c, v, want, "after the replug")
 
 	// and is safely removed again (removable media can't be taken offline, the harness's unmount)
 	c.EjectIdle("f22")
@@ -74,17 +74,17 @@ func safeRemoval(c *harness.Ctx) {
 // WinBtrfs mounts an internal disk's Btrfs on a volume device of its own and reads the partition through a
 // handle of its own, which PnP asks it to close when the disk is to go. QEMU's NVMe unplug is a PCIe
 // hot-unplug that Windows may refuse (it then stays, and Detach gives up after 30 s).
-func politeUnplug(c *harness.Ctx) {
+func testPoliteUnplug(c *harness.Ctx) {
 	files := image.Files{"a.bin": pattern.Bytes(c.Seed, 23, 555555)}
 	v := c.NewVolume(harness.VolumeSpec{ID: "f23", Size: 256 * MiB, NVMe: true})
 
-	putFiles(c, v, files)
+	copyFiles(c, v, files)
 
 	want := writeLate(c, v, files)
 
 	// Explorer showing a folder doesn't stand in the way: told that the disk is to go, it closes its handles
 	c.MustRunPS(fmt.Sprintf(`New-Item -ItemType Directory %s | Out-Null`, v.Path("shown")), time.Minute)
-	explorerOn(c, v.Letter, "shown")
+	openExplorer(c, v.Letter, "shown")
 
 	if err := c.VM.Detach("f23"); err != nil {
 		c.Fatalf("the polite unplug of the disk, with Explorer showing its volume, failed (refused?): %v", err)
@@ -95,7 +95,7 @@ func politeUnplug(c *harness.Ctx) {
 	v.HostVerify(want)
 
 	v.Insert()
-	expectReadBack(c, v, want, "after the replug")
+	checkReadBack(c, v, want, "after the replug")
 	v.Unmount()
 }
 
@@ -109,8 +109,8 @@ func writeLate(c *harness.Ctx, v *harness.Volume, files image.Files) image.Tree 
 	return image.MergeTrees(files.Hash(), image.Files{"late.txt": []byte(late)}.Hash())
 }
 
-// expectReadBack hashes the files on the volume; on a mismatch it says what was read, and reads again.
-func expectReadBack(c *harness.Ctx, v *harness.Volume, want image.Tree, when string) {
+// checkReadBack hashes the files on the volume; on a mismatch it says what was read, and reads again.
+func checkReadBack(c *harness.Ctx, v *harness.Volume, want image.Tree, when string) {
 	for _, name := range []string{"a.bin", "late.txt"} {
 		got := c.HashFile(v.Path(name))
 
@@ -120,8 +120,10 @@ func expectReadBack(c *harness.Ctx, v *harness.Volume, want image.Tree, when str
 
 		time.Sleep(5 * time.Second)
 
-		again := c.RunPS(fmt.Sprintf(`$p = '%s'; "LEN=$((Get-Item $p).Length)"; "HASH=$((Get-FileHash $p -Algorithm SHA256).Hash.ToLower())"`, v.Path(name)), 2*time.Minute)
+		script := fmt.Sprintf(`$p = '%s'; "LEN=$((Get-Item $p).Length)"; "HASH=$((Get-FileHash $p -Algorithm SHA256).Hash.ToLower())"`, v.Path(name))
+		again := c.RunPS(script, 2*time.Minute)
 
-		c.Fatalf("%s wrong %s: read %q, want %s; 5 s later:\n%s\n%s", name, when, got, want[name], again.Stdout, again.Stderr)
+		c.Fatalf("%s wrong %s: read %q, want %s; 5 s later:\n%s\n%s", name, when, got, want[name], again.Stdout,
+			again.Stderr)
 	}
 }

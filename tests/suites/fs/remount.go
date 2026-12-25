@@ -16,18 +16,18 @@ func init() {
 	harness.Register(harness.Test{
 		ID:    "F18",
 		Name:  "remount",
-		Run:   remount,
+		Run:   testRemount,
 		Title: "25 dismounts with fsutil, each followed by the automatic remount, keep every file; nothing stays referenced (the WinLUKS image unloads)",
 	})
 }
 
-// remount dismounts the mounted file system with fsutil (FSCTL_LOCK_VOLUME, then
+// testRemount dismounts the mounted file system with fsutil (FSCTL_LOCK_VOLUME, then
 // FSCTL_DISMOUNT_VOLUME) and lets the next access mount it again, as Windows does with any
 // volume. Every dismount has to succeed and every file written before has to read back.
 // On WinLUKS, the cleanup's unload check catches a reference that a mount or dismount
 // leaves on the volume's device object (WinExt4 once kept the one the I/O manager takes
 // for every mount).
-func remount(c *harness.Ctx) {
+func testRemount(c *harness.Ctx) {
 	const rounds = 25
 	v := c.NewVolume(harness.VolumeSpec{ID: "f18", Size: 64 * MiB})
 	// a volume the mount manager knows fully has a volume GUID name besides its letter
@@ -53,7 +53,8 @@ foreach ($j in 0..%d) { $p = '%s:\r{0:D2}.txt' -f $j; if (Test-Path -LiteralPath
 			i, v.Letter), 2*time.Minute).Stdout
 
 		for j := 0; j <= i; j++ {
-			c.Expect(strings.Contains(got, fmt.Sprintf("%d=round %d", j, j)), "round %d: r%02d.txt after the remount:\n%s", i, j, report.Tail(got, 1000))
+			c.Expect(strings.Contains(got, fmt.Sprintf("%d=round %d", j, j)),
+				"round %d: r%02d.txt after the remount:\n%s", i, j, report.Tail(got, 1000))
 		}
 	}
 

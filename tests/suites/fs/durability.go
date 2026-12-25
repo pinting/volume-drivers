@@ -17,8 +17,8 @@ func init() {
 	harness.Register(harness.Test{
 		ID:        "F33",
 		Name:      "write-through",
-		Run:       throughFS,
-		Needs:     journaled,
+		Run:       testWriteThrough,
+		Needs:     hasJournal,
 		NeedsWhat: "metadata journal",
 		Title:     "FlushFileBuffers, FILE_FLAG_WRITE_THROUGH and MOVEFILE_WRITE_THROUGH: what the call has done is on the disk when it returns",
 	})
@@ -26,46 +26,34 @@ func init() {
 	harness.Register(harness.Test{
 		ID:    "F4",
 		Name:  "flush",
-		Run:   flushFS,
+		Run:   testFlush,
 		Title: "flush propagation: FlushFileBuffers and write-through reach the disk's volatile cache; dismount flushes pending writes",
 	})
 
 	harness.Register(harness.Test{
 		ID:        "F5",
 		Name:      "power-cut",
-		Run:       powerCutFS,
+		Run:       testPowerCut,
 		Reboots:   true,
-		Needs:     journaled,
+		Needs:     hasJournal,
 		NeedsWhat: "metadata journal",
 		Title:     "power cut with volatile disk cache under acknowledged file operations: every acknowledged op survives and volume stays consistent",
 	})
 }
 
-// throughFS: a copy of the disk without its cache's content, taken right after a change, is what a
+// testWriteThrough: a copy of the disk without its cache's content, taken right after a change, is what a
 // power cut would have left. Each is mounted later: the change has to be there, and whole.
-func throughFS(c *harness.Ctx) {
-	tool := c.Tool("through.exe")
-	run := func(what string, v *harness.Volume) string {
-		out := strings.TrimSpace(c.RunPS(fmt.Sprintf("%s %s %s: 2>&1 | Out-String", tool, what, v.Letter), 5*time.Minute).Stdout)
-
-		c.Expect(what == "check" || out == "THROUGH_OK", "F33: %s: %s", what, out)
-
-		return out
-	}
-
+func testWriteThrough(c *harness.Ctx) {
 	// (a cached disk isn't one for quick removal: nothing is committed soon after a change of its own accord)
 	v := c.NewVolume(harness.VolumeSpec{ID: "f33", Size: 256 * MiB, Cached: true})
 
-	run("prepare", v)
+	changeThrough(c, v, "prepare")
 
-	changes := strings.Fields(c.MustRunPS(tool+" list", time.Minute))
-	copies := make([]string, len(changes))
+	changes := strings.Fields(c.MustRunPS(c.Tool("through.exe")+" list", time.Minute))
 
-	for i, change := range changes {
-		copies[i] = c.Path("f33_" + change + ".img")
-
-		run(change, v)
-		c.Must(v.Cache.CopyMedium(copies[i]), "copying the disk")
+	for _, change := range changes {
+		changeThrough(c, v, change)
+		c.Must(v.Cache.CopyMedium(c.Path("f33_"+change+".img")), "copying the disk")
 	}
 
 	v.Eject()
@@ -74,28 +62,24 @@ func throughFS(c *harness.Ctx) {
 	var lost []string
 
 	for i, change := range changes {
-		c.Must(os.Rename(copies[i], v.Image), "bringing back the copy")
+		c.Must(os.Rename(c.Path("f33_"+change+".img"), v.Image), "bringing back the copy")
 		v.Insert()
 
-		state := map[string]string{}
+		states := readThrough(c, v)
 
-		for _, l := range strings.Split(run("check", v), "\n") {
-			name, s, _ := strings.Cut(strings.TrimSpace(l), ": ")
-			state[name] = s
+		c.Expect(len(states) == len(changes), "F33: after %s: %v", change, states)
+		c.Logf("F33: %s: %s", change, states[change])
+
+		if states[change] != "done" {
+			lost = append(lost, change+" "+states[change])
 		}
 
-		c.Expect(len(state) == len(changes), "F33: after %s: %v", change, state)
-		c.Logf("F33: %s: %s", change, state[change])
-
-		if state[change] != "done" {
-			lost = append(lost, change+" "+state[change])
-		}
-
+		// what was made before it may have been lost, but not damaged; what came after can't be there
 		for j, other := range changes {
-			// what was made before it may have been lost, but not damaged; what came after can't be there
-			if s := state[other]; s == "damaged" || j > i && s != "not done" {
-				c.Fatalf("F33: after %s, %s is %s", change, other, s)
-			}
+			state := states[other]
+
+			c.Expect(state != "damaged" && (j <= i || state == "not done"),
+				"F33: after %s, %s is %s", change, other, state)
 		}
 
 		v.CheckOut()
@@ -105,14 +89,45 @@ func throughFS(c *harness.Ctx) {
 	v.Done()
 }
 
-func flushFS(c *harness.Ctx) {
+func changeThrough(c *harness.Ctx, v *harness.Volume, change string) {
+	out := runThrough(c, v, change)
+
+	c.Expect(out == "THROUGH_OK", "F33: %s: %s", change, out)
+}
+
+// readThrough returns the state of each change on the volume.
+func readThrough(c *harness.Ctx, v *harness.Volume) map[string]string {
+	states := map[string]string{}
+
+	for _, line := range strings.Split(runThrough(c, v, "check"), "\n") {
+		change, state, _ := strings.Cut(strings.TrimSpace(line), ": ")
+		states[change] = state
+	}
+
+	return states
+}
+
+func runThrough(c *harness.Ctx, v *harness.Volume, verb string) string {
+	command := fmt.Sprintf("%s %s %s: 2>&1 | Out-String", c.Tool("through.exe"), verb, v.Letter)
+
+	return strings.TrimSpace(c.RunPS(command, 5*time.Minute).Stdout)
+}
+
+func testFlush(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "f4", Size: 128 * MiB, Cached: true})
-	cache := v.Cache
 
-	time.Sleep(3 * time.Second)
+	time.Sleep(3 * time.Second) // (for what mounting still writes)
 
-	// 1. FlushFileBuffers must propagate a cache flush down to the disk.
-	s0 := cache.Stats()
+	checkFlushedFile(c, v)
+	checkWrittenThrough(c, v)
+	checkDismount(c, v)
+	v.Unplug()
+	v.LastCheck()
+}
+
+// checkFlushedFile: FlushFileBuffers must propagate a cache flush down to the disk.
+func checkFlushedFile(c *harness.Ctx, v *harness.Volume) {
+	before := v.Cache.Stats()
 
 	c.MustRunPS(harness.RenderPS(`
 $f = [IO.File]::Open('{{path}}', 'Create', 'ReadWrite', 'None')
@@ -122,12 +137,15 @@ $f.Flush($true)
 $f.Close()
 `, map[string]string{"path": v.Path("flushme.bin")}), 0)
 
-	s1 := cache.Stats()
+	after := v.Cache.Stats()
 
-	c.Expect(s1.Flushes > s0.Flushes, "FlushFileBuffers did not reach the disk: %+v -> %+v", s0, s1)
-	c.Logf("file flush: flushes %d -> %d, pending atoms %d", s0.Flushes, s1.Flushes, s1.PendingAtoms)
+	c.Expect(after.Flushes > before.Flushes, "FlushFileBuffers did not reach the disk: %+v -> %+v", before, after)
+	c.Logf("file flush: flushes %d -> %d, pending atoms %d", before.Flushes, after.Flushes, after.PendingAtoms)
+}
 
-	// 2. FILE_FLAG_WRITE_THROUGH must reach the disk as FUA or with a flush.
+// checkWrittenThrough: FILE_FLAG_WRITE_THROUGH must reach the disk as FUA or with a flush.
+func checkWrittenThrough(c *harness.Ctx, v *harness.Volume) {
+	before := v.Cache.Stats()
 	out := c.MustRunPS(harness.RenderPS(`
 $f = New-Object IO.FileStream('{{path}}', [IO.FileMode]::Create, [IO.FileAccess]::ReadWrite,
     [IO.FileShare]::None, 4096, [IO.FileOptions]::WriteThrough)
@@ -139,36 +157,40 @@ $f.Close()
 
 	c.Expect(strings.Contains(out, "WT_OK"), "write-through write failed: %s", out)
 
-	s2 := cache.Stats()
+	after := v.Cache.Stats()
 
 	c.Logf("write-through: FUA %d -> %d, flushes %d -> %d, pending atoms %d",
-		s1.FUAWrites, s2.FUAWrites, s1.Flushes, s2.Flushes, s2.PendingAtoms)
+		before.FUAWrites, after.FUAWrites, before.Flushes, after.Flushes, after.PendingAtoms)
 
-	c.Expect(s2.FUAWrites > s1.FUAWrites || s2.Flushes > s1.Flushes,
-		"write-through reached disk neither as FUA nor flush: %+v -> %+v", s1, s2)
+	c.Expect(after.FUAWrites > before.FUAWrites || after.Flushes > before.Flushes,
+		"write-through reached disk neither as FUA nor flush: %+v -> %+v", before, after)
+}
 
-	// 3. Clean unmount must flush the disk. It needs something to flush: the write-through may have left nothing.
+// checkDismount: a clean unmount must flush the disk. It needs something to flush: a write-through may have left
+// nothing.
+func checkDismount(c *harness.Ctx, v *harness.Volume) {
+	before := v.Cache.Stats()
+
 	c.MustRunPS(harness.RenderPS(`[IO.File]::WriteAllBytes('{{path}}', (New-Object byte[] 1048576))`,
 		map[string]string{"path": v.Path("unflushed.bin")}), 0)
 
 	v.Unmount()
 
-	s3 := cache.Stats()
+	after := v.Cache.Stats()
 
 	if v.Encrypted() {
-		c.Expect(s3.PendingAtoms == 0, "unflushed atoms left after closing encrypted volume: %+v", s3)
+		c.Expect(after.PendingAtoms == 0, "unflushed atoms left after closing encrypted volume: %+v", after)
 	} else {
-		c.Logf("plain disk offlined: %d atom(s) remaining in disk volatile cache", s3.PendingAtoms)
+		c.Logf("plain disk offlined: %d atom(s) remaining in disk volatile cache", after.PendingAtoms)
 	}
 
-	c.Expect(s3.BytesWritten-s2.BytesWritten >= 1<<20, "dismount did not write the last file: %+v -> %+v", s2, s3)
-	c.Expect(s3.Flushes > s2.Flushes, "dismount did not flush the disk: %+v -> %+v", s2, s3)
+	c.Expect(after.BytesWritten-before.BytesWritten >= MiB,
+		"dismount did not write the last file: %+v -> %+v", before, after)
 
-	v.Unplug()
-	v.LastCheck()
+	c.Expect(after.Flushes > before.Flushes, "dismount did not flush the disk: %+v -> %+v", before, after)
 }
 
-func powerCutFS(c *harness.Ctx) {
+func testPowerCut(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "f5", Size: 4 * GiB, Cached: true})
 	seed := c.Seed + 4242
 	// at once: a file that's written through while another thread's commit is under way has to wait for that commit

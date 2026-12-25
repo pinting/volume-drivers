@@ -21,7 +21,7 @@ func init() {
 	harness.Register(harness.Test{
 		ID:           "F21",
 		Name:         "lowres-meta",
-		Run:          lowresMeta,
+		Run:          testLowresMeta,
 		OnlyEnc:      "luks",
 		OnlyEncWhy:   "tests WinLUKS under Driver Verifier low-resources simulation",
 		LowResources: true,
@@ -31,7 +31,7 @@ func init() {
 	harness.Register(harness.Test{
 		ID:           "F24",
 		Name:         "lowres-meta-plain",
-		Run:          lowresMetaPlain,
+		Run:          testLowresMetaPlain,
 		OnlyEnc:      "none",
 		OnlyEncWhy:   "F21 does this inside WinLUKS; here the file system's driver is alone under the simulation",
 		OwnDriver:    true,
@@ -52,19 +52,19 @@ func init() {
 // them, and checks them again.
 //
 //go:embed lowres_meta.ps1
-var lowresMetaPS string
+var lowresMetaScript string
 
 var (
-	lrmBadRE     = regexp.MustCompile(`(?m)^BAD .*$`)
-	lrmOpFailRE  = regexp.MustCompile(`(?m)^OPFAIL: ([^:]*): (.*)$`)
-	lrmCheckedRE = regexp.MustCompile(`CHECKED \((mounted|changed)\): (\d+)`)
+	metaBadRE     = regexp.MustCompile(`(?m)^BAD .*$`)
+	metaFailRE    = regexp.MustCompile(`(?m)^OPFAIL: ([^:]*): (.*)$`)
+	metaCheckedRE = regexp.MustCompile(`CHECKED \((mounted|changed)\): (\d+)`)
 )
 
-func lowresMeta(c *harness.Ctx) {
+func testLowresMeta(c *harness.Ctx) {
 	c.WaitFaults()
 
 	l := newLowresContainer(c, "lowresmeta", c.CreateFSContainer("lowresmeta", luks.Default(), 160*MiB, c.FS, nil))
-	r := newLRMRounds(c, l.letter)
+	r := newMetaRounds(c, l.letter)
 	l.failures = r.failures
 	opened := 0
 
@@ -85,24 +85,24 @@ func lowresMeta(c *harness.Ctx) {
 	l.finish("lowresmeta", func() { r.run(1000) })
 }
 
-// lrmRounds runs lowresMetaPS on a mounted volume and judges what it printed.
-type lrmRounds struct {
+// metaRounds runs lowresMetaPS on a mounted volume and judges what it printed.
+type metaRounds struct {
 	c        *harness.Ctx
 	letter   string
-	failures allowed
+	failures failureCounts
 	done     int // rounds that got to their end
 	checked  int // file checks done
 }
 
-func newLRMRounds(c *harness.Ctx, letter string) *lrmRounds {
-	return &lrmRounds{c: c, letter: letter, failures: allowed{}}
+func newMetaRounds(c *harness.Ctx, letter string) *metaRounds {
+	return &metaRounds{c: c, letter: letter, failures: failureCounts{}}
 }
 
-func (r *lrmRounds) script(seed int) string {
+func (r *metaRounds) renderScript(seed int) string {
 	flag := map[bool]string{true: "$true", false: "$false"}
 	caps := r.c.FS.Caps()
 
-	return harness.RenderPS(lowresMetaPS, map[string]string{
+	return harness.RenderPS(lowresMetaScript, map[string]string{
 		"l":       r.letter,
 		"seed":    fmt.Sprint(seed),
 		"sparse":  flag[caps.Sparse],
@@ -111,20 +111,20 @@ func (r *lrmRounds) script(seed int) string {
 }
 
 // run does a round and judges it.
-func (r *lrmRounds) run(round int) {
-	r.judge(round, r.c.RunPS(r.script(round), 10*time.Minute).Stdout)
+func (r *metaRounds) run(round int) {
+	r.judge(round, r.c.RunPS(r.renderScript(round), 10*time.Minute).Stdout)
 }
 
-func (r *lrmRounds) judge(round int, out string) {
-	bad := lrmBadRE.FindAllString(out, -1)
+func (r *metaRounds) judge(round int, out string) {
+	bad := metaBadRE.FindAllString(out, -1)
 
 	r.c.Expect(len(bad) == 0, "round %d: %s", round, report.Head(strings.Join(bad, "\n"), 3000))
 
-	for _, m := range lrmOpFailRE.FindAllStringSubmatch(out, -1) {
+	for _, m := range metaFailRE.FindAllStringSubmatch(out, -1) {
 		r.failures.add(m[1], m[2])
 	}
 
-	for _, m := range lrmCheckedRE.FindAllStringSubmatch(out, -1) {
+	for _, m := range metaCheckedRE.FindAllStringSubmatch(out, -1) {
 		n, _ := strconv.Atoi(m[2])
 		r.checked += n
 
@@ -135,16 +135,17 @@ func (r *lrmRounds) judge(round int, out string) {
 }
 
 // summary logs what the rounds did, and fails the test if that is too little to prove anything.
-func (r *lrmRounds) summary(mounts, rounds int) {
+func (r *metaRounds) summary(mounts, rounds int) {
 	r.failures.log(r.c)
 	r.c.Logf("low resources: %d/%d mounts, %d rounds done, %d file checks", mounts, rounds, r.done, r.checked)
-	r.c.Expect(mounts >= 3 && r.done >= 3 && r.checked > 0, "too few mounts (%d), finished rounds (%d) or checks (%d)", mounts, r.done, r.checked)
+	r.c.Expect(mounts >= 3 && r.done >= 3 && r.checked > 0,
+		"too few mounts (%d), finished rounds (%d) or checks (%d)", mounts, r.done, r.checked)
 }
 
-// lowresMetaPlain is F21 on a plain disk: the file system's driver is the only one Driver
+// testLowresMetaPlain is F21 on a plain disk: the file system's driver is the only one Driver
 // Verifier fails allocations for, and the harness mounts and dismounts the volume between rounds
 // (taking the disk offline and online) where F21 opens and closes a container.
-func lowresMetaPlain(c *harness.Ctx) {
+func testLowresMetaPlain(c *harness.Ctx) {
 	const rounds = 40
 	// the volume is made and mounted first: the simulation starts failing allocations a minute
 	// after the boot that turned it on
@@ -152,7 +153,7 @@ func lowresMetaPlain(c *harness.Ctx) {
 
 	c.WaitFaults()
 
-	r := &lrmPlain{lrmRounds: newLRMRounds(c, v.Letter), v: v}
+	r := &plainRounds{metaRounds: newMetaRounds(c, v.Letter), v: v}
 	mounts := 0
 
 	for round := range rounds {
@@ -178,14 +179,14 @@ func lowresMetaPlain(c *harness.Ctx) {
 	v.HostCheck()
 }
 
-// lrmPlain are the rounds on a plain disk, whose mounts and dismounts may fail too.
-type lrmPlain struct {
-	*lrmRounds
+// plainRounds are the rounds on a plain disk, whose mounts and dismounts may fail too.
+type plainRounds struct {
+	*metaRounds
 	v *harness.Volume
 }
 
 // view is what Windows shows of the volume, after a failed mount or dismount.
-func (r *lrmPlain) view() string {
+func (r *plainRounds) view() string {
 	return r.c.RunPS(fmt.Sprintf(`
 Add-Type -Namespace LRM -Name Dev -MemberDefinition '[DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern uint QueryDosDevice(string name, System.Text.StringBuilder target, int max);'
 $sb = New-Object System.Text.StringBuilder 1024
@@ -196,7 +197,7 @@ $sb = New-Object System.Text.StringBuilder 1024
 "--- fltmc"; fltmc volumes`, r.v.Letter, r.v.Disk), 2*time.Minute).Stdout
 }
 
-func (r *lrmPlain) mount(round int) bool {
+func (r *plainRounds) mount(round int) bool {
 	err := r.v.TryMount()
 
 	if err == nil {
@@ -212,7 +213,7 @@ func (r *lrmPlain) mount(round int) bool {
 	return false
 }
 
-func (r *lrmPlain) unmount(round int) {
+func (r *plainRounds) unmount(round int) {
 	logged := false
 	err := wait.Tries(30, 2*time.Second, func() error {
 		err := r.v.TryUnmount()

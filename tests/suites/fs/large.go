@@ -14,14 +14,14 @@ func init() {
 	harness.Register(harness.Test{
 		ID:         "F13",
 		Name:       "large-volume",
-		Run:        largeVolume,
+		Run:        testLargeVolume,
 		OnlyEnc:    "luks",
 		OnlyEncWhy: "plain disks use MBR, which caps at 2 TiB",
 		Title:      "3 TiB volume: format, write, chkdsk, and verify on-disk structures at both ends from the host",
 	})
 }
 
-func largeVolume(c *harness.Ctx) {
+func testLargeVolume(c *harness.Ctx) {
 	const size = 3 * TiB
 	v := c.NewVolume(harness.VolumeSpec{
 		ID:     "f13",

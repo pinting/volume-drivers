@@ -7,6 +7,7 @@ import (
 	_ "embed"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,7 +20,7 @@ func init() {
 	register(harness.Test{
 		ID:    "E2",
 		Name:  "ext4-features",
-		Run:   testFeatureMatrix,
+		Run:   testFeatures,
 		Title: "feature matrix: all 30 mkfs profiles read from Windows identically to host core, then written from Windows and verified with e2fsck + host manifest",
 	})
 }
@@ -31,119 +32,129 @@ func init() {
 //go:embed feature_writes.ps1
 var featureWriteScript string
 
-func testFeatureMatrix(c *harness.Ctx) {
-	type specialProfile struct {
-		part    ext4Part
-		profile ext4img.Profile
-	}
+// profileDisk is a disk with file systems of several profiles.
+type profileDisk struct {
+	id    string
+	path  string
+	opts  harness.DiskOpts
+	names []string       // of the profiles, by partition
+	want  []ext4img.Tree // what the host reads
+}
 
-	var batches [][]ext4Part
-	var batch []ext4Part
-	var special []specialProfile
-	wants := map[string]ext4img.Tree{}
+func testFeatures(c *harness.Ctx) {
+	const perDisk = 6
 
-	for _, prof := range ext4img.ListProfiles() {
-		part := buildProfile(c, prof)
+	var ordinary, large []ext4img.Profile // by their sectors
 
-		if prof.Name == "journal-replay" {
-			c.Must(ext4img.MakeJournalDirty(part.img), "dirtying journal-replay image")
-		}
-
-		wants[prof.Name] = hostManifest(c, part.img, max(prof.Sector, 512))
-
-		if prof.Name == "journal-replay" {
-			c.Expect(wants[prof.Name]["a.txt"].Content == ext4img.ComputeCRC([]byte("JJJJJJ")),
-				"host core did not replay journal-replay image")
-		}
-
-		if prof.Sector > 512 {
-			special = append(special, specialProfile{part, prof})
-
-			continue
-		}
-
-		batch = append(batch, part)
-
-		if len(batch) == 6 {
-			batches = append(batches, batch)
-			batch = nil
+	for _, profile := range ext4img.ListProfiles() {
+		if profile.Sector > 512 {
+			large = append(large, profile)
+		} else {
+			ordinary = append(ordinary, profile)
 		}
 	}
 
-	if len(batch) > 0 {
-		batches = append(batches, batch)
+	number := 0
+
+	for profiles := range slices.Chunk(ordinary, perDisk) {
+		checkProfiles(c, buildProfileDisk(c, number, profiles))
+
+		number++
 	}
 
-	for i, group := range batches {
-		id := fmt.Sprintf("e2%c", 'a'+i)
-		disk := wrapGPT(c, id, group, "8300")
-		names := make([]string, len(group))
+	for _, profile := range large {
+		checkProfiles(c, buildProfileDisk(c, number, []ext4img.Profile{profile}))
 
-		for j, p := range group {
-			names[j] = p.name
-
-			os.Remove(p.img)
-		}
-
-		verifyProfileDisk(c, id, disk, harness.DiskOpts{}, names, wants)
-		os.Remove(disk)
-	}
-
-	for i, sp := range special {
-		id := fmt.Sprintf("e2s%d", i)
-		disk := wrapMBR(c, id, sp.part, sp.profile.Sector)
-
-		os.Remove(sp.part.img)
-		verifyProfileDisk(c, id, disk, harness.DiskOpts{Sector: sp.profile.Sector}, []string{sp.part.name}, wants)
-		os.Remove(disk)
+		number++
 	}
 }
 
-func verifyProfileDisk(c *harness.Ctx, id, disk string, baseOpts harness.DiskOpts, names []string, wants map[string]ext4img.Tree) {
-	// Pass 1: read-only mount — every profile must match host core with zero disk writes.
-	roHash := imageHash(c, disk)
-	roOpts := baseOpts
-	roOpts.ReadOnly = true
-	diskNum := c.Attach(id, disk, roOpts)
-	vols := waitExt4Volumes(c, diskNum, len(names), "read-only "+id)
+func buildProfileDisk(c *harness.Ctx, number int, profiles []ext4img.Profile) *profileDisk {
+	d := &profileDisk{id: fmt.Sprintf("e2%c", 'a'+number)}
 
-	for i, name := range names {
-		expectManifest(c, name, wants[name], guestWalk(c, vols[i+1].Letter()+`:\`))
+	var parts []partition
+
+	for _, profile := range profiles {
+		part := buildProfile(c, profile)
+
+		if profile.Name == "journal-replay" {
+			c.Must(ext4img.MakeJournalDirty(part.image), "dirtying journal-replay image")
+		}
+
+		tree := readHostTree(c, part.image, profile.Sector)
+
+		if profile.Name == "journal-replay" {
+			c.Expect(tree["a.txt"].Content == ext4img.ComputeCRC([]byte("JJJJJJ")),
+				"host core did not replay journal-replay image")
+		}
+
+		d.names = append(d.names, profile.Name)
+		d.want = append(d.want, tree)
+		parts = append(parts, part)
 	}
 
-	c.Detach(id)
-	expectImageUnchanged(c, disk, roHash, "read-only "+id)
+	if sector := profiles[0].Sector; sector > 512 {
+		d.opts.Sector = sector
+		d.path = wrapMBR(c, d.id, parts[0], sector)
+	} else {
+		d.path = wrapGPT(c, d.id, parts)
+	}
 
-	// Pass 2: writable mount — mutate every volume from Windows, eject cleanly, verify e2fsck + manifest.
-	diskNum = c.Attach(id, disk, baseOpts)
-	vols = waitExt4Volumes(c, diskNum, len(names), "writable "+id)
-	guestTrees := make([]ext4img.Tree, len(names))
+	for _, part := range parts {
+		os.Remove(part.image)
+	}
 
-	for i, name := range names {
-		vol, ok := vols[i+1]
+	return d
+}
 
-		c.Expect(ok, "%s: not mounted for writing", name)
+func checkProfiles(c *harness.Ctx, d *profileDisk) {
+	d.checkReading(c)
+	d.checkWriting(c)
+	c.DoneWith(d.path)
+}
 
-		letter := vol.Letter()
-		out := c.RunPS(harness.RenderPS(featureWriteScript, map[string]string{"letter": letter}), 30*time.Minute).Stdout
+// checkReading: on a read-only disk every volume must read as on the host, and nothing is written.
+func (d *profileDisk) checkReading(c *harness.Ctx) {
+	hash := hashImage(c, d.path)
+	opts := d.opts
+	opts.ReadOnly = true
+	volumes := waitVolumes(c, c.Attach(d.id, d.path, opts), len(d.names), "read-only "+d.id)
+
+	for i, name := range d.names {
+		checkTree(c, name, d.want[i], readGuestTree(c, volumes[i+1].Letter()))
+	}
+
+	c.Detach(d.id)
+	checkUnchanged(c, d.path, hash, "read-only "+d.id)
+}
+
+// checkWriting changes every volume from Windows; the host must find them clean, and read what Windows did.
+func (d *profileDisk) checkWriting(c *harness.Ctx) {
+	volumes := waitVolumes(c, c.Attach(d.id, d.path, d.opts), len(d.names), "writable "+d.id)
+
+	var shown []ext4img.Tree
+
+	for i, name := range d.names {
+		letter := volumes[i+1].Letter()
+		script := harness.RenderPS(featureWriteScript, map[string]string{"letter": letter})
+		out := c.RunPS(script, 30*time.Minute).Stdout
 
 		c.Expect(strings.Contains(out, "ERRORS=0"), "%s: Windows write pass failed:\n%s", name, report.Tail(out, 3000))
 
-		guestTrees[i] = guestWalk(c, letter+`:\`)
+		shown = append(shown, readGuestTree(c, letter))
 	}
 
-	ejectAndDetach(c, id)
+	ejectDisk(c, d.id)
 
-	imgs := extractExt4Partitions(c, disk)
+	images := extractPartitions(c, d.path)
 
-	c.Expect(len(imgs) == len(names), "%s: extracted %d filesystems, want %d", id, len(imgs), len(names))
+	c.Expect(len(images) == len(d.names), "%s: extracted %d filesystems, want %d", d.id, len(images), len(d.names))
 
-	for i, img := range imgs {
-		expectClean(c, img, names[i]+" after Windows writes")
+	for i, img := range images {
+		what := d.names[i] + " (after Windows writes)"
 
-		hostTree := hostManifest(c, img, max(baseOpts.Sector, 512))
-
-		expectManifest(c, names[i]+" (after Windows writes)", hostTree, guestTrees[i])
+		checkClean(c, img, what)
+		checkTree(c, what, readHostTree(c, img, d.opts.Sector), shown[i])
 		os.Remove(img)
 	}
 }

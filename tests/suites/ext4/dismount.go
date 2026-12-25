@@ -5,13 +5,11 @@ package ext4
 
 import (
 	"encoding/binary"
-	"fmt"
-	"os"
 	"slices"
 	"time"
 
+	"volume-drivers.test/internal/common/image"
 	"volume-drivers.test/internal/harness"
-	"volume-drivers.test/internal/runtime/vm"
 )
 
 func init() {
@@ -24,69 +22,53 @@ func init() {
 }
 
 func testDismount(c *harness.Ctx) {
-	for _, opt := range []string{"orphan_file", "^orphan_file"} {
-		testDismountWithOpenUnlinkedFile(c, opt)
+	for _, feature := range []string{"orphan_file", "^orphan_file"} {
+		checkDismountWithUnlinked(c, feature)
 	}
 
 	for _, how := range []string{"dismount", "close"} {
-		testRawWriteToLockedVolume(c, how)
+		checkRawWrite(c, how)
 	}
 }
 
-// A deleted file is still open when the volume is dismounted: its blocks are free and the
+// checkDismountWithUnlinked: a deleted file is still open when the volume is dismounted. Its blocks are free and the
 // volume clean afterwards, and the program that has it open only gets errors.
-func testDismountWithOpenUnlinkedFile(c *harness.Ctx, opt string) {
-	what := "E17 " + opt
-	part := mkfsExt4(c, "e17", "", 64, "-O", opt)
-	disk, _, letter := attachSingleExt4(c, "e17", part, harness.DiskOpts{}, what)
+func checkDismountWithUnlinked(c *harness.Ctx, feature string) {
+	part := makePartition(c, "e17", "", 64, "-O", feature)
+	d := attachDisk(c, "e17", "E17 "+feature, part, harness.DiskOpts{})
+	holder := d.holdUnlinked(c.Tool("e17_hold.txt"))
+	rc, out := c.Run(d.render(`fsutil volume dismount {{l}}: 2>&1 | Out-String`), time.Minute)
 
-	defer os.Remove(disk)
-
-	outFile := c.Tool("e17_hold.txt")
-	holder := holdUnlinked(c, letter, outFile)
-
-	rc, out := c.Run(fmt.Sprintf(`fsutil volume dismount %s: 2>&1 | Out-String`, letter), time.Minute)
-
-	c.Expect(rc == 0, "%s: fsutil volume dismount: %s", what, out)
-	// the disk goes before anything mounts the volume again and tidies up
-	c.Detach("e17")
-	c.Must(c.Guest.WaitDiskGone(vm.GetSerial("e17"), time.Minute), "unplugging")
+	c.Expect(rc == 0, "%s: fsutil volume dismount: %s", d.what, out)
+	d.pull() // before anything mounts the volume again and tidies up
 	c.Guest.Kill(holder)
-	verifyAllClean(c, disk, what, false)
+	checkDisk(c, d.path, d.what, false)
+	d.remove()
 }
 
-// testRawWriteToLockedVolume: what a formatter writes isn't overwritten by the file system
+// checkRawWrite: what a formatter writes isn't overwritten by the file system
 // when the volume is dismounted or unlocked.
-func testRawWriteToLockedVolume(c *harness.Ctx, how string) {
-	what := "E17 raw write, " + how
-	part := mkfsExt4(c, "e17raw", "", 64)
-	disk, _, letter := attachSingleExt4(c, "e17raw", part, harness.DiskOpts{}, what)
+func checkRawWrite(c *harness.Ctx, how string) {
+	const written = 0x5a
 
-	defer os.Remove(disk)
+	d := attachDisk(c, "e17raw", "E17 raw write, "+how, makePartition(c, "e17raw", "", 64), harness.DiskOpts{})
 
 	// changes for the file system to write back
-	c.RunPS(fmt.Sprintf(`1..200 | %% { [IO.File]::WriteAllText("%s:\f$_.txt", "x" * 5000) }`, letter), time.Minute)
-	e4test(c, "RAW_OK", fmt.Sprintf(`rawwrite %s: %s`, letter, how), 2*time.Minute)
-	c.Detach("e17raw")
-	c.Must(c.Guest.WaitDiskGone(vm.GetSerial("e17raw"), time.Minute), "unplugging")
+	d.mustRunPS(`1..200 | % { [IO.File]::WriteAllText("{{l}}:\f$_.txt", "x" * 5000) }`, time.Minute)
+	d.runTool("RAW_OK", "rawwrite {{l}}: "+how, 2*time.Minute)
+	d.pull()
 
-	f, err := os.Open(disk)
+	mbr, err := image.ReadAt(d.path, 0, 512)
 
-	c.Must(err, "opening %s", disk)
+	c.Must(err, "reading %s", d.path)
 
-	defer f.Close()
+	start := int64(binary.LittleEndian.Uint32(mbr[0x1be+8:])) * 512
+	content, err := image.ReadAt(d.path, start, 1<<20)
 
-	mbr := make([]byte, 512)
-	_, err = f.ReadAt(mbr, 0)
+	c.Must(err, "reading %s", d.path)
 
-	c.Must(err, "reading %s", disk)
+	changed := slices.IndexFunc(content, func(b byte) bool { return b != written })
 
-	got := make([]byte, 1<<20)
-	_, err = f.ReadAt(got, int64(binary.LittleEndian.Uint32(mbr[0x1be+8:]))*512)
-
-	c.Must(err, "reading %s", disk)
-
-	i := slices.IndexFunc(got, func(b byte) bool { return b != 0x5a })
-
-	c.Expect(i < 0, "%s: byte %d of the volume was overwritten", what, i)
+	c.Expect(changed < 0, "%s: byte %d of the volume was overwritten", d.what, changed)
+	d.remove()
 }

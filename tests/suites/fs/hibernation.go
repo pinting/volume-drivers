@@ -22,7 +22,7 @@ func init() {
 	harness.Register(harness.Test{
 		ID:         "F12",
 		Name:       "hibernation",
-		Run:        hibernation,
+		Run:        testHibernation,
 		OnlyEnc:    "luks",
 		OnlyEncWhy: "tests WinLUKS hibernation/fast-startup key-wipe fail-safes",
 		Reboots:    true,
@@ -30,8 +30,10 @@ func init() {
 	})
 }
 
-var volStateRE = regexp.MustCompile(`volume \d+: (\w+)`)
-var driveRE = regexp.MustCompile(`drive:\s+(\S)`)
+var (
+	volStateRE = regexp.MustCompile(`volume \d+: (\w+)`)
+	driveRE    = regexp.MustCompile(`drive:\s+(\S)`)
+)
 
 // volumeStates maps drive letters to volume states in "winluks status".
 func volumeStates(st string) map[string]string {
@@ -54,61 +56,109 @@ func volumeStates(st string) map[string]string {
 	return res
 }
 
-func hibernation(c *harness.Ctx) {
-	s3 := c.RequireHibernation()
+// hibernator puts Windows to sleep in every way, with a container on an internal disk and one on a USB disk.
+type hibernator struct {
+	c       *harness.Ctx
+	volumes []*harness.Volume
+	keys    map[string][]byte // the volumes' keys, by disk
+	tree    image.Tree        // what is copied to the volumes before each transition
+	want    image.Tree        // what the volumes have to hold by now
+	dump    string            // the guest's memory
+}
 
-	if !s3 {
+func testHibernation(c *harness.Ctx) {
+	hasSleep := c.RequireHibernation()
+
+	if !hasSleep {
 		// Windows' Basic Display Adapter (the VM's only display driver) disables S3
 		c.Logf("S3 isn't available in this VM (Windows: disabled by the display driver); testing hibernation only")
 	}
 
-	hibernationRun(c, s3)
+	h := newHibernator(c)
+
+	h.checkRefusals()
+	h.checkControl()
+	h.checkHibernation()
+	h.checkHybridShutdown()
+	h.checkShutdown()
+
+	if hasSleep {
+		h.checkSleep()
+	}
+
+	for _, v := range h.volumes {
+		v.Eject()
+		v.LastVerify(h.want, "fsx_")
+	}
 }
 
-type hibState struct {
-	c       *harness.Ctx
-	vols    []*harness.Volume
-	keys    map[string][]byte
-	tree    image.Tree
-	expect  image.Tree
-	ramDump string
+// newHibernator makes an internal (NVMe) and a USB disk, both formatted by Windows.
+func newHibernator(c *harness.Ctx) *hibernator {
+	h := &hibernator{
+		c:    c,
+		keys: map[string][]byte{},
+		tree: c.PushTree(),
+		want: image.Tree{},
+		dump: c.Path("f12_ram.elf"),
+	}
+
+	c.SetFastStartup(false)
+	c.SetHibernation(false)
+
+	h.volumes = []*harness.Volume{
+		c.NewVolume(harness.VolumeSpec{ID: "f12n", Size: 256 * MiB, NVMe: canUseNVMe(c)}),
+		c.NewVolume(harness.VolumeSpec{ID: "f12u", Size: 160 * MiB, Format: luks.LUKS1("aes-xts-plain64", 512, "sha256")}),
+	}
+
+	for _, v := range h.volumes {
+		key, err := luks.DumpVolumeKey(v.Image, []byte(passphrase), "")
+
+		c.Must(err, "reading the volume key of %s", v.Spec.ID)
+
+		h.keys[v.Spec.ID] = key
+	}
+
+	return h
 }
 
-func (h *hibState) keysInMemory() (map[string][]luks.KeyFind, []string) {
-	c := h.c
+func (h *hibernator) findKeys() (map[string][]luks.KeyFind, []string) {
 	var found map[string][]luks.KeyFind
-	var ctx []string
+	var context []string
 
-	c.Must(c.VM.ScanRAM(h.ramDump, func(r io.Reader) (err error) {
-		found, ctx, err = luks.FindKeys(r, h.keys)
+	err := h.c.VM.ScanRAM(h.dump, func(memory io.Reader) error {
+		var err error
+
+		found, context, err = luks.FindKeys(memory, h.keys)
 
 		return err
-	}), "searching the guest's memory")
+	})
 
-	return found, ctx
+	h.c.Must(err, "searching the guest's memory")
+
+	return found, context
 }
 
-func names(m map[string][]luks.KeyFind) []string {
+func listNames(m map[string][]luks.KeyFind) []string {
 	return slices.Sorted(maps.Keys(m))
 }
 
 // mountAll opens the volumes, which takes hibernation off.
-func (h *hibState) mountAll() {
+func (h *hibernator) mountAll() {
 	h.c.SetHibernation(false)
 
-	for _, v := range h.vols {
+	for _, v := range h.volumes {
 		v.Mount()
 	}
 }
 
-// loadAndFiles writes files just before a transition (nobody flushes them) and starts an
+// startWriters writes files just before a transition (nobody flushes them) and starts an
 // fsx run on each volume while it happens: the closing has to flush the one and cut off the other.
-func (h *hibState) loadAndFiles(tag string) []int {
+func (h *hibernator) startWriters(tag string) []int {
 	c := h.c
 	text := "written just before " + tag
 	var pids []int
 
-	for _, v := range h.vols {
+	for _, v := range h.volumes {
 		c.CopyTree(v.Letter, tag)
 		c.MustRunPS(fmt.Sprintf("[IO.File]::WriteAllText('%s', '%s')", v.Path(tag+".txt"), text), 0)
 
@@ -126,13 +176,13 @@ func (h *hibState) loadAndFiles(tag string) []int {
 		c.Expect(c.Guest.Alive(p), "fsx ended before the power transition")
 	}
 
-	h.expect = image.MergeTrees(h.expect, h.tree.AddPrefix(tag), image.Files{tag + ".txt": []byte(text)}.Hash())
+	h.want = image.MergeTrees(h.want, h.tree.AddPrefix(tag), image.Files{tag + ".txt": []byte(text)}.Hash())
 
 	return pids
 }
 
 // checkOff runs at the power-off: no key in memory, the file systems complete and clean on the disks.
-func (h *hibState) checkOff(when string) func() error {
+func (h *hibernator) checkOff(when string) func() error {
 	return func() (err error) {
 		defer func() {
 			if r := recover(); r != nil {
@@ -141,16 +191,17 @@ func (h *hibState) checkOff(when string) func() error {
 		}()
 
 		c := h.c
-		found, ctx := h.keysInMemory()
+		found, ctx := h.findKeys()
 
 		if len(found) > 0 {
-			return fmt.Errorf("volume keys are still in memory at the power-off after %s: %v\n%s", when, names(found), strings.Join(ctx, "\n"))
+			return fmt.Errorf("volume keys are still in memory at the power-off after %s: %v\n%s", when,
+				listNames(found), strings.Join(ctx, "\n"))
 		}
 
 		c.Logf("%s: no volume key in memory at the power-off", when)
 
-		for _, v := range h.vols {
-			v.HostVerify(h.expect, "fsx_")
+		for _, v := range h.volumes {
+			v.HostVerify(h.want, "fsx_")
 		}
 
 		c.Logf("%s: the file systems are clean and complete on the disks while the machine is off", when)
@@ -159,102 +210,71 @@ func (h *hibState) checkOff(when string) func() error {
 	}
 }
 
-func (h *hibState) reopen() {
+func (h *hibernator) reopen() {
 	c := h.c
 
 	h.mountAll()
 
-	for _, v := range h.vols {
-		expectTree(c, v.Path(""), h.expect, v.Letter+": after reopening", "fsx_")
+	for _, v := range h.volumes {
+		checkTree(c, v.Path(""), h.want, v.Letter+": after reopening", "fsx_")
 		c.ExpectChkdsk(v.Letter)
 	}
 }
 
-func hibernationRun(c *harness.Ctx, s3 bool) {
-	h := &hibState{c: c, keys: map[string][]byte{}, ramDump: c.Path("f12_ram.elf")}
-	h.tree = c.PushTree()
-	h.expect = image.Tree{}
-
-	// an internal (NVMe) and a USB disk, both formatted by Windows
-	c.SetFastStartup(false)
-	c.SetHibernation(false)
-
-	h.vols = []*harness.Volume{
-		c.NewVolume(harness.VolumeSpec{ID: "f12n", Size: 256 * MiB, NVMe: fsxOnNVMe(c)}),
-		c.NewVolume(harness.VolumeSpec{ID: "f12u", Size: 160 * MiB, Format: luks.LUKS1("aes-xts-plain64", 512, "sha256")}),
-	}
-
-	for _, v := range h.vols {
-		k, err := luks.DumpVolumeKey(v.Image, []byte(pw), "")
-
-		c.Must(err, "reading the volume key of %s", v.Spec.ID)
-
-		h.keys[v.Spec.ID] = k
-	}
-
-	h.refusals()
-	h.controlOpen()
-	h.hibernate()
-	h.hybridShutdown()
-	h.ordinaryShutdown()
-
-	if s3 {
-		h.sleep()
-	}
-
-	for _, v := range h.vols {
-		v.Eject()
-		v.LastVerify(h.expect, "fsx_")
-	}
-}
-
-// refusals: hibernation on, with fast startup (Windows' default) and without it: opens are refused,
+// checkRefusals: hibernation on, with fast startup (Windows' default) and without it: opens are refused,
 // by the CLI before it asks for the passphrase, and by the driver itself.
-func (h *hibState) refusals() {
+func (h *hibernator) checkRefusals() {
 	c := h.c
 
-	for _, v := range h.vols {
+	for _, v := range h.volumes {
 		v.Unmount()
 	}
 
 	c.SetHibernation(true)
 
-	v0 := h.vols[0]
+	open := fmt.Sprintf("open %s --letter %s", h.volumes[0].Device(), h.volumes[0].Letter)
 
 	for _, fast := range []bool{true, false} {
 		c.SetFastStartup(fast)
 
-		rc, out := c.Winluks(fmt.Sprintf("open %s --letter %s", v0.Device(), v0.Letter), vm.WinluksOpts{Passphrase: harness.Pass(pw)})
+		code, out := c.Winluks(open, vm.WinluksOpts{Passphrase: harness.Pass(passphrase)})
 
-		c.Expect(rc == 5 && strings.Contains(out, "hibernation is on") && !strings.Contains(out, "Enter passphrase"),
-			"open with hibernation on (fast startup %v): exit code %d, expected 5 and the reason:\n%s", fast, rc, out)
+		c.Expect(code == 5 && strings.Contains(out, "hibernation is on") && !strings.Contains(out, "Enter passphrase"),
+			"open with hibernation on (fast startup %v): exit code %d, expected 5 and the reason:\n%s", fast, code, out)
 
-		rc, out = c.Winluks(fmt.Sprintf("open %s --letter %s", v0.Device(), v0.Letter),
-			vm.WinluksOpts{Passphrase: harness.Pass(pw), Env: map[string]string{"WINLUKS_TEST_SKIP_POWER_CHECK": "1"}})
+		code, out = c.Winluks(open, vm.WinluksOpts{
+			Passphrase: harness.Pass(passphrase),
+			Env:        map[string]string{"WINLUKS_TEST_SKIP_POWER_CHECK": "1"},
+		})
 
-		c.Expect(rc == 5 && strings.Contains(out, "hibernation is on"), "the driver opened a container with hibernation on (fast startup %v): exit code %d:\n%s", fast, rc, out)
+		c.Expect(code == 5 && strings.Contains(out, "hibernation is on"),
+			"the driver opened a container with hibernation on (fast startup %v): exit code %d:\n%s", fast, code, out)
+
 		c.ExpectNoneOpen("a volume is open after the refusals")
 	}
 
-	found, ctx := h.keysInMemory()
+	found, context := h.findKeys()
 
-	c.Expect(len(found) == 0, "the volume key of the refused open is still in memory: %v\n%s", names(found), strings.Join(ctx, "\n"))
+	c.Expect(len(found) == 0,
+		"the volume key of the refused open is still in memory: %v\n%s", listNames(found), strings.Join(context, "\n"))
 }
 
-// controlOpen: hibernation off: opens work; positive control: the search finds the keys of open volumes.
-func (h *hibState) controlOpen() {
+// checkControl: hibernation off: opens work; positive control: the search finds the keys of open volumes.
+func (h *hibernator) checkControl() {
 	c := h.c
 
 	h.mountAll()
 
-	found, _ := h.keysInMemory()
+	found, _ := h.findKeys()
 
-	c.Expect(len(found) == len(h.keys), "the memory search doesn't find the keys of the open volumes (%v): it would prove nothing", names(found))
-	c.Logf("volume keys found in memory while open: %v", names(found))
+	c.Expect(len(found) == len(h.keys),
+		"the memory search doesn't find the keys of the open volumes (%v): it would prove nothing", listNames(found))
+
+	c.Logf("volume keys found in memory while open: %v", listNames(found))
 }
 
-// afterResume checks Windows after a hibernation that began with the volumes open and pids at work on them.
-func (h *hibState) afterResume(when, tBoot string, pids []int) {
+// checkResumed checks Windows after a hibernation that began with the volumes open and pids at work on them.
+func (h *hibernator) checkResumed(when, tBoot string, pids []int) {
 	c := h.c
 
 	c.Expect(c.ReadBootTime() == tBoot, "Windows booted afresh instead of resuming after %s", when)
@@ -262,42 +282,44 @@ func (h *hibState) afterResume(when, tBoot string, pids []int) {
 	st := c.ReadStatus()
 
 	c.Expect(strings.Contains(st, "no containers are open"), "volumes are open after %s:\n%s", when, st)
-	c.Expect(strings.Contains(st, "closed before Windows went to sleep or hibernated"), "status doesn't say why the volumes closed:\n%s", st)
+	c.Expect(strings.Contains(st, "closed before Windows went to sleep or hibernated"),
+		"status doesn't say why the volumes closed:\n%s", st)
 
 	_, logText := c.Winluks("log", vm.WinluksOpts{Timeout: 2 * time.Minute})
 
-	c.Expect(strings.Contains(logText, "may write the hibernation file: closing 2 volume(s)"), "driver log:\n%s", logText)
+	c.Expect(strings.Contains(logText, "may write the hibernation file: closing 2 volume(s)"),
+		"driver log:\n%s", logText)
 
 	for _, p := range pids {
 		c.Guest.Kill(p)
 	}
 }
 
-// hibernate: hibernation (S4) under load, switched on while the volumes are open.
-func (h *hibState) hibernate() {
+// checkHibernation: hibernation (S4) under load, switched on while the volumes are open.
+func (h *hibernator) checkHibernation() {
 	c := h.c
 
 	c.SetHibernation(true)
 
 	tBoot := c.ReadBootTime()
-	pids := h.loadAndFiles("s4")
+	pids := h.startWriters("s4")
 	_, err := c.VM.Hibernate(vm.Hibernation{AtPowerOff: h.checkOff("hibernation")})
 
 	c.Expect(err == nil, "%v", err)
-	h.afterResume("hibernation", tBoot, pids)
+	h.checkResumed("hibernation", tBoot, pids)
 	h.reopen()
 	c.Logf("S4: volumes closed before the hibernation file was written, data complete, Windows resumed, reopened intact")
 }
 
-// hybridShutdown: hibernation and fast startup switched on while volumes are open: "shut down" is a
+// checkHybridShutdown: hibernation and fast startup switched on while volumes are open: "shut down" is a
 // hybrid shutdown (a hibernation of the kernel) and must close them the same way.
-func (h *hibState) hybridShutdown() {
+func (h *hibernator) checkHybridShutdown() {
 	c := h.c
 
 	c.SetHibernation(true)
 	c.SetFastStartup(true)
 
-	pids := h.loadAndFiles("hybrid")
+	pids := h.startWriters("hybrid")
 	_, err := c.VM.Hibernate(vm.Hibernation{Command: "shutdown.exe /s /hybrid /t 0", AtPowerOff: h.checkOff("a hybrid shutdown")})
 
 	c.Expect(err == nil, "%v", err)
@@ -325,7 +347,7 @@ func (h *hibState) hybridShutdown() {
 
 	c.SetFastStartup(false)
 
-	for _, v := range h.vols {
+	for _, v := range h.volumes {
 		v.Rediscover()
 	}
 
@@ -333,19 +355,20 @@ func (h *hibState) hybridShutdown() {
 	c.Logf("hybrid shutdown: volumes closed first, data complete, reopened intact")
 }
 
-// ordinaryShutdown is the negative control: with hibernation off nothing can reach a hibernation file,
+// checkShutdown is the negative control: with hibernation off nothing can reach a hibernation file,
 // so the driver leaves the volumes open over power transitions, and their keys are in memory at the
 // power-off. That the search finds nothing after a hibernation is the closing's doing.
-func (h *hibState) ordinaryShutdown() {
+func (h *hibernator) checkShutdown() {
 	c := h.c
 
 	c.SetHibernation(false)
 
 	_, err := c.VM.Hibernate(vm.Hibernation{Command: "shutdown.exe /s /t 0", AtPowerOff: func() error {
-		found, _ := h.keysInMemory()
+		found, _ := h.findKeys()
 
 		if len(found) != len(h.keys) {
-			return fmt.Errorf("after an ordinary shutdown with open volumes the keys aren't in memory (%v): the power-off checks would prove nothing", names(found))
+			return fmt.Errorf("after an ordinary shutdown with open volumes the keys aren't in memory (%v): the power-off checks would prove nothing",
+				listNames(found))
 		}
 
 		c.Logf("control: hibernation off, ordinary shutdown with open volumes: both keys are in memory at the power-off")
@@ -356,7 +379,7 @@ func (h *hibState) ordinaryShutdown() {
 	c.Expect(err == nil, "%v", err)
 	c.ExpectNoneOpen("volumes are open after a restart")
 
-	for _, v := range h.vols {
+	for _, v := range h.volumes {
 		v.Rediscover()
 	}
 
@@ -364,9 +387,9 @@ func (h *hibState) ordinaryShutdown() {
 	c.Logf("ordinary shutdown with open volumes: flushed, reopened intact")
 }
 
-// sleep: sleep (S3), where the machine offers it: with hibernation on the volumes close (hybrid sleep
+// checkSleep: sleep (S3), where the machine offers it: with hibernation on the volumes close (hybrid sleep
 // writes the hibernation file); with it off they stay open.
-func (h *hibState) sleep() {
+func (h *hibernator) checkSleep() {
 	c := h.c
 
 	c.SetHibernation(true)
@@ -377,7 +400,7 @@ func (h *hibState) sleep() {
 
 	st := volumeStates(c.ReadStatus())
 
-	for _, v := range h.vols {
+	for _, v := range h.volumes {
 		c.Expect(st[v.Letter] == "active", "volumes closed over a sleep with hibernation off: %v", st)
 	}
 

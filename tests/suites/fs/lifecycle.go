@@ -21,7 +21,7 @@ func init() {
 	harness.Register(harness.Test{
 		ID:         "F3",
 		Name:       "close",
-		Run:        closeSemantics,
+		Run:        testClose,
 		OnlyEnc:    "luks",
 		OnlyEncWhy: "tests WinLUKS close semantics",
 		Title:      "close semantics: refused when busy, forced close under active handles/writes keeps FS consistent, repeated mount cycles, forced close racing file creation",
@@ -30,7 +30,7 @@ func init() {
 	harness.Register(harness.Test{
 		ID:         "F6",
 		Name:       "removal",
-		Run:        removal,
+		Run:        testRemoval,
 		Desktop:    true,
 		OnlyEnc:    "luks",
 		OnlyEncWhy: "tests WinLUKS PnP USB removal",
@@ -40,7 +40,7 @@ func init() {
 	harness.Register(harness.Test{
 		ID:         "F11",
 		Name:       "explorer-close",
-		Run:        explorerClose,
+		Run:        testExplorerClose,
 		Desktop:    true,
 		OnlyEnc:    "luks",
 		OnlyEncWhy: "tests WinLUKS close while Explorer holds drive handles",
@@ -50,33 +50,33 @@ func init() {
 	harness.Register(harness.Test{
 		ID:         "F10",
 		Name:       "pagefile",
-		Run:        pagefile,
+		Run:        testPagefile,
 		OnlyEnc:    "luks",
 		OnlyEncWhy: "tests WinLUKS paging-file refusal",
-		Needs:      pagingFiles,
+		Needs:      hasPagingFiles,
 		NeedsWhat:  "paging files",
 		Title:      "paging file creation on an unlocked volume is refused (contents would outlive the key)",
 	})
 }
 
-func closeSemantics(c *harness.Ctx) {
+func testClose(c *harness.Ctx) {
 	files := image.Files{"keep.bin": pattern.Bytes(c.Seed, 5, 2*MiB+17)}
 	keepHash := files.Hash()["keep.bin"]
 
 	v := c.NewVolume(harness.VolumeSpec{ID: "f3", Size: 256 * MiB})
 
-	putFiles(c, v, files)
+	copyFiles(c, v, files)
 
-	testBusyCloseRefused(c, v, keepHash)
-	testForcedCloseUnderActiveWrites(c, v, keepHash)
-	testRepeatedMountCycles(c, v)
-	testForcedCloseRacingCreation(c, v, keepHash)
+	checkBusyClose(c, v, keepHash)
+	checkCloseUnderWrites(c, v, keepHash)
+	checkMountCycles(c, v)
+	checkCloseRacingCreation(c, v, keepHash)
 
 	v.Unplug()
 	v.LastCheck()
 }
 
-func testBusyCloseRefused(c *harness.Ctx, v *harness.Volume, keepHash string) {
+func checkBusyClose(c *harness.Ctx, v *harness.Volume, keepHash string) {
 	holder := c.HoldOpen(v.Path("held.txt"))
 
 	defer c.Guest.Kill(holder)
@@ -88,7 +88,7 @@ func testBusyCloseRefused(c *harness.Ctx, v *harness.Volume, keepHash string) {
 	c.Expect(c.HashFile(v.Path("keep.bin")) == keepHash, "keep.bin unreadable after refused close")
 }
 
-func testForcedCloseUnderActiveWrites(c *harness.Ctx, v *harness.Volume, keepHash string) {
+func checkCloseUnderWrites(c *harness.Ctx, v *harness.Volume, keepHash string) {
 	holder := c.HoldOpen(v.Path("held2.txt"))
 
 	defer c.Guest.Kill(holder)
@@ -124,7 +124,7 @@ func testForcedCloseUnderActiveWrites(c *harness.Ctx, v *harness.Volume, keepHas
 	v.Unmount()
 }
 
-func testRepeatedMountCycles(c *harness.Ctx, v *harness.Volume) {
+func checkMountCycles(c *harness.Ctx, v *harness.Volume) {
 	for i := 0; i < 12; i++ {
 		v.Mount()
 		c.MustRunPS(fmt.Sprintf("Set-Content -LiteralPath %s -Value 'cycle %d' -NoNewline",
@@ -144,11 +144,12 @@ func testRepeatedMountCycles(c *harness.Ctx, v *harness.Volume) {
 	v.Unmount()
 }
 
-func testForcedCloseRacingCreation(c *harness.Ctx, v *harness.Volume, keepHash string) {
+func checkCloseRacingCreation(c *harness.Ctx, v *harness.Volume, keepHash string) {
 	for round := 0; round < 4; round++ {
 		v.Mount()
 
-		burst := c.Spawn(fmt.Sprintf("%s fill %s %d", c.Tool("fsx.exe"), v.Path(fmt.Sprintf("fill%d", round)), c.Seed+uint64(round)),
+		command := fmt.Sprintf("%s fill %s %d", c.Tool("fsx.exe"), v.Path(fmt.Sprintf("fill%d", round)), c.Seed+uint64(round))
+		burst := c.Spawn(command,
 			c.Tool("f3_fill.txt"))
 
 		time.Sleep(time.Duration(3+round) * time.Second)
@@ -168,13 +169,13 @@ func testForcedCloseRacingCreation(c *harness.Ctx, v *harness.Volume, keepHash s
 	}
 }
 
-func removal(c *harness.Ctx) {
+func testRemoval(c *harness.Ctx) {
 	files := image.Files{"a.bin": pattern.Bytes(c.Seed, 11, 777777)}
 	hashA := files.Hash()["a.bin"]
 
 	v := c.NewVolume(harness.VolumeSpec{ID: "f6", Size: 128 * MiB, Removable: true})
 
-	putFiles(c, v, files)
+	copyFiles(c, v, files)
 
 	// Safe removal vetoed while a file is open.
 	holder := c.HoldOpen(v.Path("held.txt"))
@@ -186,7 +187,7 @@ func removal(c *harness.Ctx) {
 	c.Guest.Kill(holder)
 
 	// Safe removal succeeds even with Explorer showing the drive.
-	explorerOn(c, v.Letter, "f6")
+	openExplorer(c, v.Letter, "f6")
 	c.EjectIdle("f6")
 	c.WaitNoneOpen(30*time.Second, "volume survived safe removal")
 	v.Unplug()
@@ -205,14 +206,14 @@ func removal(c *harness.Ctx) {
 	c.Expect(c.HashFile(v.Path("a.bin")) == hashA, "data damaged after surprise removal and replug")
 	v.Eject()
 
-	testRemovalRacingForcedClose(c, v)
+	checkRemovalRacingClose(c, v)
 	v.Done()
 }
 
-// testRemovalRacingForcedClose pulls the disk out while a forced close is under way and
+// checkRemovalRacingClose pulls the disk out while a forced close is under way and
 // programs write: the file system may be unable to dismount then, and must let go of the
 // deleted volume all the same (the runner checks that the driver unloads afterwards).
-func testRemovalRacingForcedClose(c *harness.Ctx, v *harness.Volume) {
+func checkRemovalRacingClose(c *harness.Ctx, v *harness.Volume) {
 	for round := 0; round < 9; round++ {
 		v.Insert()
 
@@ -220,12 +221,15 @@ func testRemovalRacingForcedClose(c *harness.Ctx, v *harness.Volume) {
 			c.Seed+uint64(round), c.Tool("f6_model.bin")), c.Tool("f6_fsx.txt"))
 
 		time.Sleep(4 * time.Second)
-		c.Expect(c.Guest.Alive(writer), "fsx stopped before the removal (round %d): %s", round, FsxVerdict(c.ReadText(c.Tool("f6_fsx.txt"))))
+		c.Expect(c.Guest.Alive(writer),
+			"fsx stopped before the removal (round %d): %s", round, FindVerdict(c.ReadText(c.Tool("f6_fsx.txt"))))
 
 		closer := 0
 
 		if round%3 != 0 { // every third time the disk goes without a close
-			closer = c.Spawn(fmt.Sprintf("%s close %s: --force", c.Tool("winluks.exe"), v.Letter), c.Tool("f6_close.txt"))
+
+			command := fmt.Sprintf("%s close %s: --force", c.Tool("winluks.exe"), v.Letter)
+			closer = c.Spawn(command, c.Tool("f6_close.txt"))
 
 			time.Sleep(time.Duration(round) * 100 * time.Millisecond)
 		}
@@ -240,33 +244,34 @@ func testRemovalRacingForcedClose(c *harness.Ctx, v *harness.Volume) {
 	}
 }
 
-func explorerClose(c *harness.Ctx) {
+func testExplorerClose(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "f11", Size: 64 * MiB})
 
 	// Closing from Session 0 while Explorer displays the drive.
-	explorerOn(c, v.Letter, "service")
+	openExplorer(c, v.Letter, "service")
 
 	rc, out := c.Winluks("close "+v.Letter+":", vm.WinluksOpts{})
 
 	c.Expect(rc == 0, "closing from Session 0 with Explorer open failed (rc=%d):\n%s", rc, out)
 
-	held := explorerHandles(c, v.Letter)
+	held := countExplorerHandles(c, v.Letter)
 
 	c.Expect(held == 0, "Explorer still holds %d handle(s) on closed drive (-1: unknown)", held)
 
 	// Closing from the interactive user desktop.
 	v.Mount()
-	explorerOn(c, v.Letter, "desktop")
+	openExplorer(c, v.Letter, "desktop")
 
 	outFile := c.Tool("f11_close.txt")
-	rc, err := c.Guest.RunInteractive(fmt.Sprintf("%s close %s: > %s 2>&1", c.Tool("winluks.exe"), v.Letter, outFile), true, 5*time.Minute)
+	command := fmt.Sprintf("%s close %s: > %s 2>&1", c.Tool("winluks.exe"), v.Letter, outFile)
+	rc, err := c.Guest.RunInteractive(command, true, 5*time.Minute)
 
 	c.Must(err, "closing from desktop")
 	c.Expect(rc == 0, "closing from desktop with Explorer open failed (rc=%d):\n%s", rc, c.ReadText(outFile))
 	c.ExpectNoneOpen("volume remained open after desktop close")
 }
 
-func pagefile(c *harness.Ctx) {
+func testPagefile(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "f10", Size: 128 * MiB})
 	out := c.RunPS(fmt.Sprintf("& %s pagefile %s 64", c.Tool("fsx.exe"), v.Path("pagefile.sys")), 0).Stdout
 

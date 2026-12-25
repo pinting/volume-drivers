@@ -27,116 +27,117 @@ func init() {
 }
 
 func testCardSwap(c *harness.Ctx) {
-	testSameCard(c)
+	checkSameCard(c)
+	checkOtherCard(c, "E21 without a partition table", false)
+	checkOtherCard(c, "E21 with partitions", true)
+}
 
-	src := e4source(c, ext4img.Opts{SmallFiles: 20, NoXattr: true}, "swap")
+// checkOtherCard: card 0, which has the folder only0, is swapped for card 1, which has only1.
+func checkOtherCard(c *harness.Ctx, what string, partitioned bool) {
+	var cards [2]string
 
-	for _, partitioned := range []bool{false, true} {
-		what := "E21 without a partition table"
+	for i := range cards {
+		cards[i] = makeCard(c, i, partitioned)
+	}
 
-		if partitioned {
-			what = "E21 with partitions"
-		}
+	letter := attachCard(c, cards[0])
+	run := func(script string) {
+		c.MustRunPS(harness.RenderPS(script, map[string]string{"l": letter}), time.Minute)
+	}
 
-		var cards [2]string
+	run(`[IO.File]::WriteAllText('{{l}}:\kept.txt', 'kept')
+Write-VolumeCache {{l}}
+[IO.File]::WriteAllBytes('{{l}}:\late.bin', (New-Object byte[] 3000000))`)
 
-		for i := range cards {
-			p := mkfsExt4(c, fmt.Sprintf("card%d", i), src, 64)
+	// a handle that stays open over the swap, and data nobody flushed
+	holder := c.HoldFile(letter + `:\big5m`)
 
-			runDebugfs(c, p.img, fmt.Sprintf("mkdir only%d", i))
-			expectClean(c, p.img, what)
+	run(`[IO.File]::WriteAllBytes('{{l}}:\later.bin', (New-Object byte[] 3000000)); mkdir {{l}}:\late | Out-Null`)
+	c.Must(c.VM.ChangeMedium("e21", cards[1]), "%s: swapping the card", what)
 
-			cards[i] = p.img
+	var list string
 
-			if partitioned {
-				cards[i] = wrapMBR(c, fmt.Sprintf("e21_%d", i), p, 512)
+	wait.Until(time.Minute, time.Second, func() bool {
+		list = c.RunPS(fmt.Sprintf(`cmd /c dir /b %s:\ 2>&1 | Out-String`, letter), time.Minute).Stdout
 
-				os.Remove(p.img)
-			}
+		return strings.Contains(list, "only1")
+	})
 
-			defer os.Remove(cards[i])
-		}
+	c.Expect(strings.Contains(list, "only1") && !strings.Contains(list, "only0"),
+		"%s: the second card's files don't show:\n%s", what, list)
 
-		disk := c.Attach("e21", cards[0], harness.DiskOpts{Removable: true})
-		letter := ext4fs.WaitLetter(c.Guest, disk, time.Minute)
+	c.Guest.Kill(holder)
+	c.RunPS(fmt.Sprintf(`fsutil volume dismount %s: 2>&1 | Out-String`, letter), time.Minute)
+	c.Detach("e21")
 
-		c.Expect(letter != "", "%s: no drive letter:\n%s", what, ext4fs.ReadLog(c.Guest))
-		c.MustRunPS(fmt.Sprintf(`[IO.File]::WriteAllText('%[1]s:\kept.txt', 'kept'); Write-VolumeCache %[1]s; [IO.File]::WriteAllBytes('%[1]s:\late.bin', (New-Object byte[] 3000000))`, letter), time.Minute)
-
-		// a handle that stays open over the swap, and data nobody flushed
-		holder := c.HoldFile(letter + `:\big5m`)
-
-		c.MustRunPS(fmt.Sprintf(`[IO.File]::WriteAllBytes('%[1]s:\later.bin', (New-Object byte[] 3000000)); mkdir %[1]s:\late | Out-Null`, letter), time.Minute)
-		c.Must(c.VM.ChangeMedium("e21", cards[1]), "%s: swapping the card", what)
-
-		var list string
-
-		wait.Until(time.Minute, time.Second, func() bool {
-			list = c.RunPS(fmt.Sprintf(`cmd /c dir /b %s:\ 2>&1 | Out-String`, letter), time.Minute).Stdout
-
-			return strings.Contains(list, "only1")
-		})
-
-		c.Expect(strings.Contains(list, "only1") && !strings.Contains(list, "only0"), "%s: the second card's files don't show:\n%s", what, list)
-		c.Guest.Kill(holder)
-		c.RunPS(fmt.Sprintf(`fsutil volume dismount %s: 2>&1 | Out-String`, letter), time.Minute)
-		c.Detach("e21")
-
-		for i, card := range cards {
-			img := card
-
-			if partitioned {
-				img = singlePartition(c, card, "E21")
-
-				defer os.Remove(img)
-			}
-
-			e2fsck(c, img, "-p")
-			expectClean(c, img, fmt.Sprintf("%s: card %d", what, i))
-
-			tree := hostManifest(c, img, 512)
-
-			c.Expect(tree[fmt.Sprintf("only%d", i)] != nil && tree[fmt.Sprintf("only%d", 1-i)] == nil, "%s: card %d has the other's files", what, i)
-			c.Expect((tree["kept.txt"] != nil) == (i == 0), "%s: card %d: kept.txt is on the wrong card", what, i)
-		}
+	for i, card := range cards {
+		checkCard(c, fmt.Sprintf("%s: card %d", what, i), card, i, partitioned)
 	}
 }
 
-// testSameCard has the disk want its medium verified under writes, as Windows' disk driver does
-// after a request to a USB stick timed out: the volume stays, and loses nothing. Then the card is
-// taken out and put back.
-func testSameCard(c *harness.Ctx) {
-	p := mkfsExt4(c, "e21s", "", 128)
+func makeCard(c *harness.Ctx, number int, partitioned bool) string {
+	source := prepareSource(c, ext4img.Opts{SmallFiles: 20, NoXattr: true}, "swap")
+	part := makePartition(c, fmt.Sprintf("card%d", number), source, 64)
 
-	defer os.Remove(p.img)
+	changeWithDebugfs(c, part.image, fmt.Sprintf("mkdir only%d", number))
+	checkClean(c, part.image, "E21: a new card")
 
-	disk := c.Attach("e21", p.img, harness.DiskOpts{Removable: true})
+	if !partitioned {
+		return part.image
+	}
+
+	disk := wrapMBR(c, fmt.Sprintf("e21_%d", number), part, 512)
+
+	os.Remove(part.image)
+
+	return disk
+}
+
+// attachCard puts a card into the reader, and returns the drive letter.
+func attachCard(c *harness.Ctx, card string) string {
+	disk := c.Attach("e21", card, harness.DiskOpts{Removable: true})
 	letter := ext4fs.WaitLetter(c.Guest, disk, time.Minute)
 
 	c.Expect(letter != "", "E21: no drive letter:\n%s", ext4fs.ReadLog(c.Guest))
-	fs.LoadVerifydisk(c, disk)
 
-	out := c.Tool("e21_fsx.txt")
-	writer := c.Spawn(fmt.Sprintf("%s fsx %s:\\fsx.bin %d 1000000 8388608 %s", c.Tool("fsx.exe"), letter, c.Seed, c.Tool("e21_model.bin")), out)
+	return letter
+}
 
-	time.Sleep(4 * time.Second)
+// checkCard checks that a card is consistent and has its own files only.
+func checkCard(c *harness.Ctx, what, card string, number int, partitioned bool) {
+	img := card
 
-	for i := 0; i < 12; i++ {
-		fs.VerifyWanted(c, "same")
-		time.Sleep(time.Second)
-		c.Expect(c.Guest.Alive(writer), "E21: fsx stopped (medium check %d): %s", i, fs.FsxVerdict(c.ReadText(out)))
+	if partitioned {
+		img = extractPartition(c, card, what)
 	}
 
-	c.Guest.Kill(writer)
+	repair(c, img, "-p")
+	checkClean(c, img, what)
 
-	log := ext4fs.ReadLog(c.Guest)
-	checks := strings.Count(log, "it's the same one")
+	tree := readHostTree(c, img, 512)
+	own, other := tree[fmt.Sprintf("only%d", number)], tree[fmt.Sprintf("only%d", 1-number)]
 
-	c.Logf("E21: the medium was looked at %d time(s)", checks)
-	c.Expect(checks >= 6, "E21: the medium was looked at %d time(s) only:\n%s", checks, log)
+	c.Expect(own != nil && other == nil, "%s has the other's files", what)
+	c.Expect((tree["kept.txt"] != nil) == (number == 0), "%s: kept.txt is on the wrong card", what)
+	os.Remove(img)
+	os.Remove(card)
+}
 
-	c.MustRunPS(fmt.Sprintf(`[IO.File]::WriteAllText('%[1]s:\kept.txt', 'kept'); Write-VolumeCache %[1]s`, letter), time.Minute)
-	c.Must(c.VM.ChangeMedium("e21", p.img), "E21: taking the card out and putting it back")
+// checkSameCard has the disk want its medium verified under writes, as Windows' disk driver does
+// after a request to a USB stick timed out: the volume stays, and loses nothing. Then the card is
+// taken out and put back.
+func checkSameCard(c *harness.Ctx) {
+	card := makePartition(c, "e21s", "", 128).image
+	letter := attachCard(c, card)
+	vars := map[string]string{"l": letter}
+
+	fs.LoadVerifyFilter(c, c.DiskNumber("e21"))
+	checkVerifiedCard(c, letter)
+
+	script := harness.RenderPS(`[IO.File]::WriteAllText('{{l}}:\kept.txt', 'kept'); Write-VolumeCache {{l}}`, vars)
+
+	c.MustRunPS(script, time.Minute)
+	c.Must(c.VM.ChangeMedium("e21", card), "E21: taking the card out and putting it back")
 
 	var text string
 
@@ -146,13 +147,43 @@ func testSameCard(c *harness.Ctx) {
 		return text == "kept"
 	})
 
-	c.Expect(text == "kept", "E21: the file isn't there on the card that was put back: %q\n%s", text, ext4fs.ReadLog(c.Guest))
-	c.MustRunPS(fmt.Sprintf(`[IO.File]::WriteAllText('%[1]s:\after.txt', 'after'); Write-VolumeCache %[1]s`, letter), time.Minute)
+	c.Expect(text == "kept",
+		"E21: the file isn't there on the card that was put back: %q\n%s", text, ext4fs.ReadLog(c.Guest))
+
+	script = harness.RenderPS(`[IO.File]::WriteAllText('{{l}}:\after.txt', 'after'); Write-VolumeCache {{l}}`, vars)
+
+	c.MustRunPS(script, time.Minute)
 	c.Detach("e21")
-	e2fsck(c, p.img, "-p")
-	expectClean(c, p.img, "E21: the same card")
+	repair(c, card, "-p")
+	checkClean(c, card, "E21: the same card")
 
-	tree := hostManifest(c, p.img, 512)
+	tree := readHostTree(c, card, 512)
 
-	c.Expect(tree["kept.txt"] != nil && tree["after.txt"] != nil, "E21: files are missing on the card that was put back")
+	c.Expect(tree["kept.txt"] != nil && tree["after.txt"] != nil,
+		"E21: files are missing on the card that was put back")
+
+	os.Remove(card)
+}
+
+func checkVerifiedCard(c *harness.Ctx, letter string) {
+	output := c.Tool("e21_fsx.txt")
+	command := fmt.Sprintf(`%s fsx %s:\fsx.bin %d 1000000 8388608 %s`, c.Tool("fsx.exe"), letter, c.Seed, c.Tool("e21_model.bin"))
+	writer := c.Spawn(command,
+		output)
+
+	time.Sleep(4 * time.Second)
+
+	for i := range 12 {
+		fs.RequestVerify(c, "same")
+		time.Sleep(time.Second)
+		c.Expect(c.Guest.Alive(writer), "E21: fsx stopped (medium check %d): %s", i, fs.FindVerdict(c.ReadText(output)))
+	}
+
+	c.Guest.Kill(writer)
+
+	log := ext4fs.ReadLog(c.Guest)
+	checks := strings.Count(log, "it's the same one")
+
+	c.Logf("E21: the medium was looked at %d time(s)", checks)
+	c.Expect(checks >= 6, "E21: the medium was looked at %d time(s) only:\n%s", checks, log)
 }

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
@@ -20,7 +19,7 @@ func init() {
 	harness.Register(harness.Test{
 		ID:      "F14",
 		Name:    "ifstest",
-		Run:     ifstest,
+		Run:     testIfsTest,
 		Reboots: true,
 		Title:   "Microsoft HLK IfsTest (every group, storage-logo settings), differential against plain disk; chkdsk and host checker consistent",
 	})
@@ -33,7 +32,7 @@ const (
 	ifsRestarts = 3
 )
 
-var ifsDriverDevice = map[string]string{
+var ifsDevices = map[string]string{
 	"ntfs":  `\Ntfs`,
 	"exfat": `\exfat`,
 	"ext4":  `\Device\WinExt4`,
@@ -41,110 +40,9 @@ var ifsDriverDevice = map[string]string{
 }
 
 //go:embed ifstest.ps1
-var ifsRunPS string
+var ifsScript string
 
-var (
-	ifsTestRE   = regexp.MustCompile(`\+TEST\+(\w+)\s*:`)
-	ifsStatusRE = regexp.MustCompile(`Status-Test: (\w+):(\w+)`)
-	ifsFieldRE  = regexp.MustCompile(`^(\w[\w ]*?)\s*:(.*)$`)
-)
-
-func ifsLastStarted(text string) string {
-	m := ifsStatusRE.FindAllStringSubmatch(text, -1)
-
-	if len(m) == 0 {
-		return ""
-	}
-
-	return m[len(m)-1][1] + ":" + m[len(m)-1][2]
-}
-
-// ifsParse parses IfsTest's ntlog output into the worst severity observed per Group:Test.
-func ifsParse(text string) Outcomes {
-	rank := map[string]int{"PASS": 0, "WARN": 1, "BLOCK": 2, "FAIL": 3}
-	sevState := map[string]string{
-		"SEV1": "FAIL", "SEV2": "FAIL", "SEV3": "FAIL",
-		"ABORT": "FAIL", "BLOCK": "BLOCK", "WARN": "WARN",
-	}
-
-	res := Outcomes{}
-	cur := ""
-	var sev string
-	var lines []string
-	inEntry := false
-
-	set := func(key, state, detail string) {
-		res[key] = Outcome{OK: state == "PASS" || state == "WARN", State: state, Detail: detail}
-	}
-
-	finish := func() {
-		if !inEntry {
-			return
-		}
-
-		inEntry = false
-		fields := map[string]string{}
-
-		for _, l := range lines {
-			if m := ifsFieldRE.FindStringSubmatch(l); m != nil {
-				fields[strings.TrimSpace(m[1])] = strings.TrimSpace(m[2])
-			}
-		}
-
-		key := cur
-
-		if g, ok := fields["Group"]; ok {
-			if t, ok := fields["Test"]; ok && g != t {
-				key = g + ":" + t
-			}
-		}
-
-		if key == "" {
-			return
-		}
-
-		state := sevState[sev]
-		old := res[key].State
-
-		if old == "" {
-			old = "PASS"
-		}
-
-		if state != "" && rank[state] > rank[old] {
-			set(key, state, report.Head(strings.Join(strings.Fields(strings.Join(lines, " ")), " "), 400))
-		}
-	}
-
-	for _, line := range strings.Split(strings.ReplaceAll(text, "\r", ""), "\n") {
-		if loc := ifsTestRE.FindStringSubmatchIndex(line); loc != nil {
-			finish()
-
-			kind := line[loc[2]:loc[3]]
-
-			if t := ifsStatusRE.FindStringSubmatch(line); t != nil {
-				cur = t[1] + ":" + t[2]
-
-				if _, ok := res[cur]; !ok {
-					set(cur, "PASS", "")
-				}
-			} else if _, ok := sevState[kind]; ok {
-				inEntry, sev, lines = true, kind, []string{line[loc[1]:]}
-			}
-		} else if inEntry {
-			if strings.HasPrefix(line, "WDKTUID") {
-				finish()
-			} else {
-				lines = append(lines, line)
-			}
-		}
-	}
-
-	finish()
-
-	return res
-}
-
-func ifstest(c *harness.Ctx) {
+func testIfsTest(c *harness.Ctx) {
 	kit := c.FetchSuite("fetch-ifstest.sh", "ifstest/kit/ntlog.dll")
 
 	c.Must(c.Guest.PushTree(filepath.Dir(kit), ifsGuest), "pushing IfsTest kit")
@@ -157,78 +55,84 @@ Set-Location '{{dir}}'
 
 	c.Must(c.VM.Reboot(), "rebooting for IfsTest setup")
 
-	drv, ok := ifsDriverDevice[c.FS.Name()]
-
-	if !ok {
-		drv = `\` + c.FS.Windows()
-	}
-
-	regressions := differential(c, "ifstest", 2*GiB, func(v *harness.Volume) Outcomes {
-		return runIfsTestOnVolume(c, v, drv)
+	regressions := runDifferential(c, "ifstest", 2*GiB, func(v *harness.Volume) Outcomes {
+		return runIfsTest(c, v, ifsDevices[c.FS.Name()])
 	})
 
 	c.Expect(len(regressions) == 0, "IfsTest tests passing on plain disk fail under %s (logs in %s):\n%s",
 		c.Enc.Name(), c.Work, strings.Join(regressions[:min(40, len(regressions))], "\n"))
 }
 
-func runIfsTestOnVolume(c *harness.Ctx, v *harness.Volume, driverDev string) Outcomes {
-	tag := strings.ToLower(c.Test.ID) + "_" + v.Enc.Name()
-	t0 := time.Now()
-	res := Outcomes{}
+// runIfsTest runs all of IfsTest on a volume. A test that hangs is left out of another run.
+func runIfsTest(c *harness.Ctx, v *harness.Volume, device string) Outcomes {
+	started := time.Now()
+
 	var hung []string
 
-	for attempt := 0; ; attempt++ {
-		var excl []string
+	outcomes, stalled := runIfsTestWithout(c, v, device, hung)
 
-		for _, k := range hung {
-			excl = append(excl, "-t", k[strings.Index(k, ":")+1:])
-		}
+	for stalled != "" && len(hung) < ifsRestarts {
+		c.Logf("ifstest on %s:: %s stalled for %s; restarting without it", v.Letter, stalled, ifsStall)
 
-		script := harness.RenderPS(ifsRunPS, map[string]string{
-			"dir":      ifsGuest,
-			"tag":      tag,
-			"letter":   v.Letter,
-			"args":     fmt.Sprintf(ifsArgs, driverDev),
-			"excl":     strings.Join(excl, " "),
-			"stallmin": fmt.Sprint(int(ifsStall.Minutes())),
-			"ms":       fmt.Sprint(3 * 3600 * 1000),
-		})
-
-		r := c.RunPS(script, 3*time.Hour+10*time.Minute)
-		text := c.ReadText(ifsGuest + `\` + tag + ".log")
-		_ = os.WriteFile(c.Path(fmt.Sprintf("%s_ifstest%d.log", tag, attempt)), []byte(text), 0o644)
-		res = ifsParse(text)
-
-		if strings.Contains(r.Stdout, "IFSTEST STALLED") && attempt < ifsRestarts {
-			last := ifsLastStarted(text)
-
-			c.Expect(last != "", "ifstest on %s: stalled before starting any test", v.Letter)
-			c.Logf("ifstest on %s:: %s stalled for %s; restarting without it", v.Letter, last, ifsStall)
-
-			hung = append(hung, last)
-
-			continue
-		}
-
-		c.Expect(strings.Contains(r.Stdout, "IFSTEST EXIT"), "ifstest on %s: did not finish: %s %s",
-			v.Letter, r.Stdout, report.Head(r.Stderr, 500))
-
-		break
+		hung = append(hung, stalled)
+		outcomes, stalled = runIfsTestWithout(c, v, device, hung)
 	}
 
-	for _, k := range hung {
-		res[k] = Outcome{State: "HUNG", Detail: fmt.Sprintf("no progress for %s", ifsStall)}
+	c.Expect(stalled == "", "ifstest on %s: %s stalled, after %s", v.Letter, stalled, strings.Join(hung, ", "))
+
+	for _, test := range hung {
+		outcomes[test] = Outcome{State: "HUNG", Detail: fmt.Sprintf("no progress for %s", ifsStall)}
 	}
 
 	counts := map[string]int{}
 
-	for _, o := range res {
-		counts[o.State]++
+	for _, outcome := range outcomes {
+		counts[outcome.State]++
 	}
 
 	c.Logf("ifstest on %s (%s:): %d tests in %.0f s: PASS %d, WARN %d, BLOCK %d, FAIL %d, HUNG %d",
-		v.Enc.Name(), v.Letter, len(res), time.Since(t0).Seconds(),
+		v.Enc.Name(), v.Letter, len(outcomes), time.Since(started).Seconds(),
 		counts["PASS"], counts["WARN"], counts["BLOCK"], counts["FAIL"], counts["HUNG"])
 
-	return res
+	return outcomes
+}
+
+// runIfsTestWithout runs the tests but for some ("Group:Test"). It returns the results and the test that hung, if one
+// did.
+func runIfsTestWithout(c *harness.Ctx, v *harness.Volume, device string, excluded []string) (Outcomes, string) {
+	var options []string
+
+	for _, test := range excluded {
+		_, name, _ := strings.Cut(test, ":")
+		options = append(options, "-t", name)
+	}
+
+	tag := strings.ToLower(c.Test.ID) + "_" + v.Enc.Name()
+	result := c.RunPS(harness.RenderPS(ifsScript, map[string]string{
+		"dir":      ifsGuest,
+		"tag":      tag,
+		"letter":   v.Letter,
+		"args":     fmt.Sprintf(ifsArgs, device),
+		"excl":     strings.Join(options, " "),
+		"stallmin": fmt.Sprint(int(ifsStall.Minutes())),
+		"ms":       fmt.Sprint((3 * time.Hour).Milliseconds()),
+	}), 3*time.Hour+10*time.Minute)
+
+	log := c.ReadText(ifsGuest + `\` + tag + ".log")
+
+	c.Must(os.WriteFile(c.Path(fmt.Sprintf("%s_ifstest%d.log", tag, len(excluded))), []byte(log), 0o644),
+		"keeping IfsTest's log")
+
+	if strings.Contains(result.Stdout, "IFSTEST STALLED") {
+		last := findLastStarted(log)
+
+		c.Expect(last != "", "ifstest on %s: stalled before starting any test", v.Letter)
+
+		return parseIfsTest(log), last
+	}
+
+	c.Expect(strings.Contains(result.Stdout, "IFSTEST EXIT"), "ifstest on %s: did not finish: %s %s",
+		v.Letter, result.Stdout, report.Head(result.Stderr, 500))
+
+	return parseIfsTest(log), ""
 }

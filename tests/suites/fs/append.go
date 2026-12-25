@@ -15,21 +15,26 @@ func init() {
 	harness.Register(harness.Test{
 		ID:   "F26",
 		Name: "append",
-		Run:  sharedAppend,
+		Run:  testAppend,
 		Title: "eight writers append to one file, each through a handle of its own, as programs that share a log: cached, " +
 			"write-through and unbuffered; no record is lost, torn or out of order",
 	})
 }
 
-func sharedAppend(c *harness.Ctx) {
-	v := c.NewVolume(harness.VolumeSpec{ID: "f26", Size: 384 * MiB, NVMe: fsxOnNVMe(c)})
+func testAppend(c *harness.Ctx) {
+	v := c.NewVolume(harness.VolumeSpec{ID: "f26", Size: 384 * MiB, NVMe: canUseNVMe(c)})
 
-	for round := 0; round < 3; round++ {
+	for round := range 3 {
 		for _, mode := range []struct {
 			name    string
 			records int
-		}{{"cached", 4000}, {"through", 300}, {"direct", 500}} {
-			out := c.RunPS(fmt.Sprintf("%s append %s 8 %d %s", c.Tool("fsx.exe"), v.Path("log_"+mode.name+".bin"), mode.records, mode.name), 10*time.Minute).Stdout
+		}{
+			{name: "cached", records: 4000},
+			{name: "through", records: 300},
+			{name: "direct", records: 500},
+		} {
+			command := fmt.Sprintf("%s append %s 8 %d %s", c.Tool("fsx.exe"), v.Path("log_"+mode.name+".bin"), mode.records, mode.name)
+			out := c.RunPS(command, 10*time.Minute).Stdout
 
 			c.Expect(strings.Contains(out, "APPEND_OK"), "F26 round %d, %s: %s", round, mode.name, out)
 		}

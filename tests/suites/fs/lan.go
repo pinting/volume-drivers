@@ -15,14 +15,14 @@ func init() {
 	harness.Register(harness.Test{
 		ID:   "F34",
 		Name: "lan",
-		Run:  sharedFolder,
+		Run:  testLAN,
 		Title: "a folder shared in the network (SMB), used through the share and locally at the same time: either side reads what the " +
 			"other wrote, new files are announced, robocopy and a SQLite database work through it, and oplocks make others wait",
 	})
 }
 
-func sharedFolder(c *harness.Ctx) {
-	v := c.NewVolume(harness.VolumeSpec{ID: "f34", Size: 1024 * MiB, NVMe: fsxOnNVMe(c)})
+func testLAN(c *harness.Ctx) {
+	v := c.NewVolume(harness.VolumeSpec{ID: "f34", Size: 1024 * MiB, NVMe: canUseNVMe(c)})
 	const share = `\\localhost\wllan`
 	dir := v.Path("shared")
 
@@ -64,5 +64,5 @@ New-SmbShare -Name wllan -Path '{{dir}}' -FullAccess Everyone | Out-Null
 }`, map[string]string{"dir": dir, "share": share}))
 
 	unshare()
-	settled(c, v)
+	checkSettled(c, v)
 }

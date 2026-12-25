@@ -19,7 +19,7 @@ func init() {
 	harness.Register(harness.Test{
 		ID:    "S1",
 		Name:  "soak",
-		Run:   soak,
+		Run:   testSoak,
 		Bench: true, // long: runs only when --only names it
 		Title: "soak: SOAK_MINUTES=20 of daily use from four parallel jobs (robocopy of a 1,500-file tree, a 256 MiB " +
 			"file copied in and out, small-file churn, appends with write-through flushes), every copy verified by hash; " +
@@ -32,12 +32,13 @@ var soakScript string
 
 var soakResult = regexp.MustCompile(`SOAK (\w+) rounds=(\d+) errors=(\d+)`)
 
-// soak keeps a volume busy the way a working day does, for minutes rather than the seconds
+// testSoak keeps a volume busy the way a working day does, for minutes rather than the seconds
 // of the other tests, with every job checking what it wrote.
-func soak(c *harness.Ctx) {
+func testSoak(c *harness.Ctx) {
 	minutes := harness.GetEnvInt("SOAK_MINUTES", 20)
 	v := c.NewVolume(harness.VolumeSpec{ID: "s1", Size: 1536 * MiB, NVMe: true, Label: "SOAK"})
-	r := c.RunPS(fmt.Sprintf("$V = '%s:'; $Minutes = %d\n%s", v.Letter, minutes, soakScript), time.Duration(minutes+30)*time.Minute)
+	script := fmt.Sprintf("$V = '%s:'; $Minutes = %d\n%s", v.Letter, minutes, soakScript)
+	r := c.RunPS(script, time.Duration(minutes+30)*time.Minute)
 	out := r.Stdout + r.Stderr
 
 	c.Logf("soak output:\n%s", report.Tail(out, 4000))
@@ -49,7 +50,8 @@ func soak(c *harness.Ctx) {
 	for _, m := range found {
 		rounds, _ := strconv.Atoi(m[2])
 
-		c.Expect(rounds > 0 && m[3] == "0", "soak job %s: %s rounds, %s errors:\n%s", m[1], m[2], m[3], report.Tail(out, 3000))
+		c.Expect(rounds > 0 && m[3] == "0",
+			"soak job %s: %s rounds, %s errors:\n%s", m[1], m[2], m[3], report.Tail(out, 3000))
 	}
 
 	c.Expect(!strings.Contains(out, "Exception"), "soak: a job failed:\n%s", report.Tail(out, 3000))

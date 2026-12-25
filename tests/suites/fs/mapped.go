@@ -19,24 +19,25 @@ func init() {
 	harness.Register(harness.Test{
 		ID:    "F31",
 		Name:  "mapped-deleted",
-		Run:   mappedDeleted,
+		Run:   testMappedDeleted,
 		Title: "a file that a program has mapped is deleted or replaced: the program still sees its data, and the space is free again once it's done",
 	})
 
 	harness.Register(harness.Test{
 		ID:    "F32",
 		Name:  "pulled-while-read",
-		Run:   pulledWhileRead,
+		Run:   testPulledWhileRead,
 		Title: "a USB disk pulled out again and again while programs open and read its files: Windows goes on, and the files are all there",
 	})
 }
 
 var mappedStep = regexp.MustCompile(`(?m)^(.+): error (\d+), (\d+) of \d+ pages of the view wrong, (\d+) other files wrong`)
 
-func mappedDeleted(c *harness.Ctx) {
-	v := c.NewVolume(harness.VolumeSpec{ID: "f31", Size: 700 * MiB, NVMe: fsxOnNVMe(c)})
-	before := freeSpace(c, v)
-	out := c.RunPS(fmt.Sprintf("%s mapped %s 2>&1 | Out-String", c.Tool("shared.exe"), v.Path("")), 10*time.Minute).Stdout
+func testMappedDeleted(c *harness.Ctx) {
+	v := c.NewVolume(harness.VolumeSpec{ID: "f31", Size: 700 * MiB, NVMe: canUseNVMe(c)})
+	before := readFreeSpace(c, v)
+	command := fmt.Sprintf("%s mapped %s 2>&1 | Out-String", c.Tool("shared.exe"), v.Path(""))
+	out := c.RunPS(command, 10*time.Minute).Stdout
 
 	c.Logf("F31:\n%s", strings.TrimSpace(out))
 
@@ -65,31 +66,39 @@ func mappedDeleted(c *harness.Ctx) {
 		patience = time.Second
 	}
 
-	freed := wait.Until(patience, 5*time.Second, func() bool { return freeSpace(c, v) > before-8*MiB })
+	freed := wait.Until(patience, 5*time.Second, func() bool { return readFreeSpace(c, v) > before-8*MiB })
 
-	c.Expect(freed || c.FS.Name() == "ntfs", "F31: %d MiB of the deleted files' space aren't free after 3 minutes", (before-freeSpace(c, v))/MiB)
-	settled(c, v)
+	c.Expect(freed || c.FS.Name() == "ntfs",
+		"F31: %d MiB of the deleted files' space aren't free after 3 minutes", (before-readFreeSpace(c, v))/MiB)
+
+	checkSettled(c, v)
 }
 
-func freeSpace(c *harness.Ctx, v *harness.Volume) int64 {
-	n, err := strconv.ParseInt(strings.TrimSpace(c.MustRunPS(fmt.Sprintf("([IO.DriveInfo]'%s:').AvailableFreeSpace", v.Letter), time.Minute)), 10, 64)
+func readFreeSpace(c *harness.Ctx, v *harness.Volume) int64 {
+	script := fmt.Sprintf("([IO.DriveInfo]'%s:').AvailableFreeSpace", v.Letter)
+	n, err := strconv.ParseInt(strings.TrimSpace(c.MustRunPS(script, time.Minute)), 10, 64)
 
 	c.Must(err, "reading the free space")
 
 	return n
 }
 
-// pulledWhileRead: made after WinBtrfs froze Windows like this once. A volume's first cached read has the cache
+// testPulledWhileRead: made after WinBtrfs froze Windows like this once. A volume's first cached read has the cache
 // manager ask for the volume's name, with the file's locks held, while the disk's removal waited for those and held
 // the lock that the name needed. The window is narrow: this test never hit it with that driver.
-func pulledWhileRead(c *harness.Ctx) {
+func testPulledWhileRead(c *harness.Ctx) {
 	const files, rounds = 200, 12
 	rng := rand.New(rand.NewPCG(c.Seed, 32))
 	v := c.NewVolume(harness.VolumeSpec{ID: "f32", Size: 512 * MiB})
 
-	c.MustRunPS(fmt.Sprintf(`for ($i = 0; $i -lt %d; $i++) { [IO.File]::WriteAllText("%s:\f$i", "file $i".PadRight(5000)) }`, files, v.Letter), 2*time.Minute)
+	script := fmt.Sprintf(`for ($i = 0; $i -lt %d; $i++) { [IO.File]::WriteAllText("%s:\f$i", "file $i".PadRight(5000)) }`, files, v.Letter)
+
+	c.MustRunPS(script, 2*time.Minute)
 	v.Remount()
-	c.Spawn(fmt.Sprintf(`%s readers %s %d 1 %d`, c.Tool("shared.exe"), v.Path(""), files, rounds*30), c.Tool("readers.txt"))
+
+	command := fmt.Sprintf(`%s readers %s %d 1 %d`, c.Tool("shared.exe"), v.Path(""), files, rounds*30)
+
+	c.Spawn(command, c.Tool("readers.txt"))
 
 	defer c.RunPS("Stop-Process -Name shared -Force -ErrorAction SilentlyContinue", time.Minute)
 
@@ -107,5 +116,5 @@ for ($i = 0; $i -lt %d; $i++) { try { if ([IO.File]::ReadAllText("%s:\f$i") -ne 
 "lost $lost"`, files, v.Letter), 2*time.Minute))
 
 	c.Expect(out == "lost 0", "F32: after %d removals (of %d files): %s", rounds, files, out)
-	settled(c, v)
+	checkSettled(c, v)
 }

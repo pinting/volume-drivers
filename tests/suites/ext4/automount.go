@@ -5,13 +5,12 @@ package ext4
 
 import (
 	"fmt"
+	"maps"
 	"os"
-	"time"
 
 	"volume-drivers.test/internal/common/image"
 	"volume-drivers.test/internal/common/pattern"
 	"volume-drivers.test/internal/harness"
-	"volume-drivers.test/internal/runtime/vm"
 	"volume-drivers.test/internal/targets/fs/ext4img"
 )
 
@@ -24,120 +23,140 @@ func init() {
 	})
 }
 
+// diskLayout is a way to put file systems on a disk.
 type diskLayout struct {
-	name         string
-	build        func(diskPath string) error
-	opts         harness.DiskOpts
-	expected     map[int]ext4img.Tree // partition number -> expected manifest
-	verifyReplug bool
-}
-
-// diskParts are partitions with these file systems, for an MBR (of type typ) or a GPT.
-func diskParts(typ byte, parts ...ext4Part) (out []image.Part) {
-	for _, p := range parts {
-		out = append(out, image.Part{Source: p.img, Size: p.size, MBR: typ, GPT: "8300"})
-	}
-
-	return out
+	name   string
+	opts   harness.DiskOpts
+	build  func(disk string) error
+	want   map[int]ext4img.Tree // by partition
+	replug bool                 // look at it again after a replug
 }
 
 func testAutomount(c *harness.Ctx) {
-	src := e4source(c, ext4img.Opts{SmallFiles: 20, NoXattr: true}, "small")
-	partA := mkfsExt4(c, "e1a", src, 64)
-	partB := mkfsExt4(c, "e1b", src, 48, "-b", "1024")
+	source := prepareSource(c, ext4img.Opts{SmallFiles: 20, NoXattr: true}, "small")
+	first := makePartition(c, "e1a", source, 64)
+	second := makePartition(c, "e1b", source, 48, "-b", "1024")
+	other := partition{name: "other", image: c.Path("e1_other.img"), size: 8 << 20}
 
-	defer os.Remove(partA.img)
-	defer os.Remove(partB.img)
+	c.Must(os.WriteFile(other.image, pattern.Bytes(c.Seed, 61, int(other.size)), 0o644), "writing non-ext4 partition")
 
-	wantA := hostManifest(c, partA.img, 512)
-	wantB := hostManifest(c, partB.img, 512)
+	for i, layout := range listLayouts(c, first, second, other) {
+		checkLayout(c, fmt.Sprintf("e1%c", 'a'+i), layout)
+	}
 
-	nonExt4 := c.Path("e1_other.img")
+	for _, part := range []partition{first, second, other} {
+		os.Remove(part.image)
+	}
+}
 
-	c.Must(os.WriteFile(nonExt4, pattern.Bytes(c.Seed, 61, 8<<20), 0o644), "writing non-ext4 partition")
+func listLayouts(c *harness.Ctx, first, second, other partition) []diskLayout {
+	wantFirst, wantSecond := readHostTree(c, first.image, 512), readHostTree(c, second.image, 512)
+	onlyFirst := map[int]ext4img.Tree{1: wantFirst}
 
-	defer os.Remove(nonExt4)
-
-	otherPart := ext4Part{name: "other", img: nonExt4, size: 8 << 20}
-
-	a, b, other := partA, partB, otherPart
-	mbr := func(typ byte, sector int) func(string) error {
-		return func(d string) error {
-			_, err := image.CreateMBRDisk(d, diskParts(typ, a), diskSizeFor([]ext4Part{a}), sector)
+	buildMBR := func(mbrType byte, sector int) func(string) error {
+		return func(disk string) error {
+			_, err := image.CreateMBRDisk(disk, listParts(mbrType, first), getDiskSize(first), sector)
 
 			return err
 		}
 	}
 
-	whole := func(d string) error { return image.CopyRegion(a.img, 0, d, 0, a.size, true) }
-	layouts := []diskLayout{
-		{name: "MBR 0x83", verifyReplug: true, build: mbr(0x83, 512), expected: map[int]ext4img.Tree{1: wantA}},
-		{name: "GPT Linux (two ext4 + one non-ext4)", verifyReplug: true, expected: map[int]ext4img.Tree{1: wantA, 3: wantB},
-			build: func(d string) error {
-				_, err := image.CreateGPTDisk(d, diskParts(0x83, a, other, b), diskSizeFor([]ext4Part{a, b, other}))
+	buildGPT := func(disk string) error {
+		_, err := image.CreateGPTDisk(disk, listParts(0, first, other, second), getDiskSize(first, other, second))
 
-				return err
-			}},
-		{name: "MBR logical partitions", expected: map[int]ext4img.Tree{1: wantB, 3: wantA},
-			build: func(d string) error {
-				_, err := image.CreateLogicalDisk(d, diskParts(0x83, b, other, a), diskSizeFor([]ext4Part{a, b, other})+4*image.MiB, 512)
-
-				return err
-			}},
-		{name: "ext4 in basic-data partition (MBR 0x07)", build: mbr(0x07, 512), expected: map[int]ext4img.Tree{1: wantA}},
-		{name: "partitionless fixed disk", build: whole, expected: map[int]ext4img.Tree{0: wantA}},
-		{name: "partitionless removable disk (superfloppy)", opts: harness.DiskOpts{Removable: true}, build: whole,
-			expected: map[int]ext4img.Tree{1: wantA}},
-		{name: "4Kn sectors, MBR 0x83", opts: harness.DiskOpts{Sector: 4096}, build: mbr(0x83, 4096), expected: map[int]ext4img.Tree{1: wantA}},
+		return err
 	}
 
-	for i, layout := range layouts {
-		verifyAutomountLayout(c, fmt.Sprintf("e1%c", 'a'+i), layout)
+	buildLogical := func(disk string) error {
+		size := getDiskSize(first, other, second) + 4*image.MiB
+		_, err := image.CreateLogicalDisk(disk, listParts(0x83, second, other, first), size, 512)
+
+		return err
+	}
+
+	buildWhole := func(disk string) error {
+		return image.CopyRegion(first.image, 0, disk, 0, first.size, true)
+	}
+
+	return []diskLayout{
+		{
+			name:   "MBR 0x83",
+			build:  buildMBR(0x83, 512),
+			want:   onlyFirst,
+			replug: true,
+		},
+		{
+			name:   "GPT Linux (two ext4 + one non-ext4)",
+			build:  buildGPT,
+			want:   map[int]ext4img.Tree{1: wantFirst, 3: wantSecond},
+			replug: true,
+		},
+		{
+			name:  "MBR logical partitions",
+			build: buildLogical,
+			want:  map[int]ext4img.Tree{1: wantSecond, 3: wantFirst},
+		},
+		{
+			name:  "ext4 in basic-data partition (MBR 0x07)",
+			build: buildMBR(0x07, 512),
+			want:  onlyFirst,
+		},
+		{
+			name:  "partitionless fixed disk",
+			build: buildWhole,
+			want:  map[int]ext4img.Tree{0: wantFirst},
+		},
+		{
+			name:  "partitionless removable disk (superfloppy)",
+			opts:  harness.DiskOpts{Removable: true},
+			build: buildWhole,
+			want:  onlyFirst,
+		},
+		{
+			name:  "4Kn sectors, MBR 0x83",
+			opts:  harness.DiskOpts{Sector: 4096},
+			build: buildMBR(0x83, 4096),
+			want:  onlyFirst,
+		},
 	}
 }
 
-func verifyAutomountLayout(c *harness.Ctx, id string, layout diskLayout) {
+func checkLayout(c *harness.Ctx, id string, layout diskLayout) {
 	disk := c.Path(id + ".disk")
 
 	os.Remove(disk)
-
-	defer os.Remove(disk)
-
 	c.Must(layout.build(disk), "%s: creating disk image", layout.name)
 
-	diskNum := c.Attach(id, disk, layout.opts)
-	vols := waitExt4Volumes(c, diskNum, len(layout.expected), layout.name)
+	letters := attachLayout(c, id, disk, layout, "")
 
+	if layout.replug {
+		pullDisk(c, id)
+
+		// MountMgr should remember assigned drive letters via the ext4 volume UUID.
+		again := attachLayout(c, id, disk, layout, " after replug")
+
+		c.Expect(maps.Equal(again, letters), "%s: remounted at %v, expected %v", layout.name, again, letters)
+	}
+
+	ejectDisk(c, id)
+	checkDisk(c, disk, layout.name, true)
+	c.DoneWith(disk)
+}
+
+// attachLayout attaches the disk, checks its volumes, and returns their letters by partition.
+func attachLayout(c *harness.Ctx, id, disk string, layout diskLayout, when string) map[int]string {
+	volumes := waitVolumes(c, c.Attach(id, disk, layout.opts), len(layout.want), layout.name+when)
 	letters := map[int]string{}
 
-	for part, want := range layout.expected {
-		vol, ok := vols[part]
+	for part, want := range layout.want {
+		volume, mounted := volumes[part]
 
-		c.Expect(ok, "%s: partition %d not mounted (got %v)", layout.name, part, vols)
+		c.Expect(mounted, "%s%s: partition %d not mounted (got %v)", layout.name, when, part, volumes)
 
-		letters[part] = vol.Letter()
+		letters[part] = volume.Letter()
 
-		expectManifest(c, fmt.Sprintf("%s part %d", layout.name, part), want, guestWalk(c, vol.Letter()+`:\`))
+		checkTree(c, fmt.Sprintf("%s part %d%s", layout.name, part, when), want, readGuestTree(c, volume.Letter()))
 	}
 
-	if layout.verifyReplug {
-		// MountMgr should remember assigned drive letters via the ext4 volume UUID.
-		c.Detach(id)
-		c.Must(c.Guest.WaitDiskGone(vm.GetSerial(id), time.Minute), "unplugging")
-
-		diskNum = c.Attach(id, disk, layout.opts)
-		replugged := waitExt4Volumes(c, diskNum, len(layout.expected), layout.name+" after replug")
-
-		for part, origLetter := range letters {
-			c.Expect(replugged[part].Letter() == origLetter,
-				"%s: partition %d remounted at %s:, expected %s:", layout.name, part, replugged[part].Letter(), origLetter)
-		}
-	}
-
-	for part, want := range layout.expected {
-		expectManifest(c, fmt.Sprintf("%s part %d final", layout.name, part), want, guestWalk(c, letters[part]+`:\`))
-	}
-
-	ejectAndDetach(c, id)
-	verifyAllClean(c, disk, layout.name, true)
+	return letters
 }

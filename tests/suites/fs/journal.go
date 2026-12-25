@@ -40,7 +40,8 @@ func StartJournal(c *harness.Ctx, v *harness.Volume, mode, dir string, seed uint
 
 // ExpectRunning fails the test if the program has stopped (call it right before the power cut).
 func (j *Journal) ExpectRunning() {
-	j.c.Expect(j.c.Guest.Alive(j.pid), "%s: fsx stopped before the power cut:\n%s", j.dir, report.Tail(j.c.ReadText(j.out), 1500))
+	j.c.Expect(j.c.Guest.Alive(j.pid),
+		"%s: fsx stopped before the power cut:\n%s", j.dir, report.Tail(j.c.ReadText(j.out), 1500))
 }
 
 // Check compares the directory with what the program had been told, the volume being mounted again.

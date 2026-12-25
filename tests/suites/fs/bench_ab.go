@@ -4,12 +4,9 @@
 package fs
 
 import (
-	"encoding/json"
-	"fmt"
 	"maps"
-	"os"
-	"path/filepath"
 	"slices"
+	"strconv"
 	"time"
 
 	"volume-drivers.test/internal/common/image"
@@ -20,7 +17,7 @@ func init() {
 	harness.Register(harness.Test{
 		ID:   "P2",
 		Name: "bench-ab",
-		Run:  benchAB,
+		Run:  testBenchAB,
 		SkipOn: func(fileSystem string, encrypted bool) string {
 			if fileSystem == "ntfs" && !encrypted {
 				return "plain NTFS is the reference itself"
@@ -38,82 +35,109 @@ func init() {
 // benchDisk is the size of the benchmarks' disks, which take all of it in memory: a file of 384 MiB is written over.
 const benchDisk = 960 * MiB
 
-// slowest is the part of plain NTFS' speed below which benchAB takes something for broken.
+// slowest is the part of plain NTFS' speed below which testBenchAB takes something for broken.
 const slowest = 0.1
 
-// benchAB compares a file system / encryption combination with plain NTFS, interleaving the
+// comparison is a metric's median on both file systems.
+type comparison struct {
+	Plain float64 `json:"plain_ntfs"`
+	This  float64 `json:"this"`
+	Ratio float64 `json:"ratio"`
+}
+
+// testBenchAB compares a file system / encryption combination with plain NTFS, interleaving the
 // runs: P1's columns are measured one after the other, and the buffered rows move with the
 // guest's memory state between them by more than the drivers differ.
-func benchAB(c *harness.Ctx) {
-	rounds := harness.GetEnvInt("AB_ROUNDS", 6)
-	v := c.NewVolume(harness.VolumeSpec{ID: "p2v", Size: benchDisk, NVMe: true, Label: "BENCH", Preallocate: true})
-	img := c.Path("p2p.img")
+func testBenchAB(c *harness.Ctx) {
+	v := c.NewVolume(harness.VolumeSpec{
+		ID:          "p2v",
+		Size:        benchDisk,
+		NVMe:        true,
+		Label:       "BENCH",
+		Preallocate: true,
+	})
 
-	c.Must(image.CreateSparse(img, benchDisk), "plain image")
-	c.Must(image.Preallocate(img), "preallocating the plain image")
+	plainImage, plainLetter := createPlainNTFS(c)
+	plain, this := map[string][]float64{}, map[string][]float64{}
 
-	disk := c.Attach("p2p", img, harness.DiskOpts{NVMe: true, NoDiscard: true})
-	pl := c.NextLetter()
-
-	c.MustRunPS(fmt.Sprintf(`$ErrorActionPreference='Stop'; Initialize-Disk -Number %d -PartitionStyle GPT; New-Partition -DiskNumber %d -UseMaximumSize -DriveLetter %s | Format-Volume -FileSystem NTFS -NewFileSystemLabel PLAIN -Confirm:$false | Out-Null`, disk, disk, pl), 5*time.Minute)
-
-	res := map[string]map[string][]float64{"plain": {}, "this": {}}
-
-	for i := 0; i < rounds; i++ {
-		order := []string{"plain", "this"}
-
-		if i%2 == 1 {
-			order = []string{"this", "plain"}
-		}
-
-		for _, which := range order {
-			l := pl
-
-			if which == "this" {
-				l = v.Letter
-			}
-
-			for k, f := range benchRun(c, l+":", 1) {
-				res[which][k] = append(res[which][k], f)
-			}
+	measure := func(letter string, into map[string][]float64) {
+		for metric, value := range runBench(c, letter+":", 1) {
+			into[metric] = append(into[metric], value)
 		}
 	}
 
-	out := map[string]map[string]float64{}
-
-	for _, k := range slices.Sorted(maps.Keys(res["plain"])) {
-		p, t := median(res["plain"][k]), median(res["this"][k])
-
-		if k == "runs" || p == 0 {
-			continue
+	for round := range harness.GetEnvInt("AB_ROUNDS", 6) {
+		if round%2 == 0 {
+			measure(plainLetter, plain)
+			measure(v.Letter, this)
+		} else {
+			measure(v.Letter, this)
+			measure(plainLetter, plain)
 		}
+	}
 
-		out[k] = map[string]float64{"plain_ntfs": p, "this": t, "ratio": t / p}
+	results := compareRuns(c, plain, this)
 
-		c.Logf("%-13s plain NTFS %12.1f  %s@%s %12.1f  ratio %.2f  (runs: %v / %v)", k, p, c.FS.Name(), c.Enc.Name(), t, t/p,
-			res["plain"][k], res["this"][k])
+	writeResults(c, "bench_ab_"+c.FS.Name()+"_"+c.Enc.Name()+".json", results)
 
+	for metric, result := range results {
 		// slower is one thing, unusable another: random writes on Btrfs once were at 0.03, getting slower with each
-		c.Expect(t/p >= slowest, "%s is at %.3f of plain NTFS", k, t/p)
+		c.Expect(result.Ratio >= slowest, "%s is at %.3f of plain NTFS", metric, result.Ratio)
 	}
 
-	b, _ := json.MarshalIndent(out, "", "  ")
-	path := filepath.Join(c.Env.Work, "bench_ab_"+c.FS.Name()+"_"+c.Enc.Name()+".json")
-
-	c.Must(os.WriteFile(path, b, 0o644), "writing %s", path)
 	c.Detach("p2p")
-	c.DoneWith(img)
+	c.DoneWith(plainImage)
 	v.Unplug()
 	v.Done()
 }
 
-// median returns 0 if there are no numbers.
-func median(xs []float64) float64 {
-	if len(xs) == 0 {
+// createPlainNTFS makes the volume to compare with, and returns its image and its letter.
+func createPlainNTFS(c *harness.Ctx) (string, string) {
+	path := c.Path("p2p.img")
+
+	c.Must(image.CreateSparse(path, benchDisk), "plain image")
+	c.Must(image.Preallocate(path), "preallocating the plain image")
+
+	letter := c.NextLetter()
+
+	c.MustRunPS(harness.RenderPS(`$ErrorActionPreference = 'Stop'
+Initialize-Disk -Number {{disk}} -PartitionStyle GPT
+New-Partition -DiskNumber {{disk}} -UseMaximumSize -DriveLetter {{l}} |
+    Format-Volume -FileSystem NTFS -NewFileSystemLabel PLAIN -Confirm:$false | Out-Null`, map[string]string{
+		"disk": strconv.Itoa(c.Attach("p2p", path, harness.DiskOpts{NVMe: true, NoDiscard: true})),
+		"l":    letter,
+	}), 5*time.Minute)
+
+	return path, letter
+}
+
+func compareRuns(c *harness.Ctx, plain, this map[string][]float64) map[string]comparison {
+	results := map[string]comparison{}
+
+	for _, metric := range slices.Sorted(maps.Keys(plain)) {
+		result := comparison{Plain: getMedian(plain[metric]), This: getMedian(this[metric])}
+
+		if metric == "runs" || result.Plain == 0 {
+			continue
+		}
+
+		result.Ratio = result.This / result.Plain
+		results[metric] = result
+
+		c.Logf("%-13s plain NTFS %12.1f  %s@%s %12.1f  ratio %.2f  (runs: %v / %v)", metric, result.Plain,
+			c.FS.Name(), c.Enc.Name(), result.This, result.Ratio, plain[metric], this[metric])
+	}
+
+	return results
+}
+
+// getMedian returns 0 if there are no numbers.
+func getMedian(numbers []float64) float64 {
+	if len(numbers) == 0 {
 		return 0
 	}
 
-	s := slices.Sorted(slices.Values(xs))
+	sorted := slices.Sorted(slices.Values(numbers))
 
-	return (s[(len(s)-1)/2] + s[len(s)/2]) / 2
+	return (sorted[(len(sorted)-1)/2] + sorted[len(sorted)/2]) / 2
 }

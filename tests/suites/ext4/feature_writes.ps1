@@ -20,7 +20,8 @@ TryOp { [IO.File]::AppendAllText("$work\f1.bin", 'appended') }
 TryOp { [IO.File]::WriteAllText("$work\a.txt", 'hello') }
 TryOp { Rename-Item "$work\a.txt" 'A.TXT' -ErrorAction Stop }
 TryOp { Move-Item "$work\A.TXT" "$work\d1\d2\d3\moved.txt" -ErrorAction Stop }
-TryOp { cmd /c mklink /H "$work\hard.bin" "$work\f4096.bin" | Out-Null; if ($LASTEXITCODE) { throw 'mklink /H' } }
+# (not mklink /H, which refuses every file system but NTFS, ReFS and CSVFS by its name)
+TryOp { fsutil hardlink create "$work\hard.bin" "$work\f4096.bin" | Out-Null; if ($LASTEXITCODE) { throw 'fsutil hardlink' } }
 TryOp { cmd /c mklink "$work\sym.txt" "d1\d2\d3\moved.txt" | Out-Null; if ($LASTEXITCODE) { throw 'mklink' } }
 TryOp {
     $f = [IO.File]::Open("$work\f65537.bin", 'Open', 'ReadWrite')
