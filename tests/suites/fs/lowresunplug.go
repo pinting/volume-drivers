@@ -4,7 +4,7 @@
 package fs
 
 import (
-	"math/rand"
+	"math/rand/v2"
 	"strings"
 	"time"
 
@@ -26,6 +26,38 @@ func init() {
 	})
 }
 
+// repeatRounds runs the rounds' script again and again on its own connection, until finish is called, which returns
+// all it printed. Errors are only part of that: the test's goroutine alone may fail the test.
+func repeatRounds(c *harness.Ctx, r *lrmRounds, seed int) (finish func(limit time.Duration) (out string, ended bool)) {
+	stop := make(chan struct{})
+	done := make(chan string, 1)
+	go func() {
+		var all strings.Builder
+		for k := 0; ; k++ {
+			res, err := c.G.PS(r.script(seed*100+k), 10*time.Minute)
+			all.WriteString(res.Stdout)
+			if err != nil {
+				all.WriteString("\nSCRIPT ERROR: " + err.Error() + "\n")
+			}
+			select {
+			case <-stop:
+				done <- all.String()
+				return
+			default:
+			}
+		}
+	}()
+	return func(limit time.Duration) (string, bool) {
+		close(stop)
+		select {
+		case out := <-done:
+			return out, true
+		case <-time.After(limit):
+			return "", false
+		}
+	}
+}
+
 // lowresUnplug pulls the disk out from under F21's rounds at a random moment, while allocations fail
 // at random, and plugs it in again. Each round first checks every file the earlier rounds left, so a
 // file that a pull left with another file's data or stale data shows; the host checks the file system
@@ -35,7 +67,7 @@ func lowresUnplug(c *harness.Ctx) {
 	c.WaitFaults()
 
 	r := newLRMRounds(c, v.Letter)
-	rng := rand.New(rand.NewSource(time.Now().UnixNano()))
+	rng := rand.New(rand.NewPCG(c.Seed, 25))
 	plugged, mounted := true, true
 	mounts, pulled := 0, 0
 
@@ -56,38 +88,12 @@ func lowresUnplug(c *harness.Ctx) {
 		}
 		mounts++
 
-		// the rounds' script runs again and again on its own connection until the disk is pulled; its
-		// errors are only logged (the main goroutine alone may fail the test)
-		stop := make(chan struct{})
-		done := make(chan string, 1)
-		go func(seed int) {
-			var all strings.Builder
-			for k := 0; ; k++ {
-				res, err := c.G.PS(r.script(seed*100+k), 10*time.Minute)
-				all.WriteString(res.Stdout)
-				if err != nil {
-					all.WriteString("\nSCRIPT ERROR: " + err.Error() + "\n")
-				}
-				select {
-				case <-stop:
-					done <- all.String()
-					return
-				default:
-				}
-			}
-		}(round)
-
-		delay := time.Duration(1000+rng.Intn(14000)) * time.Millisecond
+		finish := repeatRounds(c, r, round)
+		delay := time.Duration(1000+rng.IntN(14000)) * time.Millisecond
 		time.Sleep(delay)
 		v.Unplug()
-		close(stop)
-		var out string
-		select {
-		case out = <-done:
-		case <-time.After(10 * time.Minute):
-			c.Expect(false, "round %d: the rounds' script didn't end within 10 minutes of the disk's removal", round)
-			return
-		}
+		out, ended := finish(10 * time.Minute)
+		c.Expect(ended, "round %d: the rounds' script didn't end within 10 minutes of the disk's removal", round)
 		pulled++
 		c.Logf("round %d: the disk was pulled after %v, %d script run(s)", round, delay, strings.Count(out, "CHECKED (mounted)"))
 		plugged, mounted = false, false

@@ -126,16 +126,15 @@ if (-not (Select-String -LiteralPath $pth.FullName -SimpleMatch '{{dir}}\winfste
 
 	suites := []struct {
 		name string
-		min  int
 		run  func(*harness.Ctx, *harness.Volume) Outcomes
 	}{
-		{"winfsp-tests", 40, runWinfspTests},
-		{"winfstest", 200, runWinfstest},
-		{"winfsp-fsx", len(fsxRuns), runWinfspFsx},
+		{"winfsp-tests", runWinfspTests},
+		{"winfstest", runWinfstest},
+		{"winfsp-fsx", runWinfspFsx},
 	}
 	var problems []string
 	for _, s := range suites {
-		problems = append(problems, differential(c, s.name, GiB, minPass(c, s.min), func(v *harness.Volume) Outcomes {
+		problems = append(problems, differential(c, s.name, GiB, func(v *harness.Volume) Outcomes {
 			return s.run(c, v)
 		})...)
 	}

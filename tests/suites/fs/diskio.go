@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"volume-drivers.test/internal/common/report"
+	"volume-drivers.test/internal/common/wait"
 	"volume-drivers.test/internal/harness"
 	"volume-drivers.test/internal/targets/luks"
 )
@@ -85,22 +86,26 @@ func runDiskIOPass(c *harness.Ctx, v *harness.Volume, idx int, args string) stri
 	c.Must(err, "starting DiskIO")
 
 	var out string
-	for deadline := time.Now().Add(3*diskioSeconds*time.Second + 15*time.Minute); time.Now().Before(deadline); {
-		time.Sleep(10 * time.Second)
+	how := "didn't end in time"
+	wait.Until(3*diskioSeconds*time.Second+15*time.Minute, 5*time.Second, func() bool {
 		out = c.Text(outFile)
-		if strings.Contains(out, "Start Test: Butterfly") || strings.Contains(out, "Results:") || strings.Contains(out, "Unhandled Exception") {
-			break
+		switch {
+		case strings.Contains(out, "Start Test: Butterfly"):
+			how = "stopped at butterfly seeks"
+		case strings.Contains(out, "Results:"):
+			how = "ended"
+		case strings.Contains(out, "Unhandled Exception"):
+			how = "crashed"
+		default:
+			return false
 		}
-	}
+		return true
+	})
 	c.PS("Stop-Process -Name DiskIO -Force -ErrorAction SilentlyContinue", time.Minute)
 	// the test file of a DiskIO stopped at butterfly seeks stays: the next pass gets the space back
 	c.PS(fmt.Sprintf(`for ($i = 0; $i -lt 30; $i++) { Get-ChildItem '%s' -Filter 'testfile_*' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue; if (!(Get-ChildItem '%[1]s' -Filter 'testfile_*' -ErrorAction SilentlyContinue)) { break }; Start-Sleep 1 }`,
 		v.Path("dio")), 2*time.Minute)
 
-	how := "ended"
-	if strings.Contains(out, "Start Test: Butterfly") {
-		how = "stopped at butterfly seeks"
-	}
 	out = c.Text(outFile)
 	passed := strings.Count(out, "Result: Pass")
 	failed := diskioFailRE.FindAllString(out, -1)
@@ -121,7 +126,7 @@ func runDiskIOPass(c *harness.Ctx, v *harness.Volume, idx int, args string) stri
 		failed = append(failed, fmt.Sprintf("moved only %d bytes", moved))
 	}
 	if len(failed) > 0 || passed < 5 {
-		msg := fmt.Sprintf("%s: %d passed; %s", args, passed, strings.Join(failed[:min(10, len(failed))], " | "))
+		msg := fmt.Sprintf("%s: %s, %d passed; %s", args, how, passed, strings.Join(failed[:min(10, len(failed))], " | "))
 		if len(failed) == 0 {
 			msg += "\n" + report.Tail(out, 2500)
 		}

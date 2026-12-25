@@ -144,7 +144,7 @@ Set-Location '{{dir}}'
 		drv = `\` + c.FS.Windows()
 	}
 
-	regressions := differential(c, "ifstest", 2*GiB, minPass(c, 150), func(v *harness.Volume) Outcomes {
+	regressions := differential(c, "ifstest", 2*GiB, func(v *harness.Volume) Outcomes {
 		return runIfsTestOnVolume(c, v, drv)
 	})
 	c.Expect(len(regressions) == 0, "IfsTest tests passing on plain disk fail under %s (logs in %s):\n%s",
@@ -178,10 +178,7 @@ func runIfsTestOnVolume(c *harness.Ctx, v *harness.Volume, driverDev string) Out
 
 		if strings.Contains(r.Stdout, "IFSTEST STALLED") && attempt < ifsRestarts {
 			last := ifsLastStarted(text)
-			if last == "" {
-				c.Expect(false, "ifstest on %s: stalled before starting any test", v.Letter)
-				break
-			}
+			c.Expect(last != "", "ifstest on %s: stalled before starting any test", v.Letter)
 			c.Logf("ifstest on %s:: %s stalled for %s; restarting without it", v.Letter, last, ifsStall)
 			hung = append(hung, last)
 			continue

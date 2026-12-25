@@ -9,7 +9,6 @@ package ext4
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -67,13 +66,12 @@ func mkfsExt4(c *harness.Ctx, name, srcDir string, sizeMB int, extra ...string) 
 	img := c.Path("e4_" + name + ".img")
 	os.Remove(img)
 	c.Must(image.Sparse(img, int64(sizeMB)<<20), "creating sparse image %s", img)
-	args := append([]string{"-F", "-q", "-L", name}, extra...)
+	args := append([]string{"mkfs.ext4", "-F", "-q", "-L", name}, extra...)
 	if srcDir != "" {
 		args = append(args, "-d", srcDir)
 	}
-	args = append(args, img)
-	out, err := exec.Command("mkfs.ext4", args...).CombinedOutput()
-	c.Must(err, "mkfs.ext4 %s: %s", name, out)
+	_, err := hostexec.Must(nil, append(args, img)...)
+	c.Must(err, "making %s", name)
 	return ext4Part{name: name, img: img, size: int64(sizeMB) << 20}
 }
 
@@ -81,14 +79,14 @@ func runHostWalkScript(c *harness.Ctx, img, name, script string) {
 	path := c.Path(name + ".e4script")
 	c.Must(os.WriteFile(path, []byte(script), 0o644), "writing e4walk script %s", name)
 	defer os.Remove(path)
-	out, err := exec.Command(e4walker(c), "-w", img, "run", path).CombinedOutput()
-	c.Must(err, "e4walk script %s: %s", name, out)
+	_, err := hostexec.Must(nil, e4walker(c), "-w", img, "run", path)
+	c.Must(err, "e4walk script %s", name)
 }
 
 func runDebugfs(c *harness.Ctx, img string, cmds ...string) {
 	for _, cmd := range cmds {
-		out, err := exec.Command("debugfs", "-w", "-R", cmd, img).CombinedOutput()
-		c.Must(err, "debugfs %q on %s: %s", cmd, img, out)
+		_, err := hostexec.Must(nil, "debugfs", "-w", "-R", cmd, img)
+		c.Must(err, "changing %s", img)
 	}
 }
 
@@ -136,19 +134,9 @@ func wrapGPT(c *harness.Ctx, id string, parts []ext4Part, gptType string) string
 }
 
 func hostManifest(c *harness.Ctx, img string, sector int) ext4img.Tree {
-	args := []string{img, "walk"}
-	if sector > 512 {
-		args = []string{"-s", strconv.Itoa(sector), img, "walk"}
-	}
-	out, err := exec.Command(e4walker(c), args...).Output()
-	if err != nil {
-		msg := ""
-		if ee, ok := err.(*exec.ExitError); ok {
-			msg = string(ee.Stderr)
-		}
-		c.Fatalf("e4walk %s: %v\n%s", img, err, report.Tail(msg, 2000))
-	}
-	tree, err := ext4img.Parse(string(out))
+	r, err := hostexec.Must(nil, e4walker(c), "-s", strconv.Itoa(sector), img, "walk")
+	c.Must(err, "walking %s on the host", img)
+	tree, err := ext4img.Parse(string(r.Stdout))
 	c.Must(err, "parsing e4walk manifest for %s", img)
 	return tree
 }

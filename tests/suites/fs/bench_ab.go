@@ -6,11 +6,10 @@ package fs
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
-	"sort"
-	"strconv"
-	"strings"
+	"slices"
 	"time"
 
 	"volume-drivers.test/internal/common/image"
@@ -19,9 +18,15 @@ import (
 
 func init() {
 	harness.Register(harness.Test{
-		ID:    "P2",
-		Name:  "bench-ab",
-		Run:   benchAB,
+		ID:   "P2",
+		Name: "bench-ab",
+		Run:  benchAB,
+		SkipOn: func(fileSystem string, encrypted bool) string {
+			if fileSystem == "ntfs" && !encrypted {
+				return "plain NTFS is the reference itself"
+			}
+			return ""
+		},
 		Bench: true,
 		Title: "benchmark against plain NTFS in the same VM state: fsbench alternating between this volume and plain NTFS " +
 			"on an identical 960 MiB NVMe disk (AB_ROUNDS=6 rounds, order swapped every round); medians and ratios in " +
@@ -39,10 +44,6 @@ const slowest = 0.1
 // runs: P1's columns are measured one after the other, and the buffered rows move with the
 // guest's memory state between them by more than the drivers differ.
 func benchAB(c *harness.Ctx) {
-	if c.FS.Name() == "ntfs" && !c.Enc.Encrypted() {
-		c.Logf("plain NTFS is the reference itself")
-		return
-	}
 	rounds := harness.EnvInt("AB_ROUNDS", 6)
 	v := c.NewVolume(harness.VolumeSpec{ID: "p2v", Size: benchDisk, NVMe: true, Label: "BENCH", Preallocate: true})
 	img := c.Path("p2p.img")
@@ -62,34 +63,14 @@ func benchAB(c *harness.Ctx) {
 			if which == "this" {
 				l = v.Letter
 			}
-			r := c.PS(fmt.Sprintf(`& '%s' '%s:' 1 2>&1`, c.Tool("fsbench.exe"), l), 30*time.Minute)
-			for _, line := range strings.Split(r.Stdout, "\n") {
-				if !strings.Contains(line, "RESULT") {
-					continue
-				}
-				for _, kv := range benchKV.FindAllStringSubmatch(line, -1) {
-					f, _ := strconv.ParseFloat(kv[2], 64)
-					res[which][kv[1]] = append(res[which][kv[1]], f)
-				}
+			for k, f := range benchRun(c, l+":", 1) {
+				res[which][k] = append(res[which][k], f)
 			}
 		}
 	}
-	med := func(xs []float64) float64 {
-		s := append([]float64(nil), xs...)
-		sort.Float64s(s)
-		if len(s) == 0 {
-			return 0
-		}
-		return (s[(len(s)-1)/2] + s[len(s)/2]) / 2
-	}
-	var keys []string
-	for k := range res["plain"] {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
 	out := map[string]map[string]float64{}
-	for _, k := range keys {
-		p, t := med(res["plain"][k]), med(res["this"][k])
+	for _, k := range slices.Sorted(maps.Keys(res["plain"])) {
+		p, t := median(res["plain"][k]), median(res["this"][k])
 		if k == "runs" || p == 0 {
 			continue
 		}
@@ -106,4 +87,13 @@ func benchAB(c *harness.Ctx) {
 	c.DoneWith(img)
 	v.Unplug()
 	v.Done()
+}
+
+// median returns 0 if there are no numbers.
+func median(xs []float64) float64 {
+	if len(xs) == 0 {
+		return 0
+	}
+	s := slices.Sorted(slices.Values(xs))
+	return (s[(len(s)-1)/2] + s[len(s)/2]) / 2
 }

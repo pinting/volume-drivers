@@ -183,26 +183,31 @@ func (g *Guest) WaitExit(pid int, limit time.Duration) error {
 	return err
 }
 
-// HoldOpen starts a process that holds a file open (sharing read/write); returns its PID.
-func (g *Guest) HoldOpen(path string, d time.Duration) (int, error) {
-	// it says when it has the file (.NET Framework's File.Open refuses device paths: raw volumes are held with
-	// blktest hold)
-	held := fmt.Sprintf(`%s\held-%d.txt`, g.ToolDir, time.Now().UnixNano())
-	pid, err := g.Spawn(fmt.Sprintf(`powershell -NoProfile -Command "try { $f=[IO.File]::Open('%s','OpenOrCreate','ReadWrite','ReadWrite') } catch { exit 3 }; Set-Content '%s' held; Start-Sleep %d"`,
-		path, held, int(d.Seconds())))
+// Hold starts a program that keeps something open for up to an hour, as the PowerShell statements in script do (which
+// have single quotes only), and returns its pid once it does. (.NET Framework's File.Open refuses device paths: raw
+// volumes are held with blktest hold.)
+func (g *Guest) Hold(script string) (int, error) {
+	said := fmt.Sprintf(`%s\held-%d.txt`, g.ToolDir, time.Now().UnixNano())
+	pid, err := g.Spawn(fmt.Sprintf(`cmd /c powershell -NoProfile -Command "$ErrorActionPreference = 'Stop'; %s; 'HELD'; Start-Sleep 3600" > %s 2>&1`, script, said))
 	if err != nil {
 		return 0, err
 	}
-	ended := false
+	var text string
 	wait.Until(time.Minute, 100*time.Millisecond, func() bool {
-		ended = !g.Alive(pid)
-		return ended || g.Text(held) != ""
+		ended := !g.Alive(pid)
+		text = g.Text(said)
+		return ended || strings.Contains(text, "HELD")
 	})
-	if ended || g.Text(held) == "" {
+	if !strings.Contains(text, "HELD") {
 		g.Kill(pid)
-		return 0, fmt.Errorf("couldn't open %s to hold it", path)
+		return 0, fmt.Errorf("%s: %s", script, report.Tail(text, 1000))
 	}
 	return pid, nil
+}
+
+// OpenShared is the statement for Hold that opens a file for reading and writing, and shares it.
+func OpenShared(path string) string {
+	return `$f = [IO.File]::Open(` + Quote(path) + `, 'OpenOrCreate', 'ReadWrite', 'ReadWrite')`
 }
 
 // SHA256 hashes a guest file (opened sharing everything, so files in use can be hashed).
@@ -288,11 +293,15 @@ func (g *Guest) diskNumber(serial string) (int, bool) {
 }
 
 // WaitDiskGone waits for a disk to disappear.
-func (g *Guest) WaitDiskGone(serial string, timeout time.Duration) {
-	wait.Until(timeout, 250*time.Millisecond, func() bool {
-		_, there := g.diskNumber(serial)
-		return !there
+func (g *Guest) WaitDiskGone(serial string, timeout time.Duration) error {
+	gone := wait.Until(timeout, 250*time.Millisecond, func() bool {
+		// (an answer, not the lack of one: a guest that doesn't answer still has the disk)
+		return strings.TrimSpace(g.Out(fmt.Sprintf("@(Get-Disk | Where-Object SerialNumber -like '*%s*').Count", serial), time.Minute)) == "0"
 	})
+	if !gone {
+		return fmt.Errorf("disk %s is still there after %s", serial, timeout)
+	}
+	return nil
 }
 
 // EnableWriteCache: Windows turns the device write cache off on USB disks ("quick

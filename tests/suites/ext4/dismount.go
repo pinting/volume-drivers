@@ -4,10 +4,10 @@
 package ext4
 
 import (
-	"bytes"
 	"encoding/binary"
 	"fmt"
 	"os"
+	"slices"
 	"time"
 
 	"volume-drivers.test/internal/harness"
@@ -47,9 +47,8 @@ func testDismountWithOpenUnlinkedFile(c *harness.Ctx, opt string) {
 	c.Expect(rc == 0, "%s: fsutil volume dismount: %s", what, out)
 	// the disk goes before anything mounts the volume again and tidies up
 	c.Detach("e17")
-	c.G.WaitDiskGone(vm.SerialOf("e17"), time.Minute)
+	c.Must(c.G.WaitDiskGone(vm.SerialOf("e17"), time.Minute), "unplugging")
 	c.G.Kill(holder)
-	time.Sleep(2 * time.Second)
 	verifyAllClean(c, disk, what, false)
 }
 
@@ -65,8 +64,7 @@ func testRawWriteToLockedVolume(c *harness.Ctx, how string) {
 	c.PS(fmt.Sprintf(`1..200 | %% { [IO.File]::WriteAllText("%s:\f$_.txt", "x" * 5000) }`, letter), time.Minute)
 	e4test(c, "RAW_OK", fmt.Sprintf(`rawwrite %s: %s`, letter, how), 2*time.Minute)
 	c.Detach("e17raw")
-	c.G.WaitDiskGone(vm.SerialOf("e17raw"), time.Minute)
-	time.Sleep(2 * time.Second)
+	c.Must(c.G.WaitDiskGone(vm.SerialOf("e17raw"), time.Minute), "unplugging")
 
 	f, err := os.Open(disk)
 	c.Must(err, "opening %s", disk)
@@ -77,7 +75,6 @@ func testRawWriteToLockedVolume(c *harness.Ctx, how string) {
 	got := make([]byte, 1<<20)
 	_, err = f.ReadAt(got, int64(binary.LittleEndian.Uint32(mbr[0x1be+8:]))*512)
 	c.Must(err, "reading %s", disk)
-	if i := bytes.IndexFunc(got, func(r rune) bool { return r != 0x5a }); i >= 0 {
-		c.Expect(false, "%s: byte %d of the volume was overwritten", what, i)
-	}
+	i := slices.IndexFunc(got, func(b byte) bool { return b != 0x5a })
+	c.Expect(i < 0, "%s: byte %d of the volume was overwritten", what, i)
 }

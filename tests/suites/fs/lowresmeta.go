@@ -132,75 +132,79 @@ func (r *lrmRounds) summary(mounts, rounds int) {
 // Verifier fails allocations for, and the harness mounts and dismounts the volume between rounds
 // (taking the disk offline and online) where F21 opens and closes a container.
 func lowresMetaPlain(c *harness.Ctx) {
+	const rounds = 40
 	// the volume is made and mounted first: the simulation starts failing allocations a minute
 	// after the boot that turned it on
 	v := c.NewVolume(harness.VolumeSpec{ID: "lowresplain", Size: 160 * MiB})
 	c.WaitFaults()
 
-	r := newLRMRounds(c, v.Letter)
-	mounted, mounts := true, 0
-	// what Windows shows of the volume (after a failed mount or dismount)
-	view := func() string {
-		return c.PS(fmt.Sprintf(`
+	r := &lrmPlain{lrmRounds: newLRMRounds(c, v.Letter), v: v}
+	mounts := 0
+	for round := range rounds {
+		if round > 0 && !r.mount(round) {
+			continue
+		}
+		mounts++
+		c.Logf("round %d: mounted", round)
+		r.run(round)
+		r.unmount(round)
+	}
+	r.summary(mounts, rounds)
+
+	// at the end: what the failures left checks out once more, after a mount (allocations still fail)
+	mounted := wait.Until(5*time.Minute, 0, func() bool { return r.mount(1000) })
+	c.Expect(mounted, "the volume could not be mounted at the end")
+	r.run(1000)
+	r.unmount(1000)
+	v.HostCheck()
+}
+
+// lrmPlain are the rounds on a plain disk, whose mounts and dismounts may fail too.
+type lrmPlain struct {
+	*lrmRounds
+	v *harness.Volume
+}
+
+// view is what Windows shows of the volume, after a failed mount or dismount.
+func (r *lrmPlain) view() string {
+	return r.c.PS(fmt.Sprintf(`
 Add-Type -Namespace LRM -Name Dev -MemberDefinition '[DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern uint QueryDosDevice(string name, System.Text.StringBuilder target, int max);'
 $sb = New-Object System.Text.StringBuilder 1024
 "--- %[1]s: -> " + $(if ([LRM.Dev]::QueryDosDevice('%[1]s:', $sb, 1024)) { $sb.ToString() } else { "(none)" })
 "--- Win32_Volume"; Get-CimInstance Win32_Volume | Format-Table -AutoSize DriveLetter,FileSystem,Label,DeviceID | Out-String -Width 200
 "--- disk %[2]d"; Get-Disk -Number %[2]d | Format-List Number,OperationalStatus,IsOffline | Out-String
 "--- partitions"; Get-Partition -DiskNumber %[2]d -ErrorAction SilentlyContinue | Format-Table -AutoSize PartitionNumber,DriveLetter,Size,AccessPaths | Out-String -Width 300
-"--- fltmc"; fltmc volumes`, v.Letter, v.Disk), 2*time.Minute).Stdout
+"--- fltmc"; fltmc volumes`, r.v.Letter, r.v.Disk), 2*time.Minute).Stdout
+}
+
+func (r *lrmPlain) mount(round int) bool {
+	err := r.v.TryMount()
+	if err == nil {
+		return true
 	}
+	r.failures.add("mount", err.Error())
+	r.c.Logf("round %d: mount failed (%s); the guest shows:\n%s", round, report.Head(err.Error(), 1500), r.view())
 	// a mount that failed leaves the disk online, maybe without a drive letter: the disk goes offline
 	// by its number (a user's eject), so the next mount is the disk's arrival again
-	offline := func() {
-		c.PS(fmt.Sprintf("Set-Disk -Number %d -IsOffline $true", v.Disk), 5*time.Minute)
-	}
-	unmount := func(round int) {
-		logged := false
-		err := wait.Tries(30, 2*time.Second, func() error {
-			err := v.TryUnmount()
-			if err != nil {
-				r.failures.add("unmount", err.Error())
-				if !logged {
-					c.Logf("round %d: dismount failed (%v); the guest shows:\n%s", round, err, view())
-					logged = true
-				}
-			}
-			return err
-		})
-		if err != nil {
-			r.failures.log(c)
-		}
-		c.Expect(err == nil, "round %d: the volume could not be dismounted in 30 attempts: %v", round, err)
-	}
+	r.c.PS(fmt.Sprintf("Set-Disk -Number %d -IsOffline $true", r.v.Disk), 5*time.Minute)
+	return false
+}
 
-	for round := 0; round < 40; round++ {
-		if !mounted {
-			if err := v.TryMount(); err != nil {
-				r.failures.add("mount", err.Error())
-				c.Logf("round %d: mount failed (%s); the guest shows:\n%s", round, report.Head(err.Error(), 1500), view())
-				offline()
-				continue
-			}
-		}
-		mounts++
-		c.Logf("round %d: mounted", round)
-		r.run(round)
-		unmount(round)
-		mounted = false
-	}
-	r.summary(mounts, 40)
-
-	// at the end: what the failures left checks out once more, after a mount (allocations still fail)
-	err := wait.Tries(20, 0, func() error {
-		err := v.TryMount()
+func (r *lrmPlain) unmount(round int) {
+	logged := false
+	err := wait.Tries(30, 2*time.Second, func() error {
+		err := r.v.TryUnmount()
 		if err != nil {
-			offline()
+			r.failures.add("unmount", err.Error())
+			if !logged {
+				r.c.Logf("round %d: dismount failed (%v); the guest shows:\n%s", round, err, r.view())
+				logged = true
+			}
 		}
 		return err
 	})
-	c.Expect(err == nil, "mounting the volume at the end: %v", err)
-	r.run(1000)
-	unmount(1000)
-	v.HostCheck()
+	if err != nil {
+		r.failures.log(r.c)
+	}
+	r.c.Expect(err == nil, "round %d: the volume could not be dismounted in 30 attempts: %v", round, err)
 }

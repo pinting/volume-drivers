@@ -10,6 +10,7 @@ import (
 
 	"volume-drivers.test/internal/common/image"
 	"volume-drivers.test/internal/common/pattern"
+	"volume-drivers.test/internal/common/wait"
 	"volume-drivers.test/internal/harness"
 	"volume-drivers.test/internal/targets/luks"
 )
@@ -74,8 +75,8 @@ func testReadOnlyMounts(c *harness.Ctx, v *harness.Volume, sums image.Tree) {
 	}
 }
 
+// testTrimPropagation deletes a large file with TRIM refused, then allowed, and looks at what reaches the disk.
 func testTrimPropagation(c *harness.Ctx, v *harness.Volume, sums image.Tree) {
-	trimmer := c.FS.Caps().Trim
 	for _, allow := range []bool{false, true} {
 		diskNum := c.Attach("f9", v.Image, harness.DiskOpts{NVMe: true})
 		args := "--letter " + v.Letter
@@ -86,10 +87,30 @@ func testTrimPropagation(c *harness.Ctx, v *harness.Volume, sums image.Tree) {
 		st := c.Status()
 		c.Expect(strings.Contains(st, "discards") == allow, "status discards mismatch (want %v):\n%s", allow, st)
 
-		bs0, err := c.VM.BlockStats("f9")
-		c.Must(err, "block stats")
+		unmaps, zeros, trims := trimmedByDelete(c, v, allow)
+		c.ExpectChkdsk(v.Letter)
+		c.Expect(c.SHA(v.Path("big.bin")) == sums["big.bin"], "big.bin damaged by TRIM")
+		c.Close(v.Letter + ":")
+		c.Detach("f9")
+		zeros = zeroBlocks(c, v) - zeros
+		c.Logf("TRIM allow=%v: %d requests passed down, %d unmaps, %d more zero blocks of 4 KiB", allow, trims, unmaps, zeros)
 
-		c.MustPS(harness.RenderPS(`
+		if !allow {
+			c.Expect(trims == 0, "passed %d TRIM requests down while discards disallowed", trims)
+			c.Expect(unmaps == 0 && zeros <= 0, "TRIM reached disk while discards disallowed")
+		} else if c.FS.Caps().Trim { // (others don't TRIM what is deleted)
+			c.Expect(trims > 0, "discards allowed but 0 TRIM requests passed down")
+			c.Expect(zeros >= 64*MiB/4096/2, "deleted file blocks were not discarded (%d more zero blocks)", zeros)
+		}
+	}
+}
+
+// trimmedByDelete writes 64 MiB, deletes them and waits for the TRIM: how many unmaps reached the disk, how many
+// blocks were zero before the delete, and how many requests WinLUKS passed down.
+func trimmedByDelete(c *harness.Ctx, v *harness.Volume, allow bool) (unmaps, zerosBefore int64, trims int) {
+	before, err := c.VM.BlockStats("f9")
+	c.Must(err, "block stats")
+	c.MustPS(harness.RenderPS(`
 $buf = New-Object byte[] 1048576
 (New-Object Random 5).NextBytes($buf)
 $f = [IO.File]::Create('{{path}}')
@@ -97,50 +118,29 @@ for ($i = 0; $i -lt 64; $i++) { $f.Write($buf, 0, $buf.Length) }
 $f.Flush($true)
 $f.Close()
 `, map[string]string{"path": v.Path("trimme.bin")}), 10*time.Minute)
+	zerosBefore = zeroBlocks(c, v)
+	c.MustPS(fmt.Sprintf(`Remove-Item %s`, v.Path("trimme.bin")), 2*time.Minute)
 
-		z0, err := image.ZeroBlocks(v.Image, luks.DataOffset)
-		c.Must(err, "counting zero blocks before delete")
-
-		c.MustPS(fmt.Sprintf(`Remove-Item %s`, v.Path("trimme.bin")), 2*time.Minute)
-
-		wait := 45 * time.Second
-		if allow && trimmer {
-			wait = 2 * time.Minute
-		}
-		trims := 0
-		for deadline := time.Now().Add(wait); time.Now().Before(deadline); {
-			time.Sleep(5 * time.Second)
-			trims = luks.TrimCount(c.Status())
-			if allow && trims > 0 {
-				time.Sleep(10 * time.Second)
-				break
-			}
-		}
-
-		bs1, err := c.VM.BlockStats("f9")
-		c.Must(err, "block stats")
-		c.ExpectChkdsk(v.Letter)
-		c.Expect(c.SHA(v.Path("big.bin")) == sums["big.bin"], "big.bin damaged by TRIM")
-		c.Close(v.Letter + ":")
-		c.Detach("f9")
-
-		z1, err := image.ZeroBlocks(v.Image, luks.DataOffset)
-		c.Must(err, "counting zero blocks after delete")
-		c.Logf("TRIM allow=%v: %d requests passed down, unmaps %d -> %d, zero 4 KiB blocks %d -> %d",
-			allow, trims, bs0.UnmapOperations, bs1.UnmapOperations, z0, z1)
-
-		switch {
-		case !allow:
-			c.Expect(trims == 0, "passed %d TRIM requests down while discards disallowed", trims)
-			c.Expect(bs1.UnmapOperations == bs0.UnmapOperations && z1 <= z0,
-				"TRIM reached disk while discards disallowed")
-		case trimmer:
-			c.Expect(trims > 0, "discards allowed but 0 TRIM requests passed down")
-			c.Expect(z1-z0 >= 64*MiB/4096/2, "deleted file blocks were not discarded (%d -> %d zero blocks)", z0, z1)
-		default:
-			c.Logf("%s does not auto-TRIM on delete: skipping block-zeroing check", c.FS.Windows())
-		}
+	patience := 45 * time.Second
+	if allow && c.FS.Caps().Trim {
+		patience = 2 * time.Minute
 	}
+	if wait.Until(patience, 5*time.Second, func() bool {
+		trims = luks.TrimCount(c.Status())
+		return trims > 0
+	}) {
+		time.Sleep(10 * time.Second) // for the rest of them
+		trims = luks.TrimCount(c.Status())
+	}
+	after, err := c.VM.BlockStats("f9")
+	c.Must(err, "block stats")
+	return after.UnmapOperations - before.UnmapOperations, zerosBefore, trims
+}
+
+func zeroBlocks(c *harness.Ctx, v *harness.Volume) int64 {
+	n, err := image.ZeroBlocks(v.Image, luks.DataOffset)
+	c.Must(err, "counting zero blocks")
+	return int64(n)
 }
 
 func testPersistentAllowDiscardsFlag(c *harness.Ctx, v *harness.Volume) {

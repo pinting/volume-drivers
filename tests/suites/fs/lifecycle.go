@@ -73,8 +73,7 @@ func closeSemantics(c *harness.Ctx) {
 }
 
 func testBusyCloseRefused(c *harness.Ctx, v *harness.Volume, keepHash string) {
-	holder, err := c.G.HoldOpen(v.Path("held.txt"), 10*time.Minute)
-	c.Must(err, "holding file open")
+	holder := c.HoldOpen(v.Path("held.txt"))
 	defer c.G.Kill(holder)
 
 	out := c.CloseRC(v.Letter+":", false, 4)
@@ -84,8 +83,7 @@ func testBusyCloseRefused(c *harness.Ctx, v *harness.Volume, keepHash string) {
 }
 
 func testForcedCloseUnderActiveWrites(c *harness.Ctx, v *harness.Volume, keepHash string) {
-	holder, err := c.G.HoldOpen(v.Path("held2.txt"), 10*time.Minute)
-	c.Must(err, "holding file open")
+	holder := c.HoldOpen(v.Path("held2.txt"))
 	defer c.G.Kill(holder)
 
 	wlog := c.Tool("f3_writer.log")
@@ -155,8 +153,7 @@ func removal(c *harness.Ctx) {
 	putFiles(c, v, files)
 
 	// Safe removal vetoed while a file is open.
-	holder, err := c.G.HoldOpen(v.Path("held.txt"), 10*time.Minute)
-	c.Must(err, "holding file open")
+	holder := c.HoldOpen(v.Path("held.txt"))
 	out := c.Eject("f6")
 	c.Expect(strings.Contains(out, "EJECT_VETOED"), "safe removal not vetoed with open file:\n%s", out)
 	c.Expect(strings.Contains(c.Status(), "active"), "volume closed despite vetoed removal")
@@ -173,8 +170,7 @@ func removal(c *harness.Ctx) {
 	// Surprise removal with an open handle, then replug and verify data intact.
 	v.Plug()
 	v.Mount()
-	holder, err = c.G.HoldOpen(v.Path("held2.txt"), 10*time.Minute)
-	c.Must(err, "holding file open")
+	holder = c.HoldOpen(v.Path("held2.txt"))
 	v.Unplug()
 	c.WaitNoneOpen(30*time.Second, "mounted volume not torn down after surprise removal")
 	c.G.Kill(holder)
@@ -222,7 +218,7 @@ func explorerClose(c *harness.Ctx) {
 	rc, out := c.Winluks("close "+v.Letter+":", vm.WinluksOpts{})
 	c.Expect(rc == 0, "closing from Session 0 with Explorer open failed (rc=%d):\n%s", rc, out)
 	held := explorerHandles(c, v.Letter)
-	c.Expect(held <= 0, "Explorer still holds %d handle(s) on closed drive", held)
+	c.Expect(held == 0, "Explorer still holds %d handle(s) on closed drive (-1: unknown)", held)
 
 	// Closing from the interactive user desktop.
 	v.Mount()
@@ -232,12 +228,11 @@ func explorerClose(c *harness.Ctx) {
 	c.Must(err, "closing from desktop")
 	c.Expect(rc == 0, "closing from desktop with Explorer open failed (rc=%d):\n%s", rc, c.Text(outFile))
 	c.ExpectNoneOpen("volume remained open after desktop close")
-	c.PS("Unregister-ScheduledTask -TaskName wlinteractive -Confirm:$false -ErrorAction SilentlyContinue", 0)
 }
 
 func pagefile(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "f10", Size: 128 * MiB})
 	out := c.PS(fmt.Sprintf("& %s pagefile %s 64", c.Tool("fsx.exe"), v.Path("pagefile.sys")), 0).Stdout
 	c.Expect(strings.Contains(out, "PAGEFILE_REFUSED"), "paging file allowed on unlocked volume:\n%s", out)
-	v.Unmount()
+	v.Finish()
 }

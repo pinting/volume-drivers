@@ -86,10 +86,7 @@ func wrongDevice(c *harness.Ctx, pw string) {
 			return
 		}
 		c.Logf("the plain disk changed (disk %d of %d)", try, tries)
-		if try == tries {
-			c.Expect(false, "a refused open changed the disk (%d of %d times)", try, tries)
-			return
-		}
+		c.Expect(try < tries, "a refused open changed the disk (%d of %d times)", try, tries)
 	}
 }
 
@@ -118,30 +115,47 @@ func btrfsDevice(c *harness.Ctx, pw string) {
 	c.Expect(after == before, "a refused open changed the Btrfs disk")
 }
 
+const (
+	unlockPayload = 16 * MiB
+	unicodePass   = "pässwörd ünïcødé 日本語 🔑"
+)
+
 func unlock(c *harness.Ctx) {
-	const payload = 16 * MiB
 	seed := c.Seed + 2
-	base := c.PatternContainer("l2_base", luks.Default(), payload, seed)
+	nd, part := headerVariants(c, manyKeys(c, seed))
+	keySlots(c, part["good"])
+	badHeaders(c, part)
+	waysIn(c, part, seed)
+	wrongDevice(c, pw)
+	btrfsDevice(c, pw)
+	openByPartUUID(c, nd, seed)
+	usage(c)
+}
+
+// kdfSlots are key slots with the KDFs and costs people use: slot 3 cryptsetup's default Argon2id
+// (1 GiB, 4 threads), slot 4 Argon2i, slot 5 PBKDF2-SHA512 with a million iterations,
+// slot 6 Argon2id at the format's maximum memory (4 GiB).
+var kdfSlots = []struct {
+	slot int
+	what string
+	args []string
+}{
+	{3, "argon2id 1 GiB x4", []string{"--pbkdf", "argon2id", "--pbkdf-memory", "1048576", "--pbkdf-parallel", "4", "--pbkdf-force-iterations", "4"}},
+	{4, "argon2i 256 MiB x1", []string{"--pbkdf", "argon2i", "--pbkdf-memory", "262144", "--pbkdf-parallel", "1", "--pbkdf-force-iterations", "6"}},
+	{5, "pbkdf2-sha512 1M", []string{"--pbkdf", "pbkdf2", "--hash", "sha512", "--pbkdf-force-iterations", "1000000"}},
+	{6, "argon2id 4 GiB x4", []string{"--pbkdf", "argon2id", "--pbkdf-memory", "4194304", "--pbkdf-parallel", "4", "--pbkdf-force-iterations", "4"}},
+}
+
+// manyKeys makes a container with a passphrase, a part of a key file, a unicode passphrase and the kdfSlots; the key
+// file and a backup of its header (l2_header.img) are put into the guest.
+func manyKeys(c *harness.Ctx, seed uint64) *luks.Container {
+	base := c.PatternContainer("l2_base", luks.Default(), unlockPayload, seed)
 	kf := c.Path("l2_keyfile.bin")
 	c.Must(os.WriteFile(kf, pattern.Bytes(c.Seed, 77, 4096), 0o644), "writing the key file")
-	uni := "pässwörd ünïcødé 日本語 🔑"
 	slot2 := c.Path("l2_slot2.txt")
-	c.Must(os.WriteFile(slot2, []byte(uni), 0o644), "writing a passphrase")
+	c.Must(os.WriteFile(slot2, []byte(unicodePass), 0o644), "writing a passphrase")
 	c.Must(base.AddKey(kf, append([]string{"--new-keyfile-offset", "100", "--new-keyfile-size", "64"}, luks.FastKDF...)...), "adding the key file slot")
 	c.Must(base.AddKey(slot2, luks.FastKDF...), "adding the unicode slot")
-	// key slots with the KDFs and costs people use: slot 3 cryptsetup's default Argon2id
-	// (1 GiB, 4 threads), slot 4 Argon2i, slot 5 PBKDF2-SHA512 with a million iterations,
-	// slot 6 Argon2id at the format's maximum memory (4 GiB)
-	kdfSlots := []struct {
-		slot int
-		what string
-		args []string
-	}{
-		{3, "argon2id 1 GiB x4", []string{"--pbkdf", "argon2id", "--pbkdf-memory", "1048576", "--pbkdf-parallel", "4", "--pbkdf-force-iterations", "4"}},
-		{4, "argon2i 256 MiB x1", []string{"--pbkdf", "argon2i", "--pbkdf-memory", "262144", "--pbkdf-parallel", "1", "--pbkdf-force-iterations", "6"}},
-		{5, "pbkdf2-sha512 1M", []string{"--pbkdf", "pbkdf2", "--hash", "sha512", "--pbkdf-force-iterations", "1000000"}},
-		{6, "argon2id 4 GiB x4", []string{"--pbkdf", "argon2id", "--pbkdf-memory", "4194304", "--pbkdf-parallel", "4", "--pbkdf-force-iterations", "4"}},
-	}
 	for _, k := range kdfSlots {
 		f := c.Path(fmt.Sprintf("l2_kdf%d.txt", k.slot))
 		c.Must(os.WriteFile(f, []byte(fmt.Sprintf("kdf slot %d passphrase", k.slot)), 0o644), "writing a passphrase")
@@ -149,9 +163,15 @@ func unlock(c *harness.Ctx) {
 	}
 	hdrBackup := c.Path("l2_header.img")
 	c.Must(base.HeaderBackup(hdrBackup), "backing up the header")
+	c.Push(kf, hdrBackup)
+	return base
+}
+
+// headerVariants puts a copy of the container into a GPT partition for each way its header can be, and returns the
+// disk's number and the partitions' names.
+func headerVariants(c *harness.Ctx, base *luks.Container) (nd int, part map[string]string) {
 	hdrSize, err := luks.HeaderSize(base.Path)
 	c.Must(err, "reading the header size")
-
 	type variant struct {
 		name string
 		edit func(p string) error
@@ -199,14 +219,16 @@ func unlock(c *harness.Ctx) {
 		c.Protect("l2 "+v.name, disk, offs[i], luks.DataOffset)
 		_ = os.Remove(parts[i].Source)
 	}
-	nd := c.Attach("l2", disk, harness.DiskOpts{})
-	c.Push(kf, hdrBackup)
-	part := map[string]string{}
+	nd = c.Attach("l2", disk, harness.DiskOpts{})
+	part = map[string]string{}
 	for i, v := range variants {
 		part[v.name] = fmt.Sprintf("disk%dp%d", nd, i+1)
 	}
-	good := part["good"]
+	return nd, part
+}
 
+// keySlots tries every key, and wrong ones.
+func keySlots(c *harness.Ctx, good string) {
 	tp := func(dev string, pass *string, args string, want int, why string) string {
 		rc, out := c.Winluks("open "+dev+" --test-passphrase "+args, vm.WinluksOpts{Passphrase: pass})
 		c.Expect(rc == want, "%s: exit code %d, expected %d:\n%s", why, rc, want, out)
@@ -215,10 +237,10 @@ func unlock(c *harness.Ctx) {
 	p := harness.Pass
 	tp(good, p("wrong passphrase"), "", 2, "wrong passphrase")
 	tp(good, p(pw), "", 0, "right passphrase")
-	tp(good, p(uni), "", 0, "unicode passphrase (UTF-8, as cryptsetup hashes it)")
-	tp(good, p(uni), "--key-slot 0", 2, "unicode passphrase limited to slot 0")
+	tp(good, p(unicodePass), "", 0, "unicode passphrase (UTF-8, as cryptsetup hashes it)")
+	tp(good, p(unicodePass), "--key-slot 0", 2, "unicode passphrase limited to slot 0")
 	tp(good, p(pw), "--key-slot 2", 2, "slot 0's passphrase limited to slot 2")
-	out := tp(good, p(uni), "--key-slot 2", 0, "unicode passphrase limited to its own slot")
+	out := tp(good, p(unicodePass), "--key-slot 2", 0, "unicode passphrase limited to its own slot")
 	c.Expect(strings.Contains(out, "key slot 2"), "wrong slot reported: %s", out)
 	kfg := c.Tool("l2_keyfile.bin")
 	out = tp(good, nil, "--key-file "+kfg+" --keyfile-offset 100 --keyfile-size 64", 0, "key file with offset and size")
@@ -233,7 +255,10 @@ func unlock(c *harness.Ctx) {
 		c.Logf("%s: unlocked slot %d in %.1f s", k.what, k.slot, time.Since(t0).Seconds())
 	}
 	tp(good, p("kdf slot 6 passphrase"), "--key-slot 3", 2, "slot 6's passphrase limited to slot 3")
+}
 
+// badHeaders: what can't be opened is refused with exit code 3; the reason goes into the log.
+func badHeaders(c *harness.Ctx, part map[string]string) {
 	for _, r := range []struct{ name, why string }{{"reencrypt", "reencryption in progress"}, {"serpent", "serpent cipher"},
 		{"integrity", "dm-integrity"}, {"future", "unknown mandatory requirement"}, {"badboth", "both headers damaged"}, {"wiped", "no header"},
 		{"reformatted", "another file system now, only the second header left"}} {
@@ -241,40 +266,43 @@ func unlock(c *harness.Ctx) {
 		lines := strings.Split(strings.TrimSpace(out), "\n")
 		c.Logf("%s: refused: %s", r.why, strings.TrimSpace(lines[len(lines)-1]))
 	}
+}
 
-	// the right data through each way in: the good header, the secondary header alone (the
-	// driver must look for it at the secondary offset), a detached header (the device's own
-	// header area is zeroes)
+// waysIn reads the right data through each way in: the good header, the secondary header alone (the
+// driver must look for it at the secondary offset), a detached header (the device's own
+// header area is zeroes).
+func waysIn(c *harness.Ctx, part map[string]string, seed uint64) {
 	for _, w := range []struct{ dev, args, what string }{
-		{good, "", "the header"},
+		{part["good"], "", "the header"},
 		{part["badprimary"], "", "the secondary header"},
 		{part["wiped"], "--header " + c.Tool("l2_header.img"), "a detached header"},
 	} {
 		o := c.Open(w.dev, pw, "--no-letter "+w.args)
-		checkPattern(c, "opened through "+w.what, o.Volume, seed, payload)
+		checkPattern(c, "opened through "+w.what, o.Volume, seed, unlockPayload)
 		if strings.Contains(w.what, "detached") {
 			c.Expect(strings.Contains(c.Status(), "detached-header"), "status doesn't show the detached header")
 		}
 		c.Close(strconv.Itoa(o.Volume))
 	}
+}
 
-	wrongDevice(c, pw)
-	btrfsDevice(c, pw)
-
-	// PARTUUID=: the GPT partition's own GUID, stable when disk numbers change
-	out = c.MustPS(fmt.Sprintf("(Get-Partition -DiskNumber %d -PartitionNumber 1).Guid", nd), 2*time.Minute)
+// openByPartUUID uses the GPT partition's own GUID, stable when disk numbers change.
+func openByPartUUID(c *harness.Ctx, nd int, seed uint64) {
+	out := c.MustPS(fmt.Sprintf("(Get-Partition -DiskNumber %d -PartitionNumber 1).Guid", nd), 2*time.Minute)
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	guid := strings.Trim(strings.TrimSpace(lines[len(lines)-1]), "{}")
 	o := c.Open("PARTUUID="+guid, pw, "--no-letter")
-	checkPattern(c, "opened by PARTUUID=", o.Volume, seed, payload)
+	checkPattern(c, "opened by PARTUUID=", o.Volume, seed, unlockPayload)
 	c.Close(strconv.Itoa(o.Volume))
-	rc, out := c.Winluks("open PARTUUID=01234567-89ab-cdef-0123-456789abcdef --no-letter", vm.WinluksOpts{Passphrase: p(pw)})
+	rc, _ := c.Winluks("open PARTUUID=01234567-89ab-cdef-0123-456789abcdef --no-letter", vm.WinluksOpts{Passphrase: harness.Pass(pw)})
 	c.Expect(rc != 0, "open by an unknown PARTUUID: exit code %d", rc)
+}
 
-	rc, _ = c.Winluks("open", vm.WinluksOpts{})
+func usage(c *harness.Ctx) {
+	rc, _ := c.Winluks("open", vm.WinluksOpts{})
 	c.Expect(rc == 1, "open without a device: exit code %d, expected 1", rc)
 	rc, _ = c.Winluks("open diskX9 --bogus", vm.WinluksOpts{})
 	c.Expect(rc == 1, "unknown option: exit code %d, expected 1", rc)
-	rc, _ = c.Winluks("open disk999", vm.WinluksOpts{Passphrase: p(pw)})
+	rc, _ = c.Winluks("open disk999", vm.WinluksOpts{Passphrase: harness.Pass(pw)})
 	c.Expect(rc != 0, "a nonexistent disk opened")
 }

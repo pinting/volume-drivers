@@ -1,0 +1,25 @@
+tests 251
+Encryption:CreateEncryptedFileTest
+Encryption:DirectoryEncryptedNewFileTest
+Encryption:DirectoryEncryptedSuperOverTest
+Encryption:EncryptDecryptFileTest
+Encryption:EncryptionAttributeTest
+Encryption:EncryptionDecompressionTest
+Encryption:EncryptionStatusTest
+Encryption:ReadWriteRawEncryptedTest
+Encryption:SuperOverEncryptedTest
+MountPoints:CreateDirectoryExVolumeTest
+MountPoints:LocalMountPointTest
+Quotas:QuerySetQueryQuotaTest
+Quotas:VolumeQuotaEnforceTest
+Quotas:VolumeQuotaLimitTest
+Quotas:VolumeQuotaNoneTest
+Quotas:VolumeQuotaThresholdTest
+Quotas:VolumeQuotaTrackTest
+Quotas:VolumeQuotaUserLimitTest
+Quotas:VolumeQuotaUserThresholdTest
+Security:DirectoryTraverseTest
+Security:SetOwnerSecurityTest
+Virus:VirusNameTest
+Virus:VirusNormalTest
+Virus:VirusSizeTest

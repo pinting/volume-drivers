@@ -15,6 +15,7 @@ import (
 
 	"volume-drivers.test/internal/common/pattern"
 	"volume-drivers.test/internal/common/report"
+	"volume-drivers.test/internal/common/wait"
 	"volume-drivers.test/internal/harness"
 	"volume-drivers.test/internal/runtime/guesttools"
 	"volume-drivers.test/internal/targets/luks"
@@ -46,13 +47,18 @@ func runBlk(c *harness.Ctx, what string, b guesttools.BlkRun) string {
 	return out
 }
 
+// region has blktest write or check a part of a device, and fails unless it goes well.
+func region(c *harness.Ctx, what, dev string, seed uint64, gen int, verb string, off, n int64) {
+	out := blktest(c, guesttools.Region(dev, seed, gen, verb, off, n), 10*time.Minute)
+	c.Expect(strings.Contains(out, "BLKTEST_OK"), "%s: %s of %d bytes at %d failed:\n%s", what, verb, n, off, report.Tail(out, 1500))
+}
+
 // checkPattern checks that a volume reads blktest's generation-0 pattern at a few places:
 // the right key decrypts it, and the payload starts where it should.
 func checkPattern(c *harness.Ctx, what string, vol int, seed uint64, size int64) {
 	dev := guesttools.VolumeDevice(vol)
 	for _, r := range [][2]int64{{0, 64 << 10}, {size / 2, 64 << 10}, {size - 64<<10, 64 << 10}} {
-		out := blktest(c, guesttools.Region(dev, seed, 0, "check", r[0], r[1]), 10*time.Minute)
-		c.Expect(strings.Contains(out, "BLKTEST_OK"), "%s: the volume doesn't read the container's data at %d:\n%s", what, r[0], report.Tail(out, 1500))
+		region(c, what+": the container's data", dev, seed, 0, "check", r[0], r[1])
 	}
 }
 
@@ -86,16 +92,45 @@ func sectorOf(ct *luks.Container, diskSector int) int { return max(ct.Sector, di
 func holdRaw(c *harness.Ctx, dev, name string) int {
 	out := c.Tool(name + "_hold.txt")
 	pid := c.Spawn(fmt.Sprintf("%s hold %s 600", c.Tool("blktest.exe"), dev), out)
-	for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); {
+	holding := wait.Until(time.Minute, 100*time.Millisecond, func() bool {
 		text := c.Text(out)
-		if strings.Contains(text, "HOLDING") {
-			return pid
-		}
-		if strings.Contains(text, "HOLD_FAILED") || !c.G.Alive(pid) {
-			c.Fatalf("couldn't hold %s open: %s", dev, text)
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	c.Fatalf("holding %s open: no answer", dev)
-	return 0
+		c.Expect(!strings.Contains(text, "HOLD_FAILED") && c.G.Alive(pid), "couldn't hold %s open: %s", dev, text)
+		return strings.Contains(text, "HOLDING")
+	})
+	c.Expect(holding, "holding %s open: no answer", dev)
+	return pid
+}
+
+// ackWriter is a blktest that writes to a volume until its disk goes away, and logs each epoch it has flushed.
+type ackWriter struct {
+	c        *harness.Ctx
+	pid      int
+	ack, out string // its files in the guest
+	schedule *pattern.Schedule
+}
+
+func startAckWriter(c *harness.Ctx, id string, vol int, seed uint64, payload int64) *ackWriter {
+	const ios, maxSectors = 300, 64
+	w := &ackWriter{c: c, ack: c.Tool(id + "_ack.txt"), out: c.Tool(id + "_out.txt"),
+		schedule: pattern.NewSchedule(seed, payload, 4096, ios, maxSectors, 0)}
+	c.Remove(w.ack)
+	b := guesttools.BlkRun{Device: guesttools.VolumeDevice(vol), Seed: seed, Epochs: 100000, IOs: ios, Threads: 8, MaxSectors: maxSectors, AckLog: w.ack}
+	w.pid = c.Spawn(c.Tool("blktest.exe")+" "+b.Args(), w.out)
+	return w
+}
+
+// runFor lets it write for a while, and checks that it still does afterwards.
+func (w *ackWriter) runFor(d time.Duration) {
+	time.Sleep(d)
+	w.c.Expect(w.c.G.Alive(w.pid), "blktest stopped by itself:\n%s", report.Tail(w.c.Text(w.out), 1500))
+}
+
+// verify checks that the decrypted payload holds every acknowledged epoch, and returns how many there were.
+func (w *ackWriter) verify(what, img string) (acked int) {
+	acked = guesttools.LastAck(w.c.Text(w.ack))
+	w.c.Expect(acked > 0, "%s: no epoch was acknowledged before it", what)
+	problems, err := w.schedule.CheckAfterCrash(img, acked, 0)
+	w.c.Must(err, "checking after %s", what)
+	w.c.Expect(len(problems) == 0, "%s: acknowledged data lost or damaged (acked %d): %v", what, acked, head(problems, 10))
+	return acked
 }

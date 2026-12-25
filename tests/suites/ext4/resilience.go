@@ -5,7 +5,7 @@ package ext4
 
 import (
 	"fmt"
-	"math/rand"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -67,8 +67,9 @@ func testCorruptImages(c *harness.Ctx) {
 		}
 	}()
 
-	rng := rand.New(rand.NewSource(int64(c.Seed)))
+	rng := rand.New(rand.NewPCG(c.Seed, 11))
 	const perDisk = 8
+	walked := 0
 	rounds := harness.EnvInt("E4_GUEST_FUZZ_ROUNDS", 3)
 
 	for round := 0; round < rounds; round++ {
@@ -88,22 +89,13 @@ func testCorruptImages(c *harness.Ctx) {
 		origHash := imageHash(c, disk)
 
 		diskNum := c.Attach(id, disk, harness.DiskOpts{ReadOnly: true})
-		time.Sleep(10 * time.Second) // give provider time to probe all partitions
-		mounted := map[int]ext4fs.Volume{}
-		for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(3 * time.Second) {
-			if vols, err := ext4fs.ListVolumes(c.G); err == nil {
-				for _, v := range vols {
-					if v.Disk == diskNum {
-						mounted[v.Part] = v
-					}
-				}
-			}
-		}
+		mounted := settledVolumes(c, diskNum)
 		c.Logf("E11 round %d: %d of %d damaged images mounted", round, len(mounted), perDisk)
+		walked += len(mounted)
 		for _, vol := range mounted {
 			if letter := vol.Letter(); letter != "" {
 				// Per-file I/O errors are expected; hangs and bugchecks are not.
-				c.PS(fmt.Sprintf(`cmd /c "%s walk %s:\ > NUL 2> NUL"; "RC=$LASTEXITCODE"`, c.Tool("e4diag.exe"), letter), 20*time.Minute)
+				c.PS(fmt.Sprintf(`cmd /c "%s walk %s:\ > NUL 2> NUL"`, c.Tool("e4diag.exe"), letter), 20*time.Minute)
 			}
 		}
 		c.Detach(id)
@@ -114,16 +106,38 @@ func testCorruptImages(c *harness.Ctx) {
 			os.Remove(p.img)
 		}
 	}
+	c.Expect(walked > 0, "E11: not one of the damaged images was mounted")
+}
+
+// settledVolumes returns a disk's volumes once there have been no new ones for a while: how many of them the driver
+// refuses isn't known.
+func settledVolumes(c *harness.Ctx, diskNum int) (mounted map[int]ext4fs.Volume) {
+	since := time.Now()
+	wait.Until(time.Minute, time.Second, func() bool {
+		vols, err := ext4fs.ListVolumes(c.G)
+		c.Must(err, "listing WinExt4 volumes")
+		now := map[int]ext4fs.Volume{}
+		for _, v := range vols {
+			if v.Disk == diskNum {
+				now[v.Part] = v
+			}
+		}
+		if len(now) != len(mounted) {
+			since = time.Now()
+		}
+		mounted = now
+		return time.Since(since) > 15*time.Second
+	})
+	return mounted
 }
 
 func corruptBytes(rng *rand.Rand, buf []byte) {
-	flips := 1 + rng.Intn(20)
-	for i := 0; i < flips; i++ {
-		off := rng.Intn(4 << 20)
-		if rng.Intn(3) == 0 {
-			off = rng.Intn(len(buf))
+	for range 1 + rng.IntN(20) {
+		off := rng.IntN(4 << 20)
+		if rng.IntN(3) == 0 {
+			off = rng.IntN(len(buf))
 		}
-		buf[off] ^= byte(1 + rng.Intn(255))
+		buf[off] ^= byte(1 + rng.IntN(255))
 	}
 }
 
@@ -140,30 +154,40 @@ func testReadOnly(c *harness.Ctx) {
 	diskNum := c.Attach("e14", disk, harness.DiskOpts{ReadOnly: true})
 	letter := waitExt4Volumes(c, diskNum, 1, "E14 read-only")[1].Letter()
 
+	// (the last ones take away what the others need)
 	mutations := []struct{ name, expr string }{
 		{"create", `[IO.File]::Create('{{l}}:\new.txt').Close()`},
 		{"mkdir", `[IO.Directory]::CreateDirectory('{{l}}:\newdir') | Out-Null`},
 		{"write", `$f = [IO.File]::Open('{{l}}:\a.txt', 'Open', 'Write'); $f.Close()`},
 		{"append", `[IO.File]::AppendAllText('{{l}}:\a.txt', 'x')`},
-		{"delete", `[IO.File]::Delete('{{l}}:\a.txt'); if (-not (Test-Path '{{l}}:\a.txt')) { throw 'gone' } else { throw 'refused silently' }`},
-		{"rename", `[IO.File]::Move('{{l}}:\a.txt', '{{l}}:\b.txt')`},
 		{"attributes", `[IO.File]::SetAttributes('{{l}}:\a.txt', 'Hidden')`},
 		{"times", `[IO.File]::SetLastWriteTime('{{l}}:\a.txt', [DateTime]::Now)`},
 		{"rmdir", `[IO.Directory]::Delete('{{l}}:\emptydir')`},
 		{"label", `cmd /c "label {{l}}: NEWLABEL" 2>&1 | Out-Null; if ($LASTEXITCODE -eq 0) { 'ok' } else { throw 'refused' }`},
 		{"overwrite", `[IO.File]::WriteAllText('{{l}}:\tiny', 'y')`},
+		{"rename", `[IO.File]::Move('{{l}}:\a.txt', '{{l}}:\b.txt')`},
+		{"delete", `[IO.File]::Delete('{{l}}:\tiny')`},
 	}
-	for _, m := range mutations {
-		script := "try { " + harness.RenderPS(m.expr, map[string]string{"l": letter}) + "; 'RESULT=allowed' } catch { 'RESULT=refused ' + $_.Exception.Message }"
-		r := c.PS(script, 2*time.Minute)
-		c.Expect(strings.Contains(r.Stdout, "RESULT=refused"), "E14 read-only allowed %s:\n%s", m.name, r.Stdout)
+	expectAll := func(result string) {
+		for _, m := range mutations {
+			script := "try { " + harness.RenderPS(m.expr, map[string]string{"l": letter}) + "; 'RESULT=allowed' } catch { 'RESULT=refused ' + $_.Exception.Message }"
+			r := c.PS(script, 2*time.Minute)
+			c.Expect(strings.Contains(r.Stdout, "RESULT="+result), "E14: %s should have been %s:\n%s", m.name, result, r.Stdout)
+		}
 	}
+	expectAll("refused")
 
 	volInfo := c.PS(fmt.Sprintf(`fsutil fsinfo volumeinfo %s: | Out-String`, letter), time.Minute).Stdout
 	c.Expect(strings.Contains(volInfo, "Is ReadOnly"), "E14 volumeinfo missing Is ReadOnly:\n%s", volInfo)
 
 	c.Detach("e14")
 	expectImageUnchanged(c, disk, origHash, "E14 read-only")
+
+	// control: on a disk that can be written to, all of them work
+	letter = waitExt4Volumes(c, c.Attach("e14", disk, harness.DiskOpts{}), 1, "E14 writable")[1].Letter()
+	expectAll("allowed")
+	ejectAndDetach(c, "e14")
+	verifyAllClean(c, disk, "E14 written to", true)
 }
 
 // ---- E15: Safe & Surprise Removal ----
@@ -175,7 +199,7 @@ func testRemoval(c *harness.Ctx) {
 	defer os.Remove(disk)
 
 	// 1. Safe removal vetoed while a file is open, then succeeds once closed.
-	holder := holdFileRead(c, letter+`:\big5m`)
+	holder := c.HoldFile(letter + `:\big5m`)
 	out := c.Eject("e15")
 	c.Expect(strings.Contains(out, "EJECT_VETOED"), "E15: safe removal not vetoed with open file:\n%s", out)
 	c.Expect(strings.Contains(c.PS(fmt.Sprintf("Test-Path %s:\\a.txt", letter), time.Minute).Stdout, "True"),
@@ -189,20 +213,14 @@ func testRemoval(c *harness.Ctx) {
 	repluggedLetter := waitExt4Volumes(c, diskNum, 1, "E15 replug")[1].Letter()
 	c.Expect(repluggedLetter == letter, "E15: remounted at %s:, want %s:", repluggedLetter, letter)
 
-	holderCmd := harness.RenderPS(`powershell -NoProfile -Command "`+
-		`$f = [IO.File]::OpenRead('{{l}}:\big5m'); `+
+	pid := c.Hold(harness.RenderPS(`$f = [IO.File]::OpenRead('{{l}}:\big5m'); `+
 		`$w = New-Object IO.FileSystemWatcher '{{l}}:\'; $w.IncludeSubdirectories = $true; $w.EnableRaisingEvents = $true; `+
 		`$m = [IO.MemoryMappedFiles.MemoryMappedFile]::CreateFromFile('{{l}}:\sparse', 'Open', $null, 0, 'Read'); `+
-		`$v = $m.CreateViewAccessor(0, 0, 'Read'); [void]$v.ReadByte(3145728); Start-Sleep 600"`,
-		map[string]string{"l": letter})
-	pid, err := c.G.Spawn(holderCmd)
-	c.Must(err, "spawning E15 surprise-removal holder")
-	time.Sleep(8 * time.Second)
-	c.Expect(c.G.Alive(pid), "E15 holder process died prematurely")
+		`$v = $m.CreateViewAccessor(0, 0, 'Read'); [void]$v.ReadByte(3145728)`,
+		map[string]string{"l": letter}))
 
 	c.Detach("e15")
-	c.G.WaitDiskGone(vm.SerialOf("e15"), time.Minute)
-	time.Sleep(3 * time.Second)
+	c.Must(c.G.WaitDiskGone(vm.SerialOf("e15"), time.Minute), "unplugging")
 	c.PS(fmt.Sprintf("Get-ChildItem %s:\\ -ErrorAction SilentlyContinue | Out-Null; Get-Content %s:\\a.txt -ErrorAction SilentlyContinue | Out-Null", letter, letter), time.Minute)
 	c.G.Kill(pid)
 	verifyAllClean(c, disk, "E15 after surprise removal", false)
@@ -236,7 +254,7 @@ for ($i = 0; $i -lt {{n}}; $i++) { [IO.File]::WriteAllText("$v\copy\f$i.txt", "f
 [IO.File]::Move("$v\before.txt", "$v\after.txt")
 Start-Sleep 1`, map[string]string{"l": letter, "n": fmt.Sprint(files)}), 2*time.Minute)
 	c.Detach("e15q")
-	c.G.WaitDiskGone(vm.SerialOf("e15q"), time.Minute)
+	c.Must(c.G.WaitDiskGone(vm.SerialOf("e15q"), time.Minute), "unplugging")
 
 	img := singlePartition(c, disk, "E15")
 	defer os.Remove(img)
@@ -293,7 +311,7 @@ for ($i = 0; $i -lt 30; $i++) {
 [IO.File]::WriteAllText("$($l.DriveLetter):\open.txt", 'open'); $l.DriveLetter`, num), 2*time.Minute))
 		c.MustPS(fmt.Sprintf(`[IO.File]::WriteAllText('%s:\before.txt', 'before')`, letter), time.Minute)
 
-		holder := holdFileRead(c, fatLetter+`:\open.txt`)
+		holder := c.HoldFile(fatLetter + `:\open.txt`)
 		out := c.Eject("e15v")
 		c.Expect(strings.Contains(out, "EJECT_VETOED"), "E15: the removal wasn't vetoed with a file open on the FAT volume:\n%s", out)
 		back := wait.Until(30*time.Second, time.Second, func() bool {
@@ -312,22 +330,6 @@ for ($i = 0; $i -lt 30; $i++) {
 		c.Expect(tree["here"] != nil && tree["before.txt"] != nil && tree["after.txt"] != nil, "E15: files are missing")
 		os.Remove(img)
 	}
-}
-
-func holdFileRead(c *harness.Ctx, path string) int {
-	cmd := fmt.Sprintf(`powershell -NoProfile -WindowStyle Hidden -Command "try { $f=[IO.File]::OpenRead('%s') } catch { exit 3 }; Start-Sleep 600"`, path)
-	pid, err := c.G.Spawn(cmd)
-	c.Must(err, "spawning reader for %s", path)
-	for i := 0; i < 30; i++ {
-		out := c.PS(fmt.Sprintf(`(Get-Process -Id %d -ErrorAction SilentlyContinue).Handles -gt 0`, pid), time.Minute).Stdout
-		if strings.Contains(out, "True") {
-			break
-		}
-		time.Sleep(time.Second)
-	}
-	time.Sleep(3 * time.Second)
-	c.Expect(c.G.Alive(pid), "reader could not hold %s open", path)
-	return pid
 }
 
 // ---- E16: Driver Verifier Low-Resources Simulation ----

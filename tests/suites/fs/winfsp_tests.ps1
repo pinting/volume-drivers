@@ -1,12 +1,13 @@
 $ErrorActionPreference = 'Continue'
 $exe  = '{{dir}}\winfsp\winfsp-tests-x64.exe'
-$work = '{{letter}}:\wfs'
-New-Item -ItemType Directory -Force $work | Out-Null
+$n = 0
 
 foreach ($t in (& $exe --external --resilient --list)) {
     $t = $t.Trim()
     if (-not $t) { continue }
-    Remove-Item -Recurse -Force "$work\*" -ErrorAction SilentlyContinue
+    # (a folder for each: what a test that failed leaves behind would have the others fail too)
+    $work = '{{letter}}:\w{0:d2}' -f $n++
+    New-Item -ItemType Directory $work | Out-Null
     $p = Start-Process -FilePath $exe -ArgumentList '--external', '--resilient', $t `
         -WorkingDirectory $work -NoNewWindow -PassThru `
         -RedirectStandardOutput '{{dir}}\o.txt' -RedirectStandardError '{{dir}}\e.txt'

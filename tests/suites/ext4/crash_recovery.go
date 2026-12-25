@@ -170,8 +170,8 @@ func testPowerCutWithOpenUnlinkedFile(c *harness.Ctx) {
 
 	diskNum = c.DiskNumber("e9cut")
 	letter = waitExt4Volumes(c, diskNum, 1, "E9 after power cut")[1].Letter()
-	exists := c.PS(fmt.Sprintf(`Test-Path %s:\unlinked.bin`, letter), time.Minute).Stdout
-	c.Expect(!strings.Contains(exists, "True"), "E9 unlinked file reappeared after power cut")
+	exists := strings.TrimSpace(c.MustPS(fmt.Sprintf(`Test-Path %s:\unlinked.bin`, letter), time.Minute))
+	c.Expect(exists == "False", "E9 unlinked file reappeared after power cut (%s)", exists)
 
 	ejectAndDetach(c, "e9cut")
 	cache.Stop()

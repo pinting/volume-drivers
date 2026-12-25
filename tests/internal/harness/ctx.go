@@ -228,11 +228,8 @@ func (c *Ctx) Run(command string, timeout time.Duration) (rc int, out string) {
 // (memory-pressure tests size their hogs from it, so they work with any).
 func (c *Ctx) GuestMemMiB() (total, free int) {
 	out := c.MustPS(`$os = Get-CimInstance Win32_OperatingSystem; "$([int]($os.TotalVisibleMemorySize/1024)) $([int]($os.FreePhysicalMemory/1024))"`, time.Minute)
-	f := strings.Fields(out)
-	if len(f) >= 2 {
-		total, _ = strconv.Atoi(f[0])
-		free, _ = strconv.Atoi(f[1])
-	}
+	_, err := fmt.Sscan(out, &total, &free)
+	c.Must(err, "the guest's memory: %q", out)
 	return total, free
 }
 
@@ -268,6 +265,21 @@ func (c *Ctx) Spawn(cmd, outFile string) int {
 	c.Must(err, "spawning %s", cmd)
 	return pid
 }
+
+// Hold starts a program that keeps something open (see vm.Guest.Hold), and returns its pid once it does.
+func (c *Ctx) Hold(script string) int {
+	pid, err := c.G.Hold(script)
+	c.Must(err, "keeping something open")
+	return pid
+}
+
+// HoldFile starts a program that has a file open for reading.
+func (c *Ctx) HoldFile(path string) int {
+	return c.Hold(`$f = [IO.File]::OpenRead(` + vm.Quote(path) + `)`)
+}
+
+// HoldOpen starts a program that has a file open for reading and writing, and shares it; it's made if it isn't there.
+func (c *Ctx) HoldOpen(path string) int { return c.Hold(vm.OpenShared(path)) }
 
 // WaitPIDs blocks until all given guest PIDs have exited.
 func (c *Ctx) WaitPIDs(pids []int, timeout time.Duration) {

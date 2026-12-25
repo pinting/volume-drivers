@@ -13,9 +13,18 @@ import (
 
 func init() {
 	harness.Register(harness.Test{
-		ID:    "F30",
-		Name:  "pulled-after-copy",
-		Run:   pulledAfterCopy,
+		ID:   "F30",
+		Name: "pulled-after-copy",
+		Run:  pulledAfterCopy,
+		SkipOn: func(fileSystem string, encrypted bool) string {
+			// Windows' NTFS makes the MFT's bitmap longer without clearing the new part: pulled out then, it has
+			// whatever the disk held there, and chkdsk complains ("BITMAP attribute is incorrect"; the files are all
+			// there). Plain NTFS does so on a disk filled with random data; a new container reads like one.
+			if fileSystem == "ntfs" && encrypted {
+				return "a bug of NTFS's own"
+			}
+			return ""
+		},
 		Title: "a USB disk pulled out a second after files were copied, renamed and deleted on it, without \"Safely remove\" (Windows' quick-removal policy): all of it is there",
 	})
 	harness.Register(harness.Test{
@@ -30,13 +39,6 @@ func init() {
 // the disk a second later, not when the file system's next commit is due.
 func pulledAfterCopy(c *harness.Ctx) {
 	const files = 300
-	if c.FS.Name() == "ntfs" && c.Enc.Encrypted() {
-		// Windows' NTFS makes the MFT's bitmap longer without clearing the new part: pulled out then, it has
-		// whatever the disk held there, and chkdsk complains ("BITMAP attribute is incorrect"; the files are all
-		// there). Plain NTFS does so on a disk filled with random data; a new container reads like one.
-		c.Logf("F30: skipped: a bug of NTFS's own")
-		return
-	}
 	v := c.NewVolume(harness.VolumeSpec{ID: "f30", Size: 512 * MiB})
 	c.MustPS(fmt.Sprintf(`$v = '%s:'
 mkdir "$v\old" | Out-Null

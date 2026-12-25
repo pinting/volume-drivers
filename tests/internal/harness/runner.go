@@ -86,7 +86,10 @@ func (c *Ctx) cleanup() []string {
 	problems = append(problems, c.stopCaches()...)
 	for _, p := range c.protected {
 		h, err := image.RegionSHA256(p.image, p.off, p.length)
-		if err == nil && h != p.hash {
+		switch {
+		case err != nil: // (images are removed with DoneWith, which checks them first)
+			problems = append(problems, fmt.Sprintf("protected region of %s: %v", p.desc, err))
+		case h != p.hash:
 			problems = append(problems, "protected region changed: "+p.desc)
 		}
 	}

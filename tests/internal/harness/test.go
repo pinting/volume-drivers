@@ -43,6 +43,9 @@ type Test struct {
 	Needs     func(fs.Caps) bool
 	NeedsWhat string
 
+	// SkipOn returns why the test makes no sense with a file system, encrypted or not ("": it does).
+	SkipOn func(fileSystem string, encrypted bool) string
+
 	// Reboots marks tests that restart Windows, cut its power or change it: no other test runs in the same one.
 	Reboots bool
 	// Desktop marks tests about Windows' desktop: Explorer lets go of a disk only with all of the shell there.
@@ -230,7 +233,13 @@ func (s Selection) Expand(lowResources bool) ([]Instance, []Skipped) {
 			if t.OnlyFS != "" && t.OnlyEnc != "" && t.OnlyEnc != inst.Enc.Name() {
 				continue
 			}
+			why := ""
+			if t.SkipOn != nil && inst.FS != nil {
+				why = t.SkipOn(inst.FS.Name(), inst.Enc.Encrypted())
+			}
 			switch {
+			case why != "":
+				skipped = append(skipped, Skipped{inst, why})
 			case t.OnlyEnc != "" && t.OnlyEnc != inst.Enc.Name():
 				why := t.OnlyEncWhy
 				if why == "" {

@@ -53,15 +53,14 @@ func linkSharedXattrBlock(c *harness.Ctx, img string) {
 		c.Must(err, "debugfs stat %s", path)
 		m := regexp.MustCompile(`File ACL:\s+(\d+)`).FindSubmatch(out)
 		if m == nil {
-			return 0
+			c.Fatalf("debugfs stat %s shows no block of attributes:\n%s", path, out)
 		}
-		b, _ := strconv.ParseInt(string(m[1]), 10, 64)
+		b, err := strconv.ParseInt(string(m[1]), 10, 64)
+		c.Must(err, "the attributes' block of %s", path)
 		return b
 	}
 	b1, b2 := aclBlock("/shared1"), aclBlock("/shared2")
-	if b1 == 0 || b2 == 0 || b1 == b2 {
-		return
-	}
+	c.Expect(b1 != 0 && b2 != 0 && b1 != b2, "the attributes of the two files should be in a block each: %d, %d", b1, b2)
 	f, err := os.OpenFile(img, os.O_RDWR, 0)
 	c.Must(err, "opening %s to share xattr block", img)
 	var hdr [8]byte
@@ -70,10 +69,11 @@ func linkSharedXattrBlock(c *harness.Ctx, img string) {
 	binary.LittleEndian.PutUint32(hdr[4:], 2) // h_refcount = 2
 	_, err = f.WriteAt(hdr[:], b1*4096)
 	c.Must(err, "writing xattr block h_refcount")
-	f.Close()
+	c.Must(f.Close(), "writing xattr block h_refcount")
 
 	runDebugfs(c, img, fmt.Sprintf("set_inode_field /shared2 file_acl %d", b1))
 	e2fsck(c, img, "-fy")
+	c.Expect(aclBlock("/shared1") == b1 && aclBlock("/shared2") == b1, "the two files don't share a block of attributes after e2fsck")
 }
 
 // ---- E10: Timestamps ----

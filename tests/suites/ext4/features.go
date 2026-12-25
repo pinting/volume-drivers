@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"volume-drivers.test/internal/common/image"
 	"volume-drivers.test/internal/common/report"
 	"volume-drivers.test/internal/harness"
 	"volume-drivers.test/internal/targets/fs/ext4img"
@@ -81,10 +80,7 @@ func testFeatureMatrix(c *harness.Ctx) {
 
 	for i, sp := range special {
 		id := fmt.Sprintf("e2s%d", i)
-		disk := c.Path(id + ".disk")
-		_, err := image.MBRDisk(disk, []image.Part{{Source: sp.part.img, Size: sp.part.size, MBR: 0x83}},
-			diskSizeFor([]ext4Part{sp.part}), sp.profile.Sector)
-		c.Must(err, "creating 4Kn disk %s", disk)
+		disk := wrapMBR(c, id, sp.part, sp.profile.Sector)
 		os.Remove(sp.part.img)
 		verifyProfileDisk(c, id, disk, harness.DiskOpts{Sector: sp.profile.Sector}, []string{sp.part.name}, wants)
 		os.Remove(disk)
@@ -113,12 +109,7 @@ func verifyProfileDisk(c *harness.Ctx, id, disk string, baseOpts harness.DiskOpt
 		c.Expect(ok, "%s: not mounted for writing", name)
 		letter := vol.Letter()
 		out := c.PS(harness.RenderPS(featureWriteScript, map[string]string{"letter": letter}), 30*time.Minute).Stdout
-		roCheck := c.PS(fmt.Sprintf(`(fsutil fsinfo volumeinfo %s: | Out-String) -match 'Is ReadOnly'`, letter), time.Minute).Stdout
-		if strings.Contains(roCheck, "True") {
-			c.Logf("%s: mounted read-only, writes refused as expected", name)
-		} else {
-			c.Expect(strings.Contains(out, "ERRORS=0"), "%s: Windows write pass failed:\n%s", name, report.Tail(out, 3000))
-		}
+		c.Expect(strings.Contains(out, "ERRORS=0"), "%s: Windows write pass failed:\n%s", name, report.Tail(out, 3000))
 		guestTrees[i] = guestWalk(c, letter+`:\`)
 	}
 	ejectAndDetach(c, id)

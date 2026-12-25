@@ -1,0 +1,4 @@
+tests 733
+base/08.t#12
+base/08.t#4
+base/08.t#9

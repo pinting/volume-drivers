@@ -6,10 +6,10 @@ package ext4
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"strings"
 	"time"
 
+	"volume-drivers.test/internal/common/hostexec"
 	"volume-drivers.test/internal/common/report"
 	"volume-drivers.test/internal/harness"
 	"volume-drivers.test/suites/fs"
@@ -48,18 +48,19 @@ func testWideHtreeDir(c *harness.Ctx) {
 }
 
 func testDeepLongNameDir(c *harness.Ctx) {
-	part := mkfsExt4(c, "e4_3lvl", "", 256, "-b", "1024", "-O", "large_dir,dir_index", "-N", "20000")
+	part := mkfsExt4(c, "e4_3lvl", "", 256, "-b", "1024", "-O", "large_dir,dir_index", "-N", "60000")
 	disk, diskNum, letter := attachSingleExt4(c, "e4b", part, harness.DiskOpts{NVMe: true}, "E4 3-level")
 	defer os.Remove(disk)
 
-	e4test(c, "DIRS_OK", fmt.Sprintf(`dirs %s:\deep 4000 long`, letter), 20*time.Minute)
+	e4test(c, "DIRS_OK", fmt.Sprintf(`dirs %s:\deep 45000 long`, letter), 20*time.Minute) // (38000 are enough for the third level)
 	dismountAndDetach(c, "e4b", diskNum, letter)
 
 	img := singlePartition(c, disk, "E4 3-level")
 	defer os.Remove(img)
 
-	dump, _ := exec.Command("debugfs", "-R", "htree_dump /deep", img).CombinedOutput()
-	c.Logf("E4 3-level htree header: %s", report.Head(string(dump), 300))
+	r, err := hostexec.Must(nil, "debugfs", "-R", "htree_dump /deep", img)
+	c.Must(err, "E4: the directory's index")
+	c.Expect(strings.Contains(r.Output(), "Indirect levels: 2\n"), "E4: the directory's index hasn't got three levels:\n%s", report.Head(r.Output(), 300))
 	expectClean(c, img, "E4 3-level")
 }
 

@@ -19,6 +19,12 @@ func init() {
 		ID:   "F42",
 		Name: "replace-by-rename",
 		Run:  replaceByRename,
+		SkipOn: func(fileSystem string, _ bool) string {
+			if fileSystem == "exfat" {
+				return "exFAT has neither POSIX semantics nor hard links"
+			}
+			return ""
+		},
 		Title: "renames and hard links over files, and over folders that are empty, full, in use or read-only, with and without " +
 			"POSIX semantics: what is replaced, and what Windows is told where it isn't",
 	})
@@ -35,39 +41,39 @@ const (
 	noFolder = "c0000103"
 )
 
+// replaceResult is the status with which a file or folder takes the place of another.
+func replaceResult(fileSystem string, posix, folder bool, over string) string {
+	const replaced = "0"
+	ext4 := fileSystem == "ext4"
+	switch {
+	case !folder && over == "file":
+		return replaced
+	case !posix && over == "file" && !ext4: // (ext4's core, like Linux, knows no such replacement)
+		return replaced
+	case !posix:
+		return denied
+	case !folder:
+		return aFolder
+	case over == "file":
+		return noFolder
+	case over == "full":
+		return notEmpty
+	case over == "open":
+		return sharing
+	case over == "readonly" && !ext4: // (where folders have no such attribute)
+		return denied
+	}
+	return replaced
+}
+
 // replaceByRename: the expected results are NTFS'.
 func replaceByRename(c *harness.Ctx) {
-	if c.FS.Name() == "exfat" {
-		c.Logf("F42: exFAT has neither POSIX semantics nor hard links")
-		return
-	}
 	v := c.NewVolume(harness.VolumeSpec{ID: "f42", Size: 128 * MiB, NVMe: true})
 	want := map[string]string{}
 	for _, flags := range []string{"plain", "posix"} {
 		for _, how := range []string{"file", "link", "folder"} {
 			for _, over := range []string{"file", "empty", "full", "open", "openshared", "readonly", "stream"} {
-				r := denied
-				switch {
-				case how != "folder" && over == "file":
-					r = "0"
-				case flags == "plain" && how == "folder" && over == "file":
-					if r = "0"; c.FS.Name() == "ext4" {
-						r = denied // (its core, like Linux, knows no such replacement)
-					}
-				case flags == "plain":
-				case how != "folder":
-					r = aFolder
-				case over == "file":
-					r = noFolder
-				case over == "full":
-					r = notEmpty
-				case over == "open":
-					r = sharing
-				case over == "readonly" && c.FS.Name() != "ext4": // (where folders have no such attribute)
-				default:
-					r = "0"
-				}
-				want[flags+" "+how+" over "+over] = r
+				want[flags+" "+how+" over "+over] = replaceResult(c.FS.Name(), flags == "posix", how == "folder", over)
 			}
 		}
 	}

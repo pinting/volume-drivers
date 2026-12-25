@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"volume-drivers.test/internal/common/wait"
 	"volume-drivers.test/internal/harness"
 	ext4fs "volume-drivers.test/internal/targets/fs/ext4"
 	"volume-drivers.test/internal/targets/fs/ext4img"
@@ -51,15 +52,15 @@ func testCardSwap(c *harness.Ctx) {
 		c.Expect(letter != "", "%s: no drive letter:\n%s", what, ext4fs.ReadLog(c.G))
 		c.MustPS(fmt.Sprintf(`[IO.File]::WriteAllText('%[1]s:\kept.txt', 'kept'); Write-VolumeCache %[1]s; [IO.File]::WriteAllBytes('%[1]s:\late.bin', (New-Object byte[] 3000000))`, letter), time.Minute)
 		// a handle that stays open over the swap, and data nobody flushed
-		holder := holdFileRead(c, letter+`:\big5m`)
+		holder := c.HoldFile(letter + `:\big5m`)
 		c.MustPS(fmt.Sprintf(`[IO.File]::WriteAllBytes('%[1]s:\later.bin', (New-Object byte[] 3000000)); mkdir %[1]s:\late | Out-Null`, letter), time.Minute)
 		c.Must(c.VM.ChangeMedium("e21", cards[1]), "%s: swapping the card", what)
 
 		var list string
-		for i := 0; i < 20 && !strings.Contains(list, "only1"); i++ {
-			time.Sleep(3 * time.Second)
+		wait.Until(time.Minute, time.Second, func() bool {
 			list = c.PS(fmt.Sprintf(`cmd /c dir /b %s:\ 2>&1 | Out-String`, letter), time.Minute).Stdout
-		}
+			return strings.Contains(list, "only1")
+		})
 		c.Expect(strings.Contains(list, "only1") && !strings.Contains(list, "only0"), "%s: the second card's files don't show:\n%s", what, list)
 		c.G.Kill(holder)
 		c.PS(fmt.Sprintf(`fsutil volume dismount %s: 2>&1 | Out-String`, letter), time.Minute)
@@ -107,10 +108,10 @@ func testSameCard(c *harness.Ctx) {
 	c.MustPS(fmt.Sprintf(`[IO.File]::WriteAllText('%[1]s:\kept.txt', 'kept'); Write-VolumeCache %[1]s`, letter), time.Minute)
 	c.Must(c.VM.ChangeMedium("e21", p.img), "E21: taking the card out and putting it back")
 	var text string
-	for i := 0; i < 10 && text != "kept"; i++ {
-		time.Sleep(2 * time.Second)
+	wait.Until(20*time.Second, time.Second, func() bool {
 		text = strings.TrimSpace(c.Text(letter + `:\kept.txt`))
-	}
+		return text == "kept"
+	})
 	c.Expect(text == "kept", "E21: the file isn't there on the card that was put back: %q\n%s", text, ext4fs.ReadLog(c.G))
 	c.MustPS(fmt.Sprintf(`[IO.File]::WriteAllText('%[1]s:\after.txt', 'after'); Write-VolumeCache %[1]s`, letter), time.Minute)
 	c.Detach("e21")

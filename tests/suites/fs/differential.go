@@ -4,9 +4,11 @@
 package fs
 
 import (
+	"embed"
 	"fmt"
 	"os"
-	"sort"
+	"path/filepath"
+	"slices"
 	"strings"
 
 	"volume-drivers.test/internal/common/report"
@@ -16,14 +18,60 @@ import (
 
 // Differential tests run a third-party file system suite on an unencrypted baseline volume
 // (enc = none) and on the active encryption layer: nothing that passes on the plain disk
-// may fail under encryption. When running on enc = none itself, the test produces and
-// sanity-checks the baseline (including host fsck verification).
+// may fail under encryption. What fails on the plain disk has to be known: known/<suite>_<fs>.txt
+// lists it, so that a file system's driver can't get worse unnoticed.
 
 // Outcome is the result of a single third-party test case.
 type Outcome struct {
 	OK     bool
 	State  string
 	Detail string
+}
+
+// knownFailures holds a file for each suite and file system: a line "tests N" with the number of
+// tests there are at least, then the names of those that fail (or fail now and then).
+//
+//go:embed known
+var knownFailures embed.FS
+
+// expectKnown compares what failed on a plain disk with the list of known failures. The list as it
+// would be after this run is left in the work directory.
+func expectKnown(c *harness.Ctx, suite string, base Outcomes) {
+	name := suite + "_" + c.FS.Name() + ".txt"
+	text, err := knownFailures.ReadFile("known/" + name)
+	c.Must(err, "the known failures")
+	first, rest, _ := strings.Cut(string(text), "\n")
+	var atLeast int
+	_, err = fmt.Sscanf(first, "tests %d", &atLeast)
+	c.Must(err, "known/%s: the number of tests", name)
+	known := map[string]bool{}
+	for _, l := range strings.Split(strings.TrimSpace(rest), "\n") {
+		known[l] = l != ""
+	}
+
+	var failing, unknown, better []string
+	for k, v := range base {
+		switch {
+		case !v.OK:
+			failing = append(failing, k)
+			if !known[k] {
+				unknown = append(unknown, fmt.Sprintf("%s: %s %s", k, v.State, report.Head(v.Detail, 300)))
+			}
+		case known[k]:
+			better = append(better, k)
+		}
+	}
+	slices.Sort(failing)
+	slices.Sort(unknown)
+	slices.Sort(better)
+	now := filepath.Join(c.Env.Work, "known_"+name)
+	c.Must(os.WriteFile(now, fmt.Appendf(nil, "tests %d\n%s\n", len(base), strings.Join(failing, "\n")), 0o644), "writing %s", now)
+	if len(better) > 0 {
+		c.Logf("%s on plain %s: known to fail, but passed: %s", suite, c.FS.Windows(), strings.Join(better, ", "))
+	}
+	c.Expect(len(unknown) == 0, "%s: %d tests fail on a plain disk that aren't known to (%s):\n%s",
+		suite, len(unknown), now, strings.Join(unknown[:min(40, len(unknown))], "\n"))
+	c.Expect(len(base) >= atLeast, "%s: only %d of %d tests ran on a plain disk", suite, len(base), atLeast)
 }
 
 // Outcomes maps third-party test names to their outcomes.
@@ -52,35 +100,22 @@ func runBaseline(c *harness.Ctx, suite string, size int64, run func(v *harness.V
 		})
 		res := run(v)
 		v.CheckOut()
-		os.Remove(v.Image)
+		v.Done()
 		return res
 	}).(Outcomes)
 }
 
 // differential compares third-party suite outcomes on c.Enc against the enc.None baseline.
-// On enc.None it logs failing baseline tests and validates the minimum pass threshold.
-func differential(c *harness.Ctx, suite string, size int64, minPass int, run func(v *harness.Volume) Outcomes) []string {
+// On enc.None there is only the baseline, whose failures have to be known ones.
+func differential(c *harness.Ctx, suite string, size int64, run func(v *harness.Volume) Outcomes) []string {
 	base := runBaseline(c, suite, size, run)
 	basePass := base.passing()
-
-	var failing []string
-	for k, v := range base {
-		if !v.OK {
-			failing = append(failing, k)
-		}
-	}
-	sort.Strings(failing)
-
+	c.Logf("%s on plain %s: %d tests, %d pass", suite, c.FS.Windows(), len(base), len(basePass))
+	expectKnown(c, suite, base)
 	if !c.Enc.Encrypted() {
-		for _, k := range failing {
-			c.Logf("%s %s fails on plain disk (not compared): %s", suite, k, report.Head(base[k].Detail, 200))
-		}
-		c.Expect(len(basePass) >= minPass, "%s: only %d tests pass on plain disk (minimum %d)", suite, len(basePass), minPass)
-		c.Logf("%s on plain %s: %d tests, %d pass", suite, c.FS.Windows(), len(base), len(basePass))
 		return nil
 	}
 
-	c.Expect(len(basePass) >= minPass, "%s: only %d tests pass on plain disk (minimum %d)", suite, len(basePass), minPass)
 	v := c.NewVolume(harness.VolumeSpec{
 		ID:    strings.ToLower(c.Test.ID) + "e",
 		Size:  size,
@@ -106,18 +141,11 @@ func differential(c *harness.Ctx, suite string, size int64, minPass int, run fun
 			onlyEncrypted++
 		}
 	}
-	sort.Strings(regressions)
+	slices.Sort(regressions)
 	c.Logf("%s: %d tests; plain %s passes %d, %s %d; plain-only: %d, %s-only: %d",
 		suite, len(base), c.FS.Windows(), len(basePass), c.Enc.Name(), len(actual.passing()),
 		len(regressions), c.Enc.Name(), onlyEncrypted)
 
 	v.Finish()
 	return regressions
-}
-
-func minPass(c *harness.Ctx, ntfsMin int) int {
-	if c.FS.Name() == "ntfs" {
-		return ntfsMin
-	}
-	return 1
 }

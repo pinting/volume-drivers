@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"volume-drivers.test/internal/common/pattern"
 	"volume-drivers.test/internal/harness"
 	"volume-drivers.test/internal/runtime/guesttools"
 	"volume-drivers.test/internal/targets/luks"
@@ -22,7 +21,7 @@ func init() {
 }
 
 func surpriseRemoval(c *harness.Ctx) {
-	const payload, ios, maxSectors = 128 * MiB, 300, 64
+	const payload = 128 * MiB
 	seed := c.Seed + 111
 	ct := c.PatternContainer("l7", luks.Default(), payload, seed)
 	c.ProtectHeader(ct)
@@ -41,21 +40,14 @@ func surpriseRemoval(c *harness.Ctx) {
 	c.G.Kill(holder)
 	checkPattern(c, "after a vetoed removal and close", vol, seed, payload)
 
-	ack := c.Tool("l7_ack.txt")
-	c.Remove(ack)
-	b := guesttools.BlkRun{Device: guesttools.VolumeDevice(vol), Seed: seed, Epochs: 100000, IOs: ios, Threads: 8, MaxSectors: maxSectors, AckLog: ack}
-	pid := c.Spawn(c.Tool("blktest.exe")+" "+b.Args(), c.Tool("l7_out.txt"))
-	time.Sleep(20 * time.Second)
+	w := startAckWriter(c, "l7", vol, seed, payload)
+	w.runFor(20 * time.Second)
 	c.Detach("l7")
-	c.Expect(c.G.WaitExit(pid, time.Minute) == nil, "blktest still running after the disk vanished")
+	c.Must(c.G.WaitExit(w.pid, time.Minute), "waiting for blktest to end after the disk vanished")
 	c.WaitNoneOpen(time.Minute, "the volume wasn't torn down after the surprise removal")
-	acked := guesttools.LastAck(c.Text(ack))
 	img := c.Decrypt(ct)
 	defer os.Remove(img)
-	problems, err := pattern.NewSchedule(seed, payload, 4096, ios, maxSectors, 0).CheckAfterCrash(img, acked, 0)
-	c.Must(err, "checking")
-	c.Expect(len(problems) == 0, "acknowledged data damaged by the surprise removal (acked %d): %v", acked, head(problems, 10))
-	c.Logf("surprise removal: %d acknowledged epochs intact", acked)
+	c.Logf("surprise removal: %d acknowledged epochs intact", w.verify("the surprise removal", img))
 
 	// plugged in again, it opens and reads
 	n = c.Attach("l7", ct.Path, harness.DiskOpts{Removable: true})

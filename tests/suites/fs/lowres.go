@@ -14,6 +14,7 @@ import (
 	"volume-drivers.test/internal/common/pattern"
 	"volume-drivers.test/internal/common/wait"
 	"volume-drivers.test/internal/harness"
+	"volume-drivers.test/internal/runtime/vm"
 	"volume-drivers.test/internal/targets/luks"
 )
 
@@ -94,7 +95,7 @@ func lowres(c *harness.Ctx) {
 		if round%4 == 3 { // close with a file open
 			// an open that fails under low resources is allowed, as any other failure
 			_ = wait.Tries(3, 0, func() (err error) {
-				if holder, err = c.G.HoldOpen(l.letter+`:\held.txt`, 10*time.Minute); err != nil {
+				if holder, err = c.G.Hold(vm.OpenShared(l.letter + `:\held.txt`)); err != nil {
 					l.failures.add("hold", err.Error())
 				}
 				return err

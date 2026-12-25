@@ -32,8 +32,7 @@ func init() {
 var benchKV = regexp.MustCompile(`(\w+)=([0-9.]+)`)
 
 // benchRun runs fsbench.exe on dir and returns its metrics.
-func benchRun(c *harness.Ctx, dir string) map[string]float64 {
-	runs := harness.EnvInt("BENCH_RUNS", 3)
+func benchRun(c *harness.Ctx, dir string, runs int) map[string]float64 {
 	r := c.PS(fmt.Sprintf(`& '%s' '%s' %d 2>&1`, c.Tool("fsbench.exe"), dir, runs), 2*time.Hour)
 	out := r.Stdout
 	var line string
@@ -48,7 +47,9 @@ func benchRun(c *harness.Ctx, dir string) map[string]float64 {
 	c.Logf("fsbench %s:\n%s", dir, strings.TrimSpace(out))
 	m := map[string]float64{}
 	for _, kv := range benchKV.FindAllStringSubmatch(line, -1) {
-		m[kv[1]], _ = strconv.ParseFloat(kv[2], 64)
+		f, err := strconv.ParseFloat(kv[2], 64)
+		c.Must(err, "fsbench's %s", kv[1])
+		m[kv[1]] = f
 	}
 	return m
 }
@@ -64,6 +65,7 @@ func benchSave(c *harness.Ctx, column string, m map[string]float64) {
 }
 
 func bench(c *harness.Ctx) {
+	runs := harness.EnvInt("BENCH_RUNS", 3)
 	column := c.FS.Name() + "_" + c.Enc.Name()
 	// BENCH_USB=1: a USB disk instead (Windows' quick-removal policy, as external disks get)
 	nvme := os.Getenv("BENCH_USB") != "1"
@@ -71,7 +73,7 @@ func bench(c *harness.Ctx) {
 		column += "_usb"
 	}
 	v := c.NewVolume(harness.VolumeSpec{ID: "p1", Size: benchDisk, NVMe: nvme, Label: "BENCH", Preallocate: true})
-	benchSave(c, column, benchRun(c, v.Letter+":"))
+	benchSave(c, column, benchRun(c, v.Letter+":", runs))
 	v.Unmount()
 	v.Unplug()
 	c.DoneWith(v.Image)
@@ -94,7 +96,7 @@ $bv = Get-BitLockerVolume -MountPoint %[1]s:
 if ($bv.VolumeStatus -ne 'FullyEncrypted') { throw "BitLocker: $($bv.VolumeStatus) $($bv.EncryptionPercentage)%%" }
 "BitLocker: $($bv.EncryptionMethod) $($bv.VolumeStatus)"
 `, bl.Letter), 15*time.Minute)
-	benchSave(c, "ntfs_bitlocker", benchRun(c, bl.Letter+":"))
+	benchSave(c, "ntfs_bitlocker", benchRun(c, bl.Letter+":", runs))
 	c.PS(fmt.Sprintf(`Disable-BitLocker -MountPoint %s: | Out-Null`, bl.Letter), time.Minute)
 	bl.Unplug()
 	c.DoneWith(bl.Image)

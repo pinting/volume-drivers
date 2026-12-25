@@ -55,24 +55,19 @@ func rawOracle(c *harness.Ctx) {
 		seed := c.Seed*100 + uint64(i)
 		ct := c.PatternContainer("l3_"+strings.ReplaceAll(cfg.name, "-", "_"), cfg.format, payload, seed)
 		img, base := ct.Path, int64(0)
-		var err error
-		switch cfg.layout {
-		case "gpt":
+		if cfg.layout != "whole" {
 			img = c.Path("l3_disk.img")
+			parts := []image.Part{{Source: ct.Path, Size: ct.TotalSize(), GPT: "8300", MBR: 0x83}}
 			var offs []int64
-			offs, err = image.GPTDisk(img, []image.Part{{Source: ct.Path, Size: ct.TotalSize(), GPT: "8300"}}, ct.TotalSize()+4*MiB)
-			if err == nil {
-				base = offs[0]
+			var err error
+			if cfg.layout == "gpt" {
+				offs, err = image.GPTDisk(img, parts, ct.TotalSize()+4*MiB)
+			} else {
+				offs, err = image.MBRDisk(img, parts, ct.TotalSize()+2*MiB, 512)
 			}
-		case "mbr":
-			img = c.Path("l3_disk.img")
-			var offs []int64
-			offs, err = image.MBRDisk(img, []image.Part{{Source: ct.Path, Size: ct.TotalSize(), MBR: 0x83}}, ct.TotalSize()+2*MiB, 512)
-			if err == nil {
-				base = offs[0]
-			}
+			c.Must(err, "making the %s disk", cfg.layout)
+			base = offs[0]
 		}
-		c.Must(err, "making the %s disk", cfg.layout)
 		c.Protect(cfg.name, img, base, luks.DataOffset)
 		id := fmt.Sprintf("l3%d", i)
 		n := c.Attach(id, img, harness.DiskOpts{Sector: cfg.diskSector})

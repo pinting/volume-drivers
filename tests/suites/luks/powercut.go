@@ -8,10 +8,7 @@ import (
 	"os"
 	"time"
 
-	"volume-drivers.test/internal/common/pattern"
-	"volume-drivers.test/internal/common/report"
 	"volume-drivers.test/internal/harness"
-	"volume-drivers.test/internal/runtime/guesttools"
 	"volume-drivers.test/internal/runtime/nbdcache"
 	"volume-drivers.test/internal/targets/luks"
 )
@@ -23,7 +20,7 @@ func init() {
 }
 
 func powerCut(c *harness.Ctx) {
-	const payload, ios, maxSectors = 128 * MiB, 300, 64
+	const payload = 128 * MiB
 	for rnd, delay := range []time.Duration{20 * time.Second, 45 * time.Second} {
 		seed := c.Seed*10 + uint64(rnd)
 		id := fmt.Sprintf("l6r%d", rnd)
@@ -32,28 +29,19 @@ func powerCut(c *harness.Ctx) {
 		cd := c.CacheDisk(id, ct.Path, 4096)
 		n := c.Attach(id, ct.Path, harness.DiskOpts{Cache: cd})
 		vol := c.Open(fmt.Sprintf("disk%d", n), pw, "--no-letter").Volume
-		ack := c.Tool("l6_ack.txt")
-		c.Remove(ack)
-		b := guesttools.BlkRun{Device: guesttools.VolumeDevice(vol), Seed: seed, Epochs: 100000, IOs: ios, Threads: 8, MaxSectors: maxSectors, AckLog: ack}
-		pid := c.Spawn(c.Tool("blktest.exe")+" "+b.Args(), c.Tool("l6_out.txt"))
-		time.Sleep(delay)
-		c.Expect(c.G.Alive(pid), "blktest stopped before the power cut:\n%s", report.Tail(c.Text(c.Tool("l6_out.txt")), 1500))
+		w := startAckWriter(c, "l6", vol, seed, payload)
+		w.runFor(delay)
 		res, err := c.VM.PowerCut([]*nbdcache.Server{cd}, seed, 0.5)
 		c.Must(err, "power cut")
 		c.Logf("power cut %d: %v", rnd, res)
 		c.Expect(res[0].Applied+res[0].Dropped > 0, "power cut %d found no unflushed writes to lose: %v", rnd, res)
-		acked := guesttools.LastAck(c.Text(ack))
-		c.Expect(acked > 0, "no epoch was acknowledged before the power cut")
 		c.Detach(id)
 		cd.Stop()
 		out := c.Decrypt(ct)
-		s := pattern.NewSchedule(seed, payload, 4096, ios, maxSectors, 0)
-		problems, err := s.CheckAfterCrash(out, acked, 0)
-		c.Must(err, "checking after the power cut")
-		c.Expect(len(problems) == 0, "power cut %d: acknowledged data lost or damaged (acked %d): %v", rnd, acked, head(problems, 10))
+		acked := w.verify(fmt.Sprintf("power cut %d", rnd), out)
 		if res[0].Dropped > 0 {
 			// control: the check must notice the writes the cut dropped from the next epoch
-			control, err := s.CheckAfterCrash(out, acked+1, 0)
+			control, err := w.schedule.CheckAfterCrash(out, acked+1, 0)
 			c.Must(err, "the control check")
 			c.Expect(len(control) > 0, "control failed: claiming one more acknowledged epoch wasn't detected (the check is blind)")
 		}

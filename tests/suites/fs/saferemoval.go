@@ -45,8 +45,7 @@ func safeRemoval(c *harness.Ctx) {
 	putFiles(c, v, files)
 
 	// vetoed while a file is open; the volume stays as it was
-	holder, err := c.G.HoldOpen(v.Path("held.txt"), 10*time.Minute)
-	c.Must(err, "holding a file open")
+	holder := c.HoldOpen(v.Path("held.txt"))
 	out := c.Eject("f22")
 	c.Expect(strings.Contains(out, "EJECT_VETOED"), "safe removal not vetoed with a file open:\n%s", out)
 	c.Expect(c.SHA(v.Path("a.bin")) == files.Tree()["a.bin"], "a.bin unreadable or wrong after the vetoed removal")
@@ -82,10 +81,8 @@ func politeUnplug(c *harness.Ctx) {
 	c.MustPS(fmt.Sprintf(`New-Item -ItemType Directory %s | Out-Null`, v.Path("shown")), time.Minute)
 	explorerOn(c, v.Letter, "shown")
 
-	err := c.VM.Detach("f23")
-	c.Expect(err == nil, "the polite unplug of the disk, with Explorer showing its volume, failed (refused?): %v", err)
-	if err != nil {
-		return
+	if err := c.VM.Detach("f23"); err != nil {
+		c.Fatalf("the polite unplug of the disk, with Explorer showing its volume, failed (refused?): %v", err)
 	}
 	c.Must(c.G.WaitDriveGone(v.Letter, 30*time.Second), "after the unplug")
 
@@ -114,6 +111,6 @@ func expectReadBack(c *harness.Ctx, v *harness.Volume, want image.Tree, when str
 		}
 		time.Sleep(5 * time.Second)
 		again := c.PS(fmt.Sprintf(`$p = '%s'; "LEN=$((Get-Item $p).Length)"; "HASH=$((Get-FileHash $p -Algorithm SHA256).Hash.ToLower())"`, v.Path(name)), 2*time.Minute)
-		c.Expect(false, "%s wrong %s: read %q, want %s; 5 s later:\n%s\n%s", name, when, got, want[name], again.Stdout, again.Stderr)
+		c.Fatalf("%s wrong %s: read %q, want %s; 5 s later:\n%s\n%s", name, when, got, want[name], again.Stdout, again.Stderr)
 	}
 }

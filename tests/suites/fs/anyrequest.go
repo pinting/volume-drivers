@@ -63,11 +63,9 @@ func anyRequest(c *harness.Ctx) {
 New-Item -ItemType Directory '{{l}}:\any', '{{l}}:\kept' | Out-Null
 $r = New-Object Random 45
 foreach ($n in 1..40) { $b = New-Object byte[] ($n * 7001); $r.NextBytes($b); [IO.File]::WriteAllBytes("{{l}}:\kept\$n.bin", $b) }
-if ('{{acls}}' -eq 'true') {
-    icacls '{{l}}:\any' /grant 'Users:(OI)(CI)F' | Out-Null
-    icacls '{{l}}:\kept' /inheritance:r /grant 'Administrators:(OI)(CI)F' 'SYSTEM:(OI)(CI)F' 'Users:(OI)(CI)RX' | Out-Null
-}
-`, map[string]string{"l": v.Letter, "acls": fmt.Sprint(c.FS.Caps().ACLs)}), 5*time.Minute)
+icacls '{{l}}:\any' /grant 'Users:(OI)(CI)F' | Out-Null
+icacls '{{l}}:\kept' /inheritance:r /grant 'Administrators:(OI)(CI)F' 'SYSTEM:(OI)(CI)F' 'Users:(OI)(CI)RX' | Out-Null
+`, map[string]string{"l": v.Letter}), 5*time.Minute)
 	want := c.GuestTree(v.Path("kept"))
 
 	tried := strings.TrimSpace(user.Out(harness.RenderPS(lockAndDismount, map[string]string{"l": v.Letter}), 2*time.Minute))

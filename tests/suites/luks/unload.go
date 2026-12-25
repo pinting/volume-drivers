@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"volume-drivers.test/internal/common/wait"
 	"volume-drivers.test/internal/harness"
 	"volume-drivers.test/internal/runtime/vm"
 	"volume-drivers.test/internal/targets/luks"
@@ -29,10 +30,14 @@ func unload(c *harness.Ctx) {
 	c.Expect(rc == 4, "uninstall with a volume open: exit code %d, expected 4:\n%s", rc, out)
 	c.Expect(strings.Contains(c.Status(), "active"), "the volume went away")
 	c.Close(fmt.Sprint(vol))
-	out = c.PS("sc.exe stop winluks; Start-Sleep 2; sc.exe query winluks", 0).Stdout
-	c.Expect(strings.Contains(out, "STOPPED"), "the idle driver didn't stop:\n%s", out)
-	out = c.PS("sc.exe start winluks; Start-Sleep 1; sc.exe query winluks", 0).Stdout
-	c.Expect(strings.Contains(out, "RUNNING"), "the driver didn't start again:\n%s", out)
+	for _, s := range []struct{ verb, state string }{{"stop", "STOPPED"}, {"start", "RUNNING"}} {
+		_, said := c.Run("sc.exe "+s.verb+" winluks", 0)
+		there := wait.Until(time.Minute, 200*time.Millisecond, func() bool {
+			_, out = c.Run("sc.exe query winluks", 0)
+			return strings.Contains(out, s.state)
+		})
+		c.Expect(there, "the idle driver isn't %s after sc %s: %s\n%s", s.state, s.verb, said, out)
+	}
 	rc, out = c.Winluks("version", vm.WinluksOpts{Timeout: time.Minute})
 	c.Expect(rc == 0 && strings.Contains(out, "self-test passed"), "after reload: %s", out)
 	c.Open(fmt.Sprintf("disk%d", n), pw, "--no-letter")
