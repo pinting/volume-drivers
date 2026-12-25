@@ -1259,7 +1259,7 @@ static DWORD WINAPI fwriter_thread(void* p) {
             // what was written must be kept: the flush may not fail now
             if (!FlushFileBuffers(h)) {
                 DWORD e = GetLastError();
-                LONG (WINAPI *last_nt)(void) = (LONG (WINAPI *)(void))GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetLastNtStatus");
+                LONG (WINAPI *last_nt)(void) = (LONG (WINAPI *)(void))(void*)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetLastNtStatus");
                 fprintf(stderr, "FULLSTRESS FAIL: %ls: flush after the volume was full: error %lu (%08lx)\n", path, e, last_nt ? (unsigned long)last_nt() : 0UL);
                 w->err = 1;
             }

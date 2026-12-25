@@ -72,13 +72,24 @@ func alive(dir string) (pid int, ok bool) {
 		return 0, false
 	}
 	cmdline, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
-	if err == nil && len(cmdline) == 0 {
-		// it is ending: its memory is gone, and the command line with it, but it may still have its ports and files
-		stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
-		_, state, _ := strings.Cut(string(stat), ") ")
-		return pid, err == nil && !strings.HasPrefix(state, "Z") && !strings.HasPrefix(state, "X")
+	if err != nil {
+		return pid, false
 	}
-	return pid, err == nil && strings.Contains(string(cmdline), pidFile(dir))
+	if len(cmdline) == 0 { // it is ending: its memory is gone, and the command line with it
+		return pid, ending(pid)
+	}
+	return pid, strings.Contains(string(cmdline), pidFile(dir))
+}
+
+// ending reports whether a process without memory may still have its ports and files: until its last thread has ended.
+// The first one is a zombie before that, if it ended earlier than the others.
+func ending(pid int) bool {
+	threads, _ := filepath.Glob(fmt.Sprintf("/proc/%d/task/*/stat", pid))
+	return slices.ContainsFunc(threads, func(file string) bool {
+		stat, err := os.ReadFile(file)
+		_, state, _ := strings.Cut(string(stat), ") ")
+		return err == nil && !strings.HasPrefix(state, "Z") && !strings.HasPrefix(state, "X")
+	})
 }
 
 func (h hardware) args(dir string) []string {
