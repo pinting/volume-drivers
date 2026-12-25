@@ -151,19 +151,23 @@ static bool io(bool write, uint64_t off, void* buf, DWORD len, HANDLE ev) {
     BOOL ok;
 
     memset(&ov, 0, sizeof(ov));
+
     ov.Offset = (DWORD)off;
     ov.OffsetHigh = (DWORD)(off >> 32);
     ov.hEvent = ev;
 
     ok = write ? WriteFile(dev, buf, len, NULL, &ov) : ReadFile(dev, buf, len, NULL, &ov);
+
     if (!ok && GetLastError() != ERROR_IO_PENDING) {
         fail("%s at %llu (%lu bytes): error %lu\n", write ? "write" : "read", (unsigned long long)off, len, GetLastError());
+
         return false;
     }
 
     if (!GetOverlappedResult(dev, &ov, &done, TRUE) || done != len) {
         fail("%s at %llu (%lu bytes): error %lu, %lu bytes done\n", write ? "write" : "read", (unsigned long long)off, len,
              GetLastError(), done);
+
         return false;
     }
 
@@ -190,6 +194,7 @@ static void check_units(const uint8_t* buf, uint64_t first, uint64_t n, const ch
 
             for (uint32_t k = 0; k <= cur_epoch + 1 && found < 0; k++) {
                 fill_unit(seed, first + i, k, alt);
+
                 if (!memcmp(buf + i * UNIT, alt, UNIT))
                     found = (long)k;
             }
@@ -214,6 +219,7 @@ static bool range_busy(uint64_t start, uint32_t count) {
     for (uint32_t i = 0; i < count; i++)
         if (busy[start + i])
             return true;
+
     return false;
 }
 
@@ -235,30 +241,35 @@ static LONG plan_epoch(uint32_t e, LONG ios, uint32_t max_sectors, LONG trims, e
 
         if (count > nsectors)
             count = (uint32_t)nsectors;
+
         start = rng_next(&r) % (nsectors - count + 1);
 
         if (range_busy(start, count))
             continue;
 
         mark_busy(start, count, 1);
+
         plan[n].start = start;
         plan[n].count = count;
         n++;
     }
 
     *ntrims = 0;
+
     for (LONG i = 0; i < trims; i++) {
         uint32_t count = 1 + (uint32_t)(rng_next(&r) % (max_sectors * 4));
         uint64_t start;
 
         if (count > nsectors)
             count = (uint32_t)nsectors;
+
         start = rng_next(&r) % (nsectors - count + 1);
 
         if (range_busy(start, count))
             continue;
 
         mark_busy(start, count, 2);
+
         trim_out[*ntrims].start = start;
         trim_out[*ntrims].count = count;
         (*ntrims)++;
@@ -287,6 +298,7 @@ static DWORD WINAPI worker_main(void* ctx) {
 
     while (true) {
         WaitForSingleObject(w->go, INFINITE);
+
         if (w->quit)
             return 0;
 
@@ -301,6 +313,7 @@ static DWORD WINAPI worker_main(void* ctx) {
                 uint64_t first = x->start * sector_units, n = (uint64_t)x->count * sector_units;
 
                 fill_extent(w->buf, first, n, cur_epoch);
+
                 if (io(true, x->start * sector_size, w->buf, x->count * sector_size, w->ev))
                     InterlockedAdd64(&bytes_written, (LONG64)x->count * sector_size);
             }
@@ -312,6 +325,7 @@ static DWORD WINAPI worker_main(void* ctx) {
 
                 if (count > nsectors)
                     count = (uint32_t)nsectors;
+
                 start = rng_next(&vr) % (nsectors - count + 1);
 
                 if (!range_busy(start, count) && io(false, start * sector_size, w->rbuf, count * sector_size, w->ev)) {
@@ -335,6 +349,7 @@ static void open_device(const wchar_t* path) {
 
     dev = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
                       FILE_FLAG_NO_BUFFERING | FILE_FLAG_OVERLAPPED, NULL);
+
     if (dev == INVALID_HANDLE_VALUE)
         die("open device");
 
@@ -352,10 +367,12 @@ static void open_device(const wchar_t* path) {
         if (!DeviceIoControl(dev, FSCTL_DISMOUNT_VOLUME, NULL, 0, NULL, 0, &ret, NULL))
             die("FSCTL_DISMOUNT_VOLUME");
     }
+
     DeviceIoControl(dev, FSCTL_ALLOW_EXTENDED_DASD_IO, NULL, 0, NULL, 0, &ret, NULL);
 
     if (!DeviceIoControl(dev, IOCTL_DISK_GET_DRIVE_GEOMETRY, NULL, 0, &g, sizeof(g), &ret, NULL))
         die("IOCTL_DISK_GET_DRIVE_GEOMETRY");
+
     if (!DeviceIoControl(dev, IOCTL_DISK_GET_LENGTH_INFO, NULL, 0, &li, sizeof(li), &ret, NULL))
         die("IOCTL_DISK_GET_LENGTH_INFO");
 
@@ -405,9 +422,11 @@ static void do_trims(extent* t, LONG n) {
             DEVICE_MANAGE_DATA_SET_ATTRIBUTES a;
             DEVICE_DATA_SET_RANGE r;
         } in;
+
         DWORD ret;
 
         memset(&in, 0, sizeof(in));
+
         in.a.Size = sizeof(in.a);
         in.a.Action = DeviceDsmAction_Trim;
         in.a.Flags = DEVICE_DSM_FLAG_TRIM_BYPASS_RZAT; // the content is undefined afterwards: no zeros needed
@@ -434,6 +453,7 @@ static void write_map(const wchar_t* path) {
     for (uint64_t u = 1; u <= nunits; u++) {
         if (u == nunits || gens[u] != gens[start]) {
             fprintf(f, "%llu %llu %u\n", (unsigned long long)start, (unsigned long long)(u - start), gens[start]);
+
             start = u;
         }
     }
@@ -456,8 +476,10 @@ static void read_map(const wchar_t* path) {
             printf("FATAL bad map line %llu %llu %u\n", s, c, g);
             ExitProcess(2);
         }
+
         for (uint64_t u = s; u < s + c; u++)
             gens[u] = g;
+
         total += c;
     }
 
@@ -509,12 +531,14 @@ static int do_run(int argc, wchar_t** argv) {
             fresh = true;
         else {
             printf("unknown flag %ls\n", argv[i]);
+
             return 64;
         }
     }
 
     if (nthreads < 1 || nthreads > MAX_THREADS || max_sectors < 1 || ios < 1) {
         printf("bad arguments\n");
+
         return 64;
     }
 
@@ -527,14 +551,17 @@ static int do_run(int argc, wchar_t** argv) {
     busy = calloc(nsectors, 1);
     plan = calloc(ios, sizeof(extent));
     trim_list = calloc(trims + 1, sizeof(extent));
+
     if (!gens || !busy || !plan || !trim_list)
         die("alloc");
 
     if (fresh) {
         if (verify_start) {
             printf("--fresh and --verify-start contradict each other\n");
+
             return 64;
         }
+
         for (uint64_t u = 0; u < nunits; u++)
             gens[u] = TRIMMED;
     }
@@ -556,9 +583,12 @@ static int do_run(int argc, wchar_t** argv) {
         w[i].go = CreateEventW(NULL, FALSE, FALSE, NULL);
         w[i].done = dones[i] = CreateEventW(NULL, FALSE, FALSE, NULL);
         w[i].quit = false;
+
         if (!w[i].buf || !w[i].rbuf || !w[i].ev || !w[i].go || !w[i].done)
             die("alloc");
+
         th[i] = CreateThread(NULL, 0, worker_main, &w[i], 0, NULL);
+
         if (!th[i])
             die("CreateThread");
     }
@@ -572,6 +602,7 @@ static int do_run(int argc, wchar_t** argv) {
 
         for (int i = 0; i < nthreads; i++)
             SetEvent(w[i].go);
+
         WaitForMultipleObjects(nthreads, dones, TRUE, INFINITE);
 
         // the model moves on only after every write of the epoch has completed
@@ -587,6 +618,7 @@ static int do_run(int argc, wchar_t** argv) {
         // an epoch with any error is never acknowledged, and nothing after it is attempted
         if (failures != failures_before) {
             report("EPOCH %u FAILED: stopping\n", e);
+
             break;
         }
 
@@ -601,8 +633,10 @@ static int do_run(int argc, wchar_t** argv) {
 
     for (int i = 0; i < nthreads; i++) {
         w[i].quit = true;
+
         SetEvent(w[i].go);
     }
+
     WaitForMultipleObjects(nthreads, th, TRUE, INFINITE);
 
     if (verify_end)
@@ -615,6 +649,7 @@ static int do_run(int argc, wchar_t** argv) {
         CloseHandle(ackh);
 
     printf("BLKTEST_%s failures=%ld\n", failures ? "BAD" : "OK", failures);
+
     return failures ? 1 : 0;
 }
 
@@ -624,11 +659,13 @@ static int edge_expect(const char* what, bool write, uint64_t off, DWORD len, ui
     BOOL ok;
 
     memset(&ov, 0, sizeof(ov));
+
     ov.Offset = (DWORD)off;
     ov.OffsetHigh = (DWORD)(off >> 32);
     ov.hEvent = ev;
 
     ok = write ? WriteFile(dev, buf, len, NULL, &ov) : ReadFile(dev, buf, len, NULL, &ov);
+
     if (ok || GetLastError() == ERROR_IO_PENDING)
         ok = GetOverlappedResult(dev, &ov, &done, TRUE) && done == len;
 
@@ -645,13 +682,17 @@ static bool io_quiet(bool write, uint64_t off, void* buf, DWORD len, HANDLE ev, 
     BOOL ok;
 
     memset(&ov, 0, sizeof(ov));
+
     ov.Offset = (DWORD)off;
     ov.OffsetHigh = (DWORD)(off >> 32);
     ov.hEvent = ev;
     ok = write ? WriteFile(dev, buf, len, NULL, &ov) : ReadFile(dev, buf, len, NULL, &ov);
+
     if (ok || GetLastError() == ERROR_IO_PENDING)
         ok = GetOverlappedResult(dev, &ov, &done, TRUE) && done == len;
+
     *err = ok ? 0 : GetLastError();
+
     return ok;
 }
 
@@ -676,8 +717,10 @@ static int edge_buffers(HANDLE ev) {
 
     if (!area)
         die("alloc");
+
     if (!io_quiet(false, off, save, len, ev, &err)) {
         printf("odd buffers: saving the area failed (error %lu)  <-- WRONG\n", err);
+
         return 1;
     }
 
@@ -687,9 +730,11 @@ static int edge_buffers(HANDLE ev) {
 
         // write from an odd buffer, read back aligned
         pattern(odd, len, (uint32_t)(0x1000 + k));
+
         if (io_quiet(true, off, odd, len, ev, &err)) {
             if (!io_quiet(false, off, chk, len, ev, &err) || memcmp(chk, odd, len)) {
                 printf("write from a buffer %lu bytes off alignment: the disk has other data  <-- WRONG\n", sh);
+
                 bad++;
             } else
                 printf("write from a buffer %lu bytes off alignment: exact\n", sh);
@@ -697,26 +742,36 @@ static int edge_buffers(HANDLE ev) {
             printf("write from a buffer %lu bytes off alignment: refused (error %lu)\n", sh, err);
         else {
             printf("write from a buffer %lu bytes off alignment: error %lu  <-- WRONG\n", sh, err);
+
             bad++;
         }
 
         // write aligned, read into an odd buffer; the bytes around it must stay untouched
         pattern(chk, len, (uint32_t)(0x2000 + k));
+
         if (!io_quiet(true, off, chk, len, ev, &err)) {
             printf("aligned write failed (error %lu)  <-- WRONG\n", err);
+
             bad++;
+
             continue;
         }
+
         memset(area, 0x5a, 2 * 4096 + len + 4096);
+
         if (io_quiet(false, off, odd, len, ev, &err)) {
             bool fence = true;
+
             for (uint8_t* q = area; q < odd; q++)
                 fence &= *q == 0x5a;
+
             for (uint8_t* q = odd + len; q < odd + len + 4096; q++)
                 fence &= *q == 0x5a;
+
             if (memcmp(odd, chk, len) || !fence) {
                 printf("read into a buffer %lu bytes off alignment: %s  <-- WRONG\n", sh,
                        fence ? "wrong data" : "bytes outside the buffer changed");
+
                 bad++;
             } else
                 printf("read into a buffer %lu bytes off alignment: exact\n", sh);
@@ -724,15 +779,19 @@ static int edge_buffers(HANDLE ev) {
             printf("read into a buffer %lu bytes off alignment: refused (error %lu)\n", sh, err);
         else {
             printf("read into a buffer %lu bytes off alignment: error %lu  <-- WRONG\n", sh, err);
+
             bad++;
         }
     }
 
     if (!io_quiet(true, off, save, len, ev, &err)) {
         printf("odd buffers: restoring the area failed (error %lu)  <-- WRONG\n", err);
+
         bad++;
     }
+
     VirtualFree(area, 0, MEM_RELEASE);
+
     return bad;
 }
 
@@ -747,36 +806,51 @@ static int edge_big(DWORD len, HANDLE ev) {
 
     if (!save || !w || !r)
         die("alloc");
+
     if (off + len > dev_size) {
         printf("%lu MiB transfer: the device is too small, skipped\n", len >> 20);
+
         goto end;
     }
+
     if (!io_quiet(false, off, save, len, ev, &err)) {
         printf("%lu MiB read: error %lu  <-- WRONG\n", len >> 20, err);
+
         bad++;
+
         goto end;
     }
+
     pattern(w, len, len);
+
     if (!io_quiet(true, off, w, len, ev, &err) || !io_quiet(false, off, r, len, ev, &err)) {
         printf("%lu MiB write and read back: error %lu  <-- WRONG\n", len >> 20, err);
+
         bad++;
     } else if (memcmp(w, r, len)) {
         size_t i = 0;
+
         while (w[i] == r[i])
             i++;
+
         printf("%lu MiB transfer at %llu: read back differs from byte %llu  <-- WRONG\n", len >> 20,
                (unsigned long long)off, (unsigned long long)i);
+
         bad++;
     } else
         printf("%lu MiB transfer at %llu (not aligned to it): exact\n", len >> 20, (unsigned long long)off);
+
     if (!io_quiet(true, off, save, len, ev, &err)) {
         printf("%lu MiB restore: error %lu  <-- WRONG\n", len >> 20, err);
+
         bad++;
     }
+
 end:
     VirtualFree(save, 0, MEM_RELEASE);
     VirtualFree(w, 0, MEM_RELEASE);
     VirtualFree(r, 0, MEM_RELEASE);
+
     return bad;
 }
 
@@ -788,34 +862,44 @@ static int do_edge(const wchar_t* path) {
     int bad = 0;
 
     open_device(path);
+
     last = dev_size - sector_size;
+
     printf("INFO %llu bytes, %lu-byte sectors\n", (unsigned long long)dev_size, sector_size);
 
     bad += edge_expect("read last sector", false, last, sector_size, save, ev, true);
+
     memset(buf, 0xa5, sector_size);
+
     bad += edge_expect("write last sector", true, last, sector_size, buf, ev, true);
     bad += edge_expect("read it back", false, last, sector_size, buf + sector_size, ev, true);
+
     if (memcmp(buf, buf + sector_size, sector_size)) {
         printf("last sector read back differs  <-- WRONG\n");
+
         bad++;
     }
+
     bad += edge_expect("restore last sector", true, last, sector_size, save, ev, true);
     bad += edge_expect("read at the end", false, dev_size, sector_size, buf, ev, false);
     bad += edge_expect("write at the end", true, dev_size, sector_size, buf, ev, false);
     bad += edge_expect("read across the end", false, last, 2 * sector_size, buf, ev, false);
     bad += edge_expect("write across the end", true, last, 2 * sector_size, buf, ev, false);
     bad += edge_expect("read far beyond the end", false, dev_size + (1ULL << 30), sector_size, buf, ev, false);
+
     if (sector_size > UNIT) {
         bad += edge_expect("read at a 512-byte offset", false, UNIT, sector_size, buf, ev, false);
         bad += edge_expect("read 512 bytes", false, 0, UNIT, buf, ev, false);
         bad += edge_expect("write 512 bytes", true, 0, UNIT, buf, ev, false);
     }
+
     bad += edge_expect("read 1 MiB at 0", false, 0, 1 << 20, buf, ev, true);
     bad += edge_buffers(ev);
     bad += edge_big(16 << 20, ev);
     bad += edge_big(64 << 20, ev);
 
     printf("BLKTEST_%s failures=%d\n", bad ? "BAD" : "OK", bad);
+
     return bad ? 1 : 0;
 }
 
@@ -830,11 +914,13 @@ static int do_region(const wchar_t* path, uint64_t gen, bool write, uint64_t off
 
     if (len == 0 || off % sector_size || len % sector_size || off + len < off || off + len > dev_size) {
         printf("FATAL region %llu+%llu doesn't fit the device\n", (unsigned long long)off, (unsigned long long)len);
+
         return 2;
     }
 
     buf = VirtualAlloc(NULL, chunk, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     ev = CreateEventW(NULL, TRUE, FALSE, NULL);
+
     if (!buf || !ev)
         die("alloc");
 
@@ -845,13 +931,16 @@ static int do_region(const wchar_t* path, uint64_t gen, bool write, uint64_t off
         if (write) {
             for (DWORD i = 0; i < n / UNIT; i++)
                 fill_unit(seed, first + i, gen, (uint64_t*)(buf + (size_t)i * UNIT));
+
             if (!io(true, pos, buf, n, ev))
                 break;
         } else {
             if (!io(false, pos, buf, n, ev))
                 break;
+
             for (DWORD i = 0; i < n / UNIT; i++) {
                 fill_unit(seed, first + i, gen, exp);
+
                 if (memcmp(buf + (size_t)i * UNIT, exp, UNIT))
                     fail("unit %llu (byte %llu) differs from generation %llu\n", (unsigned long long)(first + i),
                          (unsigned long long)((first + i) * UNIT), (unsigned long long)gen);
@@ -863,6 +952,7 @@ static int do_region(const wchar_t* path, uint64_t gen, bool write, uint64_t off
         fail("flush: error %lu\n", GetLastError());
 
     printf("BLKTEST_%s failures=%ld\n", failures ? "BAD" : "OK", failures);
+
     return failures ? 1 : 0;
 }
 
@@ -877,10 +967,12 @@ static double bench_pass(bool write, uint64_t total, DWORD bs, int qd, bool rand
 
     if (!ov || !busy_slot || !evs)
         die("alloc");
+
     rng_init(&r, 12345, write ? 1 : 2);
 
     for (int i = 0; i < qd; i++) {
         evs[i] = CreateEventW(NULL, TRUE, FALSE, NULL);
+
         if (!evs[i])
             die("event");
     }
@@ -895,37 +987,48 @@ static double bench_pass(bool write, uint64_t total, DWORD bs, int qd, bool rand
 
                 if (!HasOverlappedIoCompleted(&ov[i]))
                     continue;
+
                 if (!GetOverlappedResult(dev, &ov[i], &got, FALSE) || got != bs)
                     die(write ? "bench write" : "bench read");
+
                 busy_slot[i] = false;
                 done++;
             }
+
             if (issued < nblocks) {
                 uint64_t off = (random ? rng_next(&r) % nblocks : issued) * bs;
                 BOOL ok;
 
                 memset(&ov[i], 0, sizeof(OVERLAPPED));
+
                 ov[i].Offset = (DWORD)off;
                 ov[i].OffsetHigh = (DWORD)(off >> 32);
                 ov[i].hEvent = evs[i];
+
                 ResetEvent(evs[i]);
+
                 ok = write ? WriteFile(dev, buf + (size_t)i * bs, bs, NULL, &ov[i]) : ReadFile(dev, buf + (size_t)i * bs, bs, NULL, &ov[i]);
+
                 if (!ok && GetLastError() != ERROR_IO_PENDING)
                     die(write ? "bench write" : "bench read");
+
                 busy_slot[i] = true;
                 issued++;
             }
         }
+
         if (done < nblocks)
             WaitForMultipleObjects(qd, evs, FALSE, 100);
     }
 
     if (write && !FlushFileBuffers(dev))
         die("flush");
+
     QueryPerformanceCounter(&t1);
 
     for (int i = 0; i < qd; i++)
         CloseHandle(evs[i]);
+
     free(evs);
     free(busy_slot);
     free(ov);
@@ -940,19 +1043,26 @@ static int do_bench(const wchar_t* path, uint64_t mib, DWORD kib, int qd, bool r
     double w, rd;
 
     open_device(path);
+
     if (qd < 1 || qd > MAXIMUM_WAIT_OBJECTS || bs == 0 || bs % sector_size || total > dev_size || total < bs) {
         printf("FATAL bad benchmark parameters\n");
+
         return 2;
     }
+
     buf = VirtualAlloc(NULL, (size_t)bs * qd, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+
     if (!buf)
         die("alloc");
+
     for (size_t i = 0; i < (size_t)bs * qd / 8; i++)
         ((uint64_t*)buf)[i] = i * 0x9E3779B97F4A7C15ULL;
 
     w = bench_pass(true, total, bs, qd, random, buf);
     rd = bench_pass(false, total, bs, qd, random, buf);
+
     printf("BENCH %s %lu KiB QD%d: write %.0f MB/s, read %.0f MB/s\n", random ? "random" : "sequential", kib, qd, w, rd);
+
     return 0;
 }
 
@@ -966,26 +1076,37 @@ int wmain(int argc, wchar_t** argv) {
         int n = 0;
 
         seed = _wcstoui64(argv[3], NULL, 10);
+
         for (int i = 0; i < argc; i++)
             if (i != 3)
                 a[n++] = argv[i];
+
         a[n] = NULL;
+
         return do_run(n, a);
     }
 
     if (argc == 5 && !wcscmp(argv[1], L"verify")) {
         seed = _wcstoui64(argv[3], NULL, 10);
+
         open_device(argv[2]);
+
         gens = calloc(nunits, sizeof(uint32_t));
+
         if (!gens)
             die("alloc");
+
         read_map(argv[4]);
+
         cur_epoch = 0;
+
         for (uint64_t u = 0; u < nunits; u++)
             if (gens[u] != TRIMMED && gens[u] > cur_epoch)
                 cur_epoch = gens[u];
+
         verify_all("map");
         printf("BLKTEST_%s failures=%ld\n", failures ? "BAD" : "OK", failures);
+
         return failures ? 1 : 0;
     }
 
@@ -995,6 +1116,7 @@ int wmain(int argc, wchar_t** argv) {
     if (argc == 3 && !wcscmp(argv[1], L"info")) {
         open_device(argv[2]);
         printf("SIZE %llu SECTOR %lu\n", (unsigned long long)dev_size, sector_size);
+
         return 0;
     }
 
@@ -1003,14 +1125,18 @@ int wmain(int argc, wchar_t** argv) {
             DEVICE_MANAGE_DATA_SET_ATTRIBUTES a;
             DEVICE_DATA_SET_RANGE r;
         } in;
+
         DWORD ret;
         HANDLE h = CreateFileW(argv[2], GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
 
         if (h == INVALID_HANDLE_VALUE) {
             printf("TRIM_FAILED open %lu\n", GetLastError());
+
             return 1;
         }
+
         memset(&in, 0, sizeof(in));
+
         in.a.Size = sizeof(in.a);
         in.a.Action = DeviceDsmAction_Trim;
         in.a.Flags = (DWORD)wcstoul(argv[5], NULL, 16);
@@ -1018,11 +1144,14 @@ int wmain(int argc, wchar_t** argv) {
         in.a.DataSetRangesLength = sizeof(in.r);
         in.r.StartingOffset = (LONGLONG)_wcstoui64(argv[3], NULL, 10);
         in.r.LengthInBytes = _wcstoui64(argv[4], NULL, 10);
+
         if (DeviceIoControl(h, IOCTL_STORAGE_MANAGE_DATA_SET_ATTRIBUTES, &in, sizeof(in), NULL, 0, &ret, NULL))
             printf("TRIM_OK\n");
         else
             printf("TRIM_FAILED %lu\n", GetLastError());
+
         CloseHandle(h);
+
         return 0;
     }
 
@@ -1033,12 +1162,15 @@ int wmain(int argc, wchar_t** argv) {
 
         if (h == INVALID_HANDLE_VALUE) {
             printf("HOLD_FAILED %lu\n", GetLastError());
+
             return 1;
         }
+
         printf("HOLDING\n");
         fflush(stdout);
         Sleep((DWORD)wcstoul(argv[3], NULL, 10) * 1000);
         CloseHandle(h);
+
         return 0;
     }
 
@@ -1048,10 +1180,12 @@ int wmain(int argc, wchar_t** argv) {
 
     if (argc == 8 && !wcscmp(argv[1], L"region") && (!wcscmp(argv[5], L"write") || !wcscmp(argv[5], L"check"))) {
         seed = _wcstoui64(argv[3], NULL, 10);
+
         return do_region(argv[2], _wcstoui64(argv[4], NULL, 10), !wcscmp(argv[5], L"write"), _wcstoui64(argv[6], NULL, 10),
                          _wcstoui64(argv[7], NULL, 10));
     }
 
     printf("usage: see the comment at the top of blktest.c\n");
+
     return 64;
 }

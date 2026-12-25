@@ -68,6 +68,7 @@ static void test_hashes(void) {
         { LUKS_HASH_SHA512, "abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu",
           "8e959b75dae313da8cf4f72814fc143f8f7779c6eb9f7fa17299aeadb6889018501d289e4900f7e4331b99dec4b5433ac7d329eeb6dd26545e96e55b874be909" },
     };
+
     unsigned int i, j;
 
     for (i = 0; i < sizeof(v) / sizeof(v[0]); i++) {
@@ -84,6 +85,7 @@ static void test_hashes(void) {
         static const char* exp[] = { "34aa973cd4c4daa4f61eeb2bdbad27316534016f",
                                      "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0",
                                      "e718483d0ce769644e2e42c7bc15b4638e1f98b13b2044285632a803afa973ebde0ff244877ea60a4cb0432ce577c31beb009c5c2c49aa2e4eadb217ad8cc09b" };
+
         static uint8_t a[1000];
 
         memset(a, 'a', sizeof(a));
@@ -101,10 +103,12 @@ static void test_hashes(void) {
 
                 if (n > 1000)
                     n = 1000;
+
                 if (n > 1000000 - done)
                     n = 1000000 - done;
 
                 luks_hash_update(&ctx, a, n);
+
                 done += n;
                 step = (step * 7 + 3) % 997 + 1;
             }
@@ -142,6 +146,7 @@ static void test_pbkdf2(void) {
         { LUKS_HASH_SHA512, "passwordPASSWORDpassword", 24, "saltSALTsaltSALTsaltSALTsaltSALTsalt", 36, 4096,
           "8c0511f4c6e597c6ac6315d8f0362e225f3c501495ba23b868c005174dc4ee71115b59f9e60cd9532fa33e0f75aefe30225c583a186cd82bd4daea9724a3d3b8" },
     };
+
     unsigned int i;
 
     for (i = 0; i < sizeof(v) / sizeof(v[0]); i++) {
@@ -151,6 +156,7 @@ static void test_pbkdf2(void) {
 
         CHECK(luks_pbkdf2(v[i].hash, (const uint8_t*)v[i].pw, v[i].pwlen, (const uint8_t*)v[i].salt, v[i].saltlen,
                           v[i].iter, out, len) == LUKS_OK, "pbkdf2 failed");
+
         tohex(out, len, hex);
         CHECK(!strcmp(hex, v[i].hex), "pbkdf2 %s vector %u = %s", luks_hash_name(v[i].hash), i, hex);
     }
@@ -176,11 +182,13 @@ static void test_json(void) {
         "{}", "[]", "{\"a\":1}", " { \"a\" : [1, -2, 3.5e2, true, false, null, \"x\\u00e9\\ud83d\\ude00\\n\"] } ",
         "\"str\"", "0", "-0", "{\"a\":{\"b\":{\"c\":[[[]]]}}}", "{\"k\":\"\xc3\xa9\xe2\x9c\x93\"}",
     };
+
     static const char* bad[] = {
         "", "{", "{\"a\"}", "{\"a\":}", "{\"a\":1,}", "[1,]", "{\"a\":1}x", "01", "1.", "-", "\"\\x\"", "\"a",
         "{\"a\":1,\"a\":2}", "\"\\u0000\"", "\"\\ud800\"", "\"\\udc00x\"", "\"\xc0\xaf\"", "\"\xed\xa0\x80\"", "\"\x01\"",
         "tru", "nul", "[[[[[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]]]]", "{a:1}", "'x'",
     };
+
     unsigned int i;
     luks_json_doc doc;
     luks_json* root;
@@ -188,14 +196,18 @@ static void test_json(void) {
 
     for (i = 0; i < sizeof(good) / sizeof(good[0]); i++) {
         root = luks_json_parse(&doc, good[i], strlen(good[i]), err, sizeof(err));
+
         CHECK(root != NULL, "valid JSON rejected: %s (%s)", good[i], err);
+
         if (root)
             luks_json_free(&doc);
     }
 
     for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
         root = luks_json_parse(&doc, bad[i], strlen(bad[i]), err, sizeof(err));
+
         CHECK(root == NULL, "invalid JSON accepted: %s", bad[i]);
+
         if (root)
             luks_json_free(&doc);
     }
@@ -207,6 +219,7 @@ static void test_json(void) {
         const luks_json* n;
 
         root = luks_json_parse(&doc, t, strlen(t) + 8, err, sizeof(err));
+
         CHECK(root != NULL, "NUL-terminated JSON rejected: %s", err);
 
         if (root) {
@@ -214,7 +227,9 @@ static void test_json(void) {
             CHECK(!luks_json_get_u64_string(root, "big", &u), "u64 overflow accepted");
             CHECK(luks_json_get_int(root, "i", &v) && v == -5, "int");
             CHECK(!luks_json_get_int(root, "f", &v), "float as int");
+
             n = luks_json_get(root, "u");
+
             CHECK(n && !strcmp(n->str, "x\xc3\xa9"), "unicode escape");
             luks_json_free(&doc);
         }
@@ -279,6 +294,7 @@ static const char* kv(const char* line, const char* key, char* out, size_t outle
             }
 
             out[n] = 0;
+
             return out;
         }
 
@@ -342,6 +358,7 @@ static void check_unlocked(file_ctx* fc, const luks_header* hdr, const uint8_t* 
         CHECK(luks_verify_key(hdr, key, key_len) == LUKS_OK, "%s: verify_key", name);
 
         expkey[0] ^= 1;
+
         CHECK(luks_verify_key(hdr, expkey, key_len) == LUKS_ERR_NOKEY, "%s: verify_key accepted wrong key", name);
     }
 
@@ -372,19 +389,25 @@ static void check_image(file_ctx* fc, luks_header* hdr, const char* line, const 
 
     if (!strcmp(expect, "format")) {
         CHECK(ret == LUKS_ERR_FORMAT, "%s: expected format error, got %d (%s)", name, ret, err);
+
         return;
     }
 
     CHECK(ret == LUKS_OK, "%s: luks_read_header returned %d (%s)", name, ret, err);
+
     if (ret != LUKS_OK)
         return;
 
     if (!strcmp(expect, "unsupported")) {
         CHECK(hdr->unsupported[0] != 0, "%s: expected unsupported", name);
+
         ret = luks_unlock(hdr, file_read, fc, pass, passlen, slot, key, &key_len, &slot_used);
+
         CHECK(ret == LUKS_ERR_UNSUPPORTED, "%s: unlock of unsupported volume returned %d", name, ret);
+
         if (hdr->unsupported[0])
             printf("  %-36s unsupported: %s\n", name, hdr->unsupported);
+
         return;
     }
 
@@ -395,10 +418,12 @@ static void check_image(file_ctx* fc, luks_header* hdr, const char* line, const 
 
     if (!strcmp(expect, "nokey")) {
         CHECK(ret == LUKS_ERR_NOKEY, "%s: expected wrong-passphrase failure, got %d", name, ret);
+
         return;
     }
 
     CHECK(ret == LUKS_OK, "%s: unlock returned %d (%s)", name, ret, luks_strerror(ret));
+
     if (ret != LUKS_OK)
         return;
 
@@ -414,6 +439,7 @@ static int run_manifest(const char* path) {
 
     if (!m) {
         perror(path);
+
         return -1;
     }
 
@@ -426,16 +452,21 @@ static int run_manifest(const char* path) {
             continue;
 
         fc.f = fopen(file, "rb");
+
         CHECK(fc.f != NULL, "can't open %s", file);
+
         if (!fc.f)
             continue;
 
         fseeko(fc.f, 0, SEEK_END);
+
         fc.size = (uint64_t)ftello(fc.f);
         hdr = calloc(1, sizeof(luks_header));
+
         check_image(&fc, hdr, line, expect, strrchr(file, '/') ? strrchr(file, '/') + 1 : file);
         free(hdr);
         fclose(fc.f);
+
         count++;
     }
 
@@ -466,9 +497,11 @@ int main(int argc, char** argv) {
 
     if (failures) {
         printf("LIBLUKS TESTS FAILED\n");
+
         return 1;
     }
 
     printf("ALL LIBLUKS TESTS PASSED\n");
+
     return 0;
 }

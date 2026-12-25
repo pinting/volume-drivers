@@ -33,6 +33,7 @@ static void print_holders(wchar_t* id) {
     wchar_t path[1024] = L"";
     NTSTATUS(NTAPI * query)(HANDLE, void*, void*, ULONG, ULONG) =
         (void*)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQueryInformationFile");
+
     static process_ids ids;
     ULONG_PTR iosb[2];
     NTSTATUS st;
@@ -40,13 +41,19 @@ static void print_holders(wchar_t* id) {
 
     if (CM_Get_Device_Interface_ListW(&volume_guid, id, path, 1024, CM_GET_DEVICE_INTERFACE_LIST_PRESENT) != CR_SUCCESS || !path[0])
         return;
+
     h = CreateFileW(path, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+
     if (h == INVALID_HANDLE_VALUE) {
         printf("holders: can't open %ls: %lu\n", path, GetLastError());
+
         return;
     }
+
     st = query(h, iosb, &ids, sizeof(ids), 47 /* FileProcessIdsUsingFileInformation */);
+
     printf("holders (%08lx):", (unsigned long)st);
+
     for (ULONG i = 0; st >= 0 && i < ids.n && i < 256; i++) {
         wchar_t image[MAX_PATH] = L"?";
         DWORD len = MAX_PATH;
@@ -56,8 +63,10 @@ static void print_holders(wchar_t* id) {
             QueryFullProcessImageNameW(p, 0, image, &len);
             CloseHandle(p);
         }
+
         printf(" %lu=%ls", (unsigned long)ids.pid[i], image);
     }
+
     printf("\n");
     CloseHandle(h);
 }
@@ -72,6 +81,7 @@ int wmain(int argc, wchar_t** argv) {
 
     if (argc != 2) {
         printf("usage: ejector <disk serial>\n");
+
         return 64;
     }
 
@@ -80,6 +90,7 @@ int wmain(int argc, wchar_t** argv) {
         return 2;
 
     list = calloc(len + 1, sizeof(wchar_t));
+
     if (!list || CM_Get_Device_ID_ListW(L"{4d36e967-e325-11ce-bfc1-08002be10318}", list, len,
                                         CM_GETIDLIST_FILTER_CLASS | CM_GETIDLIST_FILTER_PRESENT) != CR_SUCCESS)
         return 2;
@@ -88,12 +99,15 @@ int wmain(int argc, wchar_t** argv) {
         wchar_t up[512];
 
         wcsncpy(up, id, 511);
+
         up[511] = 0;
+
         _wcsupr(up);
 
         if (wcsstr(up, argv[1])) {
             if (CM_Locate_DevNodeW(&inst, id, CM_LOCATE_DEVNODE_NORMAL) == CR_SUCCESS) {
                 printf("disk %ls\n", id);
+
                 break;
             }
         }
@@ -101,6 +115,7 @@ int wmain(int argc, wchar_t** argv) {
 
     if (!inst) {
         printf("EJECT_FAILED no disk with serial %ls\n", argv[1]);
+
         return 2;
     }
 
@@ -114,6 +129,7 @@ int wmain(int argc, wchar_t** argv) {
 
         if (CM_Get_Parent(&parent, inst, 0) != CR_SUCCESS)
             break;
+
         inst = parent;
     }
 
@@ -129,17 +145,21 @@ int wmain(int argc, wchar_t** argv) {
 
         if (cr == CR_SUCCESS && veto == PNP_VetoTypeUnknown) {
             printf("EJECT_OK\n");
+
             return 0;
         }
 
         if (veto != PNP_VetoTypeUnknown || cr == CR_REMOVE_VETOED) {
             printf("EJECT_VETOED %ls %ls\n", (unsigned)veto < sizeof(veto_names) / sizeof(veto_names[0]) ? veto_names[veto] : L"?",
                    veto_name[0] ? veto_name : L"-");
+
             print_holders(veto_name);
+
             return 1;
         }
 
         printf("EJECT_FAILED %lu\n", (unsigned long)cr);
+
         return 2;
     }
 }

@@ -81,6 +81,7 @@ static void fail(const char* fmt, ...) {
     vprintf(fmt, ap);
     printf("\n");
     va_end(ap);
+
     failures++;
 }
 
@@ -89,18 +90,24 @@ static DWORD WINAPI take(void* arg) {
 
     for (;;) {
         EnterSynchronizationBarrier(&start, 0);
+
         if (done)
             return 0;
+
         const wchar_t* name = path;
+
         if (kind[now].stream)
             name = stream;
         else if (t->nr % 2)
             name = kind[now].linked ? other : kind[now].spelled ? capitals : path;
+
         BY_HANDLE_FILE_INFORMATION info;
 
         t->h = INVALID_HANDLE_VALUE;
         t->file = 0;
+
         SetLastError(0);
+
         if (kind[now].directory) {
             t->created = CreateDirectoryW(name, NULL);
             t->error = GetLastError();
@@ -108,6 +115,7 @@ static DWORD WINAPI take(void* arg) {
             t->h = CreateFileW(name, GENERIC_READ | GENERIC_WRITE, kind[now].share, NULL, kind[now].disposition, 0, NULL);
             t->error = GetLastError();
             t->created = t->h != INVALID_HANDLE_VALUE && !t->error && kind[now].disposition != OPEN_EXISTING;
+
             if (t->h != INVALID_HANDLE_VALUE) {
                 OVERLAPPED o = { .Offset = (DWORD)t->nr };
                 uint8_t b = (uint8_t)(t->nr + 1);
@@ -115,6 +123,7 @@ static DWORD WINAPI take(void* arg) {
 
                 if (GetFileInformationByHandle(t->h, &info))
                     t->file = (uint64_t)info.nFileIndexHigh << 32 | info.nFileIndexLow;
+
                 /* (with CREATE_ALWAYS, the next one empties it) */
                 if (!WriteFile(t->h, &b, 1, &n, &o))
                     t->error = GetLastError();
@@ -122,11 +131,14 @@ static DWORD WINAPI take(void* arg) {
                     t->error = 0;
             }
         }
+
         EnterSynchronizationBarrier(&opened, 0);
         /* the main thread looks at it */
         EnterSynchronizationBarrier(&closed, 0);
+
         if (t->h != INVALID_HANDLE_VALUE)
             CloseHandle(t->h);
+
         EnterSynchronizationBarrier(&start, 0);
     }
 }
@@ -138,13 +150,18 @@ static int listed(const wchar_t* dir, const wchar_t* name) {
     int n = 0;
 
     _snwprintf(all, MAX_PATH, L"%ls\\*", dir);
+
     HANDLE f = FindFirstFileW(all, &d);
+
     if (f == INVALID_HANDLE_VALUE)
         return -1;
+
     do
         n += !_wcsicmp(d.cFileName, name);
     while (FindNextFileW(f, &d));
+
     FindClose(f);
+
     return n;
 }
 
@@ -153,7 +170,9 @@ static bool make_file(const wchar_t* name) {
 
     if (h == INVALID_HANDLE_VALUE)
         return false;
+
     CloseHandle(h);
+
     return true;
 }
 
@@ -162,10 +181,13 @@ static bool remove_name(const wchar_t* name) {
     for (int i = 0; i < 100; i++) {
         if (kind[now].directory ? RemoveDirectoryW(name) : DeleteFileW(name))
             return true;
+
         if (GetLastError() != ERROR_SHARING_VIOLATION)
             return false;
+
         Sleep(20);
     }
+
     return false;
 }
 
@@ -179,32 +201,43 @@ static void check(const wchar_t* dir, const wchar_t* name, int threads, uint64_t
         if (kind[now].directory ? t->created : t->h != INVALID_HANDLE_VALUE) {
             have++;
             created += t->created;
+
             if (file && t->file != file)
                 fail("two files of one name (%llx and %llx)", (unsigned long long)file, (unsigned long long)t->file);
+
             file = t->file;
+
             if (t->error)
                 fail("writing: error %lu", t->error);
         } else if (t->error != kind[now].error || kind[now].win == EVERYONE)
             fail("error %lu", t->error);
     }
+
     if (kind[now].win == ONE ? have != 1 : kind[now].win == AT_MOST_ONE && have > 1)
         fail("%d of them got it", have);
+
     if (!kind[now].exists && kind[now].win != AT_MOST_ONE && created != 1)
         fail("%d of them were told that they created it", created);
+
     *nobody += !have;
+
     if (kind[now].disposition == OPEN_ALWAYS && kind[now].share == ALL && have) {
         uint8_t b[MAX_THREADS] = { 0 };
         OVERLAPPED o = { 0 };
         DWORD n = 0;
 
         ReadFile(taken[0].h, b, sizeof(b), &n, &o);
+
         for (int i = 0; i < threads; i++)
             if (n != (DWORD)threads || b[i] != i + 1) {
                 fail("the first one reads %lu bytes, not what all %d wrote", n, threads);
+
                 break;
             }
     }
+
     int l = listed(dir, name);
+
     if (l != 1)
         fail("the directory lists the name %d times", l);
 }
@@ -222,6 +255,7 @@ static DWORD WINAPI churn(void* arg) {
     wchar_t mine[MAX_PATH + 10];
 
     _snwprintf(mine, MAX_PATH + 10, L"%ls.%d", path, t->nr);
+
     while (!done) {
         DWORD error = 0, n;
         HANDLE h;
@@ -229,23 +263,31 @@ static DWORD WINAPI churn(void* arg) {
         x = x * 1103515245u + 12345u;
         int what = (x >> 16) % DOINGS;
         const wchar_t* name = what == REPLACE_IT ? mine : path;
+
         if (what != DELETE_IT) {
             h = CreateFileW(name, GENERIC_READ | GENERIC_WRITE, ALL, NULL, what == OPEN_IT ? OPEN_ALWAYS : CREATE_ALWAYS, 0, NULL);
+
             if (h == INVALID_HANDLE_VALUE)
                 error = GetLastError();
             else {
                 if (!WriteFile(h, "race", 4, &n, NULL))
                     error = GetLastError();
+
                 CloseHandle(h);
             }
         }
+
         if (!error && what == REPLACE_IT && !MoveFileExW(mine, path, MOVEFILE_REPLACE_EXISTING))
             error = GetLastError();
+
         if (what == DELETE_IT && !DeleteFileW(path))
             error = GetLastError();
+
         InterlockedIncrement(&outcome[what][error < ERRORS ? error : ERRORS - 1]);
     }
+
     DeleteFileW(mine);
+
     return 0;
 }
 
@@ -253,28 +295,40 @@ static void all_at_once(int threads, DWORD milliseconds) {
     HANDLE thread[MAX_THREADS];
 
     done = false;
+
     for (int i = 0; i < threads; i++)
         thread[i] = CreateThread(NULL, 0, churn, &taken[i], 0, NULL);
+
     Sleep(milliseconds);
+
     done = true;
+
     WaitForMultipleObjects(threads, thread, TRUE, INFINITE);
+
     for (int i = 0; i < DOINGS; i++) {
         printf("all at once, %s:", doing[i]);
+
         for (int e = 0; e < ERRORS; e++)
             if (outcome[i][e] && e)
                 printf(", error %d %ld times", e, outcome[i][e]);
             else if (outcome[i][e])
                 printf(" %ld times", outcome[i][e]);
+
         printf("\n");
+
         for (int e = 1; e < ERRORS; e++)
             if (outcome[i][e] && e != ERROR_ACCESS_DENIED && e != ERROR_SHARING_VIOLATION && !(i == DELETE_IT && e == ERROR_FILE_NOT_FOUND)) {
                 printf("FAIL all at once, %s: error %d\n", doing[i], e);
+
                 failures++;
             }
     }
+
     DeleteFileW(path);
+
     if (GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES) {
         printf("FAIL all at once: the file is still there after it was deleted\n");
+
         failures++;
     }
 }
@@ -303,13 +357,18 @@ static DWORD WINAPI own_page(void* arg) {
             printf("FAIL written and closed: error %lu\n", GetLastError());
             InterlockedIncrement(&failures);
         }
+
         CloseHandle(h);
+
         h = CreateFileW(path, GENERIC_READ, ALL, NULL, OPEN_EXISTING, 0, NULL);
+
         if (h == INVALID_HANDLE_VALUE || !ReadFile(h, &found, sizeof(found), &got, &at) || got != sizeof(found) || found != mine)
             lost("written and closed", "is gone", n);
+
         CloseHandle(h);
         InterlockedIncrement(&written);
     }
+
     return 0;
 }
 
@@ -323,34 +382,46 @@ static DWORD WINAPI cut_short(void* arg) {
     while (!done && failures < 20) {
         if (t->nr) {
             FILE_END_OF_FILE_INFO e = { .EndOfFile.QuadPart = END + 100 };
+
             if (!SetFileInformationByHandle(h, FileEndOfFileInfo, &e, sizeof(e))) {
                 printf("FAIL cutting the file short: error %lu\n", GetLastError());
                 InterlockedIncrement(&failures);
             }
+
             InterlockedIncrement(&cut);
             Sleep(0);
+
             continue;
         }
+
         OVERLAPPED at = { .Offset = END + (DWORD)(n % 64) * 65536 + 65536 };
         DWORD got = 0;
 
         n++;
+
         for (int i = 0; i < 512; i++)
             block[i] = n;
+
         if (!WriteFile(h, block, sizeof(block), &got, &at)) {
             printf("FAIL writing behind the end: error %lu\n", GetLastError());
             InterlockedIncrement(&failures);
         }
+
         got = 0;
+
         if (!ReadFile(h, found, sizeof(found), &got, &at) && GetLastError() != ERROR_HANDLE_EOF)
             lost("cut short", "can't be read", n);
+
         for (DWORD i = 0; i < got / 8; i++)
             if (found[i] != n) {
                 lost("cut short", "is gone, though it's before the end", n);
+
                 break;
             }
     }
+
     CloseHandle(h);
+
     return 0;
 }
 
@@ -361,15 +432,23 @@ static void what_is_written_stays(int threads, DWORD milliseconds, LPTHREAD_STAR
 
     if (h == INVALID_HANDLE_VALUE || !SetFilePointerEx(h, size, NULL, FILE_BEGIN) || !SetEndOfFile(h)) {
         printf("FAIL making a file: error %lu\n", GetLastError());
+
         failures++;
+
         return;
     }
+
     CloseHandle(h);
+
     done = false;
+
     for (int i = 0; i < threads; i++)
         thread[i] = CreateThread(NULL, 0, run, &taken[i], 0, NULL);
+
     Sleep(milliseconds);
+
     done = true;
+
     WaitForMultipleObjects(threads, thread, TRUE, INFINITE);
     DeleteFileW(path);
 }
@@ -390,49 +469,69 @@ static DWORD WINAPI ask_for_name(void* arg) {
             HANDLE h;
 
             _snwprintf(stream, MAX_PATH + 4, L"%ls:s", called[0]);
+
             h = CreateFileW(stream, GENERIC_WRITE, ALL, NULL, OPEN_ALWAYS, 0, NULL);
+
             if (h != INVALID_HANDLE_VALUE) {
                 WriteFile(h, "race", 4, &n, NULL);
                 CloseHandle(h);
             }
+
             h = CreateFileW(called[0], GENERIC_WRITE, ALL, NULL, CREATE_ALWAYS, 0, NULL); /* (the stream goes) */
+
             if (h != INVALID_HANDLE_VALUE)
                 CloseHandle(h);
+
             continue;
         }
+
         if (t->nr == 1) {
             MoveFileExW(called[0], called[1], MOVEFILE_REPLACE_EXISTING);
             MoveFileExW(called[1], called[0], MOVEFILE_REPLACE_EXISTING);
+
             continue;
         }
+
         if (t->nr == 2) {
             DeleteFileW(called[asked & 1]);
             Sleep(0);
+
             continue;
         }
+
         HANDLE h = CreateFileW(called[t->nr & 1], GENERIC_READ, ALL, NULL, OPEN_EXISTING, 0, NULL);
+
         if (h == INVALID_HANDLE_VALUE)
             continue;
+
         for (int i = 0; i < 50; i++) {
             size_t length;
 
             memset(&name, 0, sizeof(name));
+
             if (!GetFileInformationByHandleEx(h, FileNameInfo, &name, sizeof(name) - sizeof(wchar_t)))
                 break; /* (it's deleted) */
+
             InterlockedIncrement(&asked);
+
             length = name.i.FileNameLength / sizeof(wchar_t);
+
             if (!wcsncmp(name.i.FileName, L"\\$Extend\\$Deleted\\", 18))
                 break; /* (NTFS' name for it then) */
+
             /* (without the drive's letter and colon) */
             if ((length != wcslen(called[0] + 2) || memcmp(name.i.FileName, called[0] + 2, name.i.FileNameLength)) &&
                 (length != wcslen(called[1] + 2) || memcmp(name.i.FileName, called[1] + 2, name.i.FileNameLength))) {
                 printf("FAIL a file's name, while it's renamed: \"%ls\" (%lu bytes)\n", name.i.FileName, name.i.FileNameLength);
                 InterlockedIncrement(&failures);
+
                 break;
             }
         }
+
         CloseHandle(h);
     }
+
     return 0;
 }
 
@@ -441,17 +540,24 @@ static void names_while_renamed(const wchar_t* directory, int threads, DWORD mil
 
     _snwprintf(called[0], MAX_PATH, L"%ls\\n.tmp", directory);
     _snwprintf(called[1], MAX_PATH, L"%ls\\%0150d.tmp", directory, 0);
+
     done = false;
+
     for (int i = 0; i < threads; i++)
         thread[i] = CreateThread(NULL, 0, ask_for_name, &taken[i], 0, NULL);
+
     Sleep(milliseconds);
+
     done = true;
+
     WaitForMultipleObjects(threads, thread, TRUE, INFINITE);
     DeleteFileW(called[0]);
     DeleteFileW(called[1]);
     printf("asked for its name: %ld times\n", asked);
+
     if (threads > 3 && asked < 1000) {
         printf("FAIL hardly any name was given\n");
+
         failures++;
     }
 }
@@ -469,13 +575,18 @@ static DWORD WINAPI map_it(void* arg) {
         printf("FAIL mapping a file: error %lu\n", GetLastError());
         InterlockedIncrement(&failures);
     }
+
     SetEvent(is_mapped);
     Sleep((DWORD)(uintptr_t)arg);
+
     if (view)
         UnmapViewOfFile((const void*)view);
+
     if (section)
         CloseHandle(section);
+
     CloseHandle(h);
+
     return 0;
 }
 
@@ -484,6 +595,7 @@ static void mapped_for(DWORD milliseconds, bool can_be_cut) {
     static const char* const how[] = { "cutting short", "setting the allocation of", "overwriting" };
 
     memset(block, 'r', sizeof(block));
+
     for (int i = 0; i < 3; i++) {
         FILE_END_OF_FILE_INFO end = { .EndOfFile.QuadPart = 4096 };
         FILE_ALLOCATION_INFO allocation = { .AllocationSize.QuadPart = 4096 };
@@ -494,11 +606,16 @@ static void mapped_for(DWORD milliseconds, bool can_be_cut) {
 
         if (h == INVALID_HANDLE_VALUE || !WriteFile(h, block, sizeof(block), &n, NULL)) {
             printf("FAIL making a file to map: error %lu\n", GetLastError());
+
             failures++;
+
             return;
         }
+
         mapper = CreateThread(NULL, 0, map_it, (void*)(uintptr_t)milliseconds, 0, NULL);
+
         WaitForSingleObject(is_mapped, INFINITE);
+
         if (i == 0)
             done_it = SetFileInformationByHandle(h, FileEndOfFileInfo, &end, sizeof(end));
         else if (i == 1)
@@ -507,20 +624,28 @@ static void mapped_for(DWORD milliseconds, bool can_be_cut) {
             again = CreateFileW(path, GENERIC_WRITE, ALL, NULL, CREATE_ALWAYS, 0, NULL);
             done_it = again != INVALID_HANDLE_VALUE;
         }
+
         if (!done_it)
             error = GetLastError();
+
         GetFileSizeEx(h, &size);
+
         if (!done_it != !can_be_cut || size.QuadPart != (!can_be_cut ? (LONGLONG)sizeof(block) : i == 2 ? 0 : 4096)) {
             printf("FAIL %s a file that's mapped for %lu ms: error %lu, its size is %lld\n", how[i], milliseconds, error,
                    size.QuadPart);
+
             failures++;
         }
+
         WaitForSingleObject(mapper, INFINITE);
         CloseHandle(mapper);
+
         if (again && done_it)
             CloseHandle(again);
+
         CloseHandle(h);
     }
+
     DeleteFileW(path);
 }
 
@@ -533,51 +658,70 @@ int wmain(int argc, wchar_t** argv) {
     ULONGLONG end = GetTickCount64() + ms / 2;
 
     setvbuf(stdout, NULL, _IONBF, 0);
+
     if (threads < 2 || threads > MAX_THREADS) {
         printf("usage: race <directory> <threads> <seconds>\n");
+
         return 2;
     }
+
     CreateDirectoryW(argv[1], NULL);
     GetVolumePathNameW(argv[1], path, MAX_PATH);
+
     if (!GetVolumeInformationW(path, NULL, 0, NULL, NULL, &can, system, 32)) {
         printf("FAIL asking for the file system's abilities: error %lu\n", GetLastError());
+
         return 1;
     }
+
     InitializeSynchronizationBarrier(&start, threads + 1, -1);
     InitializeSynchronizationBarrier(&opened, threads + 1, -1);
     InitializeSynchronizationBarrier(&closed, threads + 1, -1);
+
     for (int i = 0; i < threads; i++) {
         taken[i].nr = i;
         thread[i] = CreateThread(NULL, 0, take, &taken[i], 0, NULL);
     }
+
     for (unsigned r = 0; GetTickCount64() < end && failures < 20; r++) {
         wchar_t name[40];
 
         now = r % KINDS;
+
         if ((kind[now].stream && !(can & FILE_NAMED_STREAMS)) || (kind[now].linked && !(can & FILE_SUPPORTS_HARD_LINKS)))
             continue;
+
         _snwprintf(name, 40, L"Name %u.tmp", r);
         _snwprintf(path, MAX_PATH, L"%ls\\%ls", argv[1], name);
         _snwprintf(capitals, MAX_PATH, L"%ls\\NAME %u.TMP", argv[1], r);
         _snwprintf(other, MAX_PATH, L"%ls\\Link %u.tmp", argv[1], r);
         _snwprintf(stream, MAX_PATH + 10, L"%ls:stream", path);
+
         if ((kind[now].exists && !make_file(path)) || (kind[now].linked && !CreateHardLinkW(other, path, NULL))) {
             fail("making the file: error %lu", GetLastError());
+
             break;
         }
+
         EnterSynchronizationBarrier(&start, 0);
         EnterSynchronizationBarrier(&opened, 0);
         check(argv[1], name, threads, &nobody[now]);
         EnterSynchronizationBarrier(&closed, 0);
         EnterSynchronizationBarrier(&start, 0);
+
         rounds[now]++;
+
         if (!remove_name(path) || (kind[now].linked && !remove_name(other)))
             fail("deleting it: error %lu", GetLastError());
+
         if (GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES)
             fail("it's still there after it was deleted");
+
         DeleteFileW(path);
     }
+
     done = true;
+
     EnterSynchronizationBarrier(&start, 0);
     WaitForMultipleObjects(threads, thread, TRUE, INFINITE);
     _snwprintf(path, MAX_PATH, L"%ls\\all.tmp", argv[1]);
@@ -586,23 +730,34 @@ int wmain(int argc, wchar_t** argv) {
     what_is_written_stays(threads, ms / 8, cut_short);
     printf("written and closed: %ld times; cut short: %ld times\n", written, cut);
     names_while_renamed(argv[1], threads, ms / 8);
+
     is_mapped = CreateEventW(NULL, FALSE, FALSE, NULL);
+
     if (wcscmp(system, L"NTFS")) /* (which refuses it at once) */
         mapped_for(30, true);
+
     mapped_for(2000, false);
+
     for (int i = 0; i < KINDS; i++) {
         printf("%s: %llu times", kind[i].what, (unsigned long long)rounds[i]);
+
         if (nobody[i])
             printf(" (%llu times by nobody)", (unsigned long long)nobody[i]);
+
         printf("\n");
+
         /* a scanner is no excuse for every time */
         if (rounds[i] > 20 && nobody[i] > rounds[i] / 2) {
             now = i;
+
             fail("hardly anybody gets it");
         }
     }
+
     if (failures)
         return 1;
+
     printf("RACE_OK\n");
+
     return 0;
 }

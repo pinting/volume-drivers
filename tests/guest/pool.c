@@ -57,7 +57,9 @@ static const wchar_t* at(const wchar_t* name) {
     wchar_t* p = names[n++ % 4];
 
     _snwprintf(p, MAX_PATH, L"%ls\\%ls", dir, name);
+
     p[MAX_PATH - 1] = 0;
+
     return p;
 }
 
@@ -164,6 +166,7 @@ static void overlapped(int i) {
 
     if (!ReadFile(h, buf, 4096, NULL, &ov) && GetLastError() == ERROR_IO_PENDING)
         GetOverlappedResult(h, &ov, &n, TRUE);
+
     CloseHandle(e);
     done(h);
 }
@@ -187,10 +190,13 @@ static void map(int i) {
 
     if (p) {
         p[i % 65536] = (char)i;
+
         UnmapViewOfFile(p);
     }
+
     if (m)
         CloseHandle(m);
+
     done(h);
 }
 static void rename_there_and_back(int i) {
@@ -225,7 +231,9 @@ static void posix_rename(int i) {
     } r = { .Flags = 3 };
 
     wcscpy(r.Name, at(L"over"));
+
     r.Length = (DWORD)(wcslen(r.Name) * 2);
+
     SetFileInformationByHandle(h, (FILE_INFO_BY_HANDLE_CLASS)INFO_RENAME_EX, &r, sizeof(r));
     done(t);
     done(h);
@@ -270,6 +278,7 @@ static void streams(int i) {
     if (f != INVALID_HANDLE_VALUE) {
         while (FindNextStreamW(f, &d))
             ;
+
         FindClose(f);
     }
 }
@@ -280,6 +289,7 @@ static void list(const wchar_t* pattern) {
     if (f != INVALID_HANDLE_VALUE) {
         while (FindNextFileW(f, &d))
             ;
+
         FindClose(f);
     }
 }
@@ -293,6 +303,7 @@ static void list_classes(int i) {
 
     for (size_t k = 0; k < sizeof(classes) / sizeof(*classes); k++)
         NtQueryDirectoryFile(h, NULL, NULL, NULL, &io, buf, k % 2 ? 4096 : 100, classes[k], FALSE, NULL, TRUE);
+
     done(h);
 }
 static void query_all(int i) {
@@ -301,6 +312,7 @@ static void query_all(int i) {
 
     for (ULONG c = 1; c < 80; c++)
         NtQueryInformationFile(h, &io, buf, c % 2 ? 4096 : 24, (FILE_INFORMATION_CLASS)c);
+
     done(h);
 }
 static void query_folder(int i) {
@@ -309,6 +321,7 @@ static void query_folder(int i) {
 
     for (ULONG c = 1; c < 80; c++)
         NtQueryInformationFile(h, &io, buf, 4096, (FILE_INFORMATION_CLASS)c);
+
     done(h);
 }
 static void query_volume(int i) {
@@ -317,6 +330,7 @@ static void query_volume(int i) {
 
     for (ULONG c = 1; c < 16; c++)
         NtQueryVolumeInformationFile(h, &io, buf, 512, (FS_INFORMATION_CLASS)c);
+
     done(h);
 }
 static void set_wrongly(int i) { /* what's refused, as the buffer is too small */
@@ -324,9 +338,11 @@ static void set_wrongly(int i) { /* what's refused, as the buffer is too small *
     IO_STATUS_BLOCK io;
 
     memset(buf, 0, 16);
+
     for (ULONG c = 1; c < 80; c++)
         if (c != 13 && c != 64) /* (not deleted) */
             NtSetInformationFile(h, &io, buf, 2, (FILE_INFORMATION_CLASS)c);
+
     done(h);
 }
 static void times(int i) {
@@ -334,7 +350,9 @@ static void times(int i) {
     FILE_BASIC_INFO b;
 
     GetFileInformationByHandleEx(h, FileBasicInfo, &b, sizeof(b));
+
     b.LastWriteTime.QuadPart += 10000000;
+
     SetFileInformationByHandle(h, FileBasicInfo, &b, sizeof(b));
     done(h);
 }
@@ -347,6 +365,7 @@ static void security(int i) {
         SetNamedSecurityInfoW((LPWSTR)at(L"small"), SE_FILE_OBJECT,
                               DACL_SECURITY_INFORMATION | (i % 2 ? PROTECTED_DACL_SECURITY_INFORMATION : UNPROTECTED_DACL_SECURITY_INFORMATION),
                               NULL, NULL, dacl, NULL);
+
     LocalFree(sd);
 }
 static void eas(int i) {
@@ -356,10 +375,12 @@ static void eas(int i) {
         USHORT value_len;
         char data[32];
     } ea = { 0, 0, 4, 5, "NAME\0value" };
+
     HANDLE h = rw(L"a");
     IO_STATUS_BLOCK io;
 
     ea.value_len = i % 2 ? 5 : 0; /* (0: removes it) */
+
     NtSetEaFile(h, &io, &ea, sizeof(ea));
     NtQueryEaFile(h, &io, buf, 4096, FALSE, NULL, 0, NULL, TRUE);
     NtQueryEaFile(h, &io, buf, 8, FALSE, NULL, 0, NULL, TRUE);
@@ -373,10 +394,14 @@ static void by_id(int i) {
     if (GetFileInformationByHandle(h, &b)) {
         id.FileId.LowPart = b.nFileIndexLow;
         id.FileId.HighPart = (LONG)b.nFileIndexHigh;
+
         done(OpenFileById(v, &id, GENERIC_READ, ALL, NULL, 0));
+
         id.FileId.LowPart += 100000; /* there's none */
+
         done(OpenFileById(v, &id, GENERIC_READ, ALL, NULL, 0));
     }
+
     done(h);
     done(v);
 }
@@ -387,9 +412,13 @@ static void reparse(int i) {
 
     DeviceIoControl(h, FSCTL_SET_REPARSE_POINT, &r, REPARSE_HEADER, NULL, 0, &n, NULL);
     DeviceIoControl(h, FSCTL_GET_REPARSE_POINT, NULL, 0, buf, 4096, &n, NULL);
+
     r.ReparseTag++;
+
     DeviceIoControl(h, FSCTL_DELETE_REPARSE_POINT, &r, REPARSE_HEADER, NULL, 0, &n, NULL); /* another one's */
+
     r.ReparseTag--;
+
     DeviceIoControl(h, FSCTL_DELETE_REPARSE_POINT, &r, REPARSE_HEADER, NULL, 0, &n, NULL);
     done(h);
 }
@@ -420,11 +449,13 @@ static void oplock(int i) {
     if (!DeviceIoControl(h, kinds[i % 4], NULL, 0, NULL, 0, NULL, &ov) && GetLastError() == ERROR_IO_PENDING) {
         if (i % 3 == 0)
             CancelIo(h);
+
         done(h);
         GetOverlappedResult(h, &ov, &n, FALSE);
         WaitForSingleObject(e, 5000);
     } else
         done(h);
+
     CloseHandle(e);
 }
 static void notify(int i) {
@@ -441,6 +472,7 @@ static void notify(int i) {
             DeleteFileW(at(L"folder\\noted"));
         }
     }
+
     done(h);
     WaitForSingleObject(e, 5000);
     CloseHandle(e);
@@ -454,8 +486,10 @@ static void controls(int i) { /* every control code of file systems without what
 
         if (f <= 8 || f == 21 || f == 144) /* oplocks (they would wait), and what's for volumes */
             continue;
+
         DeviceIoControl(h, code, NULL, 0, NULL, 0, &n, NULL);
     }
+
     done(h);
 }
 static void sparse(int i) {
@@ -519,6 +553,7 @@ static void flush_volume(int i) {
         done(rw(i % 20 ? L"flushed 1" : L"flushed 2"));
         FlushFileBuffers(v);
     }
+
     done(v);
 }
 
@@ -549,6 +584,7 @@ static pool_tags* snapshot(void) {
         size *= 2;
         t = realloc(t, size);
     }
+
     return t;
 }
 
@@ -558,6 +594,7 @@ static const pool_tag* find(const pool_tags* t, const char* tag) {
     for (ULONG i = 0; i < t->count; i++)
         if (!memcmp(t->tags[i].tag, tag, 4))
             return &t->tags[i];
+
     return NULL;
 }
 
@@ -566,18 +603,21 @@ static const pool_tag* grown(const pool_tags* before, const pool_tags* after, co
     const pool_tag* worst = NULL;
 
     *by = limit - 1;
+
     for (ULONG i = 0; i < after->count; i++) {
         const pool_tag *a = &after->tags[i], *b = find(before, a->tag);
         LONG d = alive(a) - (b ? alive(b) : 0);
 
         if (!memcmp(a->tag, "MPte", 4)) /* Windows' memory manager's own: it grows on NTFS, too */
             continue;
+
         if ((!only || !memcmp(a->tag, only, 4)) && d > *by) {
             worst = a;
             *by = d;
             *bytes = (SSIZE_T)(a->paged_used + a->nonpaged_used) - (b ? (SSIZE_T)(b->paged_used + b->nonpaged_used) : 0);
         }
     }
+
     return worst;
 }
 
@@ -594,22 +634,31 @@ static bool leaks(void (*run)(int), int n, char tag[5], LONG* by, SSIZE_T* bytes
     const pool_tag* worst;
 
     settle();
+
     before = snapshot();
+
     for (int i = 0; i < n; i++)
         run(i);
+
     for (int wait = 0;; wait++) {
         settle();
+
         after = snapshot();
         worst = grown(before, after, tag[0] ? tag : NULL, n * 9 / 10, by, bytes);
+
         if (!worst || wait == 8)
             break;
+
         free(after);
         Sleep(1000);
     }
+
     if (worst)
         memcpy(tag, worst->tag, 4);
+
     free(before);
     free(after);
+
     return worst != NULL;
 }
 
@@ -619,10 +668,13 @@ int wmain(int argc, wchar_t** argv) {
 
     if (n <= 0) {
         printf("usage: pool <directory> <times> [word]\n");
+
         return 2;
     }
+
     if (argc > 3)
         snprintf(word, sizeof(word), "%ls", argv[3]);
+
     _snwprintf(dir, MAX_PATH, L"%ls", argv[1]);
     _snwprintf(volume, 8, L"\\\\.\\%lc:", dir[0]);
     CreateDirectoryW(dir, NULL);
@@ -633,13 +685,16 @@ int wmain(int argc, wchar_t** argv) {
     done(rw(L"hidden"));
     SetFileAttributesW(at(L"hidden"), FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM);
     CreateSymbolicLinkW(at(L"to folder"), L"folder", SYMBOLIC_LINK_FLAG_DIRECTORY);
+
     for (wchar_t c = L'a'; c <= L'z'; c++) {
         wchar_t name[32];
         HANDLE h;
         DWORD got;
 
         _snwprintf(name, 32, c == L'a' ? L"a" : L"%lc some file", c);
+
         h = rw(name);
+
         WriteFile(h, buf, 3000, &got, NULL);
         done(h);
     }
@@ -651,17 +706,23 @@ int wmain(int argc, wchar_t** argv) {
 
         if (word[0] && !strstr(requests[r].name, word))
             continue;
+
         for (int i = 0; i < 20; i++) /* what the first ones need stays */
             requests[r].run(i);
+
         if (leaks(requests[r].run, n, tag, &by, &bytes) && leaks(requests[r].run, n, tag, &by, &bytes) &&
             leaks(requests[r].run, n, tag, &by, &bytes))
             printf("LEAK %s: %.4s %ld in %d, %lld bytes\n", requests[r].name, tag, by, n, (long long)bytes);
+
         fflush(stdout);
     }
+
     /* the harness doesn't compare links to folders and streams (a link is a file on ext4, whose links don't say to what) */
     if (!RemoveDirectoryW(at(L"to folder")))
         DeleteFileW(at(L"to folder"));
+
     DeleteFileW(at(L"a:stream"));
     printf("POOL_DONE\n");
+
     return 0;
 }

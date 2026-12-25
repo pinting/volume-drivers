@@ -12,16 +12,23 @@ int main(void) {
     int r;
 
     luks_crypto_detect_cpu();
+
     r = luks_crypto_selftest(false, scratch, &ctx);
+
     printf("selftest sw: %s (%d)\n", r ? "FAIL" : "ok", r);
+
     if (r)
         return 1;
+
     if (luks_crypto_have_hw()) {
         r = luks_crypto_selftest(true, scratch, &ctx);
+
         printf("selftest aes-ni: %s (%d)\n", r ? "FAIL" : "ok", r);
+
         if (r)
             return 1;
     } else
         printf("selftest aes-ni: no AES-NI on this CPU\n");
+
     return 0;
 }

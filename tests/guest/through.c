@@ -31,7 +31,9 @@ static const wchar_t* in_dir(const wchar_t* name) {
     wchar_t* p = buf[n++ % 4];
 
     _snwprintf(p, MAX_PATH, L"%ls\\%ls", dir, name);
+
     p[MAX_PATH - 1] = 0;
+
     return p;
 }
 
@@ -50,6 +52,7 @@ static HANDLE open_file(const wchar_t* name, DWORD access, DWORD disposition, DW
 
     if (h == INVALID_HANDLE_VALUE)
         fail("opening a file");
+
     return h;
 }
 
@@ -59,6 +62,7 @@ static void put(HANDLE h, const wchar_t* name, int ver, uint32_t off, uint32_t l
 
     for (uint32_t i = 0; i < len; i++)
         page[i] = at(name, ver, off + i);
+
     if (!SetFilePointerEx(h, pos, NULL, FILE_BEGIN) || !WriteFile(h, page, len, &n, NULL) || n != len)
         fail("writing");
 }
@@ -68,8 +72,10 @@ static void new_file(const wchar_t* name, uint32_t len, DWORD flags, bool flush)
 
     if (len)
         put(h, name, 1, 0, len);
+
     if (flush && !FlushFileBuffers(h))
         fail("FlushFileBuffers");
+
     CloseHandle(h);
 }
 
@@ -99,6 +105,7 @@ static void do_truncate(void) {
 
     if (SetFilePointer(h, 5000, NULL, FILE_BEGIN) != 5000 || !SetEndOfFile(h))
         fail("SetEndOfFile");
+
     CloseHandle(h);
 }
 
@@ -118,6 +125,7 @@ static void do_delete(void) {
 
     if (!SetFileInformationByHandle(h, FileDispositionInfo, &info, sizeof(info)))
         fail("deleting");
+
     CloseHandle(h);
 }
 
@@ -127,6 +135,7 @@ static void do_time(void) {
 
     if (!SetFileInformationByHandle(h, FileBasicInfo, &info, sizeof(info)))
         fail("setting the time");
+
     CloseHandle(h);
 }
 
@@ -144,8 +153,10 @@ static bool holds(const wchar_t* path, const wchar_t* name, int ver, uint32_t le
 
     for (uint32_t i = 0; ok && i < len; i++)
         ok = page[i] == at(name, i >= lo && i < hi ? 1 : ver, i);
+
     if (h != INVALID_HANDLE_VALUE)
         CloseHandle(h);
+
     return ok;
 }
 
@@ -181,6 +192,7 @@ static int is_time(void) {
     WIN32_FILE_ATTRIBUTE_DATA a = { 0 };
 
     GetFileAttributesExW(in_dir(L"time"), GetFileExInfoStandard, &a);
+
     return changed(L"time", ((uint64_t)a.ftLastWriteTime.dwHighDateTime << 32 | a.ftLastWriteTime.dwLowDateTime) == SOME_TIME &&
                             holds(L"time", L"time", 0, OLD_LEN, 0, 0));
 }
@@ -206,17 +218,24 @@ static int prepare(void) {
 
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
         h = open_file(names[i], GENERIC_WRITE, CREATE_NEW, 0);
+
         put(h, names[i], 0, 0, OLD_LEN);
+
         if (!FlushFileBuffers(h))
             fail("FlushFileBuffers");
+
         CloseHandle(h);
     }
+
     volume[4] = dir[0];
     h = CreateFileW(volume, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+
     if (h == INVALID_HANDLE_VALUE || !FlushFileBuffers(h))
         fail("flushing the volume");
+
     CloseHandle(h);
     printf("THROUGH_OK\n");
+
     return 0;
 }
 
@@ -224,19 +243,27 @@ int wmain(int argc, wchar_t** argv) {
     static const char* const found[] = { "not done", "done", "damaged" };
 
     setvbuf(stdout, NULL, _IONBF, 0);
+
     page = VirtualAlloc(NULL, BIG, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+
     if (argc == 2 && !wcscmp(argv[1], L"list")) {
         for (size_t i = 0; i < CHANGES; i++)
             printf("%ls\n", changes[i].name);
+
         return 0;
     }
+
     if (argc != 3 || !page) {
         printf("usage: see the comment at the top of through.c\n");
+
         return 2;
     }
+
     dir = argv[2];
+
     if (!wcscmp(argv[1], L"prepare"))
         return prepare();
+
     for (size_t i = 0; i < CHANGES; i++) {
         if (!wcscmp(argv[1], L"check"))
             printf("%ls: %s\n", changes[i].name, found[changes[i].look()]);
@@ -245,5 +272,6 @@ int wmain(int argc, wchar_t** argv) {
             printf("THROUGH_OK\n");
         }
     }
+
     return 0;
 }

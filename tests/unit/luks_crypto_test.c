@@ -60,6 +60,7 @@ static uint8_t ref_sbox(uint8_t x) {
         for (i = 1; i < 256; i++) {
             if (gf_mul(x, (uint8_t)i) == 1) {
                 inv = (uint8_t)i;
+
                 break;
             }
         }
@@ -70,6 +71,7 @@ static uint8_t ref_sbox(uint8_t x) {
     s ^= (uint8_t)((inv << 2) | (inv >> 6));
     s ^= (uint8_t)((inv << 3) | (inv >> 5));
     s ^= (uint8_t)((inv << 4) | (inv >> 4));
+
     return s ^ 0x63;
 }
 
@@ -125,6 +127,7 @@ static void test_fips197(bool hw) {
         { 24, "dda97ca4864cdfe06eaf70a0ec0d7191" },
         { 32, "8ea2b7ca516745bfeafc49904b496089" },
     };
+
     unsigned int i, j;
 
     for (i = 0; i < 3; i++) {
@@ -142,6 +145,7 @@ static void test_fips197(bool hw) {
         unhex(v[i].ct, ct, 16);
 
         nr = luks_aes_expand_key(erk, key, v[i].keylen);
+
         luks_aes_make_dec_key(drk, erk, nr);
 
         luks_aes_encrypt_blocks(erk, nr, pt, out, 1, hw);
@@ -170,6 +174,7 @@ static void test_multiblock(void) {
     }
 
     nr = luks_aes_expand_key(erk, key, 32);
+
     luks_aes_make_dec_key(drk, erk, nr);
 
     for (n = 1; n <= 9; n++) {
@@ -195,6 +200,7 @@ static int run_vectors(const char* path) {
 
     if (!f) {
         perror(path);
+
         return -1;
     }
 
@@ -214,6 +220,7 @@ static int run_vectors(const char* path) {
 
         if (sscanf(line, "%31s %u %" SCNu64 " %s %s %s", mode, &ss, &start_iv, keyh, pth, cth) != 6) {
             free(keyh); free(pth); free(cth);
+
             continue;
         }
 
@@ -232,7 +239,9 @@ static int run_vectors(const char* path) {
             m = LUKS_MODE_CBC_ESSIV_SHA256;
         else {
             fprintf(stderr, "unknown mode %s\n", mode);
+
             failures++;
+
             continue;
         }
 
@@ -242,6 +251,7 @@ static int run_vectors(const char* path) {
         // hw 0: software; 1: AES-NI; 2: AES-NI with the VAES path for XTS
         for (hw = 0; hw <= (have_aesni ? (wide ? 2 : 1) : 0); hw++) {
             have_vaes = hw == 2;
+
             luks_crypto_encrypt_sectors(&ctx, start_iv, pt, buf, ptlen, hw);
             CHECK(memcmp(buf, ct, ctlen) == 0, "encrypt %s ss=%u iv=%" PRIu64 " keylen=%zu hw=%d", mode, ss, start_iv, keylen, hw);
 
@@ -257,13 +267,16 @@ static int run_vectors(const char* path) {
         }
 
         have_vaes = wide;
+
         luks_crypto_wipe(&ctx);
         free(keyh); free(pth); free(cth); free(pt); free(ct); free(buf);
+
         count++;
     }
 
     free(line);
     fclose(f);
+
     return count;
 }
 
@@ -289,23 +302,29 @@ int main(int argc, char** argv) {
 
     test_sbox();
     test_fips197(false);
+
     if (have_aesni)
         test_fips197(true);
+
     test_multiblock();
     test_init_rejects();
 
     if (argc > 1) {
         n = run_vectors(argv[1]);
+
         printf("%d oracle vectors checked\n", n);
+
         if (n <= 0)
             failures++;
     }
 
     if (failures) {
         printf("%d FAILURES\n", failures);
+
         return 1;
     }
 
     printf("ALL CRYPTO TESTS PASSED\n");
+
     return 0;
 }

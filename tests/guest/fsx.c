@@ -74,14 +74,18 @@ static void gen_bytes(uint64_t seed, uint64_t stream, uint8_t* out, size_t len) 
     while (i < len) {
         uint64_t v = rng_next(&r);
         size_t n = len - i < 8 ? len - i : 8;
+
         memcpy(out + i, &v, n); /* little endian */
+
         i += n;
     }
 }
 
 static uint64_t gen_u64(uint64_t seed, uint64_t stream) {
     rng_t r;
+
     rng_init(&r, seed, stream);
+
     return rng_next(&r);
 }
 
@@ -91,6 +95,7 @@ static uint64_t printf_ctx_off, printf_ctx_len;  /* the last write, for failure 
 static void die(const char* what) {
     printf("FAIL %s: error %lu (last write at %llu+%llu)\n", what, GetLastError(), (unsigned long long)printf_ctx_off,
            (unsigned long long)printf_ctx_len);
+
     dump_history();
     fflush(stdout);
     exit(2);
@@ -117,6 +122,7 @@ static void pwrite_all(HANDLE h, uint64_t off, const uint8_t* buf, size_t len, c
 
     printf_ctx_off = off;
     printf_ctx_len = len;
+
     write_all(h, buf, len, what);
 }
 
@@ -135,6 +141,7 @@ static size_t pread_some(HANDLE h, uint64_t off, uint8_t* buf, size_t len, const
         if (!ReadFile(h, buf + total, n, &done, NULL)) {
             if (GetLastError() == ERROR_HANDLE_EOF)
                 break;
+
             die(what);
         }
 
@@ -194,6 +201,7 @@ static void dump_history(void) {
 
     for (i = start; i < nops_done; i++) {
         oplog_t* l = &history[i % 64];
+
         printf("  #%lu %-8s off=%llu len=%llu size=%llu\n", i, opnames[l->op], (unsigned long long)l->off,
                (unsigned long long)l->len, (unsigned long long)l->size_after);
     }
@@ -210,6 +218,7 @@ static void check(const uint8_t* model, const uint8_t* got, uint64_t off, size_t
 
     printf("MISMATCH (%s) at file offset %llu (region %llu+%llu): expected %02x, got %02x\n", how,
            (unsigned long long)(off + i), (unsigned long long)off, (unsigned long long)len, model[off + i], got[i]);
+
     dump_history();
     fflush(stdout);
     exit(1);
@@ -221,14 +230,17 @@ static void open_handles(const wchar_t* path, DWORD disp) {
     DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
 
     hb = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, share, NULL, disp, FILE_ATTRIBUTE_NORMAL, NULL);
+
     if (hb == INVALID_HANDLE_VALUE)
         die("open buffered");
 
     hd = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, share, NULL, OPEN_EXISTING, FILE_FLAG_NO_BUFFERING, NULL);
+
     if (hd == INVALID_HANDLE_VALUE)
         die("open unbuffered");
 
     hw = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, share, NULL, OPEN_EXISTING, FILE_FLAG_WRITE_THROUGH, NULL);
+
     if (hw == INVALID_HANDLE_VALUE)
         die("open write-through");
 }
@@ -242,6 +254,7 @@ static void close_handles(void) {
 /* what fsx writes: random bytes, or some that a file system can compress */
 static void fill(uint64_t seed, uint64_t stream, uint8_t* out, size_t len, bool compressible) {
     gen_bytes(seed, stream, out, len);
+
     for (size_t k = 0; compressible && k < len; k++)
         out[k] = (uint8_t)(k % 64 ? 'a' + (stream & 15) : out[k]);
 }
@@ -273,6 +286,7 @@ static void new_data(span at) {
 static void write_op(HANDLE h, span at, const char* what) {
     new_data(at);
     pwrite_all(h, at.off, x.buf, (size_t)at.len, what);
+
     if (at.off + at.len > x.size)
         x.size = at.off + at.len;
 }
@@ -285,10 +299,12 @@ static void read_op(HANDLE h, span at, const char* what) {
     if (got != want) {
         printf("SHORT READ (%s) at %llu+%llu: %llu bytes, file size %llu\n", what, (unsigned long long)at.off,
                (unsigned long long)at.len, (unsigned long long)got, (unsigned long long)x.size);
+
         dump_history();
         fflush(stdout);
         exit(1);
     }
+
     check(x.model, x.buf, at.off, got, what);
 }
 
@@ -299,23 +315,28 @@ static void mapped_op(span at, bool write) {
 
     if (!v)
         die(write ? "mapping for a write" : "mapping for a read");
+
     if (write) {
         new_data(at);
         memcpy(v + at.off, x.buf, (size_t)at.len);
+
         if (rng_next(&x.rng) & 1)
             FlushViewOfFile(v, 0);
     } else
         check(x.model, v + at.off, at.off, (size_t)at.len, "mapped read");
+
     UnmapViewOfFile(v);
     CloseHandle(m);
 }
 
 static void truncate_op(uint64_t size) {
     set_eof(hb, size, "truncate");
+
     if (size > x.size)
         memset(x.model + x.size, 0, (size_t)(size - x.size));
     else
         memset(x.model + size, 0, (size_t)(x.maxsize - size));
+
     x.size = size;
 }
 
@@ -324,13 +345,17 @@ static void zero_op(span at) {
     DWORD ret;
 
     memset(x.model + at.off, 0, (size_t)at.len);
+
     if (!x.no_zeroing && !DeviceIoControl(hb, FSCTL_SET_ZERO_DATA, &z, sizeof(z), NULL, 0, &ret, NULL)) {
         if (GetLastError() != ERROR_INVALID_FUNCTION)
             die("FSCTL_SET_ZERO_DATA");
+
         /* not implemented by this file system (exFAT, FAT): zero by writing */
         printf("FSCTL_SET_ZERO_DATA not supported; zeroing by writes\n");
+
         x.no_zeroing = true;
     }
+
     if (x.no_zeroing)
         pwrite_all(hb, at.off, x.model + at.off, (size_t)at.len, "zero write");
 }
@@ -341,6 +366,7 @@ static span inside(uint64_t max) {
 
     at.off = below(x.size);
     at.len = 1 + below(x.size - at.off < max ? x.size - at.off : max);
+
     return at;
 }
 
@@ -350,6 +376,7 @@ static span anywhere(uint64_t align) {
 
     at.len = align * (1 + below(x.maxwrite / align));
     at.off = align * below((x.maxsize - at.len) / align);
+
     return at;
 }
 
@@ -366,48 +393,67 @@ static void fsx_op(const wchar_t* path) {
         case WRITE:
         case WTWRITE:
             at = anywhere(1);
+
             write_op(op == WRITE ? hb : hw, at, opnames[op]);
+
             break;
         case DWRITE: /* unbuffered: sector aligned */
             at = anywhere(ALIGN);
+
             write_op(hd, at, opnames[op]);
+
             break;
         case READ:
             at = inside(x.size);
+
             read_op(hb, at, "buffered read");
+
             break;
         case DREAD:
             at.off = ALIGN * below((x.size + ALIGN - 1) / ALIGN);
             at.len = ALIGN * (1 + below(16));
+
             read_op(hd, at, "unbuffered read");
+
             break;
         case MAPREAD:
             at = inside(x.size);
+
             mapped_op(at, false);
+
             break;
         case MAPWRITE:
             at = inside(65536);
+
             mapped_op(at, true);
+
             break;
         case TRUNCATE:
             at.off = at.len = below(x.maxsize);
+
             truncate_op(at.len);
+
             break;
         case ZERO:
             at = inside(x.size);
+
             zero_op(at);
+
             break;
         case FLUSH:
             if (!FlushFileBuffers(hb))
                 die("FlushFileBuffers");
+
             break;
         case REOPEN:
             close_handles();
             open_handles(path, OPEN_EXISTING);
+
             break;
     }
 
     log_op(op, at.off, at.len, x.size);
+
     if (file_size(hb) != x.size) {
         printf("SIZE MISMATCH after %s: file %llu, model %llu\n", opnames[op], (unsigned long long)file_size(hb), (unsigned long long)x.size);
         dump_history();
@@ -420,34 +466,45 @@ static int do_fsx(const wchar_t* path, uint64_t seed, unsigned long ops, uint64_
     x.seed = seed;
     x.maxsize = maxsize & ~(uint64_t)(ALIGN - 1);
     x.maxwrite = x.maxsize / 2 < 65536 ? x.maxsize / 2 : 65536;
+
     if (x.maxwrite < ALIGN)
         die("the size is too small");
+
     x.model = calloc(1, (size_t)x.maxsize + ALIGN);
     x.buf = VirtualAlloc(NULL, (size_t)x.maxsize + 16 * ALIGN, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+
     if (!x.model || !x.buf)
         die("alloc");
+
     rng_init(&x.rng, seed, 0xf5f5);
 
     open_handles(path, CREATE_ALWAYS);
+
     for (unsigned long i = 0; i < ops; i++) {
         x.compressible = i & 1;
+
         fsx_op(path);
     }
 
     /* all of it again, buffered and unbuffered (as far as its last sector goes) */
     read_op(hb, (span){ 0, x.size }, "final buffered read");
     read_op(hd, (span){ 0, (x.size + ALIGN - 1) & ~(uint64_t)(ALIGN - 1) }, "final unbuffered read");
+
     if (!FlushFileBuffers(hb))
         die("final flush");
+
     close_handles();
 
     HANDLE mo = CreateFileW(model_out, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+
     if (mo == INVALID_HANDLE_VALUE)
         die("create model file");
+
     write_all(mo, x.model, (size_t)x.size, "write model");
     CloseHandle(mo);
 
     printf("FSX_OK ops=%lu size=%llu\n", ops, (unsigned long long)x.size);
+
     return 0;
 }
 
@@ -496,10 +553,13 @@ static void j_flush(HANDLE h, const char* what) {
 static void flush_path(const wchar_t* path, bool dir) {
     HANDLE h = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
                            dir ? FILE_FLAG_BACKUP_SEMANTICS : 0, NULL);
+
     if (h == INVALID_HANDLE_VALUE)
         die("open for flush");
+
     if (!FlushFileBuffers(h))
         die("FlushFileBuffers");
+
     CloseHandle(h);
 }
 
@@ -513,6 +573,7 @@ static int do_journal(const wchar_t* dir, const wchar_t* acklog_path, uint64_t s
         die("alloc");
 
     acklog = CreateFileW(acklog_path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, FILE_FLAG_WRITE_THROUGH, NULL);
+
     if (acklog == INVALID_HANDLE_VALUE)
         die("create acklog");
 
@@ -530,9 +591,12 @@ static int do_journal(const wchar_t* dir, const wchar_t* acklog_path, uint64_t s
         /* F: new file, written in pieces, flushed */
         j_path(path, dir, k);
         gen_bytes(seed, J_NEWFILE_STREAM(k), buf, (size_t)size);
+
         h = j_open(path, GENERIC_WRITE, CREATE_ALWAYS);
+
         if (h == INVALID_HANDLE_VALUE)
             die("create");
+
         write_all(h, buf, (size_t)(size / 3), "write part 1");
         write_all(h, buf + size / 3, (size_t)(size - size / 3), "write part 2");
         j_flush(h, "flush new file");
@@ -544,69 +608,92 @@ static int do_journal(const wchar_t* dir, const wchar_t* acklog_path, uint64_t s
             uint64_t t = k - 3, tsize = j_size(seed, t), off, len;
             off = gen_u64(seed, J_OVER_STREAM(k)) % tsize;
             len = 1 + gen_u64(seed, J_OVER_STREAM(k) + 500000) % 70000;
+
             if (off + len > tsize)
                 len = tsize - off;
+
             j_path(path, dir, t);
+
             h = j_open(path, GENERIC_WRITE, OPEN_EXISTING);
+
             if (h == INVALID_HANDLE_VALUE) {
                 /* deleted or truncated meanwhile: still a valid no-op as far as the schedule goes */
             } else {
                 uint64_t cur = file_size(h);
+
                 if (off < cur) {
                     if (off + len > cur)
                         len = cur - off;
+
                     gen_bytes(seed, J_OVER_STREAM(k) + 900000, buf, (size_t)len);
                     pwrite_all(h, off, buf, (size_t)len, "overwrite");
                     j_flush(h, "flush overwrite");
                 }
+
                 CloseHandle(h);
             }
+
             ack("O", k);
         }
 
         /* R: atomic replace of config.dat */
         if (k % 5 == 4) {
             size_t clen = j_config_size(k);
+
             gen_bytes(seed, J_CONFIG_STREAM(k), buf, clen);
+
             h = j_open(tmp, GENERIC_WRITE, CREATE_ALWAYS);
+
             if (h == INVALID_HANDLE_VALUE)
                 die("create config.tmp");
+
             write_all(h, buf, clen, "write config.tmp");
             j_flush(h, "flush config.tmp");
             CloseHandle(h);
+
             if (!MoveFileExW(tmp, cfg, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
                 die("replace config.dat");
+
             if (!j_through)
                 flush_path(dir, true);
+
             ack("R", k);
         }
 
         /* T: truncate an older file to half */
         if (k % 13 == 12) {
             j_path(path, dir, k - 6);
+
             h = j_open(path, GENERIC_WRITE, OPEN_EXISTING);
+
             if (h != INVALID_HANDLE_VALUE) {
                 set_eof(h, file_size(h) / 2, "truncate");
                 j_flush(h, "flush truncate");
                 CloseHandle(h);
             }
+
             ack("T", k);
         }
 
         /* D: delete an older file */
         if (k % 11 == 10) {
             j_path(path, dir, k - 10);
+
             if (j_through) {
                 FILE_DISPOSITION_INFO gone = { TRUE };
                 h = j_open(path, DELETE, OPEN_EXISTING);
+
                 if (h == INVALID_HANDLE_VALUE || !SetFileInformationByHandle(h, FileDispositionInfo, &gone, sizeof(gone)))
                     die("delete");
+
                 CloseHandle(h);
             } else {
                 if (!DeleteFileW(path) && GetLastError() != ERROR_FILE_NOT_FOUND)
                     die("delete");
+
                 flush_path(dir, true);
             }
+
             ack("D", k);
         }
     }
@@ -614,6 +701,7 @@ static int do_journal(const wchar_t* dir, const wchar_t* acklog_path, uint64_t s
     ack("END", k);
     CloseHandle(acklog);
     printf("JOURNAL_DONE k=%llu\n", (unsigned long long)k);
+
     return 0;
 }
 
@@ -627,16 +715,19 @@ static int verify_fill_file(const wchar_t* path, uint64_t seed, uint64_t i, uint
 
     if (h == INVALID_HANDLE_VALUE) {
         printf("MISSING fill file %llu\n", (unsigned long long)i);
+
         return 1;
     }
 
     got = pread_some(h, 0, buf, FILL_CHUNK, "read fill file");
+
     CloseHandle(h);
 
     gen_bytes(seed, 7000000 + i, exp, FILL_CHUNK);
 
     if (got != expect_len || memcmp(buf, exp, got)) {
         printf("CORRUPT fill file %llu (%llu bytes)\n", (unsigned long long)i, (unsigned long long)got);
+
         return 1;
     }
 
@@ -659,11 +750,15 @@ static int do_fill(const wchar_t* dir, uint64_t seed, bool verify_only) {
     if (verify_only) {
         for (i = 0;; i++) {
             swprintf(path, MAX_PATH, L"%ls\\fill%05llu.bin", dir, (unsigned long long)i);
+
             if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES)
                 break;
+
             bad += verify_fill_file(path, seed, i, buf, exp, FILL_CHUNK);
         }
+
         printf("VERIFY files=%llu bad=%d\n", (unsigned long long)i, bad);
+
         return bad ? 1 : 0;
     }
 
@@ -672,9 +767,12 @@ static int do_fill(const wchar_t* dir, uint64_t seed, bool verify_only) {
         DWORD done;
 
         swprintf(path, MAX_PATH, L"%ls\\fill%05llu.bin", dir, (unsigned long long)i);
+
         h = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+
         if (h == INVALID_HANDLE_VALUE) {
             err = GetLastError();
+
             break;
         }
 
@@ -682,16 +780,20 @@ static int do_fill(const wchar_t* dir, uint64_t seed, bool verify_only) {
 
         if (!WriteFile(h, buf, FILL_CHUNK, &done, NULL) || done != FILL_CHUNK || !FlushFileBuffers(h)) {
             err = GetLastError();
+
             CloseHandle(h);
             DeleteFileW(path); /* the partial file isn't part of the verified set */
+
             break;
         }
 
         CloseHandle(h);
+
         total += FILL_CHUNK;
 
         if (i > 100000) {
             printf("volume never filled up\n");
+
             return 1;
         }
     }
@@ -700,18 +802,22 @@ static int do_fill(const wchar_t* dir, uint64_t seed, bool verify_only) {
 
     if (err != ERROR_DISK_FULL && err != ERROR_HANDLE_DISK_FULL) {
         printf("UNEXPECTED error %lu when the volume filled up\n", err);
+
         bad++;
     }
 
     {
         uint64_t n = i, j;
+
         for (j = 0; j < n; j++) {
             swprintf(path, MAX_PATH, L"%ls\\fill%05llu.bin", dir, (unsigned long long)j);
+
             bad += verify_fill_file(path, seed, j, buf, exp, FILL_CHUNK);
         }
     }
 
     printf("FILL_%s\n", bad ? "BAD" : "OK");
+
     return bad ? 1 : 0;
 }
 
@@ -723,6 +829,7 @@ static int do_hog(unsigned long mib, DWORD seconds) {
 
     if (!p) {
         printf("HOG alloc of %lu MiB failed: %lu\n", mib, GetLastError());
+
         return 2;
     }
 
@@ -732,6 +839,7 @@ static int do_hog(unsigned long mib, DWORD seconds) {
     printf("HOG holding %lu MiB\n", mib);
     fflush(stdout);
     Sleep(seconds * 1000);
+
     return 0;
 }
 
@@ -755,14 +863,18 @@ static int do_pagefile(const wchar_t* path, unsigned long mib) {
 
     if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &token))
         die("OpenProcessToken");
+
     tp.PrivilegeCount = 1;
     tp.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+
     if (!LookupPrivilegeValueW(NULL, L"SeCreatePagefilePrivilege", &tp.Privileges[0].Luid) ||
         !AdjustTokenPrivileges(token, FALSE, &tp, sizeof(tp), NULL, NULL) || GetLastError() != ERROR_SUCCESS)
         die("SeCreatePagefilePrivilege");
+
     CloseHandle(token);
 
     _snwprintf(nt, MAX_PATH + 8, L"\\??\\%ls", path);
+
     nt[MAX_PATH + 7] = 0;
     us.Buffer = nt;
     us.Length = (USHORT)(wcslen(nt) * sizeof(wchar_t));
@@ -771,12 +883,15 @@ static int do_pagefile(const wchar_t* path, unsigned long mib) {
     mx.QuadPart = (LONGLONG)mib << 20;
 
     st = fn(&us, &mn, &mx, 0);
+
     if (st >= 0) {
         printf("PAGEFILE_CREATED\n");
+
         return 1;
     }
 
     printf("PAGEFILE_REFUSED %08lx\n", (unsigned long)st);
+
     return 0;
 }
 
@@ -810,12 +925,14 @@ static DWORD WINAPI path_thread(LPVOID p) {
     path_query* q = p;
 
     q->len = GetFileType(q->h) == FILE_TYPE_DISK ? GetFinalPathNameByHandleW(q->h, q->path, 1024, VOLUME_NAME_DOS) : 0;
+
     return 0;
 }
 
 static int do_handles(const wchar_t* image, const wchar_t* drive) {
     nt_query_system_information fn =
         (nt_query_system_information)(void*)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQuerySystemInformation");
+
     HANDLE token, snap, self_file;
     TOKEN_PRIVILEGES tp;
     PROCESSENTRY32W pe;
@@ -829,21 +946,26 @@ static int do_handles(const wchar_t* image, const wchar_t* drive) {
 
     if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &token))
         die("OpenProcessToken");
+
     tp.PrivilegeCount = 1;
     tp.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+
     if (!LookupPrivilegeValueW(NULL, L"SeDebugPrivilege", &tp.Privileges[0].Luid) ||
         !AdjustTokenPrivileges(token, FALSE, &tp, sizeof(tp), NULL, NULL) || GetLastError() != ERROR_SUCCESS)
         die("SeDebugPrivilege");
+
     CloseHandle(token);
 
     snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     pe.dwSize = sizeof(pe);
+
     if (snap != INVALID_HANDLE_VALUE && Process32FirstW(snap, &pe)) {
         do {
             if (!_wcsicmp(pe.szExeFile, image) && npids < 64)
                 pids[npids++] = pe.th32ProcessID;
         } while (Process32NextW(snap, &pe));
     }
+
     if (snap != INVALID_HANDLE_VALUE)
         CloseHandle(snap);
 
@@ -852,15 +974,21 @@ static int do_handles(const wchar_t* image, const wchar_t* drive) {
 
     while (true) {
         info = realloc(info, size);
+
         if (!info)
             die("out of memory");
+
         st = fn(64, info, size, NULL);     // SystemExtendedHandleInformation
+
         if (st != (LONG)0xC0000004)        // STATUS_INFO_LENGTH_MISMATCH
             break;
+
         size *= 2;
     }
+
     if (st < 0) {
         printf("NtQuerySystemInformation: %08lx\n", (unsigned long)st);
+
         return 1;
     }
 
@@ -870,6 +998,7 @@ static int do_handles(const wchar_t* image, const wchar_t* drive) {
     }
 
     _snwprintf(prefix, 16, L"\\\\?\\%lc:\\", drive[0]);
+
     prefix[15] = 0;
 
     for (unsigned p = 0; p < npids; p++) {
@@ -877,6 +1006,7 @@ static int do_handles(const wchar_t* image, const wchar_t* drive) {
 
         if (!proc) {
             printf("can't open process %lu: %lu\n", pids[p], GetLastError());
+
             continue;
         }
 
@@ -887,18 +1017,23 @@ static int do_handles(const wchar_t* image, const wchar_t* drive) {
 
             if (e->UniqueProcessId != pids[p] || e->ObjectTypeIndex != file_type)
                 continue;
+
             if (!DuplicateHandle(proc, (HANDLE)e->HandleValue, GetCurrentProcess(), &q.h, 0, FALSE, DUPLICATE_SAME_ACCESS))
                 continue;
 
             q.len = 0;
             th = CreateThread(NULL, 0, path_thread, &q, 0, NULL);
+
             if (th && WaitForSingleObject(th, 200) == WAIT_OBJECT_0) {
                 if (q.len > 0 && q.len < 1024 && !_wcsnicmp(q.path, prefix, wcslen(prefix))) {
                     printf("%lu: %ls\n", pids[p], q.path);
+
                     count++;
                 }
+
                 CloseHandle(q.h);
             }   // else: leave the stuck thread (and the handle) alone
+
             if (th)
                 CloseHandle(th);
         }
@@ -909,6 +1044,7 @@ static int do_handles(const wchar_t* image, const wchar_t* drive) {
     printf("HANDLES %u\n", count);
     fflush(stdout);
     TerminateProcess(GetCurrentProcess(), 0);   // don't wait for a stuck query thread
+
     return 0;
 }
 
@@ -941,8 +1077,10 @@ static DWORD WINAPI append_thread(void* arg) {
 
     if (h == INVALID_HANDLE_VALUE) {
         j->error = GetLastError();
+
         return 1;
     }
+
     for (uint32_t i = 0; i < j->records; i++) {
         append_rec* r = (append_rec*)buf;
         DWORD n = append_len(j->thread, i, direct), done = 0;
@@ -952,13 +1090,18 @@ static DWORD WINAPI append_thread(void* arg) {
         r->thread = j->thread;
         r->seq = i;
         r->len = n;
+
         memset(buf + sizeof(*r), (int)(uint8_t)(j->thread * 7 + i), n - sizeof(*r));
+
         if (!WriteFile(h, buf, n, &done, direct ? &end : NULL) || done != n) {
             j->error = GetLastError();
+
             break;
         }
     }
+
     CloseHandle(h);
+
     return j->error != 0;
 }
 
@@ -973,42 +1116,60 @@ static int do_append(const wchar_t* path, uint32_t threads, uint32_t records, co
 
     if (!threads || threads > 64)
         return 2;
+
     h = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+
     if (h == INVALID_HANDLE_VALUE) {
         printf("FAIL creating the file: error %lu\n", GetLastError());
+
         return 1;
     }
+
     CloseHandle(h);
+
     for (uint32_t i = 0; i < threads; i++) {
         jobs[i] = (append_job){ path, i, records, flags, 0 };
         hs[i] = CreateThread(NULL, 0, append_thread, &jobs[i], 0, NULL);
     }
+
     WaitForMultipleObjects(threads, hs, TRUE, INFINITE);
+
     for (uint32_t i = 0; i < threads; i++) {
         if (jobs[i].error) {
             printf("FAIL thread %u: error %lu\n", i, jobs[i].error);
+
             return 1;
         }
+
         for (uint32_t k = 0; k < records; k++)
             want += append_len(i, k, flags == FILE_FLAG_NO_BUFFERING);
     }
 
     h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+
     if (h == INVALID_HANDLE_VALUE || !GetFileSizeEx(h, &li)) {
         printf("FAIL opening the file again: error %lu\n", GetLastError());
+
         return 1;
     }
+
     size = (uint64_t)li.QuadPart;
     data = malloc(size + 1);
+
     for (uint64_t got = 0; got < size;) {
         DWORD n = 0;
+
         if (!ReadFile(h, data + got, (DWORD)min(size - got, 1 << 20), &n, NULL) || !n) {
             printf("FAIL reading: error %lu\n", GetLastError());
+
             return 1;
         }
+
         got += n;
     }
+
     CloseHandle(h);
+
     while (at + sizeof(append_rec) <= size) {
         append_rec* r = (append_rec*)(data + at);
         bool ok = r->magic == APPEND_MAGIC && r->thread < threads && r->seq == next[r->thread] &&
@@ -1016,22 +1177,32 @@ static int do_append(const wchar_t* path, uint32_t threads, uint32_t records, co
 
         for (uint32_t k = sizeof(*r); ok && k < r->len; k++)
             ok = data[at + k] == (uint8_t)(r->thread * 7 + r->seq);
+
         if (!ok) {
             printf("FAIL at %llu: magic %08x thread %u seq %u len %u\n", (unsigned long long)at, r->magic, r->thread, r->seq, r->len);
+
             bad = 1;
+
             break;
         }
+
         next[r->thread]++;
         at += r->len;
     }
+
     if (size != want) {
         printf("FAIL the file has %llu bytes, %llu were appended\n", (unsigned long long)size, (unsigned long long)want);
+
         bad = 1;
     }
+
     free(data);
+
     if (bad)
         return 1;
+
     printf("APPEND_OK %u records\n", threads * records);
+
     return 0;
 }
 
@@ -1053,65 +1224,89 @@ static int do_tail(const wchar_t* path) {
 
         if (h == INVALID_HANDLE_VALUE)
             die("creating");
+
         memset(want, 0, sizeof(want));
         memset(want, 'a', size);
         pwrite_all(h, 0, want, size, "writing");
+
         map = CreateFileMappingW(h, NULL, PAGE_READWRITE, 0, 0, NULL);
         view = map ? MapViewOfFile(map, FILE_MAP_WRITE, 0, 0, 0) : NULL;
+
         if (!view)
             die("mapping");
+
         memset(view + size, 0xEE, 4096 - size);
         UnmapViewOfFile(view);
         CloseHandle(map);
+
         if (closed) {
             CloseHandle(h);
+
             h = CreateFileW(path, rw, share, NULL, OPEN_EXISTING, 0, NULL);
         }
+
         if (appended) {
             uint32_t at = appended == 1 ? size : size - 30;
 
             memset(want + at, 'b', 80);
             pwrite_all(h, at, want + at, 80, "appending");
+
             size = at + 80;
         }
+
         switch (grow) {
         case 3:
             memset(want + size, 'c', 5);
             pwrite_all(h, size, want + size, 5, "appending again");
+
             size += 5;
             /* fall through */
         case 0:
             end = 5000;
+
             if (SetFilePointer(h, (LONG)end, NULL, FILE_BEGIN) != end || !SetEndOfFile(h))
                 die("SetEndOfFile");
+
             break;
         case 1:
             memset(want + 3000, 'd', 10);
             pwrite_all(h, 3000, want + 3000, 10, "writing further on");
+
             end = 3010;
+
             break;
         default:
             d = CreateFileW(path, rw, share, NULL, OPEN_EXISTING, FILE_FLAG_NO_BUFFERING, NULL);
+
             memset(want + 4096, 'e', 4096);
             memcpy(page, want + 4096, 4096);
             pwrite_all(d, 4096, page, 4096, "writing unbuffered");
             CloseHandle(d);
+
             end = 8192;
         }
+
         if (pread_some(h, 0, page, end, "reading") != end)
             die("reading it all");
+
         for (uint32_t i = 0; i < end; i++)
             if (page[i] != want[i]) {
                 printf("FAIL %s, %s%s: byte %u is %02x, not %02x\n", how[grow], appended ? "after an append" : "with no append",
                        closed ? ", reopened" : "", i, page[i], want[i]);
+
                 bad = 1;
+
                 break;
             }
+
         CloseHandle(h);
     }
+
     if (bad)
         return 1;
+
     printf("TAIL_OK\n");
+
     return 0;
 }
 
@@ -1120,24 +1315,34 @@ int wmain(int argc, wchar_t** argv) {
 
     if (argc == 7 && !wcscmp(argv[1], L"fsx"))
         return do_fsx(argv[2], _wcstoui64(argv[3], NULL, 10), wcstoul(argv[4], NULL, 10), _wcstoui64(argv[5], NULL, 10), argv[6]);
+
     j_through = argc == 6 && !wcscmp(argv[1], L"through");
+
     if (argc == 6 && (j_through || !wcscmp(argv[1], L"journal")))
         return do_journal(argv[2], argv[3], _wcstoui64(argv[4], NULL, 10), wcstoul(argv[5], NULL, 10));
+
     if (argc == 4 && !wcscmp(argv[1], L"fill"))
         return do_fill(argv[2], _wcstoui64(argv[3], NULL, 10), false);
+
     if (argc == 4 && !wcscmp(argv[1], L"verifyfill"))
         return do_fill(argv[2], _wcstoui64(argv[3], NULL, 10), true);
+
     if (argc == 4 && !wcscmp(argv[1], L"pagefile"))
         return do_pagefile(argv[2], wcstoul(argv[3], NULL, 10));
+
     if (argc == 4 && !wcscmp(argv[1], L"handles"))
         return do_handles(argv[2], argv[3]);
+
     if (argc == 6 && !wcscmp(argv[1], L"append"))
         return do_append(argv[2], wcstoul(argv[3], NULL, 10), wcstoul(argv[4], NULL, 10), argv[5]);
+
     if (argc == 3 && !wcscmp(argv[1], L"tail"))
         return do_tail(argv[2]);
+
     if (argc == 4 && !wcscmp(argv[1], L"hog"))
         return do_hog(wcstoul(argv[2], NULL, 10), wcstoul(argv[3], NULL, 10));
 
     printf("usage: see the comment at the top of fsx.c\n");
+
     return 64;
 }

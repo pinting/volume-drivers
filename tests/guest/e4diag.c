@@ -30,10 +30,12 @@
 
 static HANDLE open_driver(void) {
     HANDLE h = CreateFileW(L"\\\\.\\WinExt4", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+
     if (h == INVALID_HANDLE_VALUE) {
         fprintf(stderr, "can't open \\\\.\\WinExt4: error %lu (is winext4 loaded?)\n", GetLastError());
         exit(2);
     }
+
     return h;
 }
 
@@ -44,14 +46,18 @@ static int stats(void) {
 
     if (!DeviceIoControl(h, IOCTL_WINEXT4_GET_STATS, NULL, 0, &st, sizeof(st), &ret, NULL)) {
         fprintf(stderr, "IOCTL_WINEXT4_GET_STATS: error %lu\n", GetLastError());
+
         return 3;
     }
+
     printf("version=%s\nmounted=%u\nvolume_devices=%u\nself_test_failures=%u\npool_allocations=%lld\npool_bytes=%lld\n"
            "corruption_errors=%llu\nio_errors=%llu\ntrim_ranges=%llu\n",
            st.version_string, st.mounted, st.volume_devices, st.self_test_failures, (long long)st.pool_allocations,
            (long long)st.pool_bytes, (unsigned long long)st.corruption_errors, (unsigned long long)st.io_errors,
            (unsigned long long)st.trim_ranges);
+
     CloseHandle(h);
+
     return 0;
 }
 
@@ -63,15 +69,21 @@ static int read_log(void) {
     for (;;) {
         BOOL ok = DeviceIoControl(h, IOCTL_WINEXT4_READ_LOG, NULL, 0, buf, sizeof(buf), &ret, NULL);
         DWORD err = ok ? 0 : GetLastError();
+
         if (!ok && err != ERROR_MORE_DATA) {
             fprintf(stderr, "IOCTL_WINEXT4_READ_LOG: error %lu\n", err);
+
             return 3;
         }
+
         fwrite(buf, 1, ret, stdout);
+
         if (ok)
             break;
     }
+
     CloseHandle(h);
+
     return 0;
 }
 
@@ -103,16 +115,20 @@ static uint32_t crc_table[256];
 static void crc_init(void) {
     for (uint32_t i = 0; i < 256; i++) {
         uint32_t c = i;
+
         for (int k = 0; k < 8; k++)
             c = c & 1 ? (c >> 1) ^ 0x82F63B78 : c >> 1;
+
         crc_table[i] = c;
     }
 }
 
 static uint32_t crc32c(uint32_t c, const void* p, size_t n) {
     const uint8_t* b = p;
+
     while (n--)
         c = crc_table[(c ^ *b++) & 0xFF] ^ (c >> 8);
+
     return c;
 }
 
@@ -120,20 +136,27 @@ static uint32_t crc32c(uint32_t c, const void* p, size_t n) {
  * isn't UTF-8; U+F001..U+F07F: a character Windows forbids), the rest UTF-8 */
 static size_t name_bytes(const wchar_t* w, size_t n, char* out) {
     size_t o = 0;
+
     for (size_t i = 0; i < n; i++) {
         uint32_t c = w[i];
+
         if (c >= 0xDC80 && c <= 0xDCFF) {
             out[o++] = (char)(c - 0xDC00);
+
             continue;
         }
+
         if (c >= 0xF001 && c <= 0xF07F) {
             out[o++] = (char)(c - 0xF000);
+
             continue;
         }
+
         if (c >= 0xD800 && c <= 0xDBFF && i + 1 < n && w[i + 1] >= 0xDC00 && w[i + 1] <= 0xDFFF) {
             c = 0x10000 + ((c - 0xD800) << 10) + (w[i + 1] - 0xDC00);
             i++;
         }
+
         if (c < 0x80)
             out[o++] = (char)c;
         else if (c < 0x800) {
@@ -150,7 +173,9 @@ static size_t name_bytes(const wchar_t* w, size_t n, char* out) {
             out[o++] = (char)(0x80 | (c & 0x3F));
         }
     }
+
     out[o] = 0;
+
     return o;
 }
 
@@ -164,6 +189,7 @@ static char type_char(ULONG mode) {
     case 0010000: return 'p';
     case 0140000: return 's';
     }
+
     return '?';
 }
 
@@ -178,27 +204,37 @@ static void xattrs(HANDLE h, char* out, size_t outlen) {
     NTSTATUS st = nt_query_ea(h, &iosb, buf, sizeof(buf), FALSE, NULL, 0, NULL, TRUE);
 
     strcpy(out, "-");
+
     if (st < 0)
         return;
+
     for (full_ea* e = (full_ea*)buf;; e = (full_ea*)((uint8_t*)e + e->NextEntryOffset)) {
         const uint8_t* v = (const uint8_t*)e->EaName + e->EaNameLength + 1;
         char* s = malloc(400);
+
         snprintf(s, 400, "user.%.*s=%u:%08x", e->EaNameLength, e->EaName, e->EaValueLength,
                  crc32c(~0u, v, e->EaValueLength) ^ ~0u);
+
         if (n < 512)
             items[n++] = s;
         else
             free(s);
+
         if (!e->NextEntryOffset)
             break;
     }
+
     if (!n)
         return;
+
     qsort(items, n, sizeof(*items), cmp_str);
+
     out[0] = 0;
+
     for (int i = 0; i < n; i++) {
         if (i)
             strncat(out, ";", outlen - strlen(out) - 1);
+
         strncat(out, items[i], outlen - strlen(out) - 1);
         free(items[i]);
     }
@@ -224,8 +260,10 @@ static void link_target(HANDLE h, char* out, size_t outlen) {
     reparse_buf* r = (reparse_buf*)buf;
 
     strcpy(out, "->?");
+
     if (!DeviceIoControl(h, FSCTL_GET_REPARSE_POINT, NULL, 0, buf, sizeof(buf), &ret, NULL))
         return;
+
     if (r->ReparseTag == IO_REPARSE_TAG_SYMLINK) {
         const wchar_t* w = (const wchar_t*)((uint8_t*)r->sym.PathBuffer + r->sym.SubstituteNameOffset);
         size_t n = r->sym.SubstituteNameLength / 2, o = 2;
@@ -233,21 +271,28 @@ static void link_target(HANDLE h, char* out, size_t outlen) {
         out[1] = '>';
         /* component by component: '\' separates, everything else goes through the name policy */
         size_t start = 0;
+
         for (size_t i = 0; i <= n; i++) {
             if (i == n || w[i] == L'\\') {
                 if (o + 4 * (i - start) + 2 > outlen)
                     break;
+
                 o += name_bytes(w + start, i - start, out + o);
+
                 if (i < n)
                     out[o++] = '/';
+
                 start = i + 1;
             }
         }
+
         out[o] = 0;
     } else if (r->ReparseTag == 0xA000001D && r->ReparseDataLength >= 4) {
         size_t n = r->ReparseDataLength - 4;
+
         if (n + 3 > outlen)
             n = outlen - 3;
+
         snprintf(out, outlen, "->%.*s", (int)n, (const char*)r->data + 4);
     }
 }
@@ -261,13 +306,19 @@ static void walk_dir(const wchar_t* full, const char* rel) {
     HANDLE f;
 
     swprintf(pat, flen + 3, L"%ls\\*", full);
+
     f = FindFirstFileExW(pat, FindExInfoBasic, &fd, FindExSearchNameMatch, NULL, FIND_FIRST_EX_LARGE_FETCH);
+
     free(pat);
+
     if (f == INVALID_HANDLE_VALUE) {
         fprintf(stderr, "listing %ls: error %lu\n", full, GetLastError());
+
         walk_errors++;
+
         return;
     }
+
     do {
         static char name[1024], content[20000], xa[16384]; /* not needed once the line is out */
         char path[8192];
@@ -283,41 +334,59 @@ static void walk_dir(const wchar_t* full, const char* rel) {
 
         if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L".."))
             continue;
+
         name_bytes(fd.cFileName, wcslen(fd.cFileName), name);
         snprintf(path, sizeof(path), "%s%s%s", rel, *rel ? "/" : "", name);
+
         clen = flen + wcslen(fd.cFileName) + 2;
         child = malloc(clen * sizeof(wchar_t));
+
         swprintf(child, clen, L"%ls\\%ls", full, fd.cFileName);
 
         h = CreateFileW(child, FILE_READ_ATTRIBUTES | FILE_READ_EA | SYNCHRONIZE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                         NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+
         if (h == INVALID_HANDLE_VALUE) {
             fprintf(stderr, "opening %s: error %lu\n", path, GetLastError());
+
             walk_errors++;
+
             free(child);
+
             continue;
         }
+
         st = nt_query_info(h, &iosb, &lx, sizeof(lx), 70 /* FileStatLxInformation */);
+
         if (st < 0) {
             fprintf(stderr, "%s: FileStatLxInformation: %08lx\n", path, (unsigned long)st);
+
             walk_errors++;
+
             CloseHandle(h);
             free(child);
+
             continue;
         }
+
         t = type_char(lx.LxMode);
+
         strcpy(content, "-");
+
         if (t == 'f') {
             HANDLE d = CreateFileW(child, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
                                    FILE_FLAG_SEQUENTIAL_SCAN, NULL);
+
             if (d == INVALID_HANDLE_VALUE)
                 snprintf(content, sizeof(content), "!%lu", GetLastError());
             else {
                 static uint8_t buf[1 << 20];
                 uint32_t c = ~0u;
                 DWORD got;
+
                 while (ReadFile(d, buf, sizeof(buf), &got, NULL) && got)
                     c = crc32c(c, buf, got);
+
                 snprintf(content, sizeof(content), "%08x", c ^ ~0u);
                 CloseHandle(d);
             }
@@ -325,6 +394,7 @@ static void walk_dir(const wchar_t* full, const char* rel) {
             link_target(h, content, sizeof(content));
         else if (t == 'c' || t == 'b')
             snprintf(content, sizeof(content), "%lu,%lu", lx.LxDeviceIdMajor, lx.LxDeviceIdMinor);
+
         xattrs(h, xa, sizeof(xa));
         CloseHandle(h);
 
@@ -334,17 +404,23 @@ static void walk_dir(const wchar_t* full, const char* rel) {
             sec = ticks >= 0 ? ticks / 10000000 : -((-ticks + 9999999) / 10000000);
             nsec = (unsigned)((ticks - sec * 10000000) * 100);
         }
+
         printf("%s\t%c\t%04lo\t%lu\t%lu\t%llu\t%lld\t%s\t%s\t%lld.%09u\t%lu\n", path, t, lx.LxMode & 07777, lx.LxUid,
                lx.LxGid, (unsigned long long)lx.FileId.QuadPart, (long long)lx.EndOfFile.QuadPart, content, xa, sec, nsec,
                lx.NumberOfLinks);
+
         if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
             walk_dir(child, path);
+
         free(child);
     } while (FindNextFileW(f, &fd));
+
     if (GetLastError() != ERROR_NO_MORE_FILES) {
         fprintf(stderr, "listing %ls: error %lu\n", full, GetLastError());
+
         walk_errors++;
     }
+
     FindClose(f);
 }
 
@@ -355,17 +431,23 @@ static int walk(const wchar_t* root) {
 
     nt_query_info = (query_info_fn)(void*)GetProcAddress(nt, "NtQueryInformationFile");
     nt_query_ea = (query_ea_fn)(void*)GetProcAddress(nt, "NtQueryEaFile");
+
     crc_init();
     _setmode(_fileno(stdout), 0x8000 /* _O_BINARY */);
+
     /* \\?\ paths: names are passed as they are (trailing dots and spaces, no MAX_PATH) */
     n = wcslen(root) + 8;
     full = malloc(n * sizeof(wchar_t));
+
     swprintf(full, n, L"\\\\?\\%ls", root);
+
     while (wcslen(full) > 4 && full[wcslen(full) - 1] == L'\\')
         full[wcslen(full) - 1] = 0;
+
     walk_dir(full, "");
     free(full);
     fflush(stdout);
+
     return walk_errors ? 3 : 0;
 }
 
@@ -379,8 +461,10 @@ static int volumes(void) {
 
     if (f == INVALID_HANDLE_VALUE) {
         fprintf(stderr, "FindFirstVolume: error %lu\n", GetLastError());
+
         return 3;
     }
+
     do {
         DWORD serial, maxlen, flags, ret;
         STORAGE_DEVICE_NUMBER dn = { 0 };
@@ -390,32 +474,45 @@ static int volumes(void) {
 
         if (!GetVolumeInformationW(name, label, MAX_PATH + 1, &serial, &maxlen, &flags, fsname, 64) || wcscmp(fsname, L"ext4"))
             continue;
+
         wcscpy(dev, name);
+
         if (n && dev[n - 1] == L'\\')
             dev[n - 1] = 0;
+
         dn.DeviceNumber = dn.PartitionNumber = (DWORD)-1;
         h = CreateFileW(dev, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+
         if (h != INVALID_HANDLE_VALUE) {
             DeviceIoControl(h, IOCTL_STORAGE_GET_DEVICE_NUMBER, NULL, 0, &dn, sizeof(dn), &ret, NULL);
             CloseHandle(h);
         }
+
         paths[0] = paths[1] = 0;
+
         GetVolumePathNamesForVolumeNameW(name, paths, 4096, &ret);
         printf("VOL %ls disk=%ld part=%ld paths=", name, (long)dn.DeviceNumber, (long)dn.PartitionNumber);
+
         for (wchar_t* p = paths; *p; p += wcslen(p) + 1)
             printf("%ls%ls", p == paths ? L"" : L"|", p);
+
         printf(" serial=%08lx label=%ls\n", serial, label);
     } while (FindNextVolumeW(f, name, MAX_PATH));
+
     FindVolumeClose(f);
+
     return 0;
 }
 
 static int get_stats(HANDLE h, winext4_stats* st) {
     DWORD ret;
+
     if (!DeviceIoControl(h, IOCTL_WINEXT4_GET_STATS, NULL, 0, st, sizeof(*st), &ret, NULL) || ret < sizeof(*st)) {
         fprintf(stderr, "IOCTL_WINEXT4_GET_STATS: error %lu (an older driver?)\n", GetLastError());
+
         return 3;
     }
+
     return 0;
 }
 
@@ -432,6 +529,7 @@ static int perf(void) {
         "DIRECTORY_CONTROL", "FILE_SYSTEM_CONTROL", "DEVICE_CONTROL", "INTERNAL_DEVICE_CONTROL", "SHUTDOWN",
         "LOCK_CONTROL", "CLEANUP", "CREATE_MAILSLOT", "QUERY_SECURITY", "SET_SECURITY", "POWER", "SYSTEM_CONTROL",
         "DEVICE_CHANGE", "QUERY_QUOTA", "SET_QUOTA", "PNP"};
+
     static const char* fast[4] = {"fast read", "fast write", "fast query", "fast other"};
     static const char* dev[3] = {"device read", "device write", "device flush"};
     HANDLE h = open_driver();
@@ -444,65 +542,92 @@ static int perf(void) {
     int quoted = 0;
 
     ZeroMemory(&si, sizeof(si));
+
     si.cb = sizeof(si);
+
     /* skip "e4diag perf " (the program name may be quoted) */
     for (int words = 0; *cmd && words < 2;) {
         if (*cmd == L'"')
             quoted = !quoted;
         else if (*cmd == L' ' && !quoted) {
             words++;
+
             while (*cmd == L' ')
                 cmd++;
+
             continue;
         }
+
         cmd++;
     }
+
     if (get_stats(h, &a))
         return 3;
+
     QueryPerformanceCounter(&t0);
+
     if (!CreateProcessW(NULL, cmd, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi)) {
         fprintf(stderr, "can't run %ls: error %lu\n", cmd, GetLastError());
+
         return 3;
     }
+
     WaitForSingleObject(pi.hProcess, INFINITE);
     GetExitCodeProcess(pi.hProcess, &code);
     QueryPerformanceCounter(&t1);
     QueryPerformanceFrequency(&f);
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
+
     if (get_stats(h, &b))
         return 3;
+
     CloseHandle(h);
+
     double freq = (double)b.perf_freq;
+
     printf("PERF wall %.1f ms, exit code %lu\n%-24s %10s %13s %12s\n", (t1.QuadPart - t0.QuadPart) * 1e3 / f.QuadPart,
            code, "what", "count", "total", "average");
+
     for (int i = 0; i < WINEXT4_PERF_MAJORS; i++)
         perf_line(majors[i], b.irp_count[i] - a.irp_count[i], b.irp_ticks[i] - a.irp_ticks[i], freq);
+
     for (int i = 0; i < 4; i++)
         perf_line(fast[i], b.fast_count[i] - a.fast_count[i], b.fast_ticks[i] - a.fast_ticks[i], freq);
+
     for (int i = 0; i < 3; i++)
         perf_line(dev[i], b.dev_count[i] - a.dev_count[i], b.dev_ticks[i] - a.dev_ticks[i], freq);
+
     for (int i = 0; i < 8; i++) {
         char what[16];
+
         snprintf(what, sizeof(what), "probe %d", i);
         perf_line(what, b.probe_count[i] - a.probe_count[i], b.probe_ticks[i] - a.probe_ticks[i], freq);
     }
+
     printf("device bytes read %llu, written %llu\n", (unsigned long long)(b.dev_bytes[0] - a.dev_bytes[0]),
            (unsigned long long)(b.dev_bytes[1] - a.dev_bytes[1]));
+
     return (int)code;
 }
 
 int wmain(int argc, wchar_t** argv) {
     if (argc >= 3 && !wcscmp(argv[1], L"perf"))
         return perf();
+
     if (argc == 2 && !wcscmp(argv[1], L"volumes"))
         return volumes();
+
     if (argc == 3 && !wcscmp(argv[1], L"walk"))
         return walk(argv[2]);
+
     if (argc == 2 && !wcscmp(argv[1], L"stats"))
         return stats();
+
     if (argc == 2 && !wcscmp(argv[1], L"log"))
         return read_log();
+
     fprintf(stderr, "usage: e4diag stats | log | volumes | walk DIR | perf COMMAND...\n");
+
     return 1;
 }
