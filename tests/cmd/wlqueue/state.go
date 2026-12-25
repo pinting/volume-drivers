@@ -5,184 +5,203 @@ package main
 
 import (
 	"fmt"
-	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
-	"regexp"
-	"slices"
-	"strconv"
 	"strings"
+	"time"
 )
 
-// part is a line of tests/queue.txt.
-type part struct {
-	name    string
-	minutes int
-	what    string
-	args    []string // of wltest run
+// progress is what the logs of a round tell, as lines of STATE.txt.
+type progress struct {
+	rows   []string // one for each part
+	failed []string
+	again  []string // failed first, passed later
+	left   int      // minutes, roughly
 }
 
-func (q queue) plan() ([]part, error) {
-	b, err := os.ReadFile(filepath.Join(q.root, "tests", "queue.txt"))
+// writeState writes STATE.txt.
+func (q queue) writeState() error {
+	text, err := q.describeState(time.Now().UTC())
 
 	if err != nil {
-		return nil, err
+		return err
 	}
 
-	return parsePlan(string(b))
-}
+	written := filepath.Join(q.root, ".STATE.tmp")
 
-func parsePlan(text string) (parts []part, err error) {
-	for n, line := range strings.Split(text, "\n") {
-		if line = strings.TrimSpace(line); line == "" || line[0] == '#' {
-			continue
-		}
-
-		f := strings.Split(line, "|")
-
-		if len(f) != 4 {
-			return nil, fmt.Errorf("queue.txt:%d: not name | minutes | what | arguments", n+1)
-		}
-
-		p := part{name: strings.TrimSpace(f[0]), what: strings.TrimSpace(f[2]), args: strings.Fields(f[3])}
-
-		if p.minutes, err = strconv.Atoi(strings.TrimSpace(f[1])); err != nil {
-			return nil, fmt.Errorf("queue.txt:%d: %w", n+1, err)
-		}
-
-		if slices.ContainsFunc(parts, func(o part) bool { return o.name == p.name }) {
-			return nil, fmt.Errorf("queue.txt:%d: a second %s", n+1, p.name)
-		}
-
-		parts = append(parts, p)
+	if err := os.WriteFile(written, []byte(text), 0o644); err != nil {
+		return err
 	}
 
-	return parts, nil
+	return os.Rename(written, filepath.Join(q.root, "STATE.txt"))
 }
 
-func (p part) flag(name string) []string {
-	if i := slices.Index(p.args, name); i >= 0 && i+1 < len(p.args) {
-		return strings.Split(p.args[i+1], ",")
+func (q queue) describeState(now time.Time) (string, error) {
+	parts, err := q.readPlan()
+
+	if err != nil {
+		return "", err
 	}
 
-	return nil
-}
+	current := ""
 
-// drivers returns the submodules a part tests.
-func (p part) drivers() (d []string) {
-	for flag, names := range map[string][]string{"--enc": {"luks"}, "--fs": {"ext4", "btrfs"}} {
-		for _, n := range names {
-			if v := p.flag(flag); slices.Contains(v, n) || slices.Contains(v, "all") {
-				d = append(d, n)
-			}
+	if q.findProcess() != 0 {
+		current = q.readText("current")
+	}
+
+	round := q.readProgress(parts, current)
+	sections := []string{
+		"STATE.txt: how the tests are progressing. Written by build/wlqueue every 30 seconds; don't edit.\n" +
+			"Updated: " + now.Format("2006-01-02 15:04:05 UTC") +
+			". If that is more than 2 minutes ago, it has stopped: build/wlqueue start.",
+	}
+
+	add := func(title, text string) {
+		if text != "" {
+			sections = append(sections, strings.TrimPrefix(title+"\n"+text, "\n"))
 		}
 	}
 
-	slices.Sort(d)
+	add("", q.readText("handover.txt")) // what whoever continues must know first: the goal, the rules, what's next
+	add("NOW", q.describeNow(now, current, round.left))
+	add("PARTS (tests/queue.txt; in this order)", strings.Join(round.rows, "\n"))
 
-	return d
-}
-
-// withSkip returns the arguments with more tests to skip.
-func (p part) withSkip(tests []string) []string {
-	if len(tests) == 0 {
-		return p.args
+	if round.failed == nil {
+		round.failed = []string{"  Nothing."}
 	}
 
-	args := slices.Clone(p.args)
-	more := strings.Join(tests, ",")
+	add("FAILED", strings.Join(round.failed, "\n"))
+	add("FAILED, THEN PASSED (a bug that shows now and then, unless the test or a driver was corrected in between)",
+		strings.Join(round.again, "\n"))
 
-	if i := slices.Index(args, "--skip"); i >= 0 {
-		args[i+1] += "," + more
+	add("NOTES (build/logs/notes.txt)", indent(q.readText("notes.txt")))
+	add("VERSIONS UNDER TEST (a part runs again when a driver of it changed)", q.describeVersions())
 
-		return args
+	return strings.Join(sections, "\n\n") + "\n", nil
+}
+
+// readText returns the contents of a file among the logs, or nothing.
+func (q queue) readText(name string) string {
+	text, _ := os.ReadFile(q.path(name))
+
+	return strings.TrimSpace(string(text))
+}
+
+func indent(text string) string {
+	if text == "" {
+		return ""
 	}
 
-	return append(args, "--skip", more)
+	return "  " + strings.ReplaceAll(text, "\n", "\n  ")
 }
 
-// result is a test's last result in a log.
-type result struct {
-	test, status, at string
-	seconds          int
-	failedAt         string // when it failed last, if it did
-}
+// readProgress reads the logs of all parts. current is the running one ("": none).
+func (q queue) readProgress(parts []part, current string) progress {
+	var round progress
 
-// (a pass under Driver Verifier has a label: "F1[ext4@luks]+verifier"; LUKS' own tests have no file system: "L1")
-var (
-	resultRE = regexp.MustCompile(`(?m)^(\d\d:\d\d:\d\d) ===== (\w+(?:\[\S+?\])?)(\+\S+)?: (PASS|FAIL|ERROR) \((\d+) s`)
-	startRE  = regexp.MustCompile(`(?m)^(\d\d:\d\d:\d\d) ===== (\w+(?:\[\S+?\])?(?:\+\S+)?): (.*)$`)
-)
+	for _, p := range parts {
+		results := q.readResults(p.name)
+		passed, failed, seconds := 0, 0, 0
 
-func parseResults(log string) (results []result) {
-	for _, m := range resultRE.FindAllStringSubmatch(log, -1) {
-		r := result{test: m[2], status: m[4], at: m[1]}
-		r.seconds, _ = strconv.Atoi(m[5])
+		for _, r := range results {
+			seconds += r.seconds
 
-		if r.status != "PASS" {
-			r.failedAt = r.at
-		}
+			if r.status != "PASS" {
+				failed++
 
-		if i := slices.IndexFunc(results, func(o result) bool { return o.test == r.test }); i >= 0 {
-			if r.failedAt == "" {
-				r.failedAt = results[i].failedAt
+				round.failed = append(round.failed, describeFailure(p, r))
+
+				continue
 			}
 
-			results[i] = r
-		} else {
-			results = append(results, r)
-		}
-	}
+			passed++
 
-	return results
-}
-
-func (q queue) results(name string) []result {
-	b, _ := os.ReadFile(q.path(name + ".log"))
-
-	return parseResults(string(b))
-}
-
-func passedTests(results []result) (tests []string) {
-	for _, r := range results {
-		if r.status == "PASS" {
-			tests = append(tests, r.test)
-		}
-	}
-
-	return tests
-}
-
-// testSeconds sums the time of every test in a log, repeated ones too.
-func testSeconds(log string) (sum int) {
-	for _, m := range resultRE.FindAllStringSubmatch(log, -1) {
-		s, _ := strconv.Atoi(m[5])
-		sum += s
-	}
-
-	return sum
-}
-
-// hours adds up the tests of all logs, once each: some are here as copies.
-func (q queue) hours() float64 {
-	seen := map[string]bool{}
-	sum := 0
-	_ = filepath.WalkDir(q.logs, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || filepath.Ext(p) != ".log" {
-			return nil
-		}
-
-		b, _ := os.ReadFile(p)
-
-		for _, line := range resultRE.FindAllString(string(b), -1) {
-			if !seen[line] {
-				seen[line] = true
-				sum += testSeconds(line)
+			if r.failedAt != "" {
+				round.again = append(round.again,
+					fmt.Sprintf("  %s: %s: failed at %s, passed at %s", p.name, r.test, r.failedAt, r.at))
 			}
 		}
 
-		return nil
-	})
+		status := q.getStatus(p, current, len(results), failed)
 
-	return float64(sum) / 3600
+		if status != "PASSED" && status != "FAILED" {
+			round.left += max(p.minutes-seconds/60, 5)
+		}
+
+		round.rows = append(round.rows, fmt.Sprintf("  %-16s %-20s %3d passed %2d failed  ~%2d min  %s",
+			status, p.name, passed, failed, p.minutes, p.what))
+	}
+
+	return round
+}
+
+func (q queue) getStatus(p part, current string, results, failed int) string {
+	switch {
+	case q.hasPassed(p):
+		return "PASSED"
+	case p.name == current:
+		return "RUNNING"
+	case failed > 0:
+		return "FAILED"
+	case results > 0:
+		return "STOPPED HALFWAY"
+	default:
+		return "waiting"
+	}
+}
+
+func describeFailure(p part, r result) string {
+	pattern := strings.NewReplacer("[", `\[`, "]", `\]`).Replace(r.test)
+
+	return fmt.Sprintf("  %s: %s: %s at %s   (grep -A30 '%s.*: %s' build/logs/%s.log)",
+		p.name, r.test, r.status, r.at, pattern, r.status, p.name)
+}
+
+// describeNow says what is running, and how long the round will take.
+func (q queue) describeNow(now time.Time, current string, left int) string {
+	if q.findProcess() == 0 {
+		return "  No test is running."
+	}
+
+	if current == "" {
+		return "  Between two parts."
+	}
+
+	log := q.readText(current + ".log")
+	started := ""
+
+	if found := startRE.FindAllStringSubmatch(log, -1); found != nil {
+		last := found[len(found)-1]
+		started = fmt.Sprintf("  Part %s, test %s, since %s UTC:\n    %s\n", current, last[2], last[1], cut(last[3], 150))
+	}
+
+	lastLine := log[strings.LastIndexByte(log, '\n')+1:]
+	end := now.Add(time.Duration(left) * time.Minute).Format("15:04 UTC")
+
+	return started + fmt.Sprintf("    Last log line: %s\n"+
+		"  About %d h %02d min of this round left, until about %s (a rough guess). The next round follows.",
+		cut(lastLine, 150), left/60, left%60, end)
+}
+
+func (q queue) describeVersions() string {
+	var rows []string
+
+	for _, dir := range []string{".", "luks", "ext4", "btrfs"} {
+		out, _ := exec.Command("git", "-C", filepath.Join(q.root, dir), "log", "-1", "--format=%h %s").Output()
+		name := strings.Replace(dir, ".", "root", 1)
+		rows = append(rows, fmt.Sprintf("  %-6s %s", name, strings.TrimSpace(string(out))))
+	}
+
+	return strings.Join(rows, "\n")
+}
+
+func cut(text string, n int) string {
+	runes := []rune(text)
+
+	if len(runes) <= n {
+		return text
+	}
+
+	return string(runes[:n]) + "..."
 }

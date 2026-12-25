@@ -23,16 +23,21 @@ F4[btrfs@luks]           PASS     21 s     21 MiB  flush
 `
 
 func TestResults(t *testing.T) {
-	r := parseResults(sampleLog)
-	want := []result{{"F4[btrfs@luks]", "PASS", "22:33:29", 21, ""}, {"B2[btrfs@luks]", "PASS", "22:50:00", 61, "22:34:29"},
-		{"E1[ext4@none]", "PASS", "22:40:00", 5, ""}, {"L3", "FAIL", "22:52:00", 60, "22:52:00"}, {"L4", "PASS", "22:53:00", 7, ""}}
-
-	if !slices.Equal(r, want) {
-		t.Fatalf("got %v", r)
+	results := parseResults(sampleLog)
+	want := []result{
+		{test: "F4[btrfs@luks]", status: "PASS", at: "22:33:29", seconds: 21},
+		{test: "B2[btrfs@luks]", status: "PASS", at: "22:50:00", seconds: 61, failedAt: "22:34:29"},
+		{test: "E1[ext4@none]", status: "PASS", at: "22:40:00", seconds: 5},
+		{test: "L3", status: "FAIL", at: "22:52:00", seconds: 60, failedAt: "22:52:00"},
+		{test: "L4", status: "PASS", at: "22:53:00", seconds: 7},
 	}
 
-	if s := testSeconds(sampleLog); s != 21+60+61+5+60+7 {
-		t.Fatalf("%d seconds", s)
+	if !slices.Equal(results, want) {
+		t.Fatalf("got %v", results)
+	}
+
+	if seconds := sumSeconds(sampleLog); seconds != 21+60+61+5+60+7 {
+		t.Fatalf("%d seconds", seconds)
 	}
 }
 
@@ -43,11 +48,11 @@ func TestPart(t *testing.T) {
 		t.Fatal(parts, err)
 	}
 
-	if d := parts[0].drivers(); !slices.Equal(d, []string{"ext4", "luks"}) {
+	if d := parts[0].listDrivers(); !slices.Equal(d, []string{"ext4", "luks"}) {
 		t.Errorf("a tests %v", d)
 	}
 
-	if d := parts[1].drivers(); !slices.Equal(d, []string{"btrfs", "ext4"}) {
+	if d := parts[1].listDrivers(); !slices.Equal(d, []string{"btrfs", "ext4"}) {
 		t.Errorf("b tests %v", d)
 	}
 
@@ -71,7 +76,7 @@ func TestSeed(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if s := q.seed(p); s != "20260101" {
+	if s := q.getSeed(p); s != "20260101" {
 		t.Errorf("a part that goes on gets the seed %s", s)
 	}
 
@@ -79,8 +84,8 @@ func TestSeed(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if s := q.seed(p); s == "20260101" || s != q.seed(p) {
-		t.Errorf("a part that starts anew gets the seed %s, then %s", s, q.seed(p))
+	if s := q.getSeed(p); s == "20260101" || s != q.getSeed(p) {
+		t.Errorf("a part that starts anew gets the seed %s, then %s", s, q.getSeed(p))
 	}
 }
 

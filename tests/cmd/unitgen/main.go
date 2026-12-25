@@ -11,48 +11,47 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
 )
 
+var errUsage = errors.New("usage: unitgen crypto-vectors [SEED] | selftest | luks-images DIR")
+
 func main() {
-	if len(os.Args) < 2 {
-		usage()
+	err := run(os.Args[1:])
+
+	if err == nil {
+		return
 	}
 
-	var err error
+	fmt.Fprintln(os.Stderr, "unitgen:", err)
 
-	switch os.Args[1] {
-	case "crypto-vectors":
-		seed := uint64(1234)
-
-		if len(os.Args) > 2 {
-			if seed, err = strconv.ParseUint(os.Args[2], 10, 64); err != nil {
-				usage()
-			}
-		}
-
-		err = cryptoVectors(os.Stdout, seed)
-	case "selftest":
-		err = selftestHeader(os.Stdout)
-	case "luks-images":
-		if len(os.Args) != 3 {
-			usage()
-		}
-
-		err = luksImages(os.Args[2])
-	default:
-		usage()
+	if errors.Is(err, errUsage) {
+		os.Exit(2)
 	}
 
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "unitgen:", err)
-		os.Exit(1)
-	}
+	os.Exit(1)
 }
 
-func usage() {
-	fmt.Fprint(os.Stderr, "usage: unitgen crypto-vectors [SEED] | selftest | luks-images DIR\n")
-	os.Exit(2)
+func run(args []string) error {
+	switch {
+	case len(args) == 1 && args[0] == "crypto-vectors":
+		return writeVectors(os.Stdout, 1234)
+	case len(args) == 2 && args[0] == "crypto-vectors":
+		seed, err := strconv.ParseUint(args[1], 10, 64)
+
+		if err != nil {
+			return errUsage
+		}
+
+		return writeVectors(os.Stdout, seed)
+	case len(args) == 1 && args[0] == "selftest":
+		return writeSelftest(os.Stdout)
+	case len(args) == 2 && args[0] == "luks-images":
+		return createImages(args[1])
+	default:
+		return errUsage
+	}
 }
