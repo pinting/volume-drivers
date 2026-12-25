@@ -341,8 +341,14 @@ static void open_device(const wchar_t* path) {
     // lock + dismount whatever file system is there: the device is ours alone (a whole disk,
     // \\.\PhysicalDriveN, used for benchmark comparisons, has no volume to lock)
     if (!wcsstr(path, L"PhysicalDrive")) {
-        if (!DeviceIoControl(dev, FSCTL_LOCK_VOLUME, NULL, 0, NULL, 0, &ret, NULL))
-            die("FSCTL_LOCK_VOLUME");
+        // (Windows looks at a volume that has just got its letter: the lock is refused meanwhile)
+        for (int tries = 0; !DeviceIoControl(dev, FSCTL_LOCK_VOLUME, NULL, 0, NULL, 0, &ret, NULL); tries++) {
+            if (tries == 100)
+                die("FSCTL_LOCK_VOLUME");
+
+            Sleep(100);
+        }
+
         if (!DeviceIoControl(dev, FSCTL_DISMOUNT_VOLUME, NULL, 0, NULL, 0, &ret, NULL))
             die("FSCTL_DISMOUNT_VOLUME");
     }

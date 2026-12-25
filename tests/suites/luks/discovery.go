@@ -5,196 +5,245 @@ package luks
 
 import (
 	"fmt"
-	"os"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"volume-drivers.test/internal/common/image"
 	"volume-drivers.test/internal/harness"
+	"volume-drivers.test/internal/runtime/guesttools"
 	"volume-drivers.test/internal/runtime/vm"
 	"volume-drivers.test/internal/targets/fs/ntfs"
 	"volume-drivers.test/internal/targets/luks"
 )
 
 func init() {
-	register(harness.Test{ID: "L1", Name: "discovery", Run: discovery,
-		Title: "discovery: list and dump on GPT, MBR and whole disks; open and close by every name form (UUID=, diskNpM, \\\\.\\PhysicalDriveN, letter, volume number)"})
+	register(harness.Test{
+		ID:   "L1",
+		Name: "discovery",
+		Run:  testDiscovery,
+		Title: "discovery: list and dump on GPT, MBR and whole disks; open and close by every name form (UUID=, diskNpM, " +
+			"\\\\.\\PhysicalDriveN, letter, volume number)",
+	})
 }
 
-// cont is a container and its data's seed.
-type cont struct {
-	ct   *luks.Container
-	seed uint64
+// place is a container on one of the test's disks.
+type place struct {
+	device     string // diskNpM
+	version    string // of LUKS, as winluks shows it
+	container  *luks.Container
+	seed       uint64
+	passphrase string
+	openAs     string // the name to open it by
 }
 
-// discoveryDisks are three disks: A has a GPT with c1, a plain NTFS partition and c2; B an MBR with c3; C is c4.
+// discoveryDisks are three disks: one has a GPT with a container, a plain NTFS partition and another container;
+// one an MBR with a container; one is a container.
 type discoveryDisks struct {
-	c1, c2, c3, c4 cont
-	na, nb, nc     int
+	first place  // GPT, partition 1
+	plain string // GPT, partition 2
+	third place  // GPT, partition 3
+	mbr   place
+	whole place
 }
 
-func discovery(c *harness.Ctx) {
-	d := makeDiscoveryDisks(c)
-
-	d.list(c)
-	d.dump(c)
-	d.open(c)
+func (d *discoveryDisks) list() []place {
+	return []place{d.first, d.third, d.mbr, d.whole}
 }
 
-func makeDiscoveryDisks(c *harness.Ctx) discoveryDisks {
-	mk := func(name string, f luks.Format, size int64, i uint64) cont {
-		seed := c.Seed*10 + i
+func testDiscovery(c *harness.Ctx) {
+	disks := createDiscoveryDisks(c)
 
-		return cont{c.CreatePatternContainer(name, f, size, seed), seed}
+	disks.checkList(c)
+	disks.checkDump(c)
+	disks.checkOpen(c)
+}
+
+func createDiscoveryDisks(c *harness.Ctx) *discoveryDisks {
+	labelled := luks.Default().WithKDF(luks.Argon2idSmall).WithExtra("--label", "WLDISC2")
+	d := &discoveryDisks{
+		first: createPlace(c, "l1_l2argon", labelled, 64*MiB, 1),
+		third: createPlace(c, "l1_l1essiv", luks.LUKS1("aes-cbc-essiv:sha256", 256, "sha1"), 32*MiB, 2),
+		mbr:   createPlace(c, "l1_l2two", luks.LUKS2("aes-xts-plain64", 256, 512), 32*MiB, 3),
+		whole: createPlace(c, "l1_l1whole", luks.LUKS1("aes-xts-plain64", 512, "sha512"), 32*MiB, 4),
 	}
 
-	c1 := mk("l1_l2argon", luks.Default().WithKDF(luks.Argon2idSmall).WithExtra("--label", "WLDISC2"), 64*MiB, 1)
-	c2 := mk("l1_l1essiv", luks.LUKS1("aes-cbc-essiv:sha256", 256, "sha1"), 32*MiB, 2)
-	c3 := mk("l1_l2two", luks.LUKS2("aes-xts-plain64", 256, 512), 32*MiB, 3)
-	second := c.Path("l1_second.txt")
+	d.mbr.passphrase = "second slot"
 
-	c.Must(os.WriteFile(second, []byte("second slot"), 0o644), "writing a key")
-	c.Must(c3.ct.AddKey(second, luks.FastKDF...), "adding a key slot")
+	addPassphrase(c, d.mbr.container, d.mbr.passphrase, luks.FastKDF...)
+	c.ProtectHeader(d.whole.container)
 
-	c4 := mk("l1_l1whole", luks.LUKS1("aes-xts-plain64", 512, "sha512"), 32*MiB, 4)
-	plain := c.Path("l1_plainntfs.img") // a partition that isn't LUKS
+	gpt := d.attachGPT(c)
+	d.first.device = fmt.Sprintf("disk%dp1", gpt)
+	d.plain = fmt.Sprintf("disk%dp2", gpt)
+	d.third.device = fmt.Sprintf("disk%dp3", gpt)
+	d.mbr.device = fmt.Sprintf("disk%dp1", d.attachMBR(c))
 
-	c.Must(ntfs.NTFS{}.Mkfs(plain, 32*MiB, "PLAINNTFS", 512, nil), "making a plain partition")
+	whole := c.Attach("l1c", d.whole.container.Path, harness.DiskOpts{})
+	d.whole.device = fmt.Sprintf("disk%d", whole)
 
-	diskA := c.Path("l1_gpt.img")
-	offA, err := image.CreateGPTDisk(diskA, []image.Part{{Source: c1.ct.Path, Size: c1.ct.TotalSize(), GPT: "8300"},
-		{Source: plain, Size: 32 * MiB, GPT: "0700"}, {Source: c2.ct.Path, Size: c2.ct.TotalSize(), GPT: "0700"}},
-		c1.ct.TotalSize()+c2.ct.TotalSize()+36*MiB)
+	d.first.openAs = "UUID=" + d.first.container.UUID
+	d.third.openAs = d.third.device
+	d.mbr.openAs = d.mbr.device
+	d.whole.openAs = fmt.Sprintf(`\\.\PhysicalDrive%d`, whole)
 
-	c.Must(err, "making the GPT disk")
-
-	diskB := c.Path("l1_mbr.img")
-	offB, err := image.CreateMBRDisk(diskB, []image.Part{{Source: c3.ct.Path, Size: c3.ct.TotalSize(), MBR: 0x83}}, c3.ct.TotalSize()+2*MiB, 512)
-
-	c.Must(err, "making the MBR disk")
-	c.Protect("c1 (GPT p1)", diskA, offA[0], luks.DataOffset)
-	c.Protect("c2 (GPT p3)", diskA, offA[2], luks.DataOffset)
-	c.Protect("c3 (MBR p1)", diskB, offB[0], luks.DataOffset)
-	c.ProtectHeader(c4.ct)
-
-	na := c.Attach("l1a", diskA, harness.DiskOpts{})
-	nb := c.Attach("l1b", diskB, harness.DiskOpts{})
-	nc := c.Attach("l1c", c4.ct.Path, harness.DiskOpts{})
-
-	return discoveryDisks{c1, c2, c3, c4, na, nb, nc}
+	return d
 }
 
-func (d discoveryDisks) list(c *harness.Ctx) {
-	na, nb, nc := d.na, d.nb, d.nc
-	rc, out := c.Winluks("list", vm.WinluksOpts{})
+func createPlace(c *harness.Ctx, name string, format luks.Format, size int64, number uint64) place {
+	seed := c.Seed*10 + number
 
-	c.Expect(rc == 0, "list failed: %s", out)
+	return place{
+		version:    fmt.Sprintf("LUKS%d", format.Version),
+		container:  c.CreatePatternContainer(name, format, size, seed),
+		seed:       seed,
+		passphrase: passphrase,
+	}
+}
 
-	type row struct{ ver, uuid, rest string }
-	rows := map[string]row{}
-	re := regexp.MustCompile(`^(disk\d+(?:p\d+)?)\s+[\d.]+ \S+\s+(\S+)(?:\s+(\S+))?(?:\s+(.*))?$`)
+func (d *discoveryDisks) attachGPT(c *harness.Ctx) int {
+	const plainSize = 32 * MiB
 
-	for _, l := range strings.Split(out, "\n") {
-		if m := re.FindStringSubmatch(strings.TrimSpace(l)); m != nil {
-			rows[m[1]] = row{m[2], m[3], m[4]}
+	plain := c.Path("l1_plainntfs.img") // a partition that isn't LUKS
+
+	c.Must(ntfs.NTFS{}.Mkfs(plain, plainSize, "PLAINNTFS", 512, nil), "making a plain partition")
+
+	first, third := d.first.container, d.third.container
+	disk := c.Path("l1_gpt.img")
+	offsets, err := image.CreateGPTDisk(disk, []image.Part{
+		{Source: first.Path, Size: first.TotalSize(), GPT: "8300"},
+		{Source: plain, Size: plainSize, GPT: "0700"},
+		{Source: third.Path, Size: third.TotalSize(), GPT: "0700"},
+	}, first.TotalSize()+plainSize+third.TotalSize()+4*MiB)
+
+	c.Must(err, "making the GPT disk")
+	c.Protect("GPT partition 1", disk, offsets[0], luks.DataOffset)
+	c.Protect("GPT partition 3", disk, offsets[2], luks.DataOffset)
+
+	return c.Attach("l1a", disk, harness.DiskOpts{})
+}
+
+func (d *discoveryDisks) attachMBR(c *harness.Ctx) int {
+	container := d.mbr.container
+	disk := c.Path("l1_mbr.img")
+	parts := []image.Part{{Source: container.Path, Size: container.TotalSize(), MBR: 0x83}}
+	offsets, err := image.CreateMBRDisk(disk, parts, container.TotalSize()+2*MiB, 512)
+
+	c.Must(err, "making the MBR disk")
+	c.Protect("MBR partition 1", disk, offsets[0], luks.DataOffset)
+
+	return c.Attach("l1b", disk, harness.DiskOpts{})
+}
+
+// listRow is a line of winluks list.
+type listRow struct {
+	version string
+	uuid    string
+	rest    string
+}
+
+var listRowRE = regexp.MustCompile(`^(disk\d+(?:p\d+)?)\s+[\d.]+ \S+\s+(\S+)(?:\s+(\S+))?(?:\s+(.*))?$`)
+
+func (d *discoveryDisks) checkList(c *harness.Ctx) {
+	code, out := c.Winluks("list", vm.WinluksOpts{})
+
+	c.Expect(code == 0, "list failed: %s", out)
+
+	rows := map[string]listRow{}
+
+	for _, line := range strings.Split(out, "\n") {
+		if found := listRowRE.FindStringSubmatch(strings.TrimSpace(line)); found != nil {
+			rows[found[1]] = listRow{version: found[2], uuid: found[3], rest: found[4]}
 		}
 	}
 
 	c.Logf("list: %v", rows)
 
-	for _, w := range []struct {
-		dev, ver string
-		ct       *luks.Container
-	}{{fmt.Sprintf("disk%dp1", na), "LUKS2", d.c1.ct}, {fmt.Sprintf("disk%dp3", na), "LUKS1", d.c2.ct},
-		{fmt.Sprintf("disk%dp1", nb), "LUKS2", d.c3.ct}, {fmt.Sprintf("disk%d", nc), "LUKS1", d.c4.ct}} {
-		r, ok := rows[w.dev]
+	for _, p := range d.list() {
+		row, ok := rows[p.device]
 
-		c.Expect(ok, "list doesn't show %s:\n%s", w.dev, out)
-		c.Expect(r.ver == w.ver && r.uuid == w.ct.UUID, "list: %s is %v, expected %s %s", w.dev, r, w.ver, w.ct.UUID)
+		c.Expect(ok, "list doesn't show %s:\n%s", p.device, out)
+		c.Expect(row.version == p.version && row.uuid == p.container.UUID, "list: %s is %v, expected %s %s",
+			p.device, row, p.version, p.container.UUID)
 	}
 
-	c.Expect(rows[fmt.Sprintf("disk%dp2", na)].ver == "-", "list: the plain NTFS partition isn't shown as non-LUKS: %v", rows[fmt.Sprintf("disk%dp2", na)])
-	c.Expect(strings.Contains(rows[fmt.Sprintf("disk%dp1", na)].rest, `label "WLDISC2"`), "list doesn't show the LUKS2 label: %v", rows[fmt.Sprintf("disk%dp1", na)])
+	c.Expect(rows[d.plain].version == "-", "list: the plain NTFS partition isn't shown as non-LUKS: %v", rows[d.plain])
+	c.Expect(strings.Contains(rows[d.first.device].rest, `label "WLDISC2"`), "list doesn't show the LUKS2 label: %v", rows[d.first.device])
 }
 
-// dump compares winluks dump with cryptsetup's own view.
-func (d discoveryDisks) dump(c *harness.Ctx) {
-	na, nb := d.na, d.nb
+var (
+	cryptsetupCipher = regexp.MustCompile(`(?:Cipher name|cipher):\s+(\S+)`)
+	cryptsetupMode   = regexp.MustCompile(`Cipher mode:\s+(\S+)`)
+	luks1Slot        = regexp.MustCompile(`Key Slot \d+: ENABLED`)
+	luks2Slot        = regexp.MustCompile(`(?m)^\s+\d+: luks2`)
+	winluksSlot      = regexp.MustCompile(`(?m)^\s+\d+: usable`)
+)
 
-	for _, w := range []struct {
-		dev string
-		ct  *luks.Container
-	}{{fmt.Sprintf("disk%dp1", na), d.c1.ct}, {fmt.Sprintf("disk%dp3", na), d.c2.ct}, {fmt.Sprintf("disk%dp1", nb), d.c3.ct}} {
-		rc, out := c.Winluks("dump "+w.dev, vm.WinluksOpts{})
+// checkDump compares winluks dump with cryptsetup's own view.
+func (d *discoveryDisks) checkDump(c *harness.Ctx) {
+	for _, p := range d.list() {
+		code, out := c.Winluks("dump "+p.device, vm.WinluksOpts{})
 
-		c.Expect(rc == 0, "dump %s failed: %s", w.dev, out)
+		c.Expect(code == 0, "dump %s failed: %s", p.device, out)
 
-		cs, err := w.ct.Dump()
+		expected, err := p.container.Dump()
 
 		c.Must(err, "luksDump")
-		c.Expect(strings.Contains(out, "UUID:           "+w.ct.UUID), "dump %s: wrong UUID:\n%s", w.dev, out)
+		c.Expect(strings.Contains(out, "UUID:           "+p.container.UUID), "dump %s: wrong UUID:\n%s", p.device, out)
 
-		want := regexp.MustCompile(`(?:Cipher name|cipher):\s+(\S+)`).FindStringSubmatch(cs)[1]
+		cipher := cryptsetupCipher.FindStringSubmatch(expected)[1]
+		slotRE := luks2Slot
 
-		if m := regexp.MustCompile(`Cipher mode:\s+(\S+)`).FindStringSubmatch(cs); m != nil {
-			want += "-" + m[1]
+		if p.container.IsLUKS1() {
+			cipher += "-" + cryptsetupMode.FindStringSubmatch(expected)[1]
+			slotRE = luks1Slot
 		}
 
-		c.Expect(strings.Contains(out, "cipher:         "+want), "dump %s: cipher isn't %s:\n%s", w.dev, want, out)
+		c.Expect(strings.Contains(out, "cipher:         "+cipher), "dump %s: cipher isn't %s:\n%s", p.device, cipher, out)
 
-		var nslots int
+		slots := len(slotRE.FindAllString(expected, -1))
 
-		if w.ct.IsLUKS1() {
-			nslots = len(regexp.MustCompile(`Key Slot \d+: ENABLED`).FindAllString(cs, -1))
-		} else {
-			nslots = len(regexp.MustCompile(`(?m)^\s+\d+: luks2`).FindAllString(cs, -1))
-		}
-
-		got := len(regexp.MustCompile(`(?m)^\s+\d+: usable`).FindAllString(out, -1))
-
-		c.Expect(got == nslots, "dump %s: %d key slots expected:\n%s\n%s", w.dev, nslots, out, cs)
+		c.Expect(len(winluksSlot.FindAllString(out, -1)) == slots, "dump %s: %d key slots expected:\n%s\n%s", p.device, slots, out, expected)
 	}
 
-	_, out := c.Winluks(fmt.Sprintf("dump disk%dp1", na), vm.WinluksOpts{})
+	_, out := c.Winluks("dump "+d.first.device, vm.WinluksOpts{})
 
-	c.Expect(strings.Contains(out, "argon2id") && strings.Contains(out, "label:          WLDISC2") && strings.Contains(out, "sector size:    4096"),
-		"dump details:\n%s", out)
+	for _, detail := range []string{"argon2id", "label:          WLDISC2", "sector size:    4096"} {
+		c.Expect(strings.Contains(out, detail), "dump: no %q:\n%s", detail, out)
+	}
 }
 
-// open opens by every name form, checks the data and closes by every name form.
-func (d discoveryDisks) open(c *harness.Ctx) {
-	na, nb, nc := d.na, d.nb, d.nc
-	letters := []string{c.NextLetter(), c.NextLetter(), c.NextLetter(), c.NextLetter()}
-	opens := []struct {
-		dev, pass string
-		x         cont
-	}{{"UUID=" + d.c1.ct.UUID, pw, d.c1}, {fmt.Sprintf("disk%dp3", na), pw, d.c2}, {fmt.Sprintf("disk%dp1", nb), "second slot", d.c3},
-		{fmt.Sprintf(`\\.\PhysicalDrive%d`, nc), pw, d.c4}}
+// checkOpen opens by every name form, checks the data and closes by every name form.
+func (d *discoveryDisks) checkOpen(c *harness.Ctx) {
+	var letters []string
+	var numbers []int
 
-	for i, o := range opens {
-		op := c.Open(o.dev, o.pass, "--letter "+letters[i])
+	for _, p := range d.list() {
+		letter := c.NextLetter()
+		opened := c.Open(p.openAs, p.passphrase, "--letter "+letter)
 
-		c.Expect(op.Letter == letters[i], "open %s: drive letter %q, asked for %s: %s", o.dev, op.Letter, letters[i], op.Output)
-		checkPattern(c, o.dev, op.Volume, o.x.seed, o.x.ct.PayloadSize)
+		c.Expect(opened.Letter == letter, "open %s: drive letter %q, asked for %s: %s", p.openAs, opened.Letter, letter, opened.Output)
+		checkContent(c, p.openAs, guesttools.GetVolumeDevice(opened.Volume), p.seed, p.container.PayloadSize)
+
+		letters = append(letters, letter)
+		numbers = append(numbers, opened.Volume)
 	}
 
-	st := c.ReadStatus()
+	status := c.ReadStatus()
 
-	c.Expect(strings.Count(st, "active") == 4, "status doesn't show 4 open volumes:\n%s", st)
-
-	c.OpenExpecting(fmt.Sprintf("disk%dp2", na), pw, "", 3)            // not LUKS
-	c.OpenExpecting(fmt.Sprintf("disk%dp1", na), pw, "--no-letter", 4) // already open (exclusively)
+	c.Expect(strings.Count(status, "active") == 4, "status doesn't show 4 open volumes:\n%s", status)
+	c.OpenExpecting(d.plain, passphrase, "", 3)                   // not LUKS
+	c.OpenExpecting(d.first.device, passphrase, "--no-letter", 4) // already open (exclusively)
 
 	c.Close(letters[0] + ":")
-	c.Close("UUID=" + d.c2.ct.UUID)
-
-	vols := regexp.MustCompile(`volume (\d+): active`).FindAllStringSubmatch(c.ReadStatus(), -1)
-
-	c.Close(fmt.Sprintf("disk%dp1", nb))
-	c.Close(vols[len(vols)-1][1])
+	c.Close("UUID=" + d.third.container.UUID)
+	c.Close(d.mbr.device)
+	c.Close(strconv.Itoa(numbers[3]))
 	c.ExpectNoneOpen("volumes left open")
 
-	for _, l := range letters {
-		c.Expect(strings.Contains(c.RunPS("Test-Path "+l+":\\", 0).Stdout, "False"), "drive %s: still exists after close", l)
+	for _, letter := range letters {
+		found := c.RunPS("Test-Path "+letter+":\\", 0).Stdout
+
+		c.Expect(strings.Contains(found, "False"), "drive %s: still exists after close", letter)
 	}
 }

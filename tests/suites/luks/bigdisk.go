@@ -8,142 +8,154 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"time"
 
-	"volume-drivers.test/internal/common/pattern"
 	"volume-drivers.test/internal/harness"
-	"volume-drivers.test/internal/runtime/guesttools"
 	"volume-drivers.test/internal/targets/luks"
 )
 
 func init() {
-	register(harness.Test{ID: "L11", Name: "big-disk", Run: bigDisk,
+	register(harness.Test{
+		ID:   "L11",
+		Name: "big-disk",
+		Run:  testBigDisk,
 		Title: "disks bigger than 2 TiB: data around byte 4 GiB, around sector 2^32 and at the end of a 3 TiB volume is " +
-			"encrypted as cryptsetup does; data the host encrypted far out reads back; IV wrap warning for -plain"})
-}
-
-// BigConfig is a container's format and the sector size of the disk it's on.
-type BigConfig struct {
-	Name       string
-	Format     luks.Format
-	DiskSector int
-}
-
-// BigConfigs are the formats the big-disk tests use (shared with the file system layer's).
-var BigConfigs = []BigConfig{
-	{"l2-xts512-4k", luks.LUKS2("aes-xts-plain64", 512, 4096), 512},
-	{"l2-xts256-512", luks.LUKS2("aes-xts-plain64", 256, 512), 512},
-	{"l2-essiv-4k-4kn", luks.LUKS2("aes-cbc-essiv:sha256", 256, 4096), 4096},
-	{"l2-xtsplain-4k", luks.LUKS2("aes-xts-plain", 512, 4096), 512}, // 32-bit IVs: wrap at 2 TiB, as in dm-crypt
-	{"l1-xts512", luks.LUKS1("aes-xts-plain64", 512, "sha256"), 512},
+			"encrypted as cryptsetup does; data the host encrypted far out reads back; IV wrap warning for -plain",
+	})
 }
 
 const bigPayload = 3 * TiB
 
-func patternAt(seed uint64, off, n int64, gen uint64) []byte {
-	return pattern.Uniform(seed, uint64(off/pattern.UnitSize), int(n/pattern.UnitSize), gen)
+type bigConfig struct {
+	name       string
+	format     luks.Format
+	diskSector int // 0: 512
 }
 
-func bigDisk(c *harness.Ctx) {
-	bigDiskOracle(c)
-
-	for i, cfg := range BigConfigs {
-		bigDiskConfig(c, cfg, c.Seed*100+20+uint64(i))
-	}
+var bigConfigs = []bigConfig{
+	{name: "l2-xts512-4k", format: luks.LUKS2("aes-xts-plain64", 512, 4096)},
+	{name: "l2-xts256-512", format: luks.LUKS2("aes-xts-plain64", 256, 512)},
+	{name: "l2-essiv-4k-4kn", format: luks.LUKS2("aes-cbc-essiv:sha256", 256, 4096), diskSector: 4096},
+	{name: "l2-xtsplain-4k", format: luks.LUKS2("aes-xts-plain", 512, 4096)}, // 32-bit IVs: wrap at 2 TiB, as in dm-crypt
+	{name: "l1-xts512", format: luks.LUKS1("aes-xts-plain64", 512, "sha256")},
 }
 
-// bigDiskOracle checks what the test relies on: on images cryptsetup encrypted, the host's own decryption gives the
-// plaintext (and doesn't from the wrong place: the check isn't blind).
-func bigDiskOracle(c *harness.Ctx) {
-	for i, cfg := range BigConfigs {
-		const size = 8 * MiB
-		seed := c.Seed + 2000 + uint64(i)
-		ct := c.CreatePatternContainer("l11o_"+strings.ReplaceAll(cfg.Name, "-", "_"), cfg.Format, size, seed)
-
-		for _, r := range [][2]int64{{0, 64 << 10}, {3 * MiB, 128 << 10}, {size - 64<<10, 64 << 10}} {
-			got, err := ct.DecryptRegion(r[0], r[1], "", 0)
-
-			c.Must(err, "decrypting")
-			c.Expect(bytes.Equal(got, patternAt(seed, r[0], r[1], 0)), "oracle: the host's decryption disagrees with cryptsetup on %s at %d", cfg.Name, r[0])
-		}
-
-		got, err := ct.DecryptRegion(0, 64<<10, "", int64(ct.Sector))
-
-		c.Must(err, "decrypting")
-		c.Expect(!bytes.Equal(got, patternAt(seed, int64(ct.Sector), 64<<10, 0)), "oracle: blind on %s (wrong IVs still decrypt)", cfg.Name)
-		os.Remove(ct.Path)
+func testBigDisk(c *harness.Ctx) {
+	for i, cfg := range bigConfigs {
+		checkOracle(c, cfg, c.Seed+2000+uint64(i))
 	}
 
 	c.Logf("oracle: the host's decryption agrees with cryptsetup on every configuration")
+
+	for i, cfg := range bigConfigs {
+		runBigDisk(c, cfg, c.Seed*100+20+uint64(i))
+	}
 }
 
-func bigDiskConfig(c *harness.Ctx, cfg BigConfig, seed uint64) {
-	const twoTiB = int64(1) << 41 // 2^32 512-byte units
-	ct := c.CreateContainer("l11_"+strings.ReplaceAll(cfg.Name, "-", "_"), cfg.Format, bigPayload, "")
+// checkOracle checks what the test relies on: on images cryptsetup encrypted, the host's own decryption gives the
+// plaintext (and doesn't from the wrong place: the check isn't blind).
+func checkOracle(c *harness.Ctx, cfg bigConfig, seed uint64) {
+	const size = 8 * MiB
 
-	c.ProtectHeader(ct)
+	container := c.CreatePatternContainer("l11_oracle", cfg.format, size, seed)
 
-	sec := int64(ct.Sector)
-	var regions [][2]int64
+	defer os.Remove(container.Path)
 
-	for _, r := range [][2]int64{{0, 64 << 10}, {4*GiB - 32<<10, 64 << 10}, {twoTiB - 64<<10, 128 << 10},
-		{twoTiB + 5*MiB, 64 << 10}, {bigPayload - MiB, MiB}} {
-		regions = append(regions, [2]int64{r[0] - r[0]%sec, r[1]})
+	source := patternSource{seed: seed}
+
+	for _, r := range []region{
+		{offset: 0, size: 64 << 10},
+		{offset: 3 * MiB, size: 128 << 10},
+		{offset: size - 64<<10, size: 64 << 10},
+	} {
+		c.Expect(bytes.Equal(decryptRegion(c, container, r, 0), source.generate(r)),
+			"oracle: the host's decryption disagrees with cryptsetup on %s at %d", cfg.name, r.offset)
 	}
 
-	// the read path, independently of the write path: the host puts data far out first
-	hostOff, hostLen := int64(2*TiB+512*GiB), int64(256<<10)
+	sector := int64(container.Sector)
+	shifted := decryptRegion(c, container, region{size: 64 << 10}, sector)
 
-	c.Must(ct.EncryptRegion(hostOff, patternAt(seed+1, hostOff, hostLen, 0)), "encrypting far out")
+	c.Expect(!bytes.Equal(shifted, source.generate(region{offset: sector, size: 64 << 10})),
+		"oracle: blind on %s (wrong IVs still decrypt)", cfg.name)
+}
 
-	n := c.Attach("l11", ct.Path, harness.DiskOpts{Sector: cfg.DiskSector})
-	o := c.Open(fmt.Sprintf("disk%d", n), pw, "--no-letter")
-
-	if cfg.Format.PlainIVs() {
-		c.Expect(strings.Contains(o.Output, "repeats its IVs every 2 TiB"), "%s: no warning about the IVs that repeat past 2 TiB:\n%s", cfg.Name, o.Output)
-	}
-
-	st := c.ReadStatus()
-
-	c.Expect(strings.Contains(st, fmt.Sprintf("(%d bytes", int64(bigPayload))), "%s: the volume should be %d bytes:\n%s", cfg.Name, int64(bigPayload), st)
-
-	dev := guesttools.GetVolumeDevice(o.Volume)
-
-	region(c, cfg.Name+": data the host encrypted", dev, seed+1, 0, "check", hostOff, hostLen)
-
-	for _, r := range regions {
-		for _, verb := range []string{"write", "check"} {
-			region(c, cfg.Name, dev, seed, 3, verb, r[0], r[1])
-		}
-	}
-
-	out := blktest(c, guesttools.EdgeArgs(dev), 10*time.Minute)
-
-	c.Expect(strings.Contains(out, "BLKTEST_OK"), "%s: bounds checks on the 3 TiB volume failed:\n%s", cfg.Name, out)
-	c.Close(fmt.Sprint(o.Volume))
-	c.Detach("l11")
-
-	got, err := ct.DecryptRegion(hostOff, hostLen, "", 0)
+func decryptRegion(c *harness.Ctx, container *luks.Container, r region, shift int64) []byte {
+	plain, err := container.DecryptRegion(r.offset, r.size, "", shift)
 
 	c.Must(err, "decrypting")
-	c.Expect(bytes.Equal(got, patternAt(seed+1, hostOff, hostLen, 0)), "%s: the host's data far out changed", cfg.Name)
 
-	for _, r := range regions {
-		want := patternAt(seed, r[0], r[1], 3)
-		got, err := ct.DecryptRegion(r[0], r[1], "", 0)
+	return plain
+}
 
-		c.Must(err, "decrypting")
+func runBigDisk(c *harness.Ctx, cfg bigConfig, seed uint64) {
+	container := c.CreateContainer("l11", cfg.format, bigPayload, "")
 
-		if !bytes.Equal(got, want) {
-			k := int64(0)
+	c.ProtectHeader(container)
 
-			for ; k < r[1] && bytes.Equal(got[k:k+512], want[k:k+512]); k += 512 {
-			}
+	// the read path, independently of the write path: the host puts data far out first
+	far := region{offset: 2*TiB + 512*GiB, size: 256 << 10}
+	fromHost := patternSource{seed: seed + 1}
 
-			c.Fatalf("%s: region %d+%d isn't encrypted as cryptsetup would: first bad unit at byte %d (512-byte unit %d)",
-				cfg.Name, r[0], r[1], r[0]+k, (r[0]+k)/512)
-		}
+	c.Must(container.EncryptRegion(far.offset, fromHost.generate(far)), "encrypting far out")
+
+	volume := openWhole(c, "l11", container, harness.DiskOpts{Sector: cfg.diskSector}, "")
+
+	if cfg.format.PlainIVs() {
+		c.Expect(strings.Contains(volume.output, "repeats its IVs every 2 TiB"),
+			"%s: no warning about the IVs that repeat past 2 TiB:\n%s", cfg.name, volume.output)
 	}
 
-	c.DoneWith(ct.Path)
+	status := c.ReadStatus()
+
+	c.Expect(strings.Contains(status, fmt.Sprintf("(%d bytes", int64(bigPayload))), "%s: the volume should be %d bytes:\n%s",
+		cfg.name, int64(bigPayload), status)
+
+	checkRegion(c, cfg.name+": data the host encrypted", volume.device, fromHost, far)
+
+	written := patternSource{seed: seed, generation: 3}
+	regions := listBigRegions(int64(container.Sector))
+
+	for _, r := range regions {
+		writeRegion(c, cfg.name, volume.device, written, r)
+		checkRegion(c, cfg.name, volume.device, written, r)
+	}
+
+	checkEdges(c, cfg.name, volume.device)
+	volume.close(c)
+	c.Detach("l11")
+	c.Expect(bytes.Equal(decryptRegion(c, container, far, 0), fromHost.generate(far)), "%s: the host's data far out changed", cfg.name)
+
+	for _, r := range regions {
+		checkEncrypted(c, cfg.name, container, written, r)
+	}
+
+	c.DoneWith(container.Path)
+}
+
+// listBigRegions returns the places where a number may overflow, rounded down to the sector size.
+func listBigRegions(sector int64) []region {
+	const twoTiB = int64(1) << 41 // 2^32 512-byte units
+
+	regions := []region{
+		{offset: 0, size: 64 << 10},
+		{offset: 4*GiB - 32<<10, size: 64 << 10},
+		{offset: twoTiB - 64<<10, size: 128 << 10},
+		{offset: twoTiB + 5*MiB, size: 64 << 10},
+		{offset: bigPayload - MiB, size: MiB},
+	}
+
+	for i := range regions {
+		regions[i].offset -= regions[i].offset % sector
+	}
+
+	return regions
+}
+
+func checkEncrypted(c *harness.Ctx, what string, container *luks.Container, source patternSource, r region) {
+	got, want := decryptRegion(c, container, r, 0), source.generate(r)
+
+	for i := int64(0); i < r.size; i += 512 {
+		c.Expect(bytes.Equal(got[i:i+512], want[i:i+512]),
+			"%s: region %d+%d isn't encrypted as cryptsetup would: first bad unit at byte %d (512-byte unit %d)",
+			what, r.offset, r.size, r.offset+i, (r.offset+i)/512)
+	}
 }

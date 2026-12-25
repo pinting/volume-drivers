@@ -16,80 +16,118 @@ import (
 )
 
 func init() {
-	register(harness.Test{ID: "L4", Name: "parallel", Run: parallel,
+	register(harness.Test{
+		ID:   "L4",
+		Name: "parallel",
+		Run:  testParallel,
 		Title: "parallel stress: four raw volumes (LUKS1/LUKS2, XTS/ESSIV, 512/4096-byte sectors) written at once from many threads, " +
-			"with a memory hog; every volume checked against its model in the guest and on the host"})
+			"with a memory hog; every volume checked against its model in the guest and on the host",
+	})
 }
 
-func parallel(c *harness.Ctx) {
-	const payload, epochs, ios, maxSectors = 96 * MiB, 15, 250, 256
-	cfgs := []struct {
-		id         string
-		f          luks.Format
-		diskSector int
-	}{
-		{"a", luks.Default(), 512},
-		{"b", luks.LUKS1("aes-cbc-essiv:sha256", 256, "sha256"), 512},
-		{"c", luks.LUKS2("aes-xts-plain", 256, 4096), 4096},
-		{"d", luks.LUKS2("aes-xts-plain64", 512, 512), 512},
-	}
+const (
+	parallelPayload    = 96 * MiB
+	parallelEpochs     = 15
+	parallelIOs        = 250
+	parallelMaxSectors = 256
+)
 
-	type vol struct {
-		id     string
-		ct     *luks.Container
-		seed   uint64
-		num    int
-		sector int
-	}
+// parallelVolume is one of the volumes that are written at once.
+type parallelVolume struct {
+	name      string
+	container *luks.Container
+	seed      uint64
+	sector    int
+	pid       int
+	output    string // blktest's files in the guest
+	mapFile   string
+}
 
-	var vols []vol
-
-	for i, cf := range cfgs {
-		seed := c.Seed*1000 + uint64(i)
-		ct := c.CreatePatternContainer("l4_"+cf.id, cf.f, payload, seed)
-
-		c.ProtectHeader(ct)
-
-		n := c.Attach("l4"+cf.id, ct.Path, harness.DiskOpts{Sector: cf.diskSector})
-		o := c.Open(fmt.Sprintf("disk%d", n), pw, "--no-letter")
-		vols = append(vols, vol{cf.id, ct, seed, o.Volume, sectorOf(ct, cf.diskSector)})
-	}
-
+func testParallel(c *harness.Ctx) {
+	var volumes []parallelVolume
 	var pids []int
 
-	for _, v := range vols {
-		b := guesttools.BlkRun{Device: guesttools.GetVolumeDevice(v.num), Seed: v.seed, Epochs: epochs, IOs: ios, Threads: 8,
-			MaxSectors: maxSectors, MapOut: c.Tool("l4_map_" + v.id + ".txt"), Flags: []string{"--verify-end"}}
-
-		pids = append(pids, c.Spawn(c.Tool("blktest.exe")+" "+b.Args(), c.Tool("l4_out_"+v.id+".txt")))
+	for i, cfg := range []struct {
+		format     luks.Format
+		diskSector int
+	}{
+		{format: luks.Default(), diskSector: 512},
+		{format: luks.LUKS1("aes-cbc-essiv:sha256", 256, "sha256"), diskSector: 512},
+		{format: luks.LUKS2("aes-xts-plain", 256, 4096), diskSector: 4096},
+		{format: luks.LUKS2("aes-xts-plain64", 512, 512), diskSector: 512},
+	} {
+		volume := startParallel(c, fmt.Sprintf("l4%c", 'a'+i), cfg.format, cfg.diskSector, c.Seed*1000+uint64(i))
+		volumes = append(volumes, volume)
+		pids = append(pids, volume.pid)
 	}
 
-	// hold most of the free memory (there's no paging file)
-	_, freeMiB := c.ReadGuestMemory()
-	hogMiB := max(256, min(3000, freeMiB*3/4))
-
-	c.Logf("memory hog: %d MiB of %d MiB free", hogMiB, freeMiB)
-
-	hog := c.Spawn(c.Tool("fsx.exe")+fmt.Sprintf(" hog %d 900", hogMiB), c.Tool("l4_out_hog.txt"))
+	hog := startMemoryHog(c)
 
 	c.WaitPIDs(pids, time.Hour)
 	c.Guest.Kill(hog)
 
-	maps := map[string]string{}
+	var maps []string
 
-	for _, v := range vols {
-		out := c.ReadText(c.Tool("l4_out_" + v.id + ".txt"))
+	for _, volume := range volumes {
+		out := c.ReadText(volume.output)
 
-		c.Expect(strings.Contains(out, "BLKTEST_OK") && strings.Contains(out, "VERIFY end: ok"), "l4 %s: blktest failed:\n%s", v.id, report.Tail(out, 2000))
+		c.Expect(strings.Contains(out, "BLKTEST_OK") && strings.Contains(out, "VERIFY end: ok"), "%s: blktest failed:\n%s",
+			volume.name, report.Tail(out, 2000))
 
-		maps[v.id] = c.ReadText(c.Tool("l4_map_" + v.id + ".txt"))
+		maps = append(maps, c.ReadText(volume.mapFile))
 	}
 
 	c.Close("--all")
 	c.ExpectNoneOpen("volumes left open")
 	c.DetachAll()
 
-	for _, v := range vols {
-		hostVerifyBlk(c, v.ct, pattern.NewSchedule(v.seed, payload, v.sector, ios, maxSectors, 0), epochs, maps[v.id])
+	for i, v := range volumes {
+		schedule := pattern.NewSchedule(v.seed, parallelPayload, v.sector, parallelIOs, parallelMaxSectors, 0)
+
+		checkOnHost(c, v.container, schedule, parallelEpochs, maps[i])
 	}
+}
+
+func startParallel(c *harness.Ctx, name string, format luks.Format, diskSector int, seed uint64) parallelVolume {
+	container := c.CreatePatternContainer(name, format, parallelPayload, seed)
+
+	c.ProtectHeader(container)
+
+	opened := openWhole(c, name, container, harness.DiskOpts{Sector: diskSector}, "")
+	volume := parallelVolume{
+		name:      name,
+		container: container,
+		seed:      seed,
+		sector:    getSector(container, diskSector),
+		output:    c.Tool(name + "_out.txt"),
+		mapFile:   c.Tool(name + "_map.txt"),
+	}
+
+	run := guesttools.BlkRun{
+		Device:     opened.device,
+		Seed:       seed,
+		Epochs:     parallelEpochs,
+		IOs:        parallelIOs,
+		Threads:    8,
+		MaxSectors: parallelMaxSectors,
+		MapOut:     volume.mapFile,
+		Flags:      []string{"--verify-end"},
+	}
+
+	volume.pid = c.Spawn(c.Tool("blktest.exe")+" "+run.Args(), volume.output)
+
+	return volume
+}
+
+// startMemoryHog holds most of the free memory (there's no paging file).
+func startMemoryHog(c *harness.Ctx) int {
+	_, free := c.ReadGuestMemory()
+	size := max(256, min(3000, free*3/4))
+	output := c.Tool("l4_hog.txt")
+	pid := c.Spawn(fmt.Sprintf("%s hog %d 900", c.Tool("fsx.exe"), size), output)
+
+	c.WaitText(output, "HOG holding", time.Minute)
+	c.Logf("memory hog: %d MiB of %d MiB free", size, free)
+
+	return pid
 }

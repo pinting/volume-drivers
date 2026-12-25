@@ -17,69 +17,89 @@ import (
 )
 
 func init() {
-	register(harness.Test{ID: "L12", Name: "perf", Run: perf,
+	register(harness.Test{
+		ID:   "L12",
+		Name: "perf",
+		Run:  testPerformance,
 		Title: "performance: throughput through WinLUKS (AES-NI, XTS) compared with the same NVMe disk raw; logged, and a " +
-			"failure only below a quarter of the raw speed"})
+			"failure only below a quarter of the raw speed",
+	})
 }
 
-var benches = []struct {
-	name                 string
-	mib, blockKiB, depth int
-	random               bool
+const perfPayload = 2 * GiB
+
+var benchmarks = []struct {
+	name     string
+	mib      int
+	blockKiB int
+	depth    int
+	random   bool
 }{
-	{"sequential 1 MiB QD8", 1024, 1024, 8, false},
-	{"random 4 KiB QD1", 128, 4, 1, true},
-	{"random 4 KiB QD32", 512, 4, 32, true},
+	{name: "sequential 1 MiB QD8", mib: 1024, blockKiB: 1024, depth: 8},
+	{name: "random 4 KiB QD1", mib: 128, blockKiB: 4, depth: 1, random: true},
+	{name: "random 4 KiB QD32", mib: 512, blockKiB: 4, depth: 32, random: true},
 }
 
-func bench(c *harness.Ctx, dev string) [][2]int {
-	var res [][2]int
-
-	for _, b := range benches {
-		out := blktest(c, guesttools.BenchArgs(dev, b.mib, b.blockKiB, b.depth, b.random), 30*time.Minute)
-		w, r, ok := guesttools.ParseBench(out)
-
-		c.Expect(ok, "benchmark %s on %s failed:\n%s", b.name, dev, report.Tail(out, 1500))
-
-		res = append(res, [2]int{w, r})
-	}
-
-	return res
+// speed is in MB/s.
+type speed struct {
+	write int
+	read  int
 }
 
-func perf(c *harness.Ctx) {
-	rawImg := c.Path("l12_raw.img")
+func testPerformance(c *harness.Ctx) {
+	raw := measureRaw(c)
+	container := c.CreateContainer("l12", luks.Default(), perfPayload, "")
 
-	c.Must(image.CreateSparse(rawImg, 2*GiB), "making the raw disk")
+	c.ProtectHeader(container)
 
-	n := c.Attach("l12r", rawImg, harness.DiskOpts{NVMe: true})
-	raw := bench(c, fmt.Sprintf(`\\.\PhysicalDrive%d`, n))
+	volume := openWhole(c, "l12", container, harness.DiskOpts{NVMe: true}, "")
+	encrypted := measure(c, volume.device)
 
-	c.Detach("l12r")
-	os.Remove(rawImg)
-
-	ct := c.CreateContainer("l12", luks.Default(), 2*GiB, "")
-
-	c.ProtectHeader(ct)
-
-	n = c.Attach("l12", ct.Path, harness.DiskOpts{NVMe: true})
-	vol := c.Open(fmt.Sprintf("disk%d", n), pw, "--no-letter").Volume
-	enc := bench(c, guesttools.GetVolumeDevice(vol))
-
-	c.Close(fmt.Sprint(vol))
+	volume.close(c)
 
 	var slow []string
 
-	for i, b := range benches {
-		rw, rr, w, r := raw[i][0], raw[i][1], enc[i][0], enc[i][1]
+	for i, benchmark := range benchmarks {
+		without, with := raw[i], encrypted[i]
 
 		c.Logf("%-22s raw: write %5d MB/s, read %5d MB/s | WinLUKS: write %5d MB/s (%d%%), read %5d MB/s (%d%%)",
-			b.name, rw, rr, w, 100*w/max(rw, 1), r, 100*r/max(rr, 1))
+			benchmark.name, without.write, without.read,
+			with.write, 100*with.write/max(without.write, 1), with.read, 100*with.read/max(without.read, 1))
 
-		if w*4 < rw || r*4 < rr {
-			slow = append(slow, b.name)
+		if with.write*4 < without.write || with.read*4 < without.read {
+			slow = append(slow, benchmark.name)
 		}
 	}
 
 	c.Expect(len(slow) == 0, "WinLUKS is below a quarter of the raw disk's speed: %s", strings.Join(slow, ", "))
+}
+
+func measureRaw(c *harness.Ctx) []speed {
+	disk := c.Path("l12_raw.img")
+
+	c.Must(image.CreateSparse(disk, perfPayload), "making the raw disk")
+
+	defer os.Remove(disk)
+
+	number := c.Attach("l12r", disk, harness.DiskOpts{NVMe: true})
+	speeds := measure(c, fmt.Sprintf(`\\.\PhysicalDrive%d`, number))
+
+	c.Detach("l12r")
+
+	return speeds
+}
+
+func measure(c *harness.Ctx, device string) []speed {
+	var speeds []speed
+
+	for _, b := range benchmarks {
+		out := runBlktest(c, guesttools.BenchArgs(device, b.mib, b.blockKiB, b.depth, b.random), 30*time.Minute)
+		write, read, ok := guesttools.ParseBench(out)
+
+		c.Expect(ok, "benchmark %s on %s failed:\n%s", b.name, device, report.Tail(out, 1500))
+
+		speeds = append(speeds, speed{write: write, read: read})
+	}
+
+	return speeds
 }

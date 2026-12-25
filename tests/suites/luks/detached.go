@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+// Copyright (C) 2026 Dénes Tornyi
+
+package luks
+
+import (
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"volume-drivers.test/internal/common/image"
+	"volume-drivers.test/internal/harness"
+	"volume-drivers.test/internal/runtime/vm"
+)
+
+// skipDeviceCheck has winluks.exe leave it to the driver to look at what is on a device.
+var skipDeviceCheck = map[string]string{"WINLUKS_TEST_SKIP_DEVICE_CHECK": "1"}
+
+// checkDetachedOnNTFS points a detached header at the wrong device (disk numbers shift when disks come
+// and go): one with a file system or a partition table is refused, by the CLI and by the driver
+// (CLI check skipped), and nothing on it changes.
+//
+// Windows writes to a mounted NTFS volume on its own now and then (its log, System Volume
+// Information), even after it has settled. So a disk that changed is tried again, with a new
+// one each time: a write of ours would show up on every one of them.
+func checkDetachedOnNTFS(c *harness.Ctx) {
+	const tries = 3
+
+	for try := 1; try <= tries; try++ {
+		if isLeftAlone(c, fmt.Sprintf("l2plain%d", try)) {
+			return
+		}
+
+		c.Logf("the plain disk changed (disk %d of %d)", try, tries)
+	}
+
+	c.Fatalf("a refused open changed the disk, %d times", tries)
+}
+
+func isLeftAlone(c *harness.Ctx, id string) bool {
+	disk := c.Path(id + ".img")
+
+	c.Must(image.CreateSparse(disk, 64*MiB), "making %s", id)
+
+	defer os.Remove(disk)
+
+	number := c.Attach(id, disk, harness.DiskOpts{})
+	letter := c.NextLetter()
+
+	c.MustRunPS(fmt.Sprintf("Get-Disk -Number %d | Initialize-Disk -PartitionStyle MBR -PassThru | "+
+		"New-Partition -UseMaximumSize -DriveLetter %s | Format-Volume -FileSystem NTFS -NewFileSystemLabel BASE -Confirm:$false | Out-Null",
+		number, letter), 10*time.Minute)
+
+	before := waitSettled(c, letter, disk)
+
+	// (mounted: the driver's exclusive open would fail as busy before its own check)
+	openDetached(c, fmt.Sprintf("disk%dp1", number), "not the data of this container", nil)
+
+	wholeDisk := fmt.Sprintf("disk%d", number)
+
+	openDetached(c, wholeDisk, "not the data of this container", nil)
+	openDetached(c, wholeDisk, "partition table, a file system or another container", skipDeviceCheck)
+	c.ExpectNoneOpen("a refused open left a volume behind")
+	c.Detach(id)
+
+	return hashImage(c, disk) == before
+}
+
+// waitSettled waits until Windows writes nothing more to a volume, and returns the hash of its disk.
+func waitSettled(c *harness.Ctx, letter, disk string) string {
+	c.MustRunPS("Write-VolumeCache "+letter, time.Minute)
+
+	hash := hashImage(c, disk)
+
+	for range 10 {
+		time.Sleep(3 * time.Second)
+		c.MustRunPS("Write-VolumeCache "+letter, time.Minute)
+
+		before := hash
+		hash = hashImage(c, disk)
+
+		if hash == before {
+			break
+		}
+	}
+
+	return hash
+}
+
+// openDetached expects a device to be refused with the reason.
+func openDetached(c *harness.Ctx, device, reason string, env map[string]string) {
+	args := "open " + device + " --header " + c.Tool("l2_header.img") + " --no-letter"
+	code, out := c.Winluks(args, vm.WinluksOpts{Passphrase: harness.Pass(passphrase), Env: env})
+	refused := code == 3 || env != nil && code != 0
+
+	c.Expect(refused && strings.Contains(out, reason), "detached header on %s, environment %v: exit code %d, not refused with %q:\n%s",
+		device, env, code, reason, out)
+}
+
+// checkDetachedOnBtrfs does the same with a disk that is Btrfs from end to end, whose superblock is
+// 64 KiB in. Only its magic is there, so WinBtrfs doesn't mount it and it isn't busy.
+func checkDetachedOnBtrfs(c *harness.Ctx) {
+	disk := c.Path("l2btrfs.img")
+
+	c.Must(image.CreateSparse(disk, 64*MiB), "making the Btrfs disk")
+	c.Must(image.WriteAt(disk, 64*1024+64, []byte("_BHRfS_M")), "writing Btrfs' magic")
+
+	before := hashImage(c, disk)
+	device := fmt.Sprintf("disk%d", c.Attach("l2btrfs", disk, harness.DiskOpts{}))
+
+	openDetached(c, device, "a Btrfs file system", nil)
+	openDetached(c, device, "partition table, a file system or another container", skipDeviceCheck)
+	c.ExpectNoneOpen("a refused open left a volume behind")
+	c.Detach("l2btrfs")
+	c.Expect(hashImage(c, disk) == before, "a refused open changed the Btrfs disk")
+}

@@ -4,38 +4,52 @@
 package luks
 
 import (
-	"fmt"
-
 	"volume-drivers.test/internal/harness"
 	"volume-drivers.test/internal/runtime/guesttools"
 	"volume-drivers.test/internal/targets/luks"
 )
 
 func init() {
-	register(harness.Test{ID: "L5", Name: "flush", Run: flush,
+	register(harness.Test{
+		ID:   "L5",
+		Name: "flush",
+		Run:  testFlush,
 		Title: "flush propagation on a raw volume: every volume flush reaches the disk (a disk with a volatile write cache), " +
-			"plain writes aren't turned into FUA writes, nothing is left unflushed after close"})
+			"plain writes aren't turned into FUA writes, nothing is left unflushed after close",
+	})
 }
 
-func flush(c *harness.Ctx) {
+func testFlush(c *harness.Ctx) {
+	const epochs = 5
+
 	// a container that never held a file system, so nothing mounts and writes on dismount
-	ct := c.CreateContainer("l5", luks.Default(), 128*MiB, "")
+	container := c.CreateContainer("l5", luks.Default(), 128*MiB, "")
 
-	c.ProtectHeader(ct)
+	c.ProtectHeader(container)
 
-	cd := c.CacheDisk("l5", ct.Path, 4096)
-	n := c.Attach("l5", ct.Path, harness.DiskOpts{Cache: cd})
-	vol := c.Open(fmt.Sprintf("disk%d", n), pw, "--no-letter").Volume
-	s0 := cd.Stats()
+	cache := c.CacheDisk("l5", container.Path, 4096)
+	volume := openWhole(c, "l5", container, harness.DiskOpts{Cache: cache}, "")
+	before := cache.Stats()
 
-	runBlk(c, "blktest", guesttools.BlkRun{Device: guesttools.GetVolumeDevice(vol), Seed: c.Seed, Epochs: 5, IOs: 100, Threads: 4,
-		MaxSectors: 64, Flags: []string{"--fresh"}})
+	mustRunBlktest(c, "blktest", guesttools.BlkRun{
+		Device:     volume.device,
+		Seed:       c.Seed,
+		Epochs:     epochs,
+		IOs:        100,
+		Threads:    4,
+		MaxSectors: 64,
+		Flags:      []string{"--fresh"},
+	})
 
-	s1 := cd.Stats()
+	after := cache.Stats()
 
-	c.Expect(s1.Flushes-s0.Flushes >= 5, "5 volume flushes didn't reach the disk: %d -> %d", s0.Flushes, s1.Flushes)
-	c.Expect(s1.FUAWrites == s0.FUAWrites, "plain writes went to the disk as FUA (the cache isn't really on): %+v -> %+v", s0, s1)
-	c.Logf("5 epochs: flushes %d -> %d, FUA writes %d -> %d", s0.Flushes, s1.Flushes, s0.FUAWrites, s1.FUAWrites)
-	c.Close(fmt.Sprint(vol))
-	c.Expect(cd.Stats().PendingAtoms == 0, "unflushed writes after close: %+v", cd.Stats())
+	c.Expect(after.Flushes-before.Flushes >= epochs, "%d volume flushes didn't reach the disk: %d -> %d",
+		epochs, before.Flushes, after.Flushes)
+
+	c.Expect(after.FUAWrites == before.FUAWrites, "plain writes went to the disk as FUA (the cache isn't really on): %+v -> %+v",
+		before, after)
+
+	c.Logf("%d epochs: flushes %d -> %d, FUA writes %d -> %d", epochs, before.Flushes, after.Flushes, before.FUAWrites, after.FUAWrites)
+	volume.close(c)
+	c.Expect(cache.Stats().PendingAtoms == 0, "unflushed writes after close: %+v", cache.Stats())
 }

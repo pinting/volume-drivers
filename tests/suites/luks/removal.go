@@ -4,63 +4,67 @@
 package luks
 
 import (
-	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
 	"volume-drivers.test/internal/harness"
-	"volume-drivers.test/internal/runtime/guesttools"
 	"volume-drivers.test/internal/targets/luks"
 )
 
 func init() {
-	register(harness.Test{ID: "L7", Name: "surprise-removal", Run: surpriseRemoval,
+	register(harness.Test{
+		ID:   "L7",
+		Name: "surprise-removal",
+		Run:  testSurpriseRemoval,
 		Title: "surprise removal under raw write load: the volume is torn down, the writer gets errors, every acknowledged " +
-			"epoch is on the disk; a program with the raw volume open keeps safe removal and a close without --force from going ahead"})
+			"epoch is on the disk; a program with the raw volume open keeps safe removal and a close without --force from going ahead",
+	})
 }
 
-func surpriseRemoval(c *harness.Ctx) {
+func testSurpriseRemoval(c *harness.Ctx) {
 	const payload = 128 * MiB
+
 	seed := c.Seed + 111
-	ct := c.CreatePatternContainer("l7", luks.Default(), payload, seed)
+	container := c.CreatePatternContainer("l7", luks.Default(), payload, seed)
 
-	c.ProtectHeader(ct)
+	c.ProtectHeader(container)
 
-	n := c.Attach("l7", ct.Path, harness.DiskOpts{Removable: true})
-	vol := c.Open(fmt.Sprintf("disk%d", n), pw, "--no-letter").Volume
+	volume := openWhole(c, "l7", container, harness.DiskOpts{Removable: true}, "")
 
-	// a program with the raw volume open (no file system to refuse the lock) vetoes safe
-	// removal, and a close without --force; the volume stays usable
-	holder := holdRaw(c, guesttools.GetVolumeDevice(vol), "l7")
+	checkVeto(c, volume)
+	checkContent(c, "after a vetoed removal and close", volume.device, seed, payload)
+
+	writer := startAckWriter(c, "l7", volume, seed, payload)
+
+	writer.runFor(20 * time.Second)
+	c.Detach("l7")
+	c.Must(c.Guest.WaitExit(writer.pid, time.Minute), "waiting for blktest to end after the disk vanished")
+	c.WaitNoneOpen(time.Minute, "the volume wasn't torn down after the surprise removal")
+
+	decrypted := c.Decrypt(container)
+
+	defer os.Remove(decrypted)
+
+	c.Logf("surprise removal: %d acknowledged epochs intact", writer.check("the surprise removal", decrypted))
+
+	// plugged in again, it opens
+	openWhole(c, "l7", container, harness.DiskOpts{Removable: true}, "").close(c)
+}
+
+// checkVeto: a program with the raw volume open (no file system to refuse the lock) vetoes safe removal, and a close
+// without --force; the volume stays usable.
+func checkVeto(c *harness.Ctx, volume openVolume) {
+	holder := holdDevice(c, volume.device, "l7")
 	out := c.Eject("l7")
 
 	c.Expect(strings.Contains(out, "EJECT_VETOED"), "safe removal wasn't vetoed with the raw volume open:\n%s", out)
 	c.Expect(strings.Contains(c.ReadStatus(), "active"), "the volume went away although the removal was vetoed")
 
-	out = c.CloseExpecting(fmt.Sprint(vol), false, 4)
+	out = c.CloseExpecting(strconv.Itoa(volume.number), false, 4)
 
 	c.Expect(strings.Contains(out, "in use"), "close of a raw volume in use: %s", out)
 	c.Expect(strings.Contains(c.ReadStatus(), "active"), "the volume closed although a program had it open")
 	c.Guest.Kill(holder)
-	checkPattern(c, "after a vetoed removal and close", vol, seed, payload)
-
-	w := startAckWriter(c, "l7", vol, seed, payload)
-
-	w.runFor(20 * time.Second)
-	c.Detach("l7")
-	c.Must(c.Guest.WaitExit(w.pid, time.Minute), "waiting for blktest to end after the disk vanished")
-	c.WaitNoneOpen(time.Minute, "the volume wasn't torn down after the surprise removal")
-
-	img := c.Decrypt(ct)
-
-	defer os.Remove(img)
-
-	c.Logf("surprise removal: %d acknowledged epochs intact", w.verify("the surprise removal", img))
-
-	// plugged in again, it opens and reads
-	n = c.Attach("l7", ct.Path, harness.DiskOpts{Removable: true})
-	vol = c.Open(fmt.Sprintf("disk%d", n), pw, "--no-letter").Volume
-
-	c.Close(fmt.Sprint(vol))
 }
