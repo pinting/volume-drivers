@@ -4,15 +4,10 @@
 package main
 
 import (
-	"encoding/base64"
 	"os"
-	"slices"
-	"strings"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
-
-	"volume-drivers.test/internal/runtime/agent"
 )
 
 // process is a process with everything it started.
@@ -21,170 +16,169 @@ type process struct {
 	handle windows.Handle
 	job    windows.Handle
 	who    *account
-
-	stdin          *os.File // nil if it has none
-	stdout, stderr *os.File
+	stdin  *os.File // nil if it has none; so are the others
+	stdout *os.File
+	stderr *os.File
 }
-
-// ps is how PowerShell is started: it reads the script from its standard input, in base64, so neither its
-// length nor its characters matter.
-var ps = "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " +
-	agent.EncodedCommand("$s = [Console]::In.ReadToEnd(); "+
-		"Invoke-Expression ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($s.Trim())))")
-
-func psInput(script string) []byte {
-	return []byte(base64.StdEncoding.EncodeToString([]byte("$ProgressPreference='SilentlyContinue'\n"+script)) + "\r\n")
-}
-
-// environment is the user's environment as it is now, with more on top.
-func (a *account) environment(more map[string]string) ([]string, error) {
-	env, err := a.token.Environ(false)
-
-	if err != nil {
-		return nil, err
-	}
-
-	for name, value := range more {
-		env = slices.DeleteFunc(env, func(e string) bool {
-			k, _, _ := strings.Cut(e, "=")
-
-			return strings.EqualFold(k, name)
-		})
-
-		env = append(env, name+"="+value)
-	}
-
-	slices.SortFunc(env, func(a, b string) int { return strings.Compare(strings.ToUpper(a), strings.ToUpper(b)) })
-
-	return env, nil
-}
-
-type pipe struct{ ours, theirs *os.File }
 
 // start starts a command line as who, which the process owns from then on. piped: with its standard
 // input and output connected to it.
-func start(who *account, command string, env []string, desktop, piped bool) (p *process, err error) {
-	p = &process{who: who}
+func start(who *account, command string, env []string, desktop, piped bool) (*process, error) {
+	p := &process{who: who}
 
-	defer func() {
-		if err != nil {
-			p.close()
-		}
-	}()
+	if err := p.create(command, env, desktop, piped); err != nil {
+		p.close()
 
-	if p.job, err = windows.CreateJobObject(nil, nil); err != nil {
 		return nil, err
 	}
 
-	const jobList = 0x2000d // PROC_THREAD_ATTRIBUTE_JOB_LIST
+	return p, nil
+}
+
+func (p *process) create(command string, env []string, desktop, piped bool) error {
+	job, err := windows.CreateJobObject(nil, nil)
+
+	if err != nil {
+		return err
+	}
+
+	p.job = job
 	attrs, err := windows.NewProcThreadAttributeList(2)
 
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	defer attrs.Delete()
 
-	if err = attrs.Update(jobList, unsafe.Pointer(&p.job), unsafe.Sizeof(p.job)); err != nil {
-		return nil, err
+	const jobList = 0x2000d // PROC_THREAD_ATTRIBUTE_JOB_LIST
+
+	if err := attrs.Update(jobList, unsafe.Pointer(&p.job), unsafe.Sizeof(p.job)); err != nil {
+		return err
 	}
 
-	si := windows.StartupInfoEx{ProcThreadAttributeList: attrs.List()}
-	si.Cb = uint32(unsafe.Sizeof(si))
+	info := windows.StartupInfoEx{ProcThreadAttributeList: attrs.List()}
+	info.Cb = uint32(unsafe.Sizeof(info))
 	flags := uint32(windows.CREATE_UNICODE_ENVIRONMENT | windows.EXTENDED_STARTUPINFO_PRESENT)
 
 	if desktop {
-		si.Desktop, _ = windows.UTF16PtrFromString(`winsta0\default`)
+		info.Desktop, _ = windows.UTF16PtrFromString(`winsta0\default`)
 		flags |= windows.CREATE_NEW_CONSOLE
 	} else {
 		flags |= windows.CREATE_NO_WINDOW
 	}
 
-	var handles []windows.Handle
-
 	if piped {
-		var in, out, errs pipe
+		theirs, err := p.connect(&info, attrs)
 
-		for _, x := range []*pipe{&in, &out, &errs} {
-			var r, w *os.File
+		defer closeAll(theirs)
 
-			if r, w, err = os.Pipe(); err != nil {
-				return nil, err
-			}
-
-			if x == &in {
-				r, w = w, r
-			}
-
-			x.ours, x.theirs = r, w
-
-			defer x.theirs.Close()
-
-			if err = windows.SetHandleInformation(windows.Handle(x.theirs.Fd()), windows.HANDLE_FLAG_INHERIT, windows.HANDLE_FLAG_INHERIT); err != nil {
-				return nil, err
-			}
-
-			handles = append(handles, windows.Handle(x.theirs.Fd()))
-		}
-
-		p.stdin, p.stdout, p.stderr = in.ours, out.ours, errs.ours
-		si.StdInput, si.StdOutput, si.StdErr = handles[0], handles[1], handles[2]
-		si.Flags |= windows.STARTF_USESTDHANDLES
-
-		// (only these: another process that is started at the same moment mustn't get them)
-		if err = attrs.Update(windows.PROC_THREAD_ATTRIBUTE_HANDLE_LIST, unsafe.Pointer(&handles[0]), uintptr(len(handles))*unsafe.Sizeof(handles[0])); err != nil {
-			return nil, err
+		if err != nil {
+			return err
 		}
 	}
 
 	line, err := windows.UTF16PtrFromString(command)
 
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	dir, _ := windows.UTF16PtrFromString(`C:\`)
-	var pi windows.ProcessInformation
+	var created windows.ProcessInformation
 
-	if err = windows.CreateProcessAsUser(who.token, nil, line, nil, nil, piped, flags, envBlock(env), dir, &si.StartupInfo, &pi); err != nil {
-		return nil, err
+	if err := windows.CreateProcessAsUser(p.who.token, nil, line, nil, nil, piped, flags,
+		createEnvBlock(env), dir, &info.StartupInfo, &created); err != nil {
+		return err
 	}
 
-	windows.CloseHandle(pi.Thread)
+	windows.CloseHandle(created.Thread)
 
-	p.pid, p.handle = int(pi.ProcessId), pi.Process
+	p.pid = int(created.ProcessId)
+	p.handle = created.Process
 
-	return p, nil
+	return nil
 }
 
-func envBlock(env []string) *uint16 {
-	var b []uint16
+// connect makes the pipes of the standard input and output. It returns the process' ends, also with an error.
+func (p *process) connect(info *windows.StartupInfoEx, attrs *windows.ProcThreadAttributeListContainer) ([]*os.File, error) {
+	var theirs []*os.File
+	var handles []windows.Handle
 
-	for _, e := range env {
-		if u, err := windows.UTF16FromString(e); err == nil {
-			b = append(b, u...)
+	for _, ours := range []**os.File{&p.stdin, &p.stdout, &p.stderr} {
+		reader, writer, err := os.Pipe()
+
+		if err != nil {
+			return theirs, err
+		}
+
+		*ours = reader
+		their := writer
+
+		if ours == &p.stdin {
+			*ours, their = writer, reader
+		}
+
+		theirs = append(theirs, their)
+		handle := windows.Handle(their.Fd())
+		handles = append(handles, handle)
+
+		if err := windows.SetHandleInformation(handle, windows.HANDLE_FLAG_INHERIT, windows.HANDLE_FLAG_INHERIT); err != nil {
+			return theirs, err
 		}
 	}
 
-	b = append(b, 0)
+	info.StdInput, info.StdOutput, info.StdErr = handles[0], handles[1], handles[2]
+	info.Flags |= windows.STARTF_USESTDHANDLES
 
-	if len(b) == 1 {
-		b = append(b, 0)
-	}
-
-	return &b[0]
+	// (only these: another process that is started at the same moment mustn't get them)
+	return theirs, attrs.Update(windows.PROC_THREAD_ATTRIBUTE_HANDLE_LIST, unsafe.Pointer(&handles[0]),
+		uintptr(len(handles))*unsafe.Sizeof(handles[0]))
 }
 
-// wait waits until the process has ended; the exit code counts only if it has.
-func (p *process) wait(ms uint32) (ended bool, code int) {
-	if ev, err := windows.WaitForSingleObject(p.handle, ms); err != nil || ev != windows.WAIT_OBJECT_0 {
+func closeAll(files []*os.File) {
+	for _, file := range files {
+		if file != nil {
+			file.Close()
+		}
+	}
+}
+
+func createEnvBlock(env []string) *uint16 {
+	var block []uint16
+
+	for _, variable := range env {
+		if text, err := windows.UTF16FromString(variable); err == nil {
+			block = append(block, text...)
+		}
+	}
+
+	if block == nil {
+		block = []uint16{0}
+	}
+
+	return &append(block, 0)[0]
+}
+
+// feed writes all of the standard input.
+func (p *process) feed(input []byte) {
+	_, _ = p.stdin.Write(input)
+
+	p.stdin.Close()
+}
+
+// wait waits until the process has ended. It returns whether it has, and only then the exit code.
+func (p *process) wait(milliseconds uint32) (bool, int) {
+	event, err := windows.WaitForSingleObject(p.handle, milliseconds)
+
+	if err != nil || event != windows.WAIT_OBJECT_0 {
 		return false, 0
 	}
 
-	var c uint32
-	_ = windows.GetExitCodeProcess(p.handle, &c)
+	var code uint32
+	_ = windows.GetExitCodeProcess(p.handle, &code)
 
-	return true, int(int32(c))
+	return true, int(int32(code))
 }
 
 // kill ends the process and all that it started.
@@ -194,15 +188,11 @@ func (p *process) kill() {
 
 // close lets go of the process; it goes on if it hasn't ended.
 func (p *process) close() {
-	for _, f := range []*os.File{p.stdin, p.stdout, p.stderr} {
-		if f != nil {
-			f.Close()
-		}
-	}
+	closeAll([]*os.File{p.stdin, p.stdout, p.stderr})
 
-	for _, h := range []windows.Handle{p.handle, p.job} {
-		if h != 0 {
-			windows.CloseHandle(h)
+	for _, handle := range []windows.Handle{p.handle, p.job} {
+		if handle != 0 {
+			windows.CloseHandle(handle)
 		}
 	}
 

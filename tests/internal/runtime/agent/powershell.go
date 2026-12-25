@@ -31,31 +31,39 @@ type PSResult struct {
 	Stderr string
 }
 
+const clixmlHeader = "#< CLIXML"
+
 var (
-	clixmlError = regexp.MustCompile(`(?s)<S S="Error">(.*?)</S>`)
-	clixmlEsc   = regexp.MustCompile(`_x([0-9A-Fa-f]{4})_`)
+	clixmlObjects = regexp.MustCompile(`(?s)<Objs .*?(</Objs>|$)`)
+	clixmlError   = regexp.MustCompile(`(?s)<S S="Error">(.*?)</S>`)
+	clixmlEscape  = regexp.MustCompile(`_x([0-9A-Fa-f]{4})_`)
+	xmlEntities   = strings.NewReplacer("&lt;", "<", "&gt;", ">", "&amp;", "&", "&quot;", `"`, "&apos;", "'")
 )
 
 // cleanCLIXML turns PowerShell's serialized error stream into plain text; streams of
-// progress records only become empty.
+// progress records only become empty. What programs wrote themselves stands between the objects, and stays.
 func cleanCLIXML(stream string) string {
-	if !strings.HasPrefix(stream, "#< CLIXML") {
+	if !strings.Contains(stream, clixmlHeader) {
 		return stream
 	}
 
+	text := clixmlObjects.ReplaceAllStringFunc(strings.ReplaceAll(stream, clixmlHeader, ""), readErrors)
+
+	return strings.TrimSpace(text)
+}
+
+func readErrors(objects string) string {
 	var text strings.Builder
 
-	for _, found := range clixmlError.FindAllStringSubmatch(stream, -1) {
+	for _, found := range clixmlError.FindAllStringSubmatch(objects, -1) {
 		text.WriteString(found[1])
 	}
 
-	unescaped := clixmlEsc.ReplaceAllStringFunc(text.String(), func(escape string) string {
+	unescaped := clixmlEscape.ReplaceAllStringFunc(text.String(), func(escape string) string {
 		char, _ := strconv.ParseUint(escape[2:6], 16, 16)
 
 		return string(rune(char))
 	})
 
-	entities := strings.NewReplacer("&lt;", "<", "&gt;", ">", "&amp;", "&", "&quot;", `"`, "&apos;", "'")
-
-	return strings.TrimSpace(entities.Replace(unescaped))
+	return xmlEntities.Replace(unescaped)
 }
