@@ -64,6 +64,8 @@ type Server struct {
 	size    int64
 	atom    int64
 	pending map[int64][][]byte // atom index -> versions written since the last flush, oldest first
+	order   []int64            // the atoms of pending in the order of their first write; some have been stored since
+	held    int64              // bytes in pending
 	off     bool               // powered off by a crash
 	refuse  bool               // see RefuseWrites
 	bad     []Range            // see FailReads
@@ -84,6 +86,10 @@ type armedCrash struct {
 	done  chan CrashResult
 	fired bool
 }
+
+// maxCache is the size of the disk's cache. A bigger one would only cost the host's memory: disks have less, and
+// store on their own what doesn't fit.
+const maxCache = 256 << 20
 
 // Start serves image (read-write) on a Unix socket at sock; atom is the unit a power cut
 // keeps or loses as a whole.
@@ -245,7 +251,7 @@ func (s *Server) CutCopy(dst string, seed uint64, p float64) (CrashResult, error
 
 func (s *Server) crashLocked(seed uint64, p float64) CrashResult {
 	res := s.survivors(seed, p, func(atom int64, b []byte) { _ = s.store(atom, b) }) // (Err tells)
-	s.pending = map[int64][][]byte{}
+	s.empty()
 	s.stats.Crashes++
 	s.off = true
 	return res

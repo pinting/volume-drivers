@@ -52,7 +52,6 @@ func recovered(err *error) {
 
 func testHibernation(c *harness.Ctx) {
 	c.NeedHibernation()
-	dumps := c.Bugchecks()
 
 	// an internal disk and a USB one
 	type volume struct{ id, disk, letter string }
@@ -142,7 +141,6 @@ func testHibernation(c *harness.Ctx) {
 Remove-Item -Recurse '%[1]s:\storm_%[2]s'`, v.letter, kind.tag), 2*time.Minute)
 		}
 		c.SetHibernation(false)
-		c.ExpectNoNewBugchecks(dumps)
 	}
 
 	for _, v := range vols {

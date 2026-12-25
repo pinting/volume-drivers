@@ -55,8 +55,7 @@ func parallel(c *harness.Ctx) {
 			MaxSectors: maxSectors, MapOut: c.Tool("l4_map_" + v.id + ".txt"), Flags: []string{"--verify-end"}}
 		pids = append(pids, c.Spawn(c.Tool("blktest.exe")+" "+b.Args(), c.Tool("l4_out_"+v.id+".txt")))
 	}
-	// hold most of the free memory (3000 MiB on an 8 GiB guest), without pushing a small
-	// guest into its paging file (which lives in the tmpfs overlay)
+	// hold most of the free memory (there's no paging file)
 	_, freeMiB := c.GuestMemMiB()
 	hogMiB := max(256, min(3000, freeMiB*3/4))
 	c.Logf("memory hog: %d MiB of %d MiB free", hogMiB, freeMiB)

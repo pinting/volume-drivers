@@ -86,7 +86,7 @@ func sectorOf(ct *luks.Container, diskSector int) int { return max(ct.Sector, di
 func holdRaw(c *harness.Ctx, dev, name string) int {
 	out := c.Tool(name + "_hold.txt")
 	pid := c.Spawn(fmt.Sprintf("%s hold %s 600", c.Tool("blktest.exe"), dev), out)
-	for i := 0; i < 60; i++ {
+	for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); {
 		text := c.Text(out)
 		if strings.Contains(text, "HOLDING") {
 			return pid
@@ -94,7 +94,7 @@ func holdRaw(c *harness.Ctx, dev, name string) int {
 		if strings.Contains(text, "HOLD_FAILED") || !c.G.Alive(pid) {
 			c.Fatalf("couldn't hold %s open: %s", dev, text)
 		}
-		time.Sleep(time.Second)
+		time.Sleep(100 * time.Millisecond)
 	}
 	c.Fatalf("holding %s open: no answer", dev)
 	return 0

@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -24,19 +23,6 @@ import (
 
 // Passphrase is the default passphrase for test containers.
 const Passphrase = enc.DefaultPassphrase
-
-// Env holds state shared across all test instances in a run.
-type Env struct {
-	Root string      // repository root
-	Work string      // /tmp/volume-drivers (default): scratch images, logs, results
-	VM   *vm.Machine // Windows test VM controller
-	Seed uint64      // base deterministic seed
-	// Tested are the file systems of this run (their drivers are deployed)
-	Tested []fs.FileSystem
-
-	cache map[string]any // per-run cached values (e.g. differential baselines, built tools)
-	lost  bool           // the VM is down for good
-}
 
 // Ctx is a single test instance's execution context. Helpers fail fast (like testing.T.Fatal)
 // so tests read linearly as steps and assertions.
@@ -105,6 +91,11 @@ func (c *Ctx) Path(name string) string { return filepath.Join(c.Work, name) }
 // SharedPath returns a path in the run's shared scratch directory, for artifacts cached
 // across test instances (Cache); it outlives the per-test directories.
 func (e *Env) SharedPath(name string) string { return filepath.Join(e.Work, "shared", name) }
+
+// SharedRAMPath is SharedPath on a tmpfs, for the little that needs one (files with large xattrs).
+func (e *Env) SharedRAMPath(name string) string {
+	return filepath.Join(filepath.Dir(e.VM.Dir), "shared", name)
+}
 
 // Tool returns the guest path to a deployed test tool binary.
 func (c *Ctx) Tool(name string) string { return c.G.ToolDir + `\` + name }
@@ -234,7 +225,7 @@ func (c *Ctx) Run(command string, timeout time.Duration) (rc int, out string) {
 }
 
 // GuestMemMiB returns the guest's physical memory and the part of it that is free, in MiB
-// (memory-pressure tests size their hogs from it, so they work with any VM_MEM).
+// (memory-pressure tests size their hogs from it, so they work with any).
 func (c *Ctx) GuestMemMiB() (total, free int) {
 	out := c.MustPS(`$os = Get-CimInstance Win32_OperatingSystem; "$([int]($os.TotalVisibleMemorySize/1024)) $([int]($os.FreePhysicalMemory/1024))"`, time.Minute)
 	f := strings.Fields(out)
@@ -258,7 +249,7 @@ func (c *Ctx) Text(path string) string { return c.G.Text(path) }
 // WaitText waits until a guest text file contains want, and returns what is in it.
 func (c *Ctx) WaitText(path, want string, timeout time.Duration) string {
 	var text string
-	ok := wait.Until(timeout, time.Second, func() bool {
+	ok := wait.Until(timeout, 100*time.Millisecond, func() bool {
 		text = c.Text(path)
 		return strings.Contains(text, want)
 	})
@@ -271,7 +262,7 @@ func (c *Ctx) Remove(path string) {
 	c.PS("Remove-Item -Force -LiteralPath "+vm.Quote(path)+" -ErrorAction SilentlyContinue", time.Minute)
 }
 
-// Spawn launches a background command in the guest that outlives the WinRM shell.
+// Spawn launches a background command in the guest that goes on by itself.
 func (c *Ctx) Spawn(cmd, outFile string) int {
 	pid, err := c.G.Spawn(fmt.Sprintf("cmd /c %s > %s 2>&1", cmd, outFile))
 	c.Must(err, "spawning %s", cmd)
@@ -280,8 +271,10 @@ func (c *Ctx) Spawn(cmd, outFile string) int {
 
 // WaitPIDs blocks until all given guest PIDs have exited.
 func (c *Ctx) WaitPIDs(pids []int, timeout time.Duration) {
-	ended := wait.Until(timeout, 5*time.Second, func() bool { return !slices.ContainsFunc(pids, c.G.Alive) })
-	c.Expect(ended, "processes %v still running after %s", pids, timeout)
+	deadline := time.Now().Add(timeout)
+	for _, pid := range pids {
+		c.Must(c.G.WaitExit(pid, max(time.Until(deadline), 0)), "waiting for the programs")
+	}
 }
 
 // Push copies host files into the guest's tool directory.
@@ -312,15 +305,6 @@ func (c *Ctx) GuestTree(root string) image.Tree {
 	return t
 }
 
-// Bugchecks lists crash dump files currently present in the guest.
-func (c *Ctx) Bugchecks() []string { return c.G.Bugchecks() }
-
-// ExpectNoNewBugchecks fails if any crash dump appeared since before.
-func (c *Ctx) ExpectNoNewBugchecks(before []string) {
-	appeared := c.newDumps(before)
-	c.Expect(len(appeared) == 0, "crash dumps appeared: %v", appeared)
-}
-
 // Eject asks for the safe removal of a test disk, as the tray icon does; returns ejector.exe's
 // output: EJECT_OK, or EJECT_VETOED and by whom.
 func (c *Ctx) Eject(id string) string {
@@ -331,7 +315,7 @@ func (c *Ctx) Eject(id string) string {
 // a new volume just then and veto it: a user tries again, as this does.
 func (c *Ctx) EjectIdle(id string) {
 	var out string
-	ok := wait.Until(20*time.Second, 3*time.Second, func() bool {
+	ok := wait.Until(20*time.Second, time.Second, func() bool {
 		if out = c.Eject(id); !strings.Contains(out, "EJECT_OK") {
 			c.Logf("safe removal of %s refused when idle:\n%s", id, out)
 			return false
@@ -339,6 +323,27 @@ func (c *Ctx) EjectIdle(id string) {
 		return true
 	})
 	c.Expect(ok, "safe removal of the idle disk %s failed:\n%s", id, out)
+}
+
+// WaitFaults waits until Driver Verifier makes allocations fail: it starts a minute after the boot.
+func (c *Ctx) WaitFaults() {
+	c.Expect(wait.Until(3*time.Minute, 5*time.Second, func() bool { return c.faults() > 0 }), "no allocation failed within 3 minutes")
+}
+
+var failedAllocsRE = regexp.MustCompile(`(?i)allocations failed deliberately\s*:\s*(\d+)`)
+
+func (c *Ctx) faults() (n int) {
+	if m := failedAllocsRE.FindStringSubmatch(c.PS("verifier /query | Out-String -Width 200", 2*time.Minute).Stdout); m != nil {
+		n, _ = strconv.Atoi(m[1])
+	}
+	return n
+}
+
+// ExpectFaults checks that the low-resources simulation did fail allocations; returns how many.
+func (c *Ctx) ExpectFaults() int {
+	n := c.faults()
+	c.Expect(n > 0, "low-resources simulation failed 0 allocations")
+	return n
 }
 
 // ---- file system checks ----

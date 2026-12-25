@@ -17,6 +17,7 @@ import (
 	"volume-drivers.test/internal/common/image"
 	"volume-drivers.test/internal/common/pattern"
 	"volume-drivers.test/internal/common/report"
+	"volume-drivers.test/internal/common/wait"
 	"volume-drivers.test/internal/harness"
 	"volume-drivers.test/internal/runtime/guesttools"
 	"volume-drivers.test/internal/targets/fs"
@@ -94,16 +95,21 @@ func FsxVerdict(out string) string {
 
 // explorerOn opens an Explorer window on the desktop showing letter:\folder (a new folder
 // each time: Explorer only reactivates a window already showing the same path) and waits
-// until Explorer holds handles on the drive.
+// until Explorer holds handles on the drive and is done with opening the window: while it still
+// looks at files, a safe removal is refused, rightly.
 func explorerOn(c *harness.Ctx, letter, folder string) int {
 	c.PS(fmt.Sprintf(`New-Item -ItemType Directory %s:\%s -Force | Out-Null`, letter, folder), time.Minute)
 	_, err := c.G.RunInteractive(fmt.Sprintf(`explorer.exe %s:\%s`, letter, folder), false, time.Minute)
 	c.Must(err, "starting Explorer")
-	held := 0
-	for i := 0; i < 10 && held <= 0; i++ {
-		time.Sleep(3 * time.Second)
-		held = explorerHandles(c, letter)
-	}
+	held, same := 0, 0
+	wait.Until(time.Minute, 500*time.Millisecond, func() bool {
+		n := explorerHandles(c, letter)
+		if n != held {
+			held, same = n, 0
+		}
+		same++
+		return held > 0 && same > 4
+	})
 	c.Expect(held > 0, "Explorer holds no handle on %s: (the test would prove nothing)", letter)
 	c.Logf("Explorer holds %d handle(s) on %s:", held, letter)
 	return held

@@ -4,8 +4,8 @@
 // Command wltest runs the volume-drivers integration test suite in the Windows test VM.
 //
 //	wltest list   [selection]          print what a selection would run or skip
-//	wltest run    [selection] [flags]  deploy builds into the VM and run selected tests
-//	wltest deploy                      copy built drivers/tools into the VM and install them
+//	wltest run    [selection] [flags]  boot the VM with the drivers that were built, and run selected tests
+//	wltest install                     boot the VM with them and leave it running (build/wlvm works on it)
 //
 // Orthogonal selection (any encryption layer x any file system):
 //
@@ -26,13 +26,17 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"volume-drivers.test/internal/common/report"
 	"volume-drivers.test/internal/harness"
+	"volume-drivers.test/internal/runtime/vm"
 	"volume-drivers.test/internal/targets/enc"
 	"volume-drivers.test/internal/targets/fs"
 
@@ -48,7 +52,7 @@ import (
 )
 
 func usage() {
-	fmt.Fprintf(os.Stderr, "usage: wltest list|run|deploy [flags]\n\n")
+	fmt.Fprintf(os.Stderr, "usage: wltest list|run|install [flags]\n\n")
 	flag.PrintDefaults()
 }
 
@@ -83,10 +87,13 @@ type config struct {
 	enc, fs, only, skip string
 	keepGoing           bool
 	verifier            bool
-	noDeploy            bool
+	desktop             bool
+	oneWindows          bool
+	keep                bool
 	seed                uint64
 	root                string
 	work                string
+	ram                 string
 }
 
 func parseFlags(cmd string, args []string) config {
@@ -99,11 +106,14 @@ func parseFlags(cmd string, args []string) config {
 	fl.StringVar(&cfg.only, "only", "", "run only these tests (IDs, names, or instance names, comma-separated)")
 	fl.StringVar(&cfg.skip, "skip", "", "exclude these tests")
 	fl.BoolVar(&cfg.keepGoing, "keep-going", false, "continue after a test failure")
-	fl.BoolVar(&cfg.verifier, "verifier", false, "run under Driver Verifier (non-reboot tests), then low-resources fault-injection pass")
-	fl.BoolVar(&cfg.noDeploy, "no-deploy", false, "skip deploying builds into the VM")
+	fl.BoolVar(&cfg.verifier, "verifier", false, "run under Driver Verifier, then the tests for which it makes allocations fail")
+	fl.BoolVar(&cfg.desktop, "desktop", false, "on a Windows with its desktop, Defender and the search index, as users have it")
+	fl.BoolVar(&cfg.oneWindows, "one-windows", false, "run the tests one after the other in the same Windows, instead of each in a new one")
+	fl.BoolVar(&cfg.keep, "keep", false, "leave the VM running at the end")
 	fl.Uint64Var(&cfg.seed, "seed", 20261202, "base seed for generated test data")
 	fl.StringVar(&cfg.root, "root", "", "repository root (default: auto-detected from cwd)")
 	fl.StringVar(&cfg.work, "work", os.Getenv("WLTEST_WORK"), "scratch directory for hot-plugged test disk images and logs (default: "+harness.DefaultWorkDir+"; env: WLTEST_WORK)")
+	fl.StringVar(&cfg.ram, "ram", os.Getenv("WLTEST_RAM"), "directory in RAM for what Windows writes to its disk (default: "+vm.DefaultRAM+"; env: WLTEST_RAM)")
 
 	flag.CommandLine = fl
 	_ = fl.Parse(args)
@@ -168,7 +178,7 @@ func main() {
 	case "list":
 		printList(sel, cfg.verifier)
 		return
-	case "run", "deploy":
+	case "run", "install":
 	default:
 		usage()
 		os.Exit(2)
@@ -181,101 +191,84 @@ func main() {
 			fatalf("%v", err)
 		}
 	}
-	env, err := harness.NewEnv(root, cfg.work, cfg.seed)
+	env, err := harness.NewEnv(root, cfg.work, cfg.ram, cfg.seed)
 	if err != nil {
 		fatalf("%v", err)
 	}
-	env.Tested = sel.FS
-	report.Logf("test work dir: %s [%s]", env.Work, harness.WorkBacking(env.Work))
-	if err := env.VM.Start(); err != nil {
-		fatalf("starting VM: %v", err)
-	}
-	if err := env.VM.DetachAll(); err != nil {
-		// a disk left by a run that ended in a crash: Windows still has it, and QEMU's unplug of an NVMe disk
-		// waits for the guest; a reboot lets it go
-		report.Logf("detaching stale disks: %v; rebooting Windows to let them go", err)
-		if err := env.VM.Reboot(15 * time.Minute); err != nil {
-			fatalf("rebooting to detach stale disks: %v", err)
+	env.OneWindows = cfg.oneWindows
+	profile := harness.Profile{Desktop: cfg.desktop}
+	if cmd == "install" {
+		if cfg.verifier {
+			profile.Verify = sel.VerifierDrivers()
 		}
-		if err := env.VM.DetachAll(); err != nil {
-			fatalf("detaching stale disks: %v", err)
+		if err := env.Use(profile); err != nil {
+			fatalf("%v", err)
 		}
-	}
-	if err := env.ResetVerifier(); err != nil {
-		fatalf("%v", err)
-	}
-	if cmd == "deploy" || !cfg.noDeploy {
-		out, err := env.Deploy()
-		if err != nil {
-			fatalf("deploy: %v", err)
-		}
-		report.Logf("%s", strings.TrimSpace(out))
-	}
-	if cmd == "deploy" {
 		return
 	}
 
+	interrupted := make(chan os.Signal, 1)
+	signal.Notify(interrupted, syscall.SIGTERM, syscall.SIGINT)
+	go func() {
+		s := <-interrupted
+		report.Logf("%v: ending the VM", s)
+		_ = env.VM.Kill()
+		os.Exit(130)
+	}()
+
+	// (the host's memory is short: rather collect garbage more often)
+	debug.SetGCPercent(50)
+	debug.SetMemoryLimit(1 << 30)
+
 	started := time.Now()
-	opts := harness.Options{KeepGoing: cfg.keepGoing}
-	var results []harness.Result
-	if cfg.verifier {
-		results = runUnderVerifier(env, sel, opts)
-	} else {
-		insts, skipped := sel.Expand(false)
-		logSkipped(skipped)
-		results = env.RunInstances(insts, opts, nil)
+	results, err := run(env, sel, profile, cfg)
+	if !cfg.keep {
+		err = errors.Join(err, env.VM.Stop())
 	}
-	if harness.Summary(results, started) > 0 {
+	bad := harness.Summary(results, started)
+	if err != nil {
+		fatalf("%v", err)
+	}
+	if env.Stopped != nil {
+		fmt.Fprintln(os.Stderr, "wltest: stopped:", env.Stopped)
+		os.Exit(exitStopped)
+	}
+	if bad > 0 {
 		os.Exit(1)
 	}
 }
 
-func runUnderVerifier(env *harness.Env, sel harness.Selection, opts harness.Options) []harness.Result {
-	insts, skipped := sel.Expand(false)
-	var runnable []harness.Instance
-	for _, inst := range insts {
-		if inst.Test.Reboots {
-			skipped = append(skipped, harness.Skipped{
-				Instance: inst,
-				Why:      "reboots the guest (Driver Verifier settings would have to survive it)",
-			})
-			continue
+// exitStopped is the exit code of a run that the host had no room for any more.
+const exitStopped = 3
+
+func run(env *harness.Env, sel harness.Selection, profile harness.Profile, cfg config) (results []harness.Result, err error) {
+	opts := harness.Options{KeepGoing: cfg.keepGoing}
+	pass := func(lowResources bool) (err error) {
+		insts, skipped := sel.Expand(lowResources)
+		for _, s := range skipped {
+			report.Logf("skipping %s: %s", s.Instance.Name(), s.Why)
 		}
-		runnable = append(runnable, inst)
+		profile.LowResources = lowResources
+		env.Profile = profile
+		results, err = env.RunInstances(insts, opts, results)
+		return err
 	}
-	logSkipped(skipped)
-
-	drivers := sel.VerifierDrivers()
-	if len(drivers) == 0 {
-		fatalf("verifier: selected --enc / --fs have no custom kernel drivers to verify")
+	if !cfg.verifier {
+		err = pass(false)
+		return results, err
 	}
-
-	// Standard flags + I/O verification + deadlock detection + DMA + security checks.
-	if err := env.Verifier(true, "0x209BB", "", drivers...); err != nil {
-		fatalf("verifier: %v", err)
+	if profile.Verify = sel.VerifierDrivers(); len(profile.Verify) == 0 {
+		return nil, errors.New("--verifier: none of our drivers is under test")
 	}
 	opts.Label = "+verifier"
-	results := env.RunInstances(runnable, opts, nil)
-
-	// Randomized low-resources fault-injection pass.
-	low, lowSkipped := sel.Expand(true)
-	logSkipped(lowSkipped)
-	if len(low) > 0 {
-		if err := env.Verifier(true, "0x209BF", `200 '""' '""' 1`, drivers...); err != nil {
-			fatalf("verifier low-resources: %v", err)
-		}
-		results = env.RunInstances(low, opts, results)
+	if err := pass(false); err != nil {
+		return results, err
 	}
-	if err := env.Verifier(false, "", ""); err != nil {
-		fatalf("resetting verifier: %v", err)
+	if env.Stopped != nil || !cfg.keepGoing && slices.ContainsFunc(results, func(r harness.Result) bool { return r.Status != "PASS" }) {
+		return results, nil
 	}
-	return results
-}
-
-func logSkipped(skipped []harness.Skipped) {
-	for _, s := range skipped {
-		report.Logf("skipping %s: %s", s.Instance.Name(), s.Why)
-	}
+	err = pass(true)
+	return results, err
 }
 
 func printList(sel harness.Selection, verifier bool) {

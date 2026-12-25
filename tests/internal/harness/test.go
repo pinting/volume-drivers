@@ -43,8 +43,12 @@ type Test struct {
 	Needs     func(fs.Caps) bool
 	NeedsWhat string
 
-	// Reboots marks tests that restart or power-cut the VM (skipped under Driver Verifier).
+	// Reboots marks tests that restart Windows, cut its power or change it: no other test runs in the same one.
 	Reboots bool
+	// Desktop marks tests about Windows' desktop: Explorer lets go of a disk only with all of the shell there.
+	Desktop bool
+	// Memory is the memory the VM needs for the test, in MiB (0: DefaultMemory).
+	Memory int
 	// LowResources marks tests that run only in Driver Verifier's fault-injection pass.
 	LowResources bool
 	// OwnDriver restricts the test to file systems whose driver is ours (ext4, Btrfs): Driver

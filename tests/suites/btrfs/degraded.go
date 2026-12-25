@@ -41,14 +41,12 @@ func superblock(c *harness.Ctx, img string) (fsid string, generation uint64) {
 }
 
 func degraded(c *harness.Ctx) {
-	dumps := c.Bugchecks()
 	for _, p := range []struct {
 		profile string
 		disks   int
 	}{{"raid1", 2}, {"raid10", 4}, {"raid5", 3}, {"raid6", 4}} {
 		withoutADisk(c, p.profile, p.disks)
 	}
-	c.ExpectNoNewBugchecks(dumps)
 }
 
 func withoutADisk(c *harness.Ctx, profile string, disks int) {

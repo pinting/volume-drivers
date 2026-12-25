@@ -19,7 +19,7 @@ import (
 )
 
 func init() {
-	register(harness.Test{ID: "L2", Name: "unlock", Run: unlock,
+	register(harness.Test{ID: "L2", Name: "unlock", Run: unlock, Memory: 6144, // (for Argon2id at 4 GiB, LUKS2's maximum)
 		Title: "unlocking: passphrases, key slots (Argon2id up to 4 GiB, Argon2i, PBKDF2), key files, unicode; unsupported and " +
 			"damaged headers, the secondary header, detached headers (and on the wrong device), PARTUUID="})
 }
@@ -141,13 +141,6 @@ func unlock(c *harness.Ctx) {
 		{4, "argon2i 256 MiB x1", []string{"--pbkdf", "argon2i", "--pbkdf-memory", "262144", "--pbkdf-parallel", "1", "--pbkdf-force-iterations", "6"}},
 		{5, "pbkdf2-sha512 1M", []string{"--pbkdf", "pbkdf2", "--hash", "sha512", "--pbkdf-force-iterations", "1000000"}},
 		{6, "argon2id 4 GiB x4", []string{"--pbkdf", "argon2id", "--pbkdf-memory", "4194304", "--pbkdf-parallel", "4", "--pbkdf-force-iterations", "4"}},
-	}
-	// Argon2id at 4 GiB needs a guest with more memory than that (VM_MEM=6G): a smaller one
-	// would only measure its paging file, and every search of all slots (a wrong
-	// passphrase) would run into it, so the slot isn't made at all
-	if totalMiB, _ := c.GuestMemMiB(); totalMiB < 5632 {
-		c.Logf("%s: left out, the guest has %d MiB (run with VM_MEM=6G)", kdfSlots[3].what, totalMiB)
-		kdfSlots = kdfSlots[:3]
 	}
 	for _, k := range kdfSlots {
 		f := c.Path(fmt.Sprintf("l2_kdf%d.txt", k.slot))

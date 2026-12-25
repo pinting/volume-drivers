@@ -87,7 +87,6 @@ func metadataPairs(img []byte) (pairs [][2]int64) {
 }
 
 func damage(c *harness.Ctx) {
-	dumps := c.Bugchecks()
 	rng := rand.New(rand.NewPCG(c.Seed, 7400))
 	junk := func(n int) []byte { return pattern.Bytes(c.Seed, rng.Uint64()>>1, n) }
 	files := image.Files{"victim.bin": pattern.Bytes(c.Seed, 7401, 3*mib)}
@@ -191,7 +190,6 @@ func damage(c *harness.Ctx) {
 			c.Logf("B5 round %d: %d blocks damaged: %d files read, %d gave an error", round, 5*round, ok, bad)
 			v.Unmount()
 			v.Unplug()
-			c.ExpectNoNewBugchecks(dumps)
 		}
 	}
 	v.Done()

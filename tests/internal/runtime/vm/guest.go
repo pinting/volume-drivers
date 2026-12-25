@@ -5,23 +5,25 @@ package vm
 
 import (
 	"encoding/base64"
+	"errors"
 	"fmt"
+	"io/fs"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"volume-drivers.test/internal/common/report"
 	"volume-drivers.test/internal/common/wait"
-	"volume-drivers.test/internal/runtime/winrm"
+	"volume-drivers.test/internal/runtime/agent"
 )
 
-// Guest is a user's session in the guest, through WinRM.
+// Guest is a user's session in the guest, through the agent.
 type Guest struct {
-	m      *Machine
-	client *winrm.Client
-	User   string
+	m    *Machine
+	User string
+	pass string
 	// ToolDir is where the suite keeps its guest files (winluks.exe, test tools, logs).
 	ToolDir string
 }
@@ -29,16 +31,19 @@ type Guest struct {
 // GuestToolDir is the default ToolDir.
 const GuestToolDir = `C:\winluks`
 
-// NewGuest returns a session for user.
-func NewGuest(m *Machine, user, password string) *Guest {
-	return &Guest{m: m, client: winrm.New("http://127.0.0.1:5985/wsman", user, password), User: user, ToolDir: GuestToolDir}
-}
+// The administrator of the VM (vm/image/unattend.xml).
+const (
+	adminUser = "admin"
+	adminPass = "KvmTest123!"
+)
 
 // As returns a session of another user (a standard user, for access checks).
-func (g *Guest) As(user, password string) *Guest { return NewGuest(g.m, user, password) }
+func (g *Guest) As(user, password string) *Guest {
+	return &Guest{m: g.m, User: user, pass: password, ToolDir: g.ToolDir}
+}
 
 // PSResult is a finished PowerShell script.
-type PSResult = winrm.PSResult
+type PSResult = agent.PSResult
 
 // PS runs a PowerShell script; an error means it couldn't run or didn't finish in time.
 // A zero timeout means ten minutes.
@@ -46,7 +51,7 @@ func (g *Guest) PS(script string, timeout time.Duration) (PSResult, error) {
 	if timeout <= 0 {
 		timeout = 10 * time.Minute
 	}
-	return g.client.PowerShell(script, timeout)
+	return g.m.agent().PowerShell(agent.Run{Script: script, User: g.User, Pass: g.pass, Timeout: timeout})
 }
 
 // MustPS runs a script and fails unless it exits with 0; returns its output.
@@ -92,40 +97,8 @@ func (g *Guest) Out(script string, timeout time.Duration) string {
 	return r.Stdout
 }
 
-// ColdReboot shuts the guest down and starts it in a fresh QEMU (see Machine.ColdReboot).
-func (g *Guest) ColdReboot(timeout time.Duration) error { return g.m.ColdReboot(timeout) }
-
-// CrashDump bugchecks the guest with an NMI, which has Windows write a kernel dump (where the guest
-// is set up for it) and restart, waits until it is back, and moves the dump to keep. For a hang or a
-// leak that only shows as something that never lets go: the dump holds who holds what.
-func (g *Guest) CrashDump(keep string, timeout time.Duration) error {
-	g.m.cuts++
-	if err := g.m.QMP("inject-nmi", nil, nil); err != nil {
-		return err
-	}
-	time.Sleep(20 * time.Second)
-	if !g.m.WaitBoot(timeout) {
-		return fmt.Errorf("VM didn't come back after the NMI: %s", g.m.Diagnose("nmi"))
-	}
-	out := g.Out(fmt.Sprintf(`if (Test-Path C:\Windows\MEMORY.DMP) { Move-Item C:\Windows\MEMORY.DMP %s -Force; 'MOVED' }`, Quote(keep)), 5*time.Minute)
-	if !strings.Contains(out, "MOVED") {
-		return fmt.Errorf("Windows wrote no MEMORY.DMP after the NMI")
-	}
-	return nil
-}
-
-// Wait waits until WinRM answers.
-func (g *Guest) Wait(timeout time.Duration) bool {
-	return wait.Until(timeout, 3*time.Second, func() bool {
-		r, err := g.PS("Write-Output WINRM_OK", 15*time.Second)
-		return err == nil && r.Code == 0 && strings.Contains(r.Stdout, "WINRM_OK")
-	})
-}
-
 // Quote makes s a single-quoted PowerShell string literal.
 func Quote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
-
-func encodedCommand(script string) string { return winrm.EncodedCommand(script) }
 
 // WinluksOpts are options of a winluks.exe run.
 type WinluksOpts struct {
@@ -166,118 +139,66 @@ func (g *Guest) Winluks(args string, o WinluksOpts) (int, string, error) {
 	return rc, rcLine.ReplaceAllString(r.Stdout, ""), nil
 }
 
-// Spawn starts a process that outlives the WinRM shell (WinRM kills its own children when
-// the shell closes); returns its PID.
+// Spawn starts a process that goes on by itself; returns its PID, which stays its own until the next boot.
 func (g *Guest) Spawn(cmdline string) (int, error) {
-	r, err := g.PS(fmt.Sprintf("$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine=%s}\n"+
-		"$p = if ($r.ReturnValue -eq 0) { Get-Process -Id $r.ProcessId -ErrorAction SilentlyContinue }\n"+
-		// StartTime is read once: a process that exits in between reads it as null the second time
-		"$st = if ($p) { try { $p.StartTime } catch { $null } }\n"+
-		"$t = if (!$p) { 0 } elseif ($st) { $st.ToFileTimeUtc() } else { 'U' }\n"+
-		"Write-Output (\"PID=\" + $r.ProcessId + \" RV=\" + $r.ReturnValue + \" T=\" + $t)", Quote(cmdline)), time.Minute)
+	p, err := g.m.agent().Spawn(agent.Run{Command: cmdline, User: g.User, Pass: g.pass})
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("starting %s: %w", report.Head(cmdline, 200), err)
 	}
-	m := regexp.MustCompile(`PID=(\d+) RV=0 T=(\d+|U)`).FindStringSubmatch(r.Stdout)
-	if m == nil {
-		return 0, fmt.Errorf("spawning %s failed: %s %s", cmdline, r.Stdout, r.Stderr)
-	}
-	pid, err := strconv.Atoi(m[1])
-	if err != nil {
-		return 0, err
-	}
-	spawned.Lock()
-	spawned.start[pid] = m[2] // "0": gone already; "U": no start time to be had (exiting already, as shutdown.exe does)
-	spawned.Unlock()
-	return pid, nil
+	return p.PID, nil
 }
-
-// spawned keeps the start time of every process Spawn started: Windows soon gives a PID to
-// another process, and F19 once waited out its 30 minutes for fsx runs that had ended long
-// before, because some other process had one of their PIDs.
-var spawned = struct {
-	sync.Mutex
-	start map[int]string
-}{start: map[int]string{}}
 
 // RunInteractive runs a command elevated on the interactive desktop (session 1, the
 // logged-on administrator), as a user would. With wait it returns the exit code.
 func (g *Guest) RunInteractive(cmdline string, wait bool, timeout time.Duration) (int, error) {
-	r, err := g.PS("$a = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument ('/c ' + "+Quote(cmdline)+")\n"+
-		"$p = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Highest\n"+
-		"Register-ScheduledTask -TaskName wlinteractive -Action $a -Principal $p -Force | Out-Null\n"+
-		"Start-ScheduledTask -TaskName wlinteractive", 2*time.Minute)
-	if err != nil {
+	p, err := g.m.agent().Spawn(agent.Run{Command: "cmd.exe /c " + cmdline, Desktop: true})
+	if err != nil || !wait {
 		return 0, err
 	}
-	if r.Code != 0 {
-		return 0, fmt.Errorf("couldn't start %s interactively: %s", cmdline, r.Stderr)
+	if p, err = g.m.agent().Process(p.PID, timeout); err == nil && p.Running {
+		err = fmt.Errorf("%s didn't finish on the desktop", cmdline)
 	}
-	if !wait {
-		return 0, nil
-	}
-	state := regexp.MustCompile(`STATE=(\w+) RESULT=(-?\d+)`)
-	for deadline := time.Now().Add(timeout); time.Now().Before(deadline); {
-		time.Sleep(2 * time.Second)
-		out := g.Out("$t = Get-ScheduledTask -TaskName wlinteractive; $i = $t | Get-ScheduledTaskInfo; "+
-			"\"STATE=$($t.State) RESULT=$($i.LastTaskResult)\"", time.Minute)
-		if m := state.FindStringSubmatch(out); m != nil && m[1] != "Running" {
-			return strconv.Atoi(m[2])
-		}
-	}
-	return 0, fmt.Errorf("%s didn't finish on the desktop", cmdline)
+	return p.Code, err
 }
 
-// Kill ends a process.
-func (g *Guest) Kill(pid int) {
-	// with its children: Spawn's command lines run tools under cmd.exe
-	_, _ = g.PS(fmt.Sprintf("taskkill.exe /PID %d /T /F 2>&1 | Out-Null", pid), time.Minute)
-}
+// Kill ends a process that Spawn started, and all that it started.
+func (g *Guest) Kill(pid int) { _ = g.m.agent().Kill(pid) }
 
-// Alive reports whether a process runs.
-func (g *Guest) Alive(pid int) bool {
-	spawned.Lock()
-	start, ours := spawned.start[pid]
-	spawned.Unlock()
-	if ours && start != "U" {
-		if start == "0" {
-			return false
-		}
-		return strings.Contains(g.Out(fmt.Sprintf("$p = Get-Process -Id %d -ErrorAction SilentlyContinue; "+
-			"$st = if ($p) { try { $p.StartTime } catch { $null } }; if ($st -and $st.ToFileTimeUtc() -eq %s) { 'ALIVE' }", pid, start), time.Minute), "ALIVE")
+// Alive reports whether a process that Spawn started still runs.
+func (g *Guest) Alive(pid int) bool { return g.WaitExit(pid, 0) != nil }
+
+// WaitExit waits for a process that Spawn started to end. One of an earlier boot has.
+func (g *Guest) WaitExit(pid int, limit time.Duration) error {
+	p, err := g.m.agent().Process(pid, limit)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
 	}
-	return strings.Contains(g.Out(fmt.Sprintf("if (Get-Process -Id %d -ErrorAction SilentlyContinue) { 'ALIVE' }", pid), time.Minute), "ALIVE")
+	if err == nil && p.Running {
+		err = fmt.Errorf("process %d still runs after %s", pid, limit)
+	}
+	return err
 }
 
 // HoldOpen starts a process that holds a file open (sharing read/write); returns its PID.
 func (g *Guest) HoldOpen(path string, d time.Duration) (int, error) {
-	// a failed open ends the process (by default PowerShell would go on to the sleep); .NET
-	// Framework's File.Open refuses device paths: raw volumes are held with blktest hold
-	pid, err := g.Spawn(fmt.Sprintf(`powershell -NoProfile -WindowStyle Hidden -Command "try { $f=[IO.File]::Open('%s','OpenOrCreate','ReadWrite','ReadWrite') } catch { exit 3 }; Start-Sleep %d"`,
-		path, int(d.Seconds())))
+	// it says when it has the file (.NET Framework's File.Open refuses device paths: raw volumes are held with
+	// blktest hold)
+	held := fmt.Sprintf(`%s\held-%d.txt`, g.ToolDir, time.Now().UnixNano())
+	pid, err := g.Spawn(fmt.Sprintf(`powershell -NoProfile -Command "try { $f=[IO.File]::Open('%s','OpenOrCreate','ReadWrite','ReadWrite') } catch { exit 3 }; Set-Content '%s' held; Start-Sleep %d"`,
+		path, held, int(d.Seconds())))
 	if err != nil {
 		return 0, err
 	}
-	for i := 0; i < 30; i++ {
-		out := strings.TrimSpace(g.Out(fmt.Sprintf("(Get-Process -Id %d -ErrorAction SilentlyContinue).HandleCount", pid), time.Minute))
-		if _, err := strconv.Atoi(out); err == nil && out != "" {
-			time.Sleep(3 * time.Second) // give it time to open the file
-			if !g.Alive(pid) {
-				return 0, fmt.Errorf("couldn't open %s to hold it", path)
-			}
-			return pid, nil
-		}
-		time.Sleep(time.Second)
+	ended := false
+	wait.Until(time.Minute, 100*time.Millisecond, func() bool {
+		ended = !g.Alive(pid)
+		return ended || g.Text(held) != ""
+	})
+	if ended || g.Text(held) == "" {
+		g.Kill(pid)
+		return 0, fmt.Errorf("couldn't open %s to hold it", path)
 	}
-	if !g.Alive(pid) {
-		return 0, fmt.Errorf("couldn't open %s to hold it (the process ended)", path)
-	}
-	return 0, fmt.Errorf("the process holding %s didn't start", path)
-}
-
-// Text returns a guest text file's content ("" if it doesn't exist).
-func (g *Guest) Text(path string) string {
-	return g.Out("Get-Content -Raw -LiteralPath "+Quote(path)+" -ErrorAction SilentlyContinue", 2*time.Minute)
+	return pid, nil
 }
 
 // SHA256 hashes a guest file (opened sharing everything, so files in use can be hashed).
@@ -333,8 +254,8 @@ func (g *Guest) WaitDriveGone(letter string, timeout time.Duration) error {
 
 func (g *Guest) waitDrive(letter string, timeout time.Duration, waiting, problem string) error {
 	r, err := g.PS(fmt.Sprintf(`$d = '%s:\'
-for ($i = 0; $i -lt %d -and (%[3]s); $i++) { Start-Sleep 1 }
-if (%[3]s) { 'NO' } else { 'YES' }`, letter, int(timeout.Seconds()), waiting), timeout+5*time.Minute)
+for ($i = 0; $i -lt %d -and (%[3]s); $i++) { Start-Sleep -Milliseconds 100 }
+if (%[3]s) { 'NO' } else { 'YES' }`, letter, int(timeout.Milliseconds()/100), waiting), timeout+5*time.Minute)
 	if err != nil {
 		return err
 	}
@@ -347,7 +268,7 @@ if (%[3]s) { 'NO' } else { 'YES' }`, letter, int(timeout.Seconds()), waiting), t
 // WaitDisk waits for a disk with the serial number to show up; returns its disk number.
 func (g *Guest) WaitDisk(serial string, timeout time.Duration) (int, error) {
 	number := 0
-	if !wait.Until(timeout, 2*time.Second, func() (found bool) {
+	if !wait.Until(timeout, 250*time.Millisecond, func() (found bool) {
 		number, found = g.diskNumber(serial)
 		return found
 	}) {
@@ -364,7 +285,7 @@ func (g *Guest) diskNumber(serial string) (int, bool) {
 
 // WaitDiskGone waits for a disk to disappear.
 func (g *Guest) WaitDiskGone(serial string, timeout time.Duration) {
-	wait.Until(timeout, 2*time.Second, func() bool {
+	wait.Until(timeout, 250*time.Millisecond, func() bool {
 		_, there := g.diskNumber(serial)
 		return !there
 	})
@@ -393,30 +314,37 @@ func (g *Guest) EnableWriteCache(serial string) error {
 	return nil
 }
 
-// Bugchecks lists crash dumps (minidumps, MEMORY.DMP) in the guest.
-func (g *Guest) Bugchecks() []string {
-	var out string
-	for i := 0; i < 3; i++ { // (no answer isn't "no dumps")
-		out = g.Out("Get-ChildItem C:\\Windows\\Minidump\\*.dmp, C:\\Windows\\MEMORY.DMP -ErrorAction SilentlyContinue | "+
-			"ForEach-Object { $_.FullName + ' ' + $_.LastWriteTime.ToString('s') }; 'LISTED'", time.Minute)
-		if list, ok := strings.CutSuffix(strings.TrimSpace(out), "LISTED"); ok {
-			out = list
-			break
-		}
-	}
-	var res []string
-	for _, l := range strings.Split(out, "\n") {
-		if l = strings.TrimSpace(l); l != "" {
-			res = append(res, l)
-		}
-	}
-	return res
-}
+const (
+	debugger = `C:\wl\dbg\cdb.exe`
+	symbols  = `srv*C:\wl\sym*https://msdl.microsoft.com/download/symbols`
+	dumpFile = `C:\Windows\MEMORY.DMP`
+)
 
-// AnalyzeDump runs the debugger's !analyze on a crash dump.
-func (g *Guest) AnalyzeDump(path string) string {
-	cdb := `C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe`
-	return g.Out(fmt.Sprintf("& '%s' -z '%s' -c '!analyze -v; q' 2>&1 | Select-Object -Last 120", cdb, path), 15*time.Minute)
+// Handles is the command that lists open handles (Sysinternals), without its arguments.
+const Handles = `& C:\wl\dbg\handle64.exe -accepteula -nobanner`
+
+// CrashDump is Machine.CrashDump.
+func (g *Guest) CrashDump(commands ...string) (string, error) { return g.m.CrashDump(commands...) }
+
+// AnalyzeDump runs the debugger's !analyze, and more commands, on the dump of the last crash.
+func (g *Guest) AnalyzeDump(commands ...string) (string, error) {
+	// (Windows makes MEMORY.DMP of what the crash has written during the next start, some of it after the logon)
+	r, err := g.PS(fmt.Sprintf(`
+for ($i = 0; $i -lt 120; $i++) {
+    try { [IO.File]::Open('%[1]s', 'Open', 'Read', 'None').Close(); break } catch { Start-Sleep 1 }
+}
+if ($i -eq 120) { throw "Windows wrote no dump" }
+& '%[2]s' -z '%[1]s' -y '%[3]s' -c '%[4]s; q' 2>&1 | Out-String -Width 200`,
+		dumpFile, debugger, symbols, strings.ReplaceAll(strings.Join(append([]string{"!analyze -v"}, commands...), "; "), "'", "''")), 15*time.Minute)
+	if err == nil && r.Code != 0 && r.Stdout == "" {
+		err = errors.New(r.Stderr)
+	}
+	if _, analysis, ok := strings.Cut(r.Stdout, "Bugcheck Analysis"); ok {
+		r.Stdout = analysis
+	}
+	lines := strings.Split(r.Stdout, "\n")
+	lines = slices.DeleteFunc(lines, func(l string) bool { return strings.HasPrefix(l, "NatVis script") })
+	return strings.Join(lines, "\n"), err
 }
 
 // PurgeStandbyList writes out modified pages and drops the Windows standby list so

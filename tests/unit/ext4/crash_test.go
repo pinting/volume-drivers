@@ -23,7 +23,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 
 	"volume-drivers.test/internal/targets/fs/ext4img"
@@ -39,13 +38,8 @@ func TestCrash(t *testing.T) {
 	if v, err := strconv.Atoi(os.Getenv("CRASH_TEST_ROUNDS")); err == nil && v > 0 {
 		rounds = v
 	}
-	srcRoot := t.TempDir()
-	// every round writes images of 128 MiB and more: on a disk that's tens of GiB of SSD wear
-	// per run, so it runs only in a tmpfs (TMPDIR) unless told otherwise
-	var st syscall.Statfs_t
-	if err := syscall.Statfs(srcRoot, &st); err == nil && st.Type != 0x01021994 && os.Getenv("CRASH_TEST_ON_DISK") == "" {
-		t.Skipf("%s isn't a tmpfs: point TMPDIR at one (or set CRASH_TEST_ON_DISK=1)", srcRoot)
-	}
+	srcRoot := sources(t)
+	needsMemory(t)
 	srcs := map[string]string{}
 	var profiles []ext4img.Profile
 	for _, p := range ext4img.Profiles() {

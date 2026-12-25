@@ -150,7 +150,7 @@ func powerCutFS(c *harness.Ctx) {
 		j.ExpectRunning()
 	}
 
-	res, err := c.VM.PowerCut([]*nbdcache.Server{v.Cache}, seed, 0.5, 15*time.Minute)
+	res, err := c.VM.PowerCut([]*nbdcache.Server{v.Cache}, seed, 0.5)
 	c.Must(err, "power cut")
 	c.Logf("power cut: %v", res)
 

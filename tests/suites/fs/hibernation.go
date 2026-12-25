@@ -65,7 +65,6 @@ type hibState struct {
 	keys    map[string][]byte
 	tree    image.Tree
 	expect  image.Tree
-	dumps   []string
 	ramDump string
 }
 
@@ -159,7 +158,6 @@ func hibernationRun(c *harness.Ctx, s3 bool) {
 		c.Must(err, "reading the volume key of %s", v.Spec.ID)
 		h.keys[v.Spec.ID] = k
 	}
-	h.dumps = c.Bugchecks()
 
 	h.refusals()
 	h.controlOpen()
@@ -221,7 +219,6 @@ func (h *hibState) afterResume(when, tBoot string, pids []int) {
 	for _, p := range pids {
 		c.G.Kill(p)
 	}
-	c.ExpectNoNewBugchecks(h.dumps)
 }
 
 // hibernate: hibernation (S4) under load, switched on while the volumes are open.
@@ -261,7 +258,6 @@ func (h *hibState) hybridShutdown() {
 	for _, p := range pids {
 		c.G.Kill(p)
 	}
-	c.ExpectNoNewBugchecks(h.dumps)
 	c.SetFastStartup(false)
 	for _, v := range h.vols {
 		v.Rediscover()
@@ -286,7 +282,6 @@ func (h *hibState) ordinaryShutdown() {
 	}})
 	c.Expect(err == nil, "%v", err)
 	c.ExpectNoneOpen("volumes are open after a restart")
-	c.ExpectNoNewBugchecks(h.dumps)
 	for _, v := range h.vols {
 		v.Rediscover()
 	}

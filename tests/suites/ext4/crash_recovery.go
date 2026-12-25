@@ -73,7 +73,7 @@ func testPowerCutDuringMetadataStorm(c *harness.Ctx) {
 	time.Sleep(25 * time.Second)
 	c.Expect(c.G.Alive(pid), "e4test storm exited before power cut:\n%s", report.Tail(c.Text(outFile), 1500))
 
-	res, err := c.VM.PowerCut([]*nbdcache.Server{cache}, c.Seed+88, 0.5, 15*time.Minute)
+	res, err := c.VM.PowerCut([]*nbdcache.Server{cache}, c.Seed+88, 0.5)
 	c.Must(err, "E8 power cut")
 	c.Logf("E8 power cut: %v", res)
 
@@ -164,7 +164,7 @@ func testPowerCutWithOpenUnlinkedFile(c *harness.Ctx) {
 
 	holdUnlinked(c, letter, c.Tool("e9_hold.txt"))
 
-	res, err := c.VM.PowerCut([]*nbdcache.Server{cache}, c.Seed+99, 0.5, 15*time.Minute)
+	res, err := c.VM.PowerCut([]*nbdcache.Server{cache}, c.Seed+99, 0.5)
 	c.Must(err, "E9 power cut")
 	c.Logf("E9 power cut: %v", res)
 

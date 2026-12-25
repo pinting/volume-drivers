@@ -1,0 +1,82 @@
+# Services the test VM does without (apply.cmd turns them off): memory, writes to C:, and programs that wake up
+# in the middle of a test. File system filters stay as they are on a user's machine: they sit on our volumes.
+# (TextInputManagementService has to be on: the logon screen waits for it forever. See trim.ps1.)
+# "wltest run --desktop" turns those marked "desktop" on again.
+WinDefend                       desktop
+WdFilter                        desktop
+WdBoot                          desktop
+WdNisDrv                        desktop
+WdNisSvc                        desktop
+MDCoreSvc                       desktop
+WSearch                         desktop
+SysMain                         desktop
+Themes                          desktop
+ShellHWDetection                desktop
+Sense
+SecurityHealthService
+wscsvc
+webthreatdefsvc
+webthreatdefusersvc
+wuauserv
+UsoSvc
+WaaSMedicSvc
+DoSvc
+DiagTrack
+dmwappushservice
+DPS
+WdiServiceHost
+WdiSystemHost
+PcaSvc
+Spooler
+PrintDeviceConfigurationService
+Audiosrv
+AudioEndpointBuilder
+WpnService
+WpnUserService
+CDPSvc
+CDPUserSvc
+OneSyncSvc
+PimIndexMaintenanceSvc
+UnistoreSvc
+UserDataSvc
+MessagingService
+cbdhsvc
+BcastDVRUserService
+CaptureService
+DevicesFlowUserSvc
+DevicePickerUserSvc
+UdkUserSvc
+AarSvc
+TermService
+UmRdpService
+SessionEnv
+MapsBroker
+lfsvc
+SSDPSRV
+upnphost
+FDResPub
+fdPHost
+iphlpsvc
+PhoneSvc
+RetailDemo
+SensorService
+SensrSvc
+SensorDataService
+SEMgrSvc
+WbioSrvc
+stisvc
+WiaRpc
+FrameServer
+FrameServerMonitor
+wlidsvc
+wisvc
+DusmSvc
+InstallService
+WSAIFabricSvc
+XblAuthManager
+XblGameSave
+XboxGipSvc
+XboxNetApiSvc
+edgeupdate
+edgeupdatem
+WerSvc

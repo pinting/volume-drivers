@@ -2,7 +2,7 @@
 *.iso
 # the VM's disks, firmware variables, TPM state, logs and sockets
 /vm/*
-!/vm/unattend_src/
+!/vm/image/
 # build outputs and test work directories
 /build/
 # the drivers with their installers (make build, make dist)

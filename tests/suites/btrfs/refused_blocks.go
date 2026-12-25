@@ -42,7 +42,6 @@ func besidesSuperblocks(ranges []nbdcache.Range) (out []nbdcache.Range) {
 }
 
 func refusedBlocks(c *harness.Ctx) {
-	dumps := c.Bugchecks()
 	write := func(a *array, name string, seed uint64) (image.Tree, string) {
 		files := image.Files{name + ".bin": pattern.Bytes(c.Seed, seed, 3*mib)}
 		for i := range 30 {
@@ -131,5 +130,4 @@ try { [IO.File]::WriteAllText('%[1]s:\%[2]s.txt', 'x'); "writable=True" } catch 
 	whole(a, "written to again")
 	c.Detach(a.disk(0))
 	a.disks[0].Stop()
-	c.ExpectNoNewBugchecks(dumps)
 }

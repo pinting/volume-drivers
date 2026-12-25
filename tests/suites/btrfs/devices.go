@@ -30,7 +30,6 @@ func init() {
 }
 
 func devices(c *harness.Ctx) {
-	dumps := c.Bugchecks()
 	a := newArray(c, "b18", "single", 1)
 	want := image.Tree{}
 	add := func(name string, size int) {
@@ -134,7 +133,6 @@ func devices(c *harness.Ctx) {
 	for n, h := range want {
 		c.Expect(got[n] == h, "B18: Linux finds %s as %q, not %s", n, got[n], h)
 	}
-	c.ExpectNoNewBugchecks(dumps)
 }
 
 func field(out, pattern string) string {

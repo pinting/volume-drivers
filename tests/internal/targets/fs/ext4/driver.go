@@ -5,8 +5,6 @@ package ext4
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -22,68 +20,12 @@ var _ fs.Driver = Ext4{}
 
 var ext4LogProblems = regexp.MustCompile(`(?i)corrupt|bugcheck|assert`)
 
-// DistDir returns the directory containing WinExt4's built driver artifacts.
-func (Ext4) DistDir(repoRoot string) string {
-	return filepath.Join(repoRoot, "ext4", "dist")
-}
-
-// Deploy installs WinExt4 via its INF if missing, updates winext4.sys if changed,
-// reboots when necessary, and checks that the driver starts with zero self-test failures.
-func (e Ext4) Deploy(m *vm.Machine, repoRoot string) (string, error) {
-	if _, err := os.Stat(filepath.Join(e.DistDir(repoRoot), "winext4.sys")); err != nil {
-		return "", nil // driver not built
-	}
-	g := m.Guest
-	script := fmt.Sprintf(`
-$ErrorActionPreference = 'Stop'
-$src = '%[1]s\winext4.sys'
-$dst = "$env:SystemRoot\System32\drivers\winext4.sys"
-$reboot = $false
-
-if (-not (Get-Service winext4 -ErrorAction SilentlyContinue)) {
-    Start-Process -Wait rundll32.exe -ArgumentList 'setupapi.dll,InstallHinfSection DefaultInstall.NTamd64 128 %[1]s\winext4.inf'
-    if (-not (Get-Service winext4 -ErrorAction SilentlyContinue)) {
-        throw 'installing winext4.inf created no service'
-    }
-    $reboot = $true
-}
-
-$srcHash = (Get-FileHash $src).Hash
-$dstHash = (Get-FileHash $dst -ErrorAction SilentlyContinue).Hash
-if ($srcHash -ne $dstHash) {
-    if (Test-Path $dst) {
-        Move-Item -Force $dst ('%[1]s\winext4-old-' + [guid]::NewGuid() + '.sys.del')
-    }
-    Copy-Item $src $dst
-    $reboot = $true
-}
-
-if ((Get-Service winext4).Status -ne 'Running') {
-    $reboot = $true
-}
-"REBOOT=$reboot"
-`, g.ToolDir)
-
-	res, err := g.PS(script, 5*time.Minute)
-	if err != nil {
-		return "", err
-	}
-	if res.Code != 0 {
-		return "", fmt.Errorf("installing WinExt4: %s", res.Stderr)
-	}
-
-	msg := "WinExt4: driver is current\n"
-	if strings.Contains(res.Stdout, "REBOOT=True") {
-		if err := m.Reboot(15 * time.Minute); err != nil {
-			return "", fmt.Errorf("rebooting after WinExt4 install: %w", err)
-		}
-		msg = "WinExt4: installed, guest rebooted\n"
-	}
-
+// Installed checks that the driver runs and passed the tests it makes when it starts.
+func (Ext4) Installed(g *vm.Guest) error {
 	if st := ReadStats(g); st["self_test_failures"] != "0" {
-		return "", fmt.Errorf("WinExt4 did not start cleanly: %v", st)
+		return fmt.Errorf("WinExt4 did not start cleanly: %v", st)
 	}
-	return msg, nil
+	return nil
 }
 
 // Cleanup verifies WinExt4 holds no mounted volumes, volume devices, or leaked pool
@@ -97,11 +39,11 @@ func (Ext4) Cleanup(g *vm.Guest, expectCorruption bool) (string, []string) {
 		st = ReadStats(g)
 		return st["mounted"] == "0" && st["volume_devices"] == "0" && st["pool_allocations"] == "0"
 	}
-	clean := wait.Until(15*time.Second, time.Second, idle)
+	clean := wait.Until(15*time.Second, 250*time.Millisecond, idle)
 	if !clean {
 		// Cached file pages of an unplugged volume hold file/volume refs until purged.
 		g.PurgeStandbyList()
-		clean = wait.Until(15*time.Second, time.Second, idle)
+		clean = wait.Until(15*time.Second, 250*time.Millisecond, idle)
 	}
 
 	log := ReadLog(g)

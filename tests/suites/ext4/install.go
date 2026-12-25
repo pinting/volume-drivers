@@ -131,28 +131,8 @@ func expectState(c *harness.Ctx, when string, state func(*harness.Ctx) string, w
 
 func testInstallers(c *harness.Ctx) {
 	const pw = "e19 installers"
-	dumps := c.Bugchecks()
 	// WinBtrfs' files in C:\opt\bin would keep it in the PATH
 	c.MustPS(`[void](New-Item -ItemType Directory -Force C:\e19); Get-Item C:\opt\bin\btrfs.exe,C:\opt\bin\uninstall-winbtrfs.bat -ErrorAction SilentlyContinue | Move-Item -Destination C:\e19 -Force; exit 0`, time.Minute)
-	c.Defer(func() {
-		c.PS(`if (Test-Path C:\e19) { [void](New-Item -ItemType Directory -Force C:\opt\bin); Get-ChildItem C:\e19 | Move-Item -Destination C:\opt\bin -Force; [IO.Directory]::Delete('C:\e19') }`, time.Minute)
-	})
-	// a failure may leave a driver uninstalled: put back what the other tests need
-	c.Defer(func() {
-		c.PS(`taskkill /F /IM winlukstray.exe 2>&1 | Out-Null
-schtasks /Delete /TN WinLuksTray /F 2>&1 | Out-Null
-Remove-Item -Recurse -Force C:\inst -ErrorAction SilentlyContinue`, 2*time.Minute)
-		if _, err := c.Env.Deploy(); err != nil {
-			c.Logf("E19: deploying the drivers again: %v", err)
-		}
-		// the other tests' USB disks (the driver reads this when it starts)
-		c.PS(`Set-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\winext4\Parameters AllowRemovable 1 -Type DWord`, time.Minute)
-		if err := c.VM.Reboot(15 * time.Minute); err != nil {
-			c.Logf("E19: rebooting: %v", err)
-		}
-	})
-	c.MustPS(`Add-MpPreference -ExclusionPath C:\inst,C:\opt -ErrorAction SilentlyContinue`, 2*time.Minute)
-
 	hashes := map[string]string{}
 	for _, d := range []struct {
 		name  string
@@ -204,7 +184,7 @@ Remove-Item -Recurse -Force C:\inst -ErrorAction SilentlyContinue`, 2*time.Minut
 	testSigning := func() bool {
 		return strings.Contains(c.MustPS(`(Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control).SystemStartOptions`, time.Minute), "TESTSIGNING")
 	}
-	reboot := func() { c.Must(c.VM.Reboot(15*time.Minute), "rebooting") }
+	reboot := func() { c.Must(c.VM.Reboot(), "rebooting") }
 
 	// over the drivers that are installed and running, another winext4.sys first: the one in
 	// System32 has to be replaced each time
@@ -330,5 +310,4 @@ if ([IO.DriveInfo]::new('%[1]s').DriveFormat -ne 'ext4') { throw 'not ext4: ' + 
 		e := tree[name]
 		c.Expect(e != nil && e.UID == 1000 && e.GID == 1000 && e.Perm == perm, "E19: %s is %+v on the host, expected owner 1000:1000 and mode %o", name, e, perm)
 	}
-	c.ExpectNoNewBugchecks(dumps)
 }

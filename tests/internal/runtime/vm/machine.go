@@ -1,359 +1,381 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Package vm drives the Windows 11 test VM (vm/): QEMU's lifecycle through the
-// Makefile and QMP, hot-plugged test disks, power events (power cuts, sleep, hibernation),
-// and the guest through WinRM.
+// Package vm drives the Windows 11 test VM: its system disk's layers, QEMU, hot-plugged test disks, power
+// events (reboots, power cuts, sleep, hibernation), and the guest through its agent.
 package vm
 
 import (
+	"context"
+	"errors"
 	"fmt"
-	"maps"
+	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"volume-drivers.test/internal/common/report"
 	"volume-drivers.test/internal/common/wait"
+	"volume-drivers.test/internal/runtime/agent"
 	"volume-drivers.test/internal/runtime/qmp"
 )
 
+// DefaultRAM is where the VM's layers and state are: in the host's memory.
+const DefaultRAM = "/ram/volume-drivers"
+
 // Machine is the VM: QEMU, its test disks and the guest.
 type Machine struct {
-	Dir   string // vm
-	Work  string // where screenshots and RAM dumps go
-	Guest *Guest // the administrator's session
+	Base   string // the image of the system disk that is never written to
+	Dir    string // the running VM's files
+	Work   string // where screenshots and the like go
+	Memory int    // MiB
+	CPUs   int
+	Guest  *Guest // the administrator's session
 
-	disks          map[string]*Disk // attached test disks, plugged back in after a power cut
-	BootRecoveries []string         // what WaitBoot had to do (the harness reports it)
+	q      *qemu            // nil: no QEMU
+	layers []Layer          // the system disk above Base, but for its top
+	disks  map[string]*Disk // attached test disks, plugged in again after a reboot
 
-	cuts          int   // times Windows was stopped the hard way from here, since OwnResets last counted
-	lastUnclean   int64 // the last unclean boot that OwnResets has seen (its event's record)
-	countsUnclean bool
+	crashes []string // bugchecks since Crashes was called
+	Events  []string // what had to be done to get Windows to boot; the harness reports and empties it
 }
 
-// New describes the VM in dir.
-func New(dir, work string) *Machine {
-	m := &Machine{Dir: dir, Work: work, disks: map[string]*Disk{}}
-	m.Guest = NewGuest(m, "admin", "KvmTest123!")
+// New describes the VM of the repository at root; ram is the directory for its layers ("": DefaultRAM).
+func New(root, ram, work string) *Machine {
+	if ram == "" {
+		ram = DefaultRAM
+		if _, err := os.Stat(filepath.Dir(ram)); err != nil {
+			ram = filepath.Join(os.TempDir(), "volume-drivers")
+		}
+	}
+	m := &Machine{Base: filepath.Join(root, "vm", "windows11.qcow2"), Dir: filepath.Join(ram, "vm"), Work: work,
+		Memory: 4096, CPUs: 6, disks: map[string]*Disk{}}
+	m.Guest = &Guest{m: m, User: adminUser, pass: adminPass, ToolDir: GuestToolDir}
 	return m
 }
 
-func (m *Machine) qmpSock() string { return filepath.Join(m.Dir, "qmp.sock") }
-
-// qemuLog is where the Makefile's start target puts QEMU's log: next to the VM's overlay.
-func qemuLog() string {
-	work := os.Getenv("TEST_WORK")
-	if work == "" {
-		work = "/tmp/volume-drivers"
+// Lock keeps every other harness away from the VM until this process ends.
+func (m *Machine) Lock() error {
+	if err := os.MkdirAll(m.Dir, 0o755); err != nil {
+		return err
 	}
-	return filepath.Join(work, "vm", "qemu.log")
+	f, err := os.OpenFile(filepath.Join(filepath.Dir(m.Dir), "lock"), os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		who, _ := io.ReadAll(f)
+		f.Close()
+		return fmt.Errorf("the VM is in use by process %s", who)
+	}
+	_ = f.Truncate(0)
+	_, _ = f.WriteAt([]byte(fmt.Sprint(os.Getpid())), 0)
+	lock = f
+	return nil
+}
+
+var lock *os.File // (open as long as the process runs)
+
+var errOff = errors.New("the VM is off")
+
+// off is the context of a guest that isn't there.
+var off = func() context.Context {
+	ctx, cancel := context.WithCancelCause(context.Background())
+	cancel(errOff)
+	return ctx
+}()
+
+func (m *Machine) agent() *agent.Client {
+	if m.q == nil {
+		return agent.NewClient(off, AgentAddress)
+	}
+	return agent.NewClient(m.q.up, AgentAddress)
 }
 
 // QMP runs one QMP command and decodes its result into out (may be nil).
 func (m *Machine) QMP(name string, args qmp.Args, out any) error {
-	return qmp.Call(m.qmpSock(), name, args, out)
-}
-
-// make runs a target of the Makefile next to the VM directory (start, stop).
-func (m *Machine) make(target string, env ...string) error {
-	cmd := exec.Command("make", "-s", "-C", filepath.Dir(m.Dir), target)
-	cmd.Env = append(append(os.Environ(), "MAKEFLAGS="), env...)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("make %s: %v: %s", target, err, report.Tail(string(out), 2000))
+	if m.q == nil {
+		return errOff
 	}
-	return nil
+	return m.q.mon.Call(name, args, out)
 }
 
-func (m *Machine) pid() int {
-	b, err := os.ReadFile(filepath.Join(m.Dir, "qemu.pid"))
-	if err != nil {
-		return 0
+// Up says whether Windows runs, as far as QEMU knows; if not, why.
+func (m *Machine) Up() error {
+	if m.q == nil {
+		return errOff
 	}
-	p, _ := strconv.Atoi(strings.TrimSpace(string(b)))
-	return p
+	return context.Cause(m.q.up)
 }
 
-// Running reports whether QEMU runs.
-func (m *Machine) Running() bool {
-	p := m.pid()
-	return p > 0 && syscall.Kill(p, 0) == nil
+// Status is QEMU's run state ("running", "shutdown", "suspended", ...; "?" if it doesn't answer).
+func (m *Machine) Status() string {
+	if m.q == nil {
+		return "off"
+	}
+	return m.q.status()
 }
 
-// Start starts QEMU if needed and waits for WinRM.
-func (m *Machine) Start() error {
-	if !m.Running() {
-		if err := m.make("start"); err != nil {
+// Responds checks that Windows runs and its agent answers within limit; else it says what is wrong.
+func (m *Machine) Responds(limit time.Duration) error {
+	var err error
+	wait.Until(limit, time.Second, func() bool {
+		if m.Up() != nil {
+			return true
+		}
+		_, err = m.agent().Status()
+		return err == nil
+	})
+	if up := m.Up(); up != nil {
+		return up
+	}
+	return err
+}
+
+// AgentStatus describes what the guest's agent says of itself.
+func (m *Machine) AgentStatus() string {
+	st, err := m.agent().Status()
+	if err != nil {
+		return err.Error()
+	}
+	return fmt.Sprintf("%+v", st)
+}
+
+const (
+	// bootLimit is how long Windows may take to start (it needs about 12 s).
+	bootLimit = 3 * time.Minute
+	// downLimit is how long it may take to shut down (or to hibernate, or to write a crash dump).
+	downLimit = 4 * time.Minute
+)
+
+// boot starts QEMU with the test disks plugged in before the firmware runs, as disks that stayed connected are,
+// and waits for Windows. A boot that doesn't get anywhere is tried once more, and reported.
+func (m *Machine) boot(disks map[string]*Disk) error {
+	var problem error
+	for try := 1; try <= 2; try++ {
+		var err error
+		if m.q, err = startQEMU(m.Dir, hardware{disk: m.top(), memory: m.Memory, cpus: m.CPUs, paused: true}); err != nil {
+			return err
+		}
+		m.disks = map[string]*Disk{}
+		if err := m.plug(disks); err != nil {
+			return err
+		}
+		if err := m.QMP("cont", nil, nil); err != nil {
+			return err
+		}
+		if problem = m.waitReady(bootLimit); problem == nil {
+			return nil
+		}
+		if crash, _, fault := m.q.state(); crash != "" || fault != "" {
+			return fmt.Errorf("Windows didn't start: %w", problem)
+		}
+		what := fmt.Sprintf("a boot stopped (%v): %s", problem, m.Diagnose("boot"))
+		m.Events = append(m.Events, what)
+		if err := m.q.quit(); err != nil {
 			return err
 		}
 	}
-	if !m.Guest.Wait(15 * time.Minute) {
-		return fmt.Errorf("WinRM didn't come up")
+	return fmt.Errorf("Windows didn't start, twice: %w", problem)
+}
+
+// waitReady waits until Windows has started and the agent says that the tests may begin.
+func (m *Machine) waitReady(limit time.Duration) error {
+	waiting := "the agent"
+	if wait.Until(limit, 200*time.Millisecond, func() bool {
+		st, err := m.agent().Status()
+		if err == nil {
+			waiting = st.Waiting
+		}
+		return err == nil && st.Ready || m.Up() != nil
+	}) {
+		return m.Up()
+	}
+	return fmt.Errorf("not ready after %s: still waiting for %s", limit, waiting)
+}
+
+// waitDown waits until the guest is off; as is what caused it.
+func (m *Machine) waitDown(limit time.Duration, as string) error {
+	if st := m.q.waitStatus(limit, "shutdown"); st != "shutdown" {
+		return fmt.Errorf("Windows didn't go down for %s within %s (QEMU: %s): %s", as, limit, st, m.Diagnose("down"))
+	}
+	if crash, _, _ := m.q.state(); crash != "" {
+		return fmt.Errorf("Windows crashed instead of going down for %s: %s", as, crash)
 	}
 	return nil
 }
 
-// Stop shuts the VM down cleanly.
-func (m *Machine) Stop() {
-	_ = m.make("stop")
-	m.disks = map[string]*Disk{}
-}
-
-// Status is QEMU's run state ("running", "shutdown", "suspended", ...; "?" if unreachable).
-func (m *Machine) Status() string {
-	var st struct {
-		Status string `json:"status"`
-	}
-	if m.QMP("query-status", nil, &st) != nil {
-		return "?"
-	}
-	return st.Status
-}
-
-// WaitStatus waits for one of QEMU's run states; returns the last state seen.
-func (m *Machine) WaitStatus(timeout time.Duration, want ...string) string {
-	st := "?"
-	wait.Until(timeout, time.Second, func() bool {
-		st = m.Status()
-		return slices.Contains(want, st)
-	})
-	return st
-}
-
-// Diagnose returns QEMU's run state and takes a screenshot of the guest (for a VM that
-// doesn't answer).
-func (m *Machine) Diagnose(tag string) string {
-	shot := filepath.Join(m.Work, fmt.Sprintf("screen_%s_%s.png", tag, time.Now().Format("150405")))
-	q, err := qmp.Dial(m.qmpSock())
-	if err != nil {
-		return fmt.Sprintf("QEMU unreachable (%v); see %s", err, qemuLog())
-	}
-	defer q.Close()
-	st, _ := q.Cmd("query-status", nil)
-	_, _ = q.Cmd("screendump", qmp.Args{"filename": shot, "format": "png"})
-	return fmt.Sprintf("QEMU status %s, screenshot %s%s", string(st), shot, crashes())
-}
-
-// crashes returns what QEMU logged of the guest's bugchecks since it was started: Windows tells the
-// hypervisor the code and its parameters, also when it can't write a dump.
-func crashes() string {
-	log, err := os.ReadFile(qemuLog())
-	if err != nil {
-		return ""
-	}
-	var found string
-	for _, line := range strings.Split(string(log), "\n") {
-		if _, crash, ok := strings.Cut(line, "HV crash parameters: "); ok {
-			found += "; bugcheck " + crash
+// restart ends QEMU, runs whileOff, and boots Windows again with those of the test disks that keep accepts (nil: all).
+// It returns the others.
+func (m *Machine) restart(keep func(id string) bool, whileOff func()) (map[string]*Disk, error) {
+	m.note()
+	stay, left := map[string]*Disk{}, map[string]*Disk{}
+	for id, d := range m.disks {
+		if keep == nil || keep(id) {
+			stay[id] = d
+		} else {
+			left[id] = d
 		}
 	}
-	return found
-}
-
-// waitExit waits for a process of the host to end.
-func waitExit(pid int, timeout time.Duration) {
-	wait.Until(timeout, 500*time.Millisecond, func() bool { return syscall.Kill(pid, 0) != nil })
-}
-
-// Hung reports whether QEMU runs but doesn't answer on QMP (its main loop is blocked: the
-// guest is unreachable too).
-func (m *Machine) Hung() bool {
-	return m.Running() && m.Status() == "?"
-}
-
-// Recover kills QEMU (hung, or with a guest that doesn't answer) and boots a fresh one. The
-// test disks are dropped: the test that hung is over.
-func (m *Machine) Recover(timeout time.Duration) error {
-	shot := m.Diagnose("recover")
-	if m.Hung() {
-		shot += "; " + m.hangReport()
+	if err := m.q.quit(); err != nil {
+		return nil, err
 	}
-	if pid := m.pid(); pid > 0 {
-		_ = syscall.Kill(pid, syscall.SIGKILL) // a blocked main loop ignores SIGTERM
-		waitExit(pid, 30*time.Second)
-	}
-	_ = m.make("stop") // swtpm and pid files
-	m.disks = map[string]*Disk{}
-	m.BootRecoveries = append(m.BootRecoveries, "QEMU killed and restarted ("+shot+")")
-	if err := m.make("start"); err != nil {
-		return err
-	}
-	if !m.WaitBoot(timeout) {
-		return fmt.Errorf("VM didn't come back after QEMU was restarted: %s", m.Diagnose("recover2"))
-	}
-	return nil
-}
-
-// quitQEMU stops and quits QEMU (no guest shutdown), then the TPM emulator.
-func (m *Machine) quitQEMU() {
-	pid := m.pid()
-	if q, err := qmp.Dial(m.qmpSock()); err == nil {
-		_, _ = q.Cmd("stop", nil)
-		_, _ = q.Cmd("quit", nil) // QEMU may close the socket before replying
-		q.Close()
-	}
-	if pid > 0 {
-		waitExit(pid, time.Minute)
-	}
-	_ = m.make("stop") // swtpm and pid files
-}
-
-// restart quits QEMU and starts a fresh one (paused: the caller continues it). It returns the test
-// disks that were plugged in, for replug.
-func (m *Machine) restart(paused bool, whileOff func()) (map[string]*Disk, error) {
-	disks := m.disks
-	m.cuts++
-	m.quitQEMU()
-	m.disks = map[string]*Disk{}
 	if whileOff != nil {
 		whileOff()
 	}
-	var env []string
-	if paused {
-		env = append(env, "WL_START_PAUSED=1")
-	}
-	return disks, m.make("start", env...)
+	return left, m.boot(stay)
 }
 
-// replug attaches disks again (those keep accepts; nil: all) and returns the ones left out.
-func (m *Machine) replug(disks map[string]*Disk, keep func(id string) bool) (map[string]*Disk, error) {
-	left := map[string]*Disk{}
-	for _, id := range slices.Sorted(maps.Keys(disks)) {
-		d := disks[id]
-		if keep != nil && !keep(id) {
-			left[id] = d
-			continue
-		}
-		if err := m.Attach(id, d.Image, d.Opts); err != nil {
-			return nil, err
-		}
+// goDown has Windows shut down (how: /s) or restart (/r), up to the point where QEMU stops.
+func (m *Machine) goDown(how string) error {
+	if _, err := m.Guest.Spawn("shutdown.exe " + how + " /t 0 /f"); err != nil {
+		return err
 	}
-	return left, nil
+	return m.waitDown(downLimit, "a restart or shutdown")
 }
 
-// WaitBoot waits for Windows after a reset. Now and then Windows Boot Manager stops at its
-// recovery screen after an unclean reset ("Your PC couldn't turn off properly", 0xc000000f),
-// before Windows or any driver of ours runs; it waits for a key and eventually powers off.
-// Do what a user would: press Enter, or press reset if the guest powered off. (Nothing of the
-// guest's has touched the test disks by then.)
-func (m *Machine) WaitBoot(timeout time.Duration) bool {
-	deadline := time.Now().Add(timeout)
-	start := time.Now()
-	lastKey := start
-	time.Sleep(15 * time.Second)
-	for time.Now().Before(deadline) {
-		if m.Guest.Wait(30 * time.Second) {
-			return true
+// Reboot restarts Windows in an orderly way.
+func (m *Machine) Reboot() error {
+	if err := m.goDown("/r"); err != nil {
+		return err
+	}
+	_, err := m.restart(nil, nil)
+	return err
+}
+
+// ShutDown shuts Windows down in an orderly way, and ends QEMU.
+func (m *Machine) ShutDown() error {
+	if err := m.goDown("/s"); err != nil {
+		return err
+	}
+	err := m.q.quit()
+	m.q = nil
+	return err
+}
+
+// Stop ends the VM at once, and throws away what Windows has written.
+func (m *Machine) Stop() error { return m.discard() }
+
+// Kill is Stop for a process that is about to end: other goroutines may still use the VM.
+func (m *Machine) Kill() error { return errors.Join(killQEMU(m.Dir), os.RemoveAll(m.Dir)) }
+
+// note keeps the crash of a QEMU that is about to go.
+func (m *Machine) note() {
+	if m.q == nil {
+		return
+	}
+	if crash, _, _ := m.q.state(); crash != "" && !slices.Contains(m.crashes, crash) {
+		m.crashes = append(m.crashes, crash)
+	}
+}
+
+// Crashes returns the bugchecks since the last call: Windows tells the hypervisor of each, also when it can't write
+// a dump.
+func (m *Machine) Crashes() []string {
+	m.note()
+	out := m.crashes
+	m.crashes = nil
+	if m.q != nil {
+		m.q.mu.Lock()
+		m.q.crash = ""
+		m.q.mu.Unlock()
+	}
+	return out
+}
+
+// Autopsy boots a Windows that has crashed once more, and returns the debugger's analysis of the dump it wrote.
+func (m *Machine) Autopsy() (string, error) {
+	if st := m.q.waitStatus(downLimit, "shutdown"); st != "shutdown" {
+		return "", fmt.Errorf("Windows is still writing its dump (QEMU: %s): %s", st, m.Diagnose("dump"))
+	}
+	if _, err := m.restart(func(string) bool { return false }, nil); err != nil {
+		return "", err
+	}
+	return m.Guest.AnalyzeDump()
+}
+
+// CrashDump crashes Windows with an NMI and returns the analysis of its dump, for a hang or a leak that shows only
+// as something that never lets go: the dump holds who holds what. commands are the debugger's, on top of its analysis.
+func (m *Machine) CrashDump(commands ...string) (string, error) {
+	if err := m.QMP("inject-nmi", nil, nil); err != nil {
+		return "", err
+	}
+	if st := m.q.waitStatus(downLimit, "shutdown"); st != "shutdown" {
+		return "", fmt.Errorf("the NMI didn't crash Windows (QEMU: %s)", st)
+	}
+	if _, err := m.restart(func(string) bool { return false }, nil); err != nil {
+		return "", err
+	}
+	m.crashes = nil // (we did that)
+	return m.Guest.AnalyzeDump(commands...)
+}
+
+// Diagnose describes a VM that doesn't do what it should, with a screenshot of the guest.
+func (m *Machine) Diagnose(tag string) string {
+	if m.q == nil {
+		return "no QEMU runs"
+	}
+	st := m.q.status()
+	if st == "?" {
+		return "QEMU hangs or has ended; its threads:\n" + m.q.threads() + m.cacheStats()
+	}
+	crash, ended, fault := m.q.state()
+	out := "QEMU's state: " + st
+	for _, s := range []string{crash, ended, fault} {
+		if s != "" {
+			out += "; " + s
 		}
-		switch st := m.Status(); {
-		case st == "shutdown":
-			m.BootRecoveries = append(m.BootRecoveries, "reset after a guest power-off at the boot manager")
-			if q, err := qmp.Dial(m.qmpSock()); err == nil {
-				m.cuts++
-				_, _ = q.Cmd("system_reset", nil)
-				_, _ = q.Cmd("cont", nil)
-				q.Close()
+	}
+	shot := filepath.Join(m.Work, fmt.Sprintf("screen_%s_%s.png", tag, time.Now().Format("150405")))
+	if m.QMP("screendump", qmp.Args{"filename": shot, "format": "png"}, nil) == nil {
+		out += "; screenshot: " + shot
+	}
+	if b, err := os.ReadFile(filepath.Join(m.Dir, "serial.log")); err == nil {
+		lines := strings.FieldsFunc(string(b), func(r rune) bool { return r == '\r' || r == '\n' })
+		lines = slices.DeleteFunc(lines, func(l string) bool { return !strings.HasPrefix(l, "WLAGENT") })
+		out += "; the agent's last messages: " + strings.Join(lines[max(len(lines)-3, 0):], ", ")
+	}
+	return out
+}
+
+// cacheStats shows the counters of the disks that we serve ourselves, twice: QEMU's main loop hangs if one of them
+// never answers a request.
+func (m *Machine) cacheStats() (out string) {
+	for i := range 2 {
+		for id, d := range m.disks {
+			if d.Opts.Cache != nil {
+				out += fmt.Sprintf("disk %s: NBD cache %+v\n", id, d.Opts.Cache.Stats())
 			}
-			lastKey = time.Now()
-		case time.Since(start) > 2*time.Minute && time.Since(lastKey) > time.Minute:
-			m.Diagnose("boot")
-			m.BootRecoveries = append(m.BootRecoveries, "Enter at the boot screen")
-			_ = m.QMP("send-key", qmp.Args{"keys": []any{map[string]any{"type": "qcode", "data": "ret"}}}, nil)
-			lastKey = time.Now()
+		}
+		if out != "" && i == 0 {
+			time.Sleep(2 * time.Second)
 		}
 	}
-	return false
+	return out
 }
 
-// Reboot restarts the guest (orderly shutdown).
-func (m *Machine) Reboot(timeout time.Duration) error {
-	_, _ = m.Guest.PS("shutdown.exe /r /t 0 /f", 30*time.Second)
-	time.Sleep(20 * time.Second)
-	if m.WaitBoot(min(timeout, 5*time.Minute)) { // (it takes 15 s as a rule)
-		return nil
+// Connect takes over the VM that runs already, for tools (another process owns it).
+func (m *Machine) Connect() (err error) {
+	if _, ok := alive(m.Dir); !ok {
+		return errOff
 	}
-	// After many warm resets in one QEMU process the emulated TPM can leave Windows Boot
-	// Manager unable to unlock the BitLocker system disk (0xc000000f or 0xc0000001, before any
-	// driver of ours runs). A fresh QEMU and TPM emulator cure it; the test disks are plugged back in.
-	shot := m.Diagnose("reboot")
-	m.BootRecoveries = append(m.BootRecoveries, "QEMU and swtpm restarted: the boot manager couldn't start Windows after a reboot")
-	disks, err := m.restart(false, nil)
-	if err != nil {
+	q := &qemu{dir: m.Dir}
+	q.up, q.down = context.WithCancelCause(context.Background())
+	if q.mon, err = qmp.Dial(filepath.Join(m.Dir, "qmp-cli.sock"), q.event); err != nil {
 		return err
 	}
-	if !m.WaitBoot(timeout) {
-		return fmt.Errorf("VM didn't come back after a reboot (%s), nor after restarting QEMU: %s", shot, m.Diagnose("reboot2"))
-	}
-	_, err = m.replug(disks, nil)
-	return err
-}
-
-// ColdReboot shuts Windows down and boots it in a fresh QEMU and TPM emulator, plugging the
-// test disks back in: what Reboot falls back to, without the warm reset that now and then
-// leaves the firmware or the boot manager stuck (seen after many in one QEMU process).
-func (m *Machine) ColdReboot(timeout time.Duration) error {
-	_, _ = m.Guest.PS("shutdown.exe /s /t 0 /f", 30*time.Second)
-	if st := m.WaitStatus(3*time.Minute, "shutdown"); st != "shutdown" {
-		m.BootRecoveries = append(m.BootRecoveries, "Windows didn't power off for a cold reboot ("+st+"): QEMU quit")
-	}
-	disks, err := m.restart(false, nil)
-	if err != nil {
-		return err
-	}
-	if !m.WaitBoot(timeout) {
-		return fmt.Errorf("VM didn't come back after a cold reboot: %s", m.Diagnose("coldreboot"))
-	}
-	_, err = m.replug(disks, nil)
-	return err
-}
-
-// HardReset presses reset: no flush, no shutdown.
-func (m *Machine) HardReset(timeout time.Duration) error {
-	m.cuts++
-	if err := m.QMP("system_reset", nil, nil); err != nil {
-		return err
-	}
-	if !m.WaitBoot(timeout) {
-		return fmt.Errorf("VM didn't come back after a reset: %s", m.Diagnose("reset"))
-	}
+	m.q = q
 	return nil
 }
 
-// hangReport writes what can be seen of a hung QEMU without ptrace (Yama forbids attaching
-// a debugger): each thread's state and kernel wait channel, and the counters of the cache
-// disks' NBD servers (a main loop stuck draining a request the server never answered shows
-// a client and a request count that doesn't move). Returns where it went.
-func (m *Machine) hangReport() string {
-	var b strings.Builder
-	pid := m.pid()
-	tasks, _ := filepath.Glob(fmt.Sprintf("/proc/%d/task/*", pid))
-	for _, t := range tasks {
-		comm, _ := os.ReadFile(filepath.Join(t, "comm"))
-		wchan, _ := os.ReadFile(filepath.Join(t, "wchan"))
-		stat, _ := os.ReadFile(filepath.Join(t, "stat"))
-		state := ""
-		if i := strings.LastIndexByte(string(stat), ')'); i >= 0 && i+2 < len(stat) {
-			state = string(stat[i+2 : i+3])
-		}
-		fmt.Fprintf(&b, "thread %s %-16s %s %s\n", filepath.Base(t), strings.TrimSpace(string(comm)), state, wchan)
+// Log says how the VM is set up.
+func (m *Machine) Log() {
+	var names []string
+	for _, l := range m.layers {
+		names = append(names, fmt.Sprintf("%s (%d MiB)", l.Name, allocated(m.file(m.layers[:len(names)+1]))>>20))
 	}
-	for id, d := range m.disks {
-		if d.Opts.Cache != nil {
-			st := d.Opts.Cache.Stats()
-			fmt.Fprintf(&b, "disk %s: NBD cache %+v\n", id, st)
-			time.Sleep(2 * time.Second)
-			fmt.Fprintf(&b, "disk %s: 2 s later %+v\n", id, d.Opts.Cache.Stats())
-		}
-	}
-	path := filepath.Join(m.Work, "qemu_hang_"+time.Now().Format("150405")+".txt")
-	if err := os.WriteFile(path, []byte(b.String()), 0o644); err != nil {
-		return "hang report: " + err.Error()
-	}
-	return "hang report " + path
+	report.Logf("VM: %d MiB of memory, %d CPUs; layers: %s", m.Memory, m.CPUs, strings.Join(append(names, "top"), ", "))
 }

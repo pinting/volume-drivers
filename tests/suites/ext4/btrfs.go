@@ -41,7 +41,6 @@ foreach ($s in 'Root','TrustedPublisher') { "$s " + [bool](Get-ChildItem "Cert:\
 }
 
 func testBtrfsInstaller(c *harness.Ctx) {
-	dumps := c.Bugchecks()
 	expect := func(when string, installed bool) {
 		yes := map[bool]string{true: " True", false: " False"}[installed]
 		var want []string
@@ -55,17 +54,7 @@ func testBtrfsInstaller(c *harness.Ctx) {
 		rc, out := batch(c, path, args...)
 		c.Expect(rc == 0, "E20: %s failed with exit code %d:\n%s", path, rc, out)
 	}
-	reboot := func() { c.Must(c.VM.Reboot(15*time.Minute), "rebooting") }
-	installed := false
-	c.Defer(func() {
-		if installed {
-			batch(c, `C:\inst\btrfs\uninstall.bat`)
-			reboot()
-		}
-		c.PS(`Remove-Item -Recurse -Force C:\inst -ErrorAction SilentlyContinue`, time.Minute)
-	})
-
-	c.MustPS(`Add-MpPreference -ExclusionPath C:\inst,C:\opt -ErrorAction SilentlyContinue`, 2*time.Minute)
+	reboot := func() { c.Must(c.VM.Reboot(), "rebooting") }
 	c.Must(btrfsfs.PushInstaller(c.G, c.Root, `C:\inst\btrfs`), "pushing WinBtrfs")
 	if strings.Contains(btrfsState(c), "service True") { // (from tests of Btrfs)
 		must(`C:\opt\bin\uninstall-winbtrfs.bat`)
@@ -73,22 +62,13 @@ func testBtrfsInstaller(c *harness.Ctx) {
 	}
 	// The PATH has to go with the last tool. What the harness and WinExt4 have there is put aside meanwhile.
 	c.MustPS(`if (Test-Path C:\opt\bin) { Rename-Item C:\opt\bin bin.e20 }
-$p = [Environment]::GetEnvironmentVariable('Path', 'Machine'); Set-Content C:\inst\path.txt $p
+$p = [Environment]::GetEnvironmentVariable('Path', 'Machine')
 [Environment]::SetEnvironmentVariable('Path', (($p -split ';' | Where-Object { $_ -and $_.TrimEnd('\') -ne 'C:\opt\bin' }) -join ';'), 'Machine')`, time.Minute)
-	c.Defer(func() {
-		c.PS(`if (Test-Path C:\opt\bin.e20) {
-    foreach ($f in @(Get-ChildItem C:\opt\bin -ErrorAction SilentlyContinue)) { Move-Item $f.FullName C:\opt\bin.e20 -Force }
-    if (Test-Path C:\opt\bin) { [IO.Directory]::Delete('C:\opt\bin') }
-    Rename-Item C:\opt\bin.e20 bin
-    [Environment]::SetEnvironmentVariable('Path', (Get-Content C:\inst\path.txt), 'Machine')
-}`, 2*time.Minute)
-	})
 	expect("before installing", false)
 
 	// as uninstall.bat leaves it, if nobody has logged on after the restart
 	const runOnce = `HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce`
 	c.MustPS(`if (-not (Test-Path `+runOnce+`)) { New-Item `+runOnce+` | Out-Null }; Set-ItemProperty `+runOnce+` WinBtrfs 'cmd /c rem'`, time.Minute)
-	installed = true
 	settings := func(when, want string) {
 		got := strings.TrimSpace(c.MustPS(`$p = Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\btrfs
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
@@ -180,6 +160,4 @@ public static string Owner(string name) {
 	c.Expect(rc != 0 && strings.Contains(out, "Restart Windows"), "E20: install.bat between uninstall.bat and the restart: exit code %d\n%s", rc, out)
 	reboot()
 	expect("after uninstalling", false)
-	installed = false
-	c.ExpectNoNewBugchecks(dumps)
 }

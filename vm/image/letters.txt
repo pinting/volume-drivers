@@ -1,0 +1,5 @@
+select disk 0
+select partition 1
+assign letter=S
+select partition 3
+assign letter=W

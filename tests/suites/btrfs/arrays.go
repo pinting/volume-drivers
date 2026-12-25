@@ -135,7 +135,6 @@ func copies(c *harness.Ctx, img, kind string) (sides [2][]nbdcache.Range) {
 }
 
 func unreadableDisk(c *harness.Ctx) {
-	dumps := c.Bugchecks()
 	files := image.Files{"large.bin": pattern.Bytes(c.Seed, 7801, 3*mib), "odd.bin": pattern.Bytes(c.Seed, 7802, mib+777)}
 	for i := range 60 {
 		files[fmt.Sprintf("dir%d/f%02d.bin", i%4, i)] = pattern.Bytes(c.Seed, uint64(7810+i), 100+i*3001)
@@ -219,7 +218,6 @@ func unreadableDisk(c *harness.Ctx) {
 		a.expect(want, "after no disk could be read")
 		a.done()
 	}
-	c.ExpectNoNewBugchecks(dumps)
 }
 
 // root returns the path of a folder of the volume, which is made if asked for.

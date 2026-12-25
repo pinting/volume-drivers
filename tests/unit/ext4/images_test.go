@@ -18,7 +18,7 @@ import (
 func TestImages(t *testing.T) {
 	walker := e4walk(t)
 	srcs := map[string]string{}
-	srcRoot := t.TempDir()
+	srcRoot := sources(t)
 	for _, p := range ext4img.Profiles() {
 		p := p
 		t.Run(p.Name, func(t *testing.T) {
@@ -71,7 +71,7 @@ func TestImages(t *testing.T) {
 // report errors but must not crash or trip the sanitizers.
 func TestCorrupted(t *testing.T) {
 	walker := e4walk(t)
-	src := filepath.Join(t.TempDir(), "src")
+	src := filepath.Join(sources(t), "src")
 	if err := ext4img.MakeSource(src, ext4img.Opts{SmallFiles: 300}); err != nil {
 		t.Fatal(err)
 	}

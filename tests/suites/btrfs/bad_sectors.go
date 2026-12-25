@@ -96,7 +96,6 @@ func (a *array) spoil(rng *rand.Rand, faulty int) (sectors int64) {
 }
 
 func badSectors(c *harness.Ctx) {
-	dumps := c.Bugchecks()
 	rng := rand.New(rand.NewPCG(c.Seed, 7600))
 	const guestSrc = `C:\wltree29`
 	defer c.PS("Remove-Item -Recurse -Force "+guestSrc+" -ErrorAction SilentlyContinue", time.Minute)
@@ -169,5 +168,4 @@ Remove-Item -Recurse -Force %[1]s; Write-VolumeCache %[2]s -ErrorAction Stop; ex
 		}
 		a.done()
 	}
-	c.ExpectNoNewBugchecks(dumps)
 }

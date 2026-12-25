@@ -170,7 +170,7 @@ To uninstall, run `uninstall-winluks.bat`, `uninstall-winext4.bat` and `uninstal
 ## Building and testing
 
 ```bash
-sudo apt-get install -y qemu-system-x86 qemu-utils ovmf swtpm swtpm-tools xorriso \
+sudo apt-get install -y qemu-system-x86 qemu-utils ovmf wimtools mtools curl \
   gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 cmake ninja-build osslsigncode openssl \
   cryptsetup btrfs-progs ntfs-3g exfatprogs dosfstools fdisk gdisk 7zip msitools golang-go \
   clang lld libclang-rt-dev
@@ -181,15 +181,21 @@ git clone --recursive https://github.com/pinting/volume-drivers.git
 ```bash
 make build      # Build the drivers into dist
 make dist       # Zip them and their source code
-make setup      # Install the VM (needs windows.iso)
-make install    # Install the drivers in the VM
+make setup      # Make the test VM's Windows (needs windows.iso)
+make start      # Boot the VM with the drivers installed
 make check      # Run the host tests
 make test       # Run the VM tests, e.g. TEST_FLAGS="--enc luks --fs ext4"
 make test-loop  # Run all of them in the background, round after round; see STATE.txt
 ```
 
-The VM has 8 GiB of RAM and 6 CPUs (`VM_MEM`, `VM_CPUS`). Its administrator is `admin` with the
-password `KvmTest123!`. WinRM, RDP and VNC listen on 127.0.0.1 (ports 5985, 3389 and 5900).
+`make setup` writes a small Windows without a desktop, a paging file or a TPM to `vm/windows11.qcow2`.
+The tests never change it. Each test starts in a few seconds in a new Windows with the drivers
+installed, and what that writes stays in RAM (`TEST_RAM`, `TEST_WORK`) until it is thrown away. If
+Windows crashes, the test's result has the debugger's analysis of the dump.
+
+The VM takes 4 GiB of RAM (6 GiB for one test) and 6 CPUs. `build/wlvm` runs commands in it, see
+`build/wlvm --help`. VNC listens on 127.0.0.1 (port 5900). The administrator is `admin` with the
+password `KvmTest123!`.
 
 ## Licence
 

@@ -135,11 +135,11 @@ func RunGuest() (string, bool, error) {
 	return out.String(), false, nil
 }
 
-var tools = []string{"qemu-system-x86_64", "qemu-img", "qemu-io", "swtpm", "swtpm_setup", "xorriso", "strings",
+var tools = []string{"qemu-system-x86_64", "qemu-img", "qemu-io", "7z", "wimlib-imagex", "mformat", "curl",
 	"x86_64-w64-mingw32-gcc", "cmake", "ninja", "osslsigncode", "openssl", "cryptsetup", "go"}
 
-var firmware = []string{"/usr/share/OVMF/OVMF_CODE_4M.secboot.fd", "/usr/share/OVMF/OVMF_CODE_4M.fd",
-	"/usr/share/OVMF/OVMF_VARS_4M.ms.fd"}
+var firmware = []string{"/usr/share/OVMF/OVMF_CODE_4M.fd",
+	"/usr/share/OVMF/OVMF_VARS_4M.fd"}
 
 // Audit prints what it checks to w and returns the failures.
 func Audit(w io.Writer) []string {

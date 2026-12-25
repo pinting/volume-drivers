@@ -117,7 +117,7 @@ func reboot(c *harness.Ctx) {
 	}
 
 	t0 := time.Now()
-	c.Must(c.VM.Reboot(15*time.Minute), "rebooting with mounted volumes")
+	c.Must(c.VM.Reboot(), "rebooting with mounted volumes")
 	c.Logf("reboot with %d mounted volumes took %.0f s", len(vols), time.Since(t0).Seconds())
 
 	for _, v := range vols {

@@ -128,6 +128,7 @@ func (q queue) run() error {
 		passed, err := q.round(stop)
 		_ = q.writeState()
 		if err != nil {
+			q.logf("%v", err)
 			return err
 		}
 		if !passed {
@@ -225,10 +226,16 @@ func (q queue) runPart(p part, stop <-chan os.Signal) error {
 			if err == nil {
 				return os.WriteFile(q.path(p.name+".ok"), []byte(version), 0o644)
 			}
+			if cmd.ProcessState.ExitCode() == stoppedByHost {
+				return fmt.Errorf("wltest found no room on the host for more tests: see the end of %s.log", p.name)
+			}
 			return nil
 		}
 	}
 }
+
+// stoppedByHost is wltest's exit code when the host is short of memory, or too much was written to its SSDs.
+const stoppedByHost = 3
 
 // passed says whether a part passed with the drivers as they are now.
 func (q queue) passed(p part) bool {

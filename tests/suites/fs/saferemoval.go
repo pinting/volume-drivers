@@ -30,6 +30,7 @@ func init() {
 		ID:         "F23",
 		Name:       "polite-unplug",
 		Run:        politeUnplug,
+		Desktop:    true,
 		OnlyEnc:    "none",
 		OnlyEncWhy: "a plain NVMe disk (WinLUKS's volumes aren't PnP)",
 		OnlyFS:     "btrfs",
@@ -50,12 +51,10 @@ func safeRemoval(c *harness.Ctx) {
 	c.Expect(strings.Contains(out, "EJECT_VETOED"), "safe removal not vetoed with a file open:\n%s", out)
 	c.Expect(c.SHA(v.Path("a.bin")) == files.Tree()["a.bin"], "a.bin unreadable or wrong after the vetoed removal")
 	c.G.Kill(holder)
-	time.Sleep(3 * time.Second)
 
 	// idle: allowed, and a file written just before (not flushed) is on the disk
 	want := writeLate(c, v, files)
 	c.EjectIdle("f22")
-	time.Sleep(3 * time.Second)
 	v.Unplug()
 	v.HostVerify(want, "held.txt")
 
@@ -65,9 +64,7 @@ func safeRemoval(c *harness.Ctx) {
 	expectReadBack(c, v, want, "after the replug")
 
 	// and is safely removed again (removable media can't be taken offline, the harness's unmount)
-	time.Sleep(3 * time.Second)
 	c.EjectIdle("f22")
-	time.Sleep(3 * time.Second)
 	v.Unplug()
 	v.HostCheck()
 }
@@ -84,7 +81,6 @@ func politeUnplug(c *harness.Ctx) {
 	// Explorer showing a folder doesn't stand in the way: told that the disk is to go, it closes its handles
 	c.MustPS(fmt.Sprintf(`New-Item -ItemType Directory %s | Out-Null`, v.Path("shown")), time.Minute)
 	explorerOn(c, v.Letter, "shown")
-	time.Sleep(3 * time.Second)
 
 	err := c.VM.Detach("f23")
 	c.Expect(err == nil, "the polite unplug of the disk, with Explorer showing its volume, failed (refused?): %v", err)

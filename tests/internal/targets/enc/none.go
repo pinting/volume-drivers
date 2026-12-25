@@ -22,14 +22,12 @@ func init() { register(None{}) }
 
 const plainPartitionStart = image.MiB
 
-func (None) Name() string          { return "none" }
-func (None) DriverName() string    { return "" }
-func (None) Encrypted() bool       { return false }
-func (None) DistDir(string) string { return "" }
-
-func (None) Deploy(*vm.Machine, string) (string, error) { return "", nil }
-func (None) Cleanup(*vm.Guest) (string, []string)       { return "", nil }
-func (None) CheckIntegrity(*PreparedDisk) error         { return nil }
+func (None) Name() string                       { return "none" }
+func (None) DriverName() string                 { return "" }
+func (None) Encrypted() bool                    { return false }
+func (None) Installed(*vm.Guest) error          { return nil }
+func (None) Cleanup(*vm.Guest) Left             { return Left{} }
+func (None) CheckIntegrity(*PreparedDisk) error { return nil }
 
 func (None) PrepareDisk(req DiskRequest) (*PreparedDisk, error) {
 	sector := req.DiskSector

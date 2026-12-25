@@ -422,7 +422,6 @@ func stress(c *harness.Ctx) {
 // compressed, although its first 128 KiB isn't compressible (prop). The retrieval pointers of a compressed file
 // and of a fragmented one hold together.
 func compression(c *harness.Ctx) {
-	dumps := c.Bugchecks()
 	for _, mode := range []string{"flag", "prop"} {
 		v := c.NewVolume(harness.VolumeSpec{ID: "b11" + mode[:1], Size: 512 * mib})
 		out := btrtest(c, "fragcomp", v.Letter+": "+mode)
@@ -433,13 +432,11 @@ func compression(c *harness.Ctx) {
 		btrtest(c, "rpointers", v.Path(`frag\000001`))
 		verify(c, v, c.GuestTree(v.Letter+`:\`), "B11 "+mode)
 	}
-	c.ExpectNoNewBugchecks(dumps)
 }
 
 // ---- an internal disk pulled out ----
 
 func removal(c *harness.Ctx) {
-	dumps := c.Bugchecks()
 	files := image.Files{"a.bin": pattern.Bytes(c.Seed, 7300, 3*mib)}
 	// a USB disk that isn't removable media: Windows takes it for a fixed disk, and QEMU pulls it out at once (an
 	// NVMe disk's unplug only asks the guest, which refuses while fsx has its file open)
@@ -469,16 +466,11 @@ func removal(c *harness.Ctx) {
 
 	pull("flushed2.bin")
 	v.HostCheck()
-	defer func() {
-		_, err := btrfsfs.Btrfs{}.Deploy(c.VM, c.Root)
-		c.Must(err, "installing WinBtrfs again")
-	}()
 	rc, out := c.Run(btrfsfs.Uninstall, 10*time.Minute)
 	c.Expect(rc == 0, "B7: uninstalling after the removal:\n%s", report.Tail(out, 2000))
-	c.Must(c.VM.Reboot(15*time.Minute), "rebooting")
+	c.Must(c.VM.Reboot(), "rebooting")
 	out = c.PS(`'SERVICE=' + [bool](Get-Service btrfs -ErrorAction SilentlyContinue)`, time.Minute).Stdout
 	c.Expect(strings.Contains(out, "SERVICE=False"), "B7: WinBtrfs is still there: %s", out)
-	c.ExpectNoNewBugchecks(dumps)
 	v.Done()
 }
 
@@ -556,7 +548,7 @@ func powerCut(c *harness.Ctx) {
 		j := fs.StartJournal(c, v, []string{"journal", "through"}[i%2], dir+"f", c.Seed+uint64(i))
 		time.Sleep(time.Duration(37+i*6) * time.Second)
 		j.ExpectRunning()
-		res, err := c.VM.PowerCut([]*nbdcache.Server{v.Cache}, c.Seed+uint64(i), 0.5, 15*time.Minute)
+		res, err := c.VM.PowerCut([]*nbdcache.Server{v.Cache}, c.Seed+uint64(i), 0.5)
 		c.Must(err, "power cut")
 		c.Logf("B9 power cut %d: %v", i+1, res)
 		v.Rediscover()

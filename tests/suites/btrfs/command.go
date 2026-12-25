@@ -31,7 +31,6 @@ func init() {
 }
 
 func commandLine(c *harness.Ctx) {
-	dumps := c.Bugchecks()
 	a := newArray(c, "b25", "single", 1)
 	// run runs btrfs with args (%[1]s is the drive), and wants an exit code and a pattern in what it prints
 	run := func(code int, pat, args string) string {
@@ -186,7 +185,6 @@ func commandLine(c *harness.Ctx) {
 	r, err = hostexec.Run(nil, 0, "btrfs", "filesystem", "label", disk(2))
 	c.Must(err, "reading the label")
 	c.Expect(strings.TrimSpace(r.Output()) == "b25 label", "B25: Linux reads the label as %s", report.Head(r.Output(), 200))
-	c.ExpectNoNewBugchecks(dumps)
 }
 
 // listSubvolumes tries the options of "subvolume list".

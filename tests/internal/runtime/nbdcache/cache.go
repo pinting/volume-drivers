@@ -93,9 +93,34 @@ func (s *Server) write(off int64, data []byte, fua bool) error {
 			if err := s.store(a, nv); err != nil {
 				return err
 			}
-			delete(s.pending, a)
+			s.forget(a)
 		} else {
+			if len(s.pending[a]) == 0 {
+				s.order = append(s.order, a)
+			}
 			s.pending[a] = append(s.pending[a], nv)
+			s.held += s.atom
+		}
+	}
+	return s.shrink()
+}
+
+// forget drops an atom from the cache.
+func (s *Server) forget(a int64) {
+	s.held -= int64(len(s.pending[a])) * s.atom
+	delete(s.pending, a)
+}
+
+// shrink stores the atoms that have waited longest while the cache holds more than it can.
+func (s *Server) shrink() error {
+	for s.held > maxCache && len(s.order) > 0 {
+		a := s.order[0]
+		s.order = s.order[1:]
+		if v := s.pending[a]; len(v) > 0 {
+			if err := s.store(a, newest(v)); err != nil {
+				return err
+			}
+			s.forget(a)
 		}
 	}
 	return nil
@@ -109,7 +134,9 @@ func (s *Server) flush() error {
 		if err := s.store(a, newest(s.pending[a])); err != nil {
 			return err
 		}
-		delete(s.pending, a)
 	}
+	s.empty()
 	return nil
 }
+
+func (s *Server) empty() { s.pending, s.order, s.held = map[int64][][]byte{}, nil, 0 }

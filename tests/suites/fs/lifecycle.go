@@ -30,6 +30,7 @@ func init() {
 		ID:         "F6",
 		Name:       "removal",
 		Run:        removal,
+		Desktop:    true,
 		OnlyEnc:    "luks",
 		OnlyEncWhy: "tests WinLUKS PnP USB removal",
 		Title:      "USB removal with mounted FS: safe removal vetoed when open and succeeds with Explorer showing drive; surprise removal tears down cleanly, also during a forced close; replug works",
@@ -38,6 +39,7 @@ func init() {
 		ID:         "F11",
 		Name:       "explorer-close",
 		Run:        explorerClose,
+		Desktop:    true,
 		OnlyEnc:    "luks",
 		OnlyEncWhy: "tests WinLUKS close while Explorer holds drive handles",
 		Title:      "closing while Explorer shows the drive (from Session 0 service and interactive desktop)",
@@ -97,11 +99,10 @@ func testForcedCloseUnderActiveWrites(c *harness.Ctx, v *harness.Volume, keepHas
 	c.Must(err, "starting continuous writer")
 	defer c.G.Kill(writer)
 
-	time.Sleep(5 * time.Second)
+	c.WaitText(wlog, "ok", time.Minute)
+	time.Sleep(2 * time.Second) // (some of its writes)
 	c.ForceClose(v.Letter + ":")
-	time.Sleep(5 * time.Second)
-
-	text := c.Text(wlog)
+	text := c.WaitText(wlog, "ERR", time.Minute)
 	c.Expect(strings.Contains(text, "ok") && strings.Contains(text, "ERR"),
 		"writer should have written, then failed after forced close:\n%s", report.Tail(text, 500))
 	c.Expect(c.G.Alive(holder), "process holding file died instead of receiving dead handle")
@@ -161,22 +162,11 @@ func removal(c *harness.Ctx) {
 	c.Expect(strings.Contains(c.Status(), "active"), "volume closed despite vetoed removal")
 	c.Expect(c.SHA(v.Path("a.bin")) == hashA, "volume unreadable after vetoed removal")
 	c.G.Kill(holder)
-	time.Sleep(3 * time.Second)
 
 	// Safe removal succeeds even with Explorer showing the drive.
 	explorerOn(c, v.Letter, "f6")
-	out = c.Eject("f6")
-	if strings.Contains(out, "EJECT_VETOED Device STORAGE\\Volume") {
-		// seen once in some twenty runs: WinLUKS had let go (it must have), and Windows' volume
-		// device below it refused, as when Explorer looks at the disk just then. A user tries again.
-		c.Logf("F6: safe removal vetoed by the volume below:\n%s", out)
-		c.ExpectNoneOpen("safe removal vetoed with the volume still open")
-		time.Sleep(5 * time.Second)
-		out = c.Eject("f6")
-	}
-	c.Expect(strings.Contains(out, "EJECT_OK"), "safe removal with Explorer open failed:\n%s", out)
-	time.Sleep(3 * time.Second)
-	c.ExpectNoneOpen("volume survived safe removal")
+	c.EjectIdle("f6")
+	c.WaitNoneOpen(30*time.Second, "volume survived safe removal")
 	v.Unplug()
 	v.HostCheck()
 
@@ -186,8 +176,7 @@ func removal(c *harness.Ctx) {
 	holder, err = c.G.HoldOpen(v.Path("held2.txt"), 10*time.Minute)
 	c.Must(err, "holding file open")
 	v.Unplug()
-	time.Sleep(10 * time.Second)
-	c.ExpectNoneOpen("mounted volume not torn down after surprise removal")
+	c.WaitNoneOpen(30*time.Second, "mounted volume not torn down after surprise removal")
 	c.G.Kill(holder)
 
 	v.Plug()

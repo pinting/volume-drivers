@@ -134,32 +134,19 @@ func ifstest(c *harness.Ctx) {
 	// Prepare test user, group, privileges, and case-sensitive kernel object names (requires reboot).
 	c.MustPS(harness.RenderPS(`
 Set-Location '{{dir}}'
-secedit /export /cfg '{{dir}}\secedit.inf' | Out-Null
 & .\ifscfg.exe
 `, map[string]string{"dir": ifsGuest}), 5*time.Minute)
 
-	c.Defer(func() {
-		c.PS(harness.RenderPS(`
-net user IFSTEST /delete
-net localgroup IFSCHILD /delete
-reg add 'HKLM\SYSTEM\CurrentControlSet\Control\FileSystem' /v NtfsQuotaNotifyRate /t REG_DWORD /d 0xe10 /f
-reg add 'HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\kernel' /v obcaseinsensitive /t REG_DWORD /d 1 /f
-secedit /configure /db '{{dir}}\secedit.sdb' /cfg '{{dir}}\secedit.inf' /overwrite /quiet
-`, map[string]string{"dir": ifsGuest}), 10*time.Minute)
-		c.Must(c.VM.Reboot(15*time.Minute), "rebooting after IfsTest cleanup")
-	})
-	c.Must(c.VM.Reboot(15*time.Minute), "rebooting for IfsTest setup")
+	c.Must(c.VM.Reboot(), "rebooting for IfsTest setup")
 
 	drv, ok := ifsDriverDevice[c.FS.Name()]
 	if !ok {
 		drv = `\` + c.FS.Windows()
 	}
-	dumps := c.Bugchecks()
 
 	regressions := differential(c, "ifstest", 2*GiB, minPass(c, 150), func(v *harness.Volume) Outcomes {
 		return runIfsTestOnVolume(c, v, drv)
 	})
-	c.ExpectNoNewBugchecks(dumps)
 	c.Expect(len(regressions) == 0, "IfsTest tests passing on plain disk fail under %s (logs in %s):\n%s",
 		c.Enc.Name(), c.Work, strings.Join(regressions[:min(40, len(regressions))], "\n"))
 }

@@ -48,7 +48,6 @@ func setLogRoot(c *harness.Ctx, img string, off int64, root uint64) {
 
 func logTree(c *harness.Ctx) {
 	const size = 256 * mib
-	dumps := c.Bugchecks()
 	files := image.Files{"a.bin": pattern.Bytes(c.Seed, 2300, 777777), "dir/b.txt": []byte("from Linux")}
 	part, disk := c.Path("b23_fs.img"), c.Path("b23.img")
 	defer os.Remove(part)
@@ -92,5 +91,4 @@ $r -join ' '`, letter)
 	unmount()
 	c.Must(image.CopyRegion(disk, offs[0], part, 0, size, false), "copying the file system")
 	c.HostCheckFS(part, "B23")
-	c.ExpectNoNewBugchecks(dumps)
 }

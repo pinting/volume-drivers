@@ -5,49 +5,23 @@ package btrfs
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
-	"volume-drivers.test/internal/common/report"
 	"volume-drivers.test/internal/common/wait"
 	"volume-drivers.test/internal/runtime/vm"
 	"volume-drivers.test/internal/targets/fs"
 )
 
-// Compile-time checks.
-var (
-	_ fs.Driver   = Btrfs{}
-	_ fs.OnDemand = Btrfs{}
-)
-
-// guestDir is where the installer is put in the guest (it installs to C:\opt\bin).
-const guestDir = `C:\winbtrfs`
+// Compile-time check that Btrfs implements fs.Driver.
+var _ fs.Driver = Btrfs{}
 
 // Uninstall is the command that removes an installed WinBtrfs.
 const Uninstall = `cmd /c "C:\opt\bin\uninstall-winbtrfs.bat <nul 2>&1"`
 
 // Command is the command line tool of WinBtrfs, as installed.
 const Command = `C:\opt\bin\btrfs.exe`
-
-// Remove uninstalls WinBtrfs: it's deployed only for runs that test Btrfs.
-func (Btrfs) Remove(m *vm.Machine) error {
-	rc, out, err := m.Guest.Run(`if (Get-Service btrfs -ErrorAction SilentlyContinue) { `+Uninstall+` } else { 'NONE' }`, 10*time.Minute)
-	if err != nil {
-		return err
-	}
-	if strings.Contains(out, "NONE") {
-		return nil
-	}
-	if rc != 0 {
-		return fmt.Errorf("uninstalling WinBtrfs (%d):\n%s", rc, report.Tail(out, 2000))
-	}
-	return m.Reboot(15 * time.Minute)
-}
-
-// DistDir is none: Deploy brings the files, and has its own installer install them.
-func (Btrfs) DistDir(string) string { return "" }
 
 // PushInstaller copies the WinBtrfs built here, with its install.bat, to a guest directory.
 func PushInstaller(g *vm.Guest, repoRoot, dir string) error {
@@ -58,39 +32,12 @@ func PushInstaller(g *vm.Guest, repoRoot, dir string) error {
 	return g.Push(dir, paths...)
 }
 
-// Deploy runs install.bat if the guest doesn't run the WinBtrfs built here, and restarts it.
-func (Btrfs) Deploy(m *vm.Machine, repoRoot string) (string, error) {
-	g := m.Guest
-	if _, err := os.Stat(filepath.Join(repoRoot, "dist", "btrfs", "btrfs.sys")); err != nil {
-		return "", fmt.Errorf("%w (run make build)", err)
+// Installed checks that the driver runs.
+func (Btrfs) Installed(g *vm.Guest) error {
+	if st := strings.TrimSpace(g.Out(`(Get-Service btrfs).Status`, time.Minute)); st != "Running" {
+		return fmt.Errorf("WinBtrfs doesn't run: %q", st)
 	}
-	if _, err := g.MustPS(`Add-MpPreference -ExclusionPath C:\winbtrfs,C:\opt,C:\Windows\System32\drivers\btrfs.sys -ErrorAction SilentlyContinue`, 2*time.Minute); err != nil {
-		return "", err
-	}
-	if err := PushInstaller(g, repoRoot, guestDir); err != nil {
-		return "", err
-	}
-	const current = `"CURRENT=" + ((Get-Service btrfs -ErrorAction SilentlyContinue).Status -eq 'Running' -and -not (@{
-	'btrfs.sys' = 'C:\Windows\System32\drivers'; 'shellbtrfs.dll' = 'C:\Windows\System32'; 'btrfs.exe' = 'C:\opt\bin' }.GetEnumerator() |
- Where-Object { (Get-FileHash "C:\winbtrfs\$($_.Key)").Hash -ne (Get-FileHash "$($_.Value)\$($_.Key)" -ErrorAction SilentlyContinue).Hash }))`
-	isCurrent := func() bool { return strings.Contains(g.Out(current, time.Minute), "CURRENT=True") }
-	if isCurrent() {
-		return "WinBtrfs: driver is current\n", nil
-	}
-	rc, out, err := g.Run(`cmd /c "C:\winbtrfs\install.bat --uid 1000 --allow-removable <nul 2>&1"`, 10*time.Minute)
-	if err != nil {
-		return "", err
-	}
-	if rc != 0 {
-		return "", fmt.Errorf("installing WinBtrfs (%d):\n%s", rc, report.Tail(out, 2000))
-	}
-	if err := m.Reboot(15 * time.Minute); err != nil {
-		return "", fmt.Errorf("rebooting after WinBtrfs install: %w", err)
-	}
-	if !isCurrent() {
-		return "", fmt.Errorf("WinBtrfs doesn't run after installing it")
-	}
-	return "WinBtrfs: installed, guest rebooted\n", nil
+	return nil
 }
 
 // volumesPS defines Btrfs-Volumes: "\\?\Volume{...}\ {fsid}" for each volume that WinBtrfs
@@ -140,9 +87,9 @@ Set-Disk -Number %[1]d -IsOffline $false -ErrorAction SilentlyContinue
 $p = Get-Partition -DiskNumber %[1]d -PartitionNumber %[2]d
 $id = Btrfs-Fsid %[1]d $p.Offset
 $vol = $null
-for ($i = 0; $i -lt 20 -and -not $vol; $i++) {
+for ($i = 0; $i -lt 100 -and -not $vol; $i++) {
     $vol = @(Btrfs-Volumes | Where-Object { $_.EndsWith($id) } | ForEach-Object { $_.Split(' ')[0] })[0]
-    if (-not $vol) { Start-Sleep 1 }
+    if (-not $vol) { Start-Sleep -Milliseconds 200 }
 }
 if ($vol) {
     foreach ($old in @((Get-CimInstance Win32_Volume | Where-Object DeviceID -eq $vol).DriveLetter)) {
@@ -154,8 +101,8 @@ if ($vol) {
 }
 # (Test-Path throws if the volume refuses to be opened, as it does for a moment while it's dismounted)
 $there = $false; $why = ''
-for ($i = 0; $i -lt 30 -and -not $there; $i++) {
-    if ($i) { Start-Sleep 1 }
+for ($i = 0; $i -lt 150 -and -not $there; $i++) {
+    if ($i) { Start-Sleep -Milliseconds 200 }
     try { $there = Test-Path %[3]s:\ } catch { $why = "$_" }
 }
 if (-not $there) { throw "no file system at %[3]s: (volume '$vol' of $id; $why): $(@(Btrfs-Volumes) -join ', ')" }
@@ -172,7 +119,7 @@ func (Btrfs) UnmountOwnVolume(g *vm.Guest, disk int, letter string) error {
 func (Btrfs) Cleanup(g *vm.Guest, expectCorruption bool) (string, []string) {
 	var left string
 	var err error
-	wait.Until(30*time.Second, 3*time.Second, func() bool {
+	wait.Until(30*time.Second, time.Second, func() bool {
 		var r vm.PSResult
 		if r, err = g.PS(volumesPS+`"LEFT=" + (@(Btrfs-Volumes) -join ', ')`, 2*time.Minute); err != nil {
 			return true

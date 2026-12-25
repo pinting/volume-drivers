@@ -48,7 +48,6 @@ func diskio(c *harness.Ctx) {
 		Format: luks.LUKS2("aes-xts-plain64", 512, 512),
 		Label:  "DISKIO",
 	})
-	dumps := c.Bugchecks()
 
 	setupShare := harness.RenderPS(`
 $ErrorActionPreference = 'Stop'
@@ -65,7 +64,6 @@ New-SmbShare -Name wldiskio -Path '{{dir}}' -FullAccess Everyone | Out-Null
 		}
 	}
 
-	c.ExpectNoNewBugchecks(dumps)
 	c.PS(fmt.Sprintf("Remove-SmbShare -Name wldiskio -Force; Get-ChildItem %s -ErrorAction SilentlyContinue | Remove-Item -Force",
 		v.Path("dio")), 5*time.Minute)
 	v.Finish()

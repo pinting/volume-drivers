@@ -77,10 +77,8 @@ type FileSystem interface {
 // volume devices, and expose diagnostic logs and leak counters.
 type Driver interface {
 	FileSystem
-	// DistDir returns the directory containing the driver's built .sys/.inf binaries.
-	DistDir(repoRoot string) string
-	// Deploy installs or updates the driver inside the test VM.
-	Deploy(m *vm.Machine, repoRoot string) (string, error)
+	// Installed checks that the driver runs in the test VM.
+	Installed(g *vm.Guest) error
 	// Cleanup verifies the driver holds no leaked mounts/devices/pool after disks are unplugged.
 	Cleanup(g *vm.Guest, expectCorruption bool) (driverLog string, problems []string)
 	// MountOwnVolume waits for the driver's auto-mounted volume on (disk, part) and assigns letter.
@@ -101,13 +99,6 @@ func TakeOffline(g *vm.Guest, disk int, letter string) error {
 		return fmt.Errorf("dismounting %s: (disk %d) failed (%d):\n%s", letter, disk, rc, report.Tail(out, 2000))
 	}
 	return g.WaitDriveGone(letter, time.Minute)
-}
-
-// OnDemand is an optional interface of a Driver that is deployed (and checked after each test)
-// only in runs that test its file system.
-type OnDemand interface {
-	// Remove uninstalls the driver, if it's there, from a machine that is to test others.
-	Remove(m *vm.Machine) error
 }
 
 // ErrNoHostFiles is returned by Mkfs when the host tools can't add files.

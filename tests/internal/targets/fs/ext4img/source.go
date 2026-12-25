@@ -56,6 +56,21 @@ type Opts struct {
 	SmallFiles int  // files in "big/"
 }
 
+// SourceRoot makes a temporary directory for source trees. Their large xattrs fit into an ext4 only with ea_inode, which
+// is seldom on: without it they fail with "no space left on device". A tmpfs takes them.
+func SourceRoot() (dir string, err error) {
+	for _, parent := range []string{os.TempDir(), "/ram", "/dev/shm"} {
+		if dir, err = os.MkdirTemp(parent, "ext4-sources-"); err != nil {
+			continue
+		}
+		if err = syscall.Setxattr(dir, "user.try", make([]byte, 8000), 0); err == nil {
+			return dir, syscall.Removexattr(dir, "user.try")
+		}
+		_ = os.Remove(dir)
+	}
+	return "", fmt.Errorf("no file system for files with large xattrs: %w", err)
+}
+
 type srcErr struct{ err error }
 
 // MakeSource writes the tree mkfs.ext4 -d copies.

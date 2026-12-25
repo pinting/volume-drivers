@@ -62,19 +62,26 @@ type MountResult struct {
 	Output       string // CLI output for diagnostics / FS recognition checks
 }
 
+// Left is what Cleanup found.
+type Left struct {
+	Log      string // the driver's
+	Problems []string
+	// Known is a problem of Windows' own under the low-resources simulation, which isn't one of the driver's then.
+	// Windows has to start anew after it.
+	Known string
+}
+
 // Layer is a pluggable block / encryption layer under a test volume.
 type Layer interface {
 	Name() string       // canonical name: "none", "luks"
 	DriverName() string // kernel driver name for Driver Verifier ("" for "none")
 	Encrypted() bool    // false for "none", true for encryption drivers
 
-	// DistDir returns the directory with built driver binaries ("" if none).
-	DistDir(repoRoot string) string
-	// Deploy installs/reloads the encryption driver inside the guest VM.
-	Deploy(m *vm.Machine, repoRoot string) (string, error)
+	// Installed checks that the encryption driver works in the test VM.
+	Installed(g *vm.Guest) error
 	// Cleanup closes any open encrypted volumes, checks that the idle driver unloads,
 	// and scans its diagnostic log for errors.
-	Cleanup(g *vm.Guest) (driverLog string, problems []string)
+	Cleanup(g *vm.Guest) Left
 
 	// PrepareDisk builds the host-side disk image (plain or encrypted).
 	PrepareDisk(req DiskRequest) (*PreparedDisk, error)

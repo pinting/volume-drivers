@@ -65,7 +65,7 @@ func initModelForImage(p ext4img.Profile, img string, orig ext4img.Tree, seed in
 
 func TestWrites(t *testing.T) {
 	walker := e4walk(t)
-	srcRoot := t.TempDir()
+	srcRoot := sources(t)
 	srcs := map[string]string{}
 	var profiles []writeProfile
 	for _, p := range ext4img.Profiles() {

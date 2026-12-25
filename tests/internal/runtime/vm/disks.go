@@ -37,12 +37,6 @@ type Disk struct {
 
 var hotplugPorts = []string{"rp1", "rp2"}
 
-func (m *Machine) blockNodes() ([]map[string]any, error) {
-	var nodes []map[string]any
-	err := m.QMP("query-named-block-nodes", qmp.Args{"flat": true}, &nodes)
-	return nodes, err
-}
-
 // blockNode are the arguments of blockdev-add for test disk id's medium.
 func blockNode(id, image string, o DiskOpts) qmp.Args {
 	file := map[string]any{"driver": "file", "filename": image, "aio": "threads"}
@@ -54,7 +48,9 @@ func blockNode(id, image string, o DiskOpts) qmp.Args {
 		discard = "ignore"
 	}
 	return qmp.Args{"driver": "raw", "node-name": "n" + id, "read-only": o.ReadOnly,
-		"discard": discard, "file": file, "cache": map[string]any{"direct": false}}
+		"discard": discard, "file": file,
+		// (a flush of the guest's needn't reach the host's disk: only the host's crash would lose it)
+		"cache": map[string]any{"direct": false, "no-flush": true}}
 }
 
 // device is the QOM path of the device that does test disk id's I/O.
@@ -87,18 +83,9 @@ func (m *Machine) Attach(id, image string, o DiskOpts) error {
 	if o.Serial == "" {
 		o.Serial = SerialOf(id)
 	}
-	if nodes, err := m.blockNodes(); err == nil {
-		for _, n := range nodes {
-			if n["node-name"] == "n"+id {
-				_ = m.Detach(id) // left behind by an interrupted run
-			}
-		}
+	if m.disks[id] != nil {
+		return fmt.Errorf("there's a disk %s already", id)
 	}
-	q, err := qmp.Dial(m.qmpSock())
-	if err != nil {
-		return err
-	}
-	defer q.Close()
 	d := &Disk{Image: image, Opts: o}
 	args := qmp.Args{"id": "d" + id, "drive": "n" + id, "serial": o.Serial, "logical_block_size": o.Sector,
 		"physical_block_size": o.Phys}
@@ -113,11 +100,11 @@ func (m *Machine) Attach(id, image string, o DiskOpts) error {
 			args["write-cache"] = "on"
 		}
 	}
-	if _, err := q.Cmd("blockdev-add", blockNode(id, image, o)); err != nil {
+	if err := m.QMP("blockdev-add", blockNode(id, image, o), nil); err != nil {
 		return err
 	}
-	if _, err := q.Cmd("device_add", args); err != nil {
-		_, _ = q.Cmd("blockdev-del", qmp.Args{"node-name": "n" + id})
+	if err := m.QMP("device_add", args, nil); err != nil {
+		_ = m.QMP("blockdev-del", qmp.Args{"node-name": "n" + id}, nil)
 		return err
 	}
 	m.disks[id] = d
@@ -131,11 +118,6 @@ func (m *Machine) ChangeMedium(id, image string) error {
 	if d == nil || !d.Opts.Removable {
 		return fmt.Errorf("%s isn't a disk with removable media", id)
 	}
-	q, err := qmp.Dial(m.qmpSock())
-	if err != nil {
-		return err
-	}
-	defer q.Close()
 	dev, node := d.device(id), "n"+id
 	for _, step := range []struct {
 		cmd  string
@@ -151,7 +133,7 @@ func (m *Machine) ChangeMedium(id, image string) error {
 		if step.cmd == "blockdev-del" {
 			time.Sleep(2 * time.Second) // nobody changes a card faster
 		}
-		if _, err := q.Cmd(step.cmd, step.args); err != nil {
+		if err := m.QMP(step.cmd, step.args, nil); err != nil {
 			return fmt.Errorf("%s: %w", step.cmd, err)
 		}
 	}
@@ -179,73 +161,63 @@ func SerialOf(id string) string {
 }
 
 // Detach unplugs test disk id (a surprise removal for the guest) and releases its image.
-func (m *Machine) Detach(id string) (err error) {
-	defer func() {
-		// a disk whose QMP commands timed out stays listed for Recover's hang report (and
-		// DetachAll); Recover forgets it
-		var ne interface{ Timeout() bool }
-		if err == nil || !errors.As(err, &ne) || !ne.Timeout() {
-			delete(m.disks, id)
+func (m *Machine) Detach(id string) error {
+	defer delete(m.disks, id)
+	return m.unplug(id)
+}
+
+func (m *Machine) unplug(id string) error {
+	var qe *qmp.Error
+	refused := func(err error, why string) bool { return errors.As(err, &qe) && strings.Contains(qe.Desc, why) }
+	if err := m.QMP("device_del", qmp.Args{"id": "d" + id}, nil); err != nil && !refused(err, "not found") {
+		return err
+	}
+	// an NVMe disk goes when the guest has let go of it
+	var err error
+	if !wait.Until(30*time.Second, 50*time.Millisecond, func() bool {
+		var devs []struct {
+			Name string `json:"name"`
 		}
-	}()
-	q, err := qmp.Dial(m.qmpSock())
+		if err = m.QMP("qom-list", qmp.Args{"path": "/machine/peripheral"}, &devs); err != nil {
+			return true
+		}
+		return !slices.ContainsFunc(devs, func(d struct {
+			Name string `json:"name"`
+		}) bool {
+			return d.Name == "d"+id
+		})
+	}) {
+		return fmt.Errorf("the guest doesn't let go of the disk %s", id)
+	}
 	if err != nil {
 		return err
 	}
-	defer q.Close()
-	var qe *qmp.Error
-	if _, err := q.Cmd("device_del", qmp.Args{"id": "d" + id}); err != nil && !(errors.As(err, &qe) && strings.Contains(qe.Desc, "not found")) {
-		return err
-	}
-	wait.Until(30*time.Second, 500*time.Millisecond, func() bool {
-		raw, err := q.Cmd("qom-list", qmp.Args{"path": "/machine/peripheral"})
-		return err != nil || !strings.Contains(string(raw), `"d`+id+`"`)
-	})
-	return wait.Tries(10, time.Second, func() error {
-		_, err := q.Cmd("blockdev-del", qmp.Args{"node-name": "n" + id})
-		if errors.As(err, &qe) && strings.Contains(qe.Desc, "Failed to find node") {
+	return wait.Tries(40, 250*time.Millisecond, func() error {
+		err := m.QMP("blockdev-del", qmp.Args{"node-name": "n" + id}, nil)
+		if refused(err, "Failed to find node") {
 			return nil
 		}
 		return err
 	})
 }
 
-// DetachAll unplugs every test disk, including ones left behind by an interrupted run.
+// DetachAll unplugs every test disk.
 func (m *Machine) DetachAll() error {
-	ids := map[string]bool{}
-	for id := range m.disks {
-		ids[id] = true
-	}
-	var devs []struct {
-		Name string `json:"name"`
-		Type string `json:"type"`
-	}
-	if err := m.QMP("qom-list", qmp.Args{"path": "/machine/peripheral"}, &devs); err != nil {
-		return err
-	}
-	for _, d := range devs {
-		if strings.HasPrefix(d.Name, "d") && (strings.HasPrefix(d.Type, "child<usb-storage") || strings.HasPrefix(d.Type, "child<nvme")) {
-			ids[d.Name[1:]] = true
-		}
-	}
-	nodes, err := m.blockNodes()
-	if err != nil {
-		return err
-	}
-	for _, n := range nodes {
-		name, _ := n["node-name"].(string)
-		if strings.HasPrefix(name, "n") && n["drv"] == "raw" {
-			ids[name[1:]] = true
-		}
-	}
 	var errs []error
-	for _, id := range slices.Sorted(maps.Keys(ids)) {
-		if err := m.Detach(id); err != nil {
-			errs = append(errs, err)
+	for _, id := range slices.Sorted(maps.Keys(m.disks)) {
+		errs = append(errs, m.Detach(id))
+	}
+	return errors.Join(errs...)
+}
+
+// plug attaches disks as they were attached before.
+func (m *Machine) plug(disks map[string]*Disk) error {
+	for _, id := range slices.Sorted(maps.Keys(disks)) {
+		if err := m.Attach(id, disks[id].Image, disks[id].Opts); err != nil {
+			return err
 		}
 	}
-	m.disks = map[string]*Disk{}
-	return errors.Join(errs...)
+	return nil
 }
 
 // BlockStats are QEMU's I/O counters of a test disk.

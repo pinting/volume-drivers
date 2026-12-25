@@ -7,6 +7,7 @@
 #   fuzz_unlock  luks_read_header and luks_unlock (costs capped) on a device made of the input
 #   fuzz_ext4    WinExt4's core: mount (journal replay included) and walk a device made of the input
 #   fuzz_ext4rw  WinExt4's core: operations on a damaged file system, mounted read-write
+#   fuzz_btrfs   WinBtrfsFork's checks of metadata: a damaged tree block or superblock
 # Seeds come from the cryptsetup-made images of the unit tests; corpora grow in
 # $FUZZ_OUT/corpus_* across runs, crashes land in $FUZZ_OUT/crashes.
 #
@@ -21,7 +22,7 @@ SECONDS_PER_TARGET="${1:-60}"
 OUT="${FUZZ_OUT:-/tmp/volume-drivers/fuzz}"
 BIN="${FUZZ_BIN:-$ROOT/build/fuzz}"
 IMAGES="${2:-}"
-mkdir -p "$BIN" "$OUT/crashes" "$OUT/corpus_json" "$OUT/corpus_header" "$OUT/corpus_unlock" "$OUT/corpus_ext4" "$OUT/corpus_ext4rw"
+mkdir -p "$BIN" "$OUT/crashes" "$OUT/corpus_json" "$OUT/corpus_header" "$OUT/corpus_unlock" "$OUT/corpus_ext4" "$OUT/corpus_ext4rw" "$OUT/corpus_btrfs"
 
 INC="-I$SRC/common -I$SRC/lib -I$SRC/lib/argon2"
 ARGON2="$SRC/lib/argon2/argon2.c $SRC/lib/argon2/core.c $SRC/lib/argon2/encoding.c $SRC/lib/argon2/opt.c $SRC/lib/argon2/thread.c $SRC/lib/argon2/blake2/blake2b.c"
@@ -40,6 +41,7 @@ RWCORE="$BIN/core_nocsum"
 rm -rf "$RWCORE"; cp -r "$E4CORE" "$RWCORE"
 perl -0pi -e 's/if \(!fs->csum[^\n]*\)\n        return true;/return true;/g; s/fs->csum && (h->h_checksum|m->mmp_checksum|t->ob_checksum) !=/0 \&\& $1 !=/g; s/\(fs->csum \|\| fs->gdt_csum\) && gd->bg_checksum/0 \&\& gd->bg_checksum/g' "$RWCORE"/{csum,xattr,mmp,orphan,super}.c
 clang $CFLAGS -w -I"$RWCORE" -I"$E4HOST" -o "$BIN/fuzz_ext4rw" "$HERE/fuzz_ext4rw.c" "$E4HOST/os_host.c" "$RWCORE"/*.c -pthread
+clang $CFLAGS -fno-sanitize=alignment -I"$ROOT/btrfs/src" -o "$BIN/fuzz_btrfs" "$HERE/fuzz_btrfs.c" "$ROOT/btrfs/src/checkitem.c"
 clang -O1 -w -I"$E4CORE" -I"$E4HOST" -o "$BIN/e4walk" "$E4HOST"/*.c "$E4CORE"/*.c -pthread
 
 if [[ -z "$IMAGES" ]]; then
@@ -82,14 +84,19 @@ for o in "" "-O inline_data" "-O ^metadata_csum" "-t ext2" "-O ^has_journal" "-O
     truncate -s 1M "$img"
 done
 rm -rf "$E4SRC"
+# btrfs: tree blocks that the unit test has picked
+mkdir -p "$SEEDS/btrfs"
+cp "$IMAGES/../btrfs/seeds/"* "$SEEDS/btrfs/" 2>/dev/null || echo "(no seeds for fuzz_btrfs: run tests/unit/run_host_tests.sh first)"
 echo "$(ls "$SEEDS/header" | wc -l) header, $(ls "$SEEDS/unlock" | wc -l) unlock, $(ls "$SEEDS/json" | wc -l) JSON seeds"
 
 rc=0
 export E4_SEEDS="$OUT/ext4rw_images"
 export ASAN_OPTIONS="quarantine_size_mb=64${ASAN_OPTIONS:+:$ASAN_OPTIONS}" # less memory: others need it too
-for t in json header unlock ext4 ext4rw; do
+for t in json header unlock ext4 ext4rw btrfs; do
     echo "== fuzz_$t: $SECONDS_PER_TARGET s =="
-    if ! "$BIN/fuzz_$t" -max_total_time="$SECONDS_PER_TARGET" -timeout=20 -rss_limit_mb=1024 -max_len=1048576 \
+    opts=(-max_len=1048576)
+    [[ $t == btrfs ]] && opts=(-max_len=16384 -len_control=0) # (one tree block)
+    if ! "$BIN/fuzz_$t" -max_total_time="$SECONDS_PER_TARGET" -timeout=20 -rss_limit_mb=1024 "${opts[@]}" \
         -print_final_stats=1 -artifact_prefix="$OUT/crashes/${t}-" "$OUT/corpus_$t" "$SEEDS/$t" 2> "$OUT/fuzz_$t.log"; then
         echo "fuzz_$t FOUND A PROBLEM:" >&2
         grep -E 'ERROR|SUMMARY|runtime error|Test unit written' "$OUT/fuzz_$t.log" | head -20 >&2

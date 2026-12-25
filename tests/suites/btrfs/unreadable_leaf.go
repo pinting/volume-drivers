@@ -104,7 +104,6 @@ func fullLeaf(c *harness.Ctx, all []*leaf, kind string) *leaf {
 }
 
 func unreadableLeaf(c *harness.Ctx) {
-	dumps := c.Bugchecks()
 	const blocks, names = 1500, 900
 	a := newArray(c, "b22", "single", 1)
 	c.MustPS(fmt.Sprintf(`$ErrorActionPreference = 'Stop'
@@ -197,5 +196,4 @@ for ($i = 0; $i -lt %[4]d; $i++) { [IO.File]::WriteAllText(('%[1]s:\names\a file
 	check("in the end")
 	c.Detach(a.disk(0))
 	a.disks[0].Stop()
-	c.ExpectNoNewBugchecks(dumps)
 }

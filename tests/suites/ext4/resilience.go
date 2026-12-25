@@ -86,7 +86,6 @@ func testCorruptImages(c *harness.Ctx) {
 		id := fmt.Sprintf("e11r%d", round)
 		disk := wrapGPT(c, id, damaged, "8300")
 		origHash := imageHash(c, disk)
-		dumpsBefore := c.Bugchecks()
 
 		diskNum := c.Attach(id, disk, harness.DiskOpts{ReadOnly: true})
 		time.Sleep(10 * time.Second) // give provider time to probe all partitions
@@ -108,7 +107,6 @@ func testCorruptImages(c *harness.Ctx) {
 			}
 		}
 		c.Detach(id)
-		c.ExpectNoNewBugchecks(dumpsBefore)
 		expectImageUnchanged(c, disk, origHash, "E11 corrupted images")
 
 		os.Remove(disk)
@@ -183,7 +181,6 @@ func testRemoval(c *harness.Ctx) {
 	c.Expect(strings.Contains(c.PS(fmt.Sprintf("Test-Path %s:\\a.txt", letter), time.Minute).Stdout, "True"),
 		"E15: volume disappeared after vetoed removal")
 	c.G.Kill(holder)
-	time.Sleep(2 * time.Second)
 	ejectAndDetach(c, "e15")
 	verifyAllClean(c, disk, "E15 after safe removal", true)
 
@@ -308,7 +305,6 @@ for ($i = 0; $i -lt 30; $i++) {
 		c.MustPS(fmt.Sprintf(`[IO.File]::WriteAllText('%s:\after.txt', 'after')`, letter), time.Minute)
 
 		c.G.Kill(holder)
-		time.Sleep(2 * time.Second)
 		ejectAndDetach(c, "e15v")
 		img := singlePartition(c, disk, "E15")
 		expectClean(c, img, "E15 after a removal vetoed by another volume")

@@ -5,18 +5,20 @@ package harness
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime/debug"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
 	"volume-drivers.test/internal/common/image"
 	"volume-drivers.test/internal/common/report"
 	"volume-drivers.test/internal/targets/enc"
+	"volume-drivers.test/internal/targets/fs"
 )
 
 // Result records the outcome of one test instance.
@@ -53,8 +55,7 @@ func (c *Ctx) runDeferred() (problems []string) {
 	return problems
 }
 
-// cleanup restores the VM to an idle state, runs every registered encryption and file
-// system driver's leak/log checks, and returns any problems found.
+// cleanup unplugs the test's disks and has every driver checked for what it left behind.
 func (c *Ctx) cleanup() []string {
 	problems := c.runDeferred()
 	if err := c.VM.DetachAll(); err != nil {
@@ -63,18 +64,18 @@ func (c *Ctx) cleanup() []string {
 
 	var logs []string
 	for _, layer := range enc.All() {
-		logText, layerProblems := layer.Cleanup(c.G)
-		logs = append(logs, logText)
-		for _, p := range layerProblems {
-			// Windows' own RAW mounts after mounts that failed for want of memory (see enc.RawOnlyLinger)
-			if c.Test.LowResources && strings.HasPrefix(p, enc.RawOnlyLinger) {
-				report.Logf("known, Windows' doing under the low-resources simulation: %s", p)
-				continue
+		left := layer.Cleanup(c.G)
+		logs = append(logs, left.Log)
+		problems = append(problems, left.Problems...)
+		if left.Known != "" {
+			// (Windows' own RAW mounts, after mounts that failed for want of memory)
+			if !c.Test.LowResources {
+				problems = append(problems, left.Known)
 			}
-			problems = append(problems, p)
+			c.spoil(left.Known)
 		}
 	}
-	for _, drv := range c.Env.drivers() {
+	for _, drv := range fs.Drivers() {
 		logText, drvProblems := drv.Cleanup(c.G, c.ExpectDriverCorruption)
 		logs = append(logs, logText)
 		problems = append(problems, drvProblems...)
@@ -103,11 +104,6 @@ func (c *Ctx) stopCaches() (problems []string) {
 	return problems
 }
 
-// newDumps returns the crash dumps in the guest that aren't in before.
-func (c *Ctx) newDumps(before []string) []string {
-	return slices.DeleteFunc(c.Bugchecks(), func(d string) bool { return slices.Contains(before, d) })
-}
-
 // failure is what Fatalf, Expect and Must end a test with.
 type failure struct {
 	msg   string
@@ -134,34 +130,63 @@ func (c *Ctx) execute() (status, msg string) {
 	return "PASS", ""
 }
 
-// settle leaves the VM ready for the next test, whatever this one did to it, and returns what is
-// wrong: a VM that hangs, crashes since the test began, what the drivers left behind.
-func (c *Ctx) settle(dumpsBefore []string) (problems []string) {
-	m, down := c.VM, ""
-	if m.Hung() {
-		down = "QEMU hung (no QMP response)"
-	} else if !c.G.Wait(15 * time.Minute) {
-		down = "VM unreachable: " + m.Diagnose("unreachable")
-	}
-	if down != "" {
-		problems = append(problems, down)
-		if err := m.Recover(15 * time.Minute); err != nil {
-			c.lost = true
-			problems = append(problems, "recovering VM: "+err.Error())
-			return append(problems, c.stopCaches()...)
+// settle finds out what the test, however it ended, did to Windows, and cleans up. It returns what is wrong: a
+// crash, with the debugger's analysis; a hang; what the drivers left behind.
+func (c *Ctx) settle() (problems []string) {
+	m := c.VM
+	if err := m.Responds(time.Minute); err != nil {
+		c.spoil("Windows went down")
+		problems = append(problems, err.Error())
+		var analysis string
+		if len(m.Crashes()) > 0 {
+			analysis, err = m.Autopsy()
+		} else if m.Up() == nil { // it hangs
+			problems = append(problems, m.Diagnose("hang"))
+			analysis, err = m.CrashDump("!locks", "!stacks 2")
+		} else {
+			err = errors.New("no crash to look at")
 		}
+		if err != nil {
+			problems = append(problems, "no analysis: "+err.Error())
+		}
+		problems = append(problems, report.Tail(analysis, 6000))
+		_ = os.WriteFile(filepath.Join(c.Env.Work, "crash_"+filepath.Base(c.Work)+".txt"), []byte(analysis), 0o644)
+		_ = c.runDeferred() // (for what they do on the host: in the guest there's nothing to clean up any more)
+		return append(problems, c.stopCaches()...)
 	}
-
-	problems = append(problems, c.cleanup()...)
-	if fresh := c.newDumps(dumpsBefore); len(fresh) > 0 {
-		sort.Strings(fresh)
-		analysis := c.G.AnalyzeDump(strings.Fields(fresh[len(fresh)-1])[0])
-		problems = append(problems, fmt.Sprintf("BUGCHECK: %v\n%s", fresh, report.Tail(analysis, 4000)))
-	}
-	if resets := m.OwnResets(); len(resets) > 0 {
-		problems = append(problems, "Windows went down by itself during the test, or since the one before: "+strings.Join(resets, "; "))
+	problems = c.cleanup()
+	if crashes := m.Crashes(); len(crashes) > 0 {
+		problems = append(problems, "Windows crashed during the test: "+strings.Join(crashes, "; "))
 	}
 	return problems
+}
+
+// ready gives the test a Windows that is as it needs it.
+func (e *Env) ready(t *Test) error {
+	memory := max(t.Memory, DefaultMemory)
+	switch top := e.VM.Written(); {
+	case e.VM.Memory != memory:
+		e.VM.Memory = memory
+		e.spoil(fmt.Sprintf("this test needs %d MiB of memory", memory))
+	case top > maxTop:
+		e.spoil(fmt.Sprintf("%d MiB were written to C:", top>>20))
+	case e.VM.Up() != nil:
+		e.spoil(e.VM.Up().Error())
+	}
+	if p := e.profileOf(t); !reflect.DeepEqual(p, e.current) {
+		return e.Use(p)
+	}
+	if e.dirty == "" {
+		return nil
+	}
+	if e.OneWindows {
+		report.Logf("VM: a new Windows (%s)", e.dirty)
+	}
+	if err := e.VM.Fresh(); err != nil {
+		return err
+	}
+	e.dirty = ""
+	return nil
 }
 
 func (e *Env) runOne(inst Instance, label string) Result {
@@ -181,39 +206,52 @@ func (e *Env) runOne(inst Instance, label string) Result {
 		Seed: seed,
 		Work: filepath.Join(e.Work, "t", safeName(name)),
 	}
-	e.pruneFailedWork(6 << 30)
+	e.pruneFailedWork(minWork)
 	_ = os.RemoveAll(c.Work)
 	if err := os.MkdirAll(c.Work, 0o755); err != nil {
 		report.Logf("creating %s: %v", c.Work, err)
 	}
-	peakUsage := watchPeak(c.Work)
-	dumpsBefore := c.Bugchecks()
-
-	t0 := time.Now()
-	status, msg := c.execute()
-	if problems := c.settle(dumpsBefore); len(problems) > 0 {
+	t0, before := time.Now(), written()
+	status, msg := "ERROR", ""
+	peakUsage := e.watchUsage(c.Work)
+	if err := e.ready(inst.Test); err != nil {
+		msg = "starting the VM: " + err.Error()
+		e.spoil(msg)
+	} else {
+		status, msg = c.execute()
+	}
+	if problems := c.settle(); len(problems) > 0 {
 		if status == "PASS" {
 			status = "FAIL"
 		}
 		msg = strings.TrimSpace(msg + "\n" + strings.Join(problems, "\n"))
 	}
-	if len(e.VM.BootRecoveries) > 0 {
-		msg = strings.TrimSpace(msg + "\nboot recoveries (Windows Boot Manager, not our driver): " + strings.Join(e.VM.BootRecoveries, "; "))
-		e.VM.BootRecoveries = nil
+	if len(e.VM.Events) > 0 {
+		msg = strings.TrimSpace(msg + "\n" + strings.Join(e.VM.Events, "\n"))
+		e.VM.Events = nil
 	}
 
 	peak := peakUsage()
-	workNote := fmt.Sprintf("work peak %.0f MiB", float64(peak)/(1<<20))
+	note := fmt.Sprintf("%.0f MiB of test disks", float64(peak.work)/(1<<20))
 	if status == "PASS" {
 		_ = os.RemoveAll(c.Work)
 	} else {
-		workNote += ", kept in " + c.Work
+		note += " kept in " + c.Work
 	}
-	if f := freeBytes(e.Work); f >= 0 {
-		workNote += fmt.Sprintf(", %.1f GiB free", float64(f)/(1<<30))
+	note += fmt.Sprintf(", %d MiB on C:", peak.top>>20)
+	if n := written() - before; n > 256<<20 {
+		note += fmt.Sprintf(", %d MiB written to the host's SSDs", n>>20)
+	}
+	switch {
+	case status != "PASS":
+		e.spoil("the last test failed")
+	case inst.Test.Reboots:
+		e.spoil("the last test changed Windows")
+	case !e.OneWindows:
+		e.spoil("each test gets its own")
 	}
 	dt := time.Since(t0)
-	report.Logf("%s", strings.TrimSpace(fmt.Sprintf("===== %s: %s (%.0f s, %s)\n%s", name, status, dt.Seconds(), workNote, msg)))
+	report.Logf("%s", strings.TrimSpace(fmt.Sprintf("===== %s: %s (%.0f s, %s)\n%s", name, status, dt.Seconds(), note, msg)))
 
 	r := Result{
 		Test:    name,
@@ -222,7 +260,7 @@ func (e *Env) runOne(inst Instance, label string) Result {
 		Title:   inst.Test.Title,
 		Status:  status,
 		Seconds: int(dt.Seconds()),
-		WorkMiB: int(peak >> 20),
+		WorkMiB: int(peak.work >> 20),
 		Message: msg,
 	}
 	if inst.FS != nil {
@@ -236,21 +274,29 @@ func safeName(s string) string {
 }
 
 // RunInstances executes instances sequentially, persisting results.json after each one.
-func (e *Env) RunInstances(insts []Instance, o Options, prior []Result) []Result {
+func (e *Env) RunInstances(insts []Instance, o Options, prior []Result) ([]Result, error) {
 	results := prior
+	if len(insts) == 0 {
+		return results, nil
+	}
+	// (without Windows or the drivers there's no need to try them all)
+	if err := e.Use(e.profileOf(insts[0].Test)); err != nil {
+		return results, err
+	}
 	for _, inst := range insts {
+		if err := e.checkHost(); err != nil {
+			e.Stopped = err
+			report.Logf("stopping: %v", err)
+			break
+		}
 		r := e.runOne(inst, o.Label)
 		results = append(results, r)
 		e.saveResults(results)
 		if r.Status != "PASS" && !o.KeepGoing {
 			break
 		}
-		if e.lost {
-			report.Logf("the VM can't be brought back: stopping")
-			break
-		}
 	}
-	return results
+	return results, nil
 }
 
 func (e *Env) saveResults(results []Result) {

@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"testing"
 
+	"volume-drivers.test/internal/common/image"
 	"volume-drivers.test/internal/targets/fs/ext4img"
 )
 
@@ -55,6 +56,26 @@ func e4walk(t *testing.T) string {
 		t.Fatal(toolErr)
 	}
 	return toolPath
+}
+
+// sources is a directory for source trees.
+func sources(t *testing.T) string {
+	t.Helper()
+	dir, err := ext4img.SourceRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}
+
+// needsMemory skips a test that writes tens of gigabytes of images, unless they are in memory (the host's, or the
+// graphics card's) and not on an SSD.
+func needsMemory(t *testing.T) {
+	t.Helper()
+	if ok, what := image.InMemory(os.TempDir()); !ok && os.Getenv("CRASH_TEST_ON_DISK") == "" {
+		t.Skipf("%s is on a disk (%s): point TMPDIR at a tmpfs (or set CRASH_TEST_ON_DISK=1)", os.TempDir(), what)
+	}
 }
 
 func run(t *testing.T, name string, args ...string) string {

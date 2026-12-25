@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # Copyright (C) 2026 Dénes Tornyi
 # Host-side unit tests: crypto engine KATs/oracle vectors and libluks against real
-# cryptsetup-made images.
+# cryptsetup-made images; WinBtrfsFork's checks of metadata against real file systems.
 #
-# Needs: gcc, go, cryptsetup, mkfs.{ntfs,exfat,vfat,ext4}, sgdisk, sfdisk. The inputs (vectors,
+# Needs: gcc, go, cryptsetup, mkfs.{ntfs,exfat,vfat,ext4,btrfs}, sgdisk, sfdisk. The inputs (vectors,
 # images) come from tests/cmd/unitgen.
 set -euo pipefail
 
@@ -65,5 +65,26 @@ uuid=$(cryptsetup luksUUID "$F/luks" | tr -d -)
 "$BIN_DIR/luks_foreign_test" 4096 - found "$F"/gpt "$F"/mbr
 "$BIN_DIR/luks_foreign_test" 512 "$uuid" clean "$F"/luks "$F"/zero "$F"/random
 "$BIN_DIR/luks_foreign_test" random
+
+echo "== WinBtrfsFork's checks of metadata: nothing that mkfs.btrfs makes is refused =="
+B="$WORK/btrfs"
+rm -rf "$B"; mkdir -p "$B/src/d" "$B/seeds"
+for i in $(seq 1 200); do echo "$i" > "$B/src/d/a file with a longer name $i"; done
+head -c 3M /dev/urandom > "$B/src/random"; seq 1 300000 > "$B/src/text"; truncate -s 5M "$B/src/hole"
+ln "$B/src/text" "$B/src/hard"; ln -s text "$B/src/soft"; setfattr -n user.x -v y "$B/src/text" 2>/dev/null || true
+gcc -O2 -g -Wall -fsanitize=address,undefined -fno-sanitize=alignment -I"$HERE/../../btrfs/src" \
+    -o "$BIN_DIR/btrfs_items_test" "$HERE/btrfs_items_test.c" "$HERE/../../btrfs/src/checkitem.c"
+n=0
+for o in "-m dup" "-m single -d raid0" "-m raid1 -d raid1" "-m raid1c3 -d raid1c4" "-m raid10 -d raid10" "-m raid5 -d raid5" \
+         "-m raid6 -d raid6" "-n 4096" "-n 65536" "--mixed" "--compress zstd" "--csum xxhash" "-O block-group-tree" "-O ^no-holes"; do
+    n=$((n + 1))
+    disks=("$B/$n.1")
+    src=(-r "$B/src")
+    [[ $o == *raid* ]] && { disks+=("$B/$n.2" "$B/$n.3" "$B/$n.4"); src=(); } # (files only fit on one device)
+    truncate -s 300M "${disks[@]}"
+    mkfs.btrfs -q -f $o "${src[@]}" "${disks[@]}" >"$B/mkfs.log" 2>&1 || { echo "mkfs.btrfs $o:"; cat "$B/mkfs.log"; exit 1; }
+    "$BIN_DIR/btrfs_items_test" --seeds "$B/seeds" "${disks[0]}"
+    rm -f "${disks[@]}"
+done
 
 echo "host tests passed; work directory: $WORK"

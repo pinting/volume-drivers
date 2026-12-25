@@ -17,15 +17,9 @@ const (
 	stdPass = "WlTest-12345!"
 )
 
-// StandardUser makes the standard user (allowed in over WinRM) and returns its session.
+// StandardUser makes the standard user and returns its session.
 func (c *Ctx) StandardUser() *vm.Guest {
-	c.PS(fmt.Sprintf("net user %s '%s' /add /y 2>&1 | Out-Null; net localgroup 'Remote Management Users' %s /add 2>&1 | Out-Null",
-		stdUser, stdPass, stdUser), 2*time.Minute)
-	// WinRM's root SDDL in this VM only admits administrators: let Remote Management Users
-	// in, as Enable-PSRemoting does
-	c.PS(`$s = (Get-Item WSMan:\localhost\Service\RootSDDL).Value; `+
-		`if ($s -notmatch ';;;RM\)') { Set-Item WSMan:\localhost\Service\RootSDDL -Value ($s -replace 'S:P', '(A;;GXGR;;;RM)S:P') -Force }`,
-		2*time.Minute)
+	c.PS(fmt.Sprintf("net user %s '%s' /add /y 2>&1 | Out-Null", stdUser, stdPass), 2*time.Minute)
 	c.Defer(func() { c.PS("net user "+stdUser+" /delete", time.Minute) })
 	u := c.G.As(stdUser, stdPass)
 	r, err := u.PS("whoami; ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent())"+

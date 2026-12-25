@@ -4,175 +4,53 @@
 package vm
 
 import (
-	"archive/zip"
-	"encoding/base64"
-	"fmt"
-	"io"
-	"io/fs"
-	"net"
-	"net/http"
-	"os"
+	"bytes"
 	"path/filepath"
 	"strings"
-	"sync"
-	"time"
-
-	"volume-drivers.test/internal/common/image"
-	"volume-drivers.test/internal/common/report"
+	"unicode/utf16"
 )
-
-// Files go to the guest over HTTP: the guest fetches them from QEMU's user-network host
-// address (10.0.2.2), which reaches the host's loopback interface.
-
-type fileServer struct {
-	mu    sync.Mutex
-	files map[string]string // URL name -> host path
-	port  int
-}
-
-var (
-	serverOnce sync.Once
-	server     *fileServer
-	serverErr  error
-)
-
-func files() (*fileServer, error) {
-	serverOnce.Do(func() {
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			serverErr = err
-			return
-		}
-		server = &fileServer{files: map[string]string{}, port: ln.Addr().(*net.TCPAddr).Port}
-		go func() { _ = http.Serve(ln, server) }()
-	})
-	return server, serverErr
-}
-
-func (s *fileServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	s.mu.Lock()
-	p, ok := s.files[strings.TrimPrefix(r.URL.Path, "/")]
-	s.mu.Unlock()
-	if !ok {
-		http.NotFound(w, r)
-		return
-	}
-	http.ServeFile(w, r, p)
-}
-
-func (s *fileServer) offer(path string) string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	name := fmt.Sprintf("f%d_%s", len(s.files), filepath.Base(path))
-	s.files[name] = path
-	return fmt.Sprintf("http://10.0.2.2:%d/%s", s.port, name)
-}
 
 // Push copies host files into a guest directory, checking their hashes there.
 func (g *Guest) Push(dest string, paths ...string) error {
-	s, err := files()
-	if err != nil {
-		return err
-	}
-	lines := []string{fmt.Sprintf("New-Item -ItemType Directory -Force %s | Out-Null", Quote(dest)), "$ErrorActionPreference='Stop'"}
 	for _, p := range paths {
-		h, err := image.FileSHA256(p)
-		if err != nil {
+		if err := g.m.agent().PutFile(p, dest+`\`+filepath.Base(p)); err != nil {
 			return err
 		}
-		name := filepath.Base(p)
-		part := dest + `\` + name + ".part"
-		lines = append(lines,
-			fmt.Sprintf("Invoke-WebRequest -UseBasicParsing -Uri '%s' -OutFile %s", s.offer(p), Quote(part)),
-			fmt.Sprintf("if ((Get-FileHash %s -Algorithm SHA256).Hash -ne '%s') { throw 'hash mismatch: %s' }", Quote(part), strings.ToUpper(h), name),
-			fmt.Sprintf("Move-Item -Force %s %s", Quote(part), Quote(dest+`\`+name)))
 	}
-	_, err = g.MustPS(strings.Join(lines, "\n"), 30*time.Minute)
-	return err
+	return nil
 }
 
-// PushTree replaces a guest directory with a copy of a host directory tree (sent as a zip).
-func (g *Guest) PushTree(root, dest string) error {
-	s, err := files()
-	if err != nil {
-		return err
-	}
-	z, err := os.CreateTemp("", "wltree-*.zip")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(z.Name())
-	if err := zipTree(z, root); err != nil {
-		z.Close()
-		return err
-	}
-	if err := z.Close(); err != nil {
-		return err
-	}
-	_, err = g.MustPS(fmt.Sprintf("$ErrorActionPreference='Stop'\n"+
-		"Remove-Item -Recurse -Force %[2]s -ErrorAction SilentlyContinue\n"+
-		"Invoke-WebRequest -UseBasicParsing -Uri '%[1]s' -OutFile 'C:\\wltree.zip'\n"+
-		"Add-Type -AssemblyName System.IO.Compression.FileSystem\n"+
-		"[IO.Compression.ZipFile]::ExtractToDirectory('C:\\wltree.zip', %[2]s)\n"+
-		"Remove-Item 'C:\\wltree.zip'", s.offer(z.Name()), Quote(dest)), 30*time.Minute)
-	return err
-}
+// PushTree replaces a guest directory with a copy of a host directory tree.
+func (g *Guest) PushTree(root, dest string) error { return g.m.agent().PutTree(root, dest) }
 
-func zipTree(w io.Writer, root string) error {
-	zw := zip.NewWriter(w)
-	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		rel, _ := filepath.Rel(root, p)
-		h := &zip.FileHeader{Name: filepath.ToSlash(rel), Method: zip.Deflate}
-		h.SetMode(0o644)
-		h.Flags |= 0x800 // UTF-8 names
-		f, err := zw.CreateHeader(h)
-		if err != nil {
-			return err
-		}
-		in, err := os.Open(p)
-		if err != nil {
-			return err
-		}
-		defer in.Close()
-		_, err = io.Copy(f, in)
-		return err
-	})
-	if err != nil {
-		return err
-	}
-	return zw.Close()
-}
-
-// Fetch reads a guest file (in base64 over WinRM, 8 MiB at a time: for results, not
-// for bulk data).
+// Fetch reads a guest file.
 func (g *Guest) Fetch(path string) ([]byte, error) {
-	var out []byte
-	for off := int64(0); ; {
-		r, err := g.PS(fmt.Sprintf("$f = [IO.File]::Open(%s, 'Open', 'Read', 'ReadWrite, Delete')\n"+
-			"$b = New-Object byte[] 8388608; [void]$f.Seek(%d, 'Begin'); $n = $f.Read($b, 0, $b.Length); $f.Close()\n"+
-			"\"N=$n\"; [Convert]::ToBase64String($b, 0, $n)", Quote(path), off), 10*time.Minute)
-		if err != nil {
-			return nil, err
-		}
-		if r.Code != 0 {
-			return nil, fmt.Errorf("reading %s: %s", path, strings.TrimSpace(r.Stderr))
-		}
-		lines := strings.SplitN(strings.TrimSpace(r.Stdout), "\n", 2)
-		var n int64
-		if _, err := fmt.Sscanf(strings.TrimSpace(lines[0]), "N=%d", &n); err != nil {
-			return nil, fmt.Errorf("reading %s: %q", path, report.Head(r.Stdout, 300))
-		}
-		if n == 0 {
-			return out, nil
-		}
-		b, err := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(lines[1]), ""))
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, b...)
-		off += n
+	var b bytes.Buffer
+	err := g.m.agent().GetFile(path, &b)
+	return b.Bytes(), err
+}
+
+// Text returns a guest text file's content ("" if there is none, or it can't be read).
+func (g *Guest) Text(path string) string {
+	b, err := g.Fetch(path)
+	if err != nil {
+		return ""
 	}
+	return decodeText(b)
+}
+
+// decodeText turns the bytes of a text file into a string: UTF-16 with a byte order mark, as PowerShell's
+// redirections write it, or UTF-8.
+func decodeText(b []byte) string {
+	switch {
+	case bytes.HasPrefix(b, []byte{0xff, 0xfe}):
+		u := make([]uint16, (len(b)-2)/2)
+		for i := range u {
+			u[i] = uint16(b[2+2*i]) | uint16(b[3+2*i])<<8
+		}
+		return string(utf16.Decode(u))
+	case bytes.HasPrefix(b, []byte{0xef, 0xbb, 0xbf}):
+		b = b[3:]
+	}
+	return strings.ToValidUTF8(string(b), "�")
 }

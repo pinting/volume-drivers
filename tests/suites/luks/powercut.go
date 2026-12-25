@@ -38,7 +38,7 @@ func powerCut(c *harness.Ctx) {
 		pid := c.Spawn(c.Tool("blktest.exe")+" "+b.Args(), c.Tool("l6_out.txt"))
 		time.Sleep(delay)
 		c.Expect(c.G.Alive(pid), "blktest stopped before the power cut:\n%s", report.Tail(c.Text(c.Tool("l6_out.txt")), 1500))
-		res, err := c.VM.PowerCut([]*nbdcache.Server{cd}, seed, 0.5, 15*time.Minute)
+		res, err := c.VM.PowerCut([]*nbdcache.Server{cd}, seed, 0.5)
 		c.Must(err, "power cut")
 		c.Logf("power cut %d: %v", rnd, res)
 		c.Expect(res[0].Applied+res[0].Dropped > 0, "power cut %d found no unflushed writes to lose: %v", rnd, res)
