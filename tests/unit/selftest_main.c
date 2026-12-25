@@ -1,34 +1,25 @@
-/* SPDX-License-Identifier: LGPL-2.1-or-later
- * Copyright (C) 2026 Dénes Tornyi */
+// SPDX-License-Identifier: LGPL-2.1-or-later
+// Copyright (C) 2026 Dénes Tornyi
 
-// Host check of the driver's crypto self-test (software and AES-NI paths).
+// The driver's crypto self-test (software and AES-NI paths) on the host.
+
+#include "check.h"
 #include "luks_crypto.h"
-#include <stdio.h>
-#include <stdlib.h>
+
+static void check_selftest(bool hardware) {
+    static uint8_t scratch[LUKS_SELFTEST_SCRATCH];
+    luks_crypto_ctx context;
+    int result = luks_crypto_selftest(hardware, scratch, &context);
+
+    CHECK(!result, "the self-test with %s: %d", hardware ? "AES-NI" : "software", result);
+}
 
 int main(void) {
-    static uint8_t scratch[LUKS_SELFTEST_SCRATCH];
-    luks_crypto_ctx ctx;
-    int r;
-
     luks_crypto_detect_cpu();
+    check_selftest(false);
 
-    r = luks_crypto_selftest(false, scratch, &ctx);
+    if (luks_crypto_have_hw())
+        check_selftest(true);
 
-    printf("selftest sw: %s (%d)\n", r ? "FAIL" : "ok", r);
-
-    if (r)
-        return 1;
-
-    if (luks_crypto_have_hw()) {
-        r = luks_crypto_selftest(true, scratch, &ctx);
-
-        printf("selftest aes-ni: %s (%d)\n", r ? "FAIL" : "ok", r);
-
-        if (r)
-            return 1;
-    } else
-        printf("selftest aes-ni: no AES-NI on this CPU\n");
-
-    return 0;
+    return finish("crypto self-test");
 }

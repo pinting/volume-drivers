@@ -1,95 +1,96 @@
-/* SPDX-License-Identifier: LGPL-2.1-or-later
- * Copyright (C) 2026 Dénes Tornyi */
+// SPDX-License-Identifier: LGPL-2.1-or-later
+// Copyright (C) 2026 Dénes Tornyi
 
-/* luks_foreign_signature: real images made by mkfs/sgdisk/sfdisk/cryptsetup must be caught,
- * a copy of the container's own header must not, and random data (ciphertext) never is.
- *
- *   luks_foreign_test <sector> <uuid-hex|-> found|clean <image>...
- */
+// luks_foreign_signature: real images made by mkfs, sgdisk, sfdisk and cryptsetup must be caught, a copy of the
+// container's own header must not, and random data (ciphertext) never is.
+//
+//   luks_foreign_test SECTOR UUID|- found|clean IMAGE...
+//   luks_foreign_test random
 
-#include "luks_foreign.h"
-#include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
 
-static unsigned long long xs = 0x9e3779b97f4a7c15ull;
+#include "check.h"
+#include "luks_foreign.h"
 
-static uint64_t next(void) {
-    xs ^= xs << 13;
-    xs ^= xs >> 7;
-    xs ^= xs << 17;
+#define STARTS 1000000
 
-    return xs;
+static uint8_t start[LUKS_FOREIGN_PROBE_BYTES]; // of a device
+
+static uint64_t get_random(void) {
+    static uint64_t state = 0x9e3779b97f4a7c15ull;
+
+    state ^= state << 13;
+    state ^= state >> 7;
+    state ^= state << 17;
+
+    return state;
+}
+
+static void fill_range(size_t from, size_t to) {
+    for (; from < to; from += 8) {
+        uint64_t number = get_random();
+
+        memcpy(start + from, &number, sizeof(number));
+    }
+}
+
+static void check_random(void) {
+    static const uint8_t uuid[16];
+
+    for (int i = 0; i < STARTS; i++) {
+        const char* found;
+
+        // (only where a signature is looked for)
+        fill_range(0, 8192);
+        fill_range(65536, sizeof(start));
+
+        found = luks_foreign_signature(start, sizeof(start), i & 1 ? 4096 : 512, 1ull << 34, uuid);
+
+        CHECK(!found, "random start %d taken for %s", i, found);
+    }
+}
+
+static void check_image(const char* path, unsigned sector_size, const uint8_t* uuid, bool expected) {
+    FILE* file = fopen(path, "rb");
+    const char* found;
+    size_t size;
+
+    if (!file) {
+        perror(path);
+        exit(2);
+    }
+
+    size = fread(start, 1, sizeof(start), file);
+
+    fseeko(file, 0, SEEK_END);
+
+    found = luks_foreign_signature(start, size, sector_size, (uint64_t)ftello(file), uuid);
+
+    fclose(file);
+    printf("%s: %s\n", path, found ? found : "nothing found");
+    CHECK(!!found == expected, "%s: %s", path, found ? "refused" : "not refused");
 }
 
 int main(int argc, char** argv) {
     uint8_t uuid[16] = { 0 };
-    static uint8_t buf[LUKS_FOREIGN_PROBE_BYTES];
-    unsigned sector;
-    int bad = 0;
 
     if (argc == 2 && !strcmp(argv[1], "random")) {
-        // a million random device starts at both sector sizes: ciphertext must never be refused
-        for (long i = 0; i < 1000000; i++) {
-            // (only where a signature is looked for)
-            for (size_t k = 0; k < sizeof(buf); k = k + 8 == 8192 ? 65536 : k + 8) {
-                uint64_t v = next();
+        check_random();
 
-                memcpy(buf + k, &v, 8);
-            }
-
-            const char* w = luks_foreign_signature(buf, sizeof(buf), i & 1 ? 4096 : 512, 1ull << 34, uuid);
-
-            if (w) {
-                printf("random start %ld taken for %s\n", i, w);
-
-                bad++;
-            }
-        }
-
-        printf("random: %d false refusals in 1000000\n", bad);
-
-        return bad ? 1 : 0;
+        return finish("random device starts");
     }
 
-    if (argc < 5)
-        return 2;
+    if (argc < 5) {
+        fprintf(stderr, "usage: see luks_foreign_test.c\n");
 
-    sector = (unsigned)atoi(argv[1]);
+        return 2;
+    }
 
     if (strcmp(argv[2], "-"))
-        for (int i = 0; i < 16; i++)
-            sscanf(argv[2] + 2 * i, "%2hhx", &uuid[i]);
+        parse_hex(argv[2], uuid, sizeof(uuid));
 
-    for (int a = 4; a < argc; a++) {
-        FILE* f = fopen(argv[a], "rb");
-        size_t n;
-        long long size;
-        const char* w;
+    for (int i = 4; i < argc; i++)
+        check_image(argv[i], (unsigned)atoi(argv[1]), uuid, !strcmp(argv[3], "found"));
 
-        if (!f) {
-            perror(argv[a]);
-
-            return 2;
-        }
-
-        n = fread(buf, 1, sizeof(buf), f);
-
-        fseek(f, 0, SEEK_END);
-
-        size = ftell(f);
-
-        fclose(f);
-
-        w = luks_foreign_signature(buf, n, sector, (uint64_t)size, uuid);
-
-        if (!strcmp(argv[3], "found") ? !w : !!w) {
-            printf("%s: %s, expected %s  <-- WRONG\n", argv[a], w ? w : "nothing found", argv[3]);
-
-            bad++;
-        } else
-            printf("%s: %s\n", argv[a], w ? w : "nothing found");
-    }
-
-    return bad ? 1 : 0;
+    return finish("foreign signatures");
 }
