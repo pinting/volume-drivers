@@ -34,6 +34,7 @@ func testXattrs(c *harness.Ctx) {
 		"create shared1 644",
 		"create shared2 644",
 		"create odd 644",
+		"create locked 644",
 		"setxattr shared1 user.same 200 11",
 		"setxattr shared2 user.same 200 11",
 		"commit",
@@ -44,10 +45,18 @@ func testXattrs(c *harness.Ctx) {
 	// Only links and devices keep their streams there: a volume that has this is damaged, but e2fsck doesn't mind.
 	changeWithDebugfs(c, part.image, "ea_set /odd trusted.DosStream.odd:$DATA x")
 
+	// (the format's version, then what is no descriptor)
+	rights := c.Path("e7_rights.bin")
+
+	c.Must(os.WriteFile(rights, append([]byte{1, 0, 1, 0, 0, 0, 2, 0}, make([]byte, 60)...), 0o644), "writing %s", rights)
+	changeWithDebugfs(c, part.image, "ea_set -f "+rights+" /locked security.NTACL")
+	os.Remove(rights)
+
 	d := attachDisk(c, "e7", "E7 xattrs", part, harness.DiskOpts{NVMe: true})
 
 	d.runTool("XATTRS_OK", `xattrs {{l}}:\ big`, 5*time.Minute)
 	overwriteOddFile(c, d)
+	repairRights(c, d)
 	d.finish(d.readTree())
 }
 
@@ -59,6 +68,20 @@ func overwriteOddFile(c *harness.Ctx, d *testDisk) {
 (Get-Item -LiteralPath '{{l}}:\odd' -Stream *).Stream -join ' '`, time.Minute))
 
 	c.Expect(streams == ":$DATA", "the file with a stream in the wrong namespace has these streams: %s", streams)
+}
+
+// repairRights checks that an administrator can give a file other access rights if those on the disk are damaged: once
+// nobody could do anything with it any more.
+func repairRights(c *harness.Ctx, d *testDisk) {
+	got := strings.TrimSpace(d.mustRunPS(`
+$f = '{{l}}:\locked'
+$before = (Get-Acl -LiteralPath $f).Access.Count
+icacls $f /grant 'Users:(R)' | Out-Null
+"$before $((Get-Acl -LiteralPath $f).Access.Count)"
+[IO.File]::Delete($f)
+Test-Path -LiteralPath $f`, time.Minute))
+
+	c.Expect(strings.Join(strings.Fields(got), " ") == "1 2 False", "a file with damaged access rights: %s", got)
 }
 
 // shareXattrBlock gives shared2 the block of attributes that shared1 has.

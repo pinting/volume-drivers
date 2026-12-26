@@ -81,6 +81,7 @@ static const check checks[] = {
     { "a write to a deleted link", L"posix", check_write_to_a_deleted_link },
     { "requests of who may write data", L"posix", check_who_may_write_data },
     { "the effective access", L"acl", check_effective_access },
+    { "wrong security descriptors", L"acl", check_wrong_descriptors },
     { "an unbuffered write to a mapped file", NULL, check_unbuffered_write_to_a_mapped_file },
     { "the list of a file's names", L"linknames", check_list_of_names },
     { "sharing with who has it mapped", NULL, check_sharing_with_who_has_it_mapped },

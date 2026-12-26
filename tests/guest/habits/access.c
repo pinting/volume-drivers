@@ -307,3 +307,76 @@ void check_effective_access(void) {
 
     allow_everybody(L"to be read");
 }
+
+NTSTATUS NTAPI NtSetSecurityObject(HANDLE, SECURITY_INFORMATION, PSECURITY_DESCRIPTOR);
+
+#define BAD_ACL ((NTSTATUS)0xC0000077) // STATUS_INVALID_ACL
+#define BAD_SID ((NTSTATUS)0xC0000078) // STATUS_INVALID_SID
+#define BAD_DESCRIPTOR ((NTSTATUS)0xC0000079) // STATUS_INVALID_SECURITY_DESCR
+#ifndef STATUS_INVALID_OWNER
+#define STATUS_INVALID_OWNER ((NTSTATUS)0xC000005A)
+#endif
+
+typedef struct {
+    SECURITY_DESCRIPTOR_RELATIVE sd;
+    SID owner, group;
+    ACL acl;
+    ACCESS_ALLOWED_ACE ace; // with the SID's first part
+} small_descriptor;
+
+// Descriptors with a SID that isn't one: whoever may set them can, or can't, but the file has to be usable afterwards.
+void check_wrong_descriptors(void) {
+    static const struct {
+        const char* what;
+        size_t at;     // of a byte
+        BYTE value;    // that it gets
+        SECURITY_INFORMATION info;
+        NTSTATUS want;
+    } wrong[] = {
+        { "nothing wrong", offsetof(small_descriptor, group.Revision), 1, 6, 0 },
+        { "the owner's revision", offsetof(small_descriptor, owner.Revision), 0xb1, 1, STATUS_INVALID_OWNER },
+        { "the group's revision", offsetof(small_descriptor, group.Revision), 0xb1, 2, BAD_DESCRIPTOR },
+        { "the group's length", offsetof(small_descriptor, group.SubAuthorityCount), 200, 2, BAD_SID },
+        { "an entry's revision", offsetof(small_descriptor, ace.SidStart), 0xb1, 4, BAD_ACL },
+        { "an entry's length", offsetof(small_descriptor, ace.Header.AceSize), 7, 4, BAD_ACL },
+        { "the list's length", offsetof(small_descriptor, acl.AclSize), 3, 4, BAD_ACL },
+        { "the list's revision", offsetof(small_descriptor, acl.AclRevision), 9, 4, BAD_ACL },
+    };
+    static const SID everyone = { SID_REVISION, 1, { SECURITY_WORLD_SID_AUTHORITY }, { SECURITY_WORLD_RID } };
+
+    for (size_t i = 0; i < ARRAYSIZE(wrong); i++) {
+        BYTE bytes[sizeof(small_descriptor) + 64] = { 0 }, now[1024];
+        small_descriptor* d = (small_descriptor*)bytes;
+        DWORD len;
+
+        make_file(L"wrong rights", "");
+        d->sd.Revision = SECURITY_DESCRIPTOR_REVISION;
+        d->sd.Control = SE_SELF_RELATIVE | SE_DACL_PRESENT;
+        d->sd.Owner = offsetof(small_descriptor, owner);
+        d->sd.Group = offsetof(small_descriptor, group);
+        d->sd.Dacl = offsetof(small_descriptor, acl);
+        d->owner = d->group = everyone;
+        d->acl.AclRevision = ACL_REVISION;
+        d->acl.AclSize = sizeof(ACL) + offsetof(ACCESS_ALLOWED_ACE, SidStart) + sizeof(SID);
+        d->acl.AceCount = 1;
+        d->ace.Header.AceType = ACCESS_ALLOWED_ACE_TYPE;
+        d->ace.Header.AceSize = offsetof(ACCESS_ALLOWED_ACE, SidStart) + sizeof(SID);
+        d->ace.Mask = FILE_ALL_ACCESS;
+        memcpy(&d->ace.SidStart, &everyone, sizeof(everyone));
+        bytes[wrong[i].at] = wrong[i].value;
+
+        HANDLE h = open_file(L"wrong rights", READ_CONTROL | WRITE_DAC | WRITE_OWNER, SHARE_ALL, OPEN_EXISTING, 0);
+        NTSTATUS status = NtSetSecurityObject(h, wrong[i].info, bytes);
+
+        CloseHandle(h);
+
+        if (status != wrong[i].want)
+            report("%s: %lx instead of %lx", wrong[i].what, status, wrong[i].want);
+
+        if (!GetFileSecurityW(get_path(L"wrong rights"), 7, now, sizeof(now), &len))
+            report("%s: reading the rights then: error %lu", wrong[i].what, GetLastError());
+
+        if (!DeleteFileW(get_path(L"wrong rights")))
+            report("%s: deleting the file then: error %lu", wrong[i].what, GetLastError());
+    }
+}

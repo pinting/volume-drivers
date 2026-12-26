@@ -69,11 +69,14 @@ const deleteUsers = `
 foreach ($i in Get-ChildItem -Force '{{l}}:\' | Where-Object Name -notin 'kept', 'System Volume Information', '$RECYCLE.BIN') {
     takeown /f $i.FullName /r /d y 2>&1 | Out-Null
     takeown /f $i.FullName 2>&1 | Out-Null
-    icacls $i.FullName /reset /t /c /l /q 2>&1 | Out-Null
+    $said = @(icacls $i.FullName /reset /t /c /l /q 2>&1 | Select-Object -Last 5)
     attrib -r -s -h $i.FullName /l 2>&1 | Out-Null
     attrib -r -s -h "$($i.FullName)\*" /s /d /l 2>&1 | Out-Null
-    if ($i.Attributes -band 16) { cmd /c rmdir /s /q $i.FullName 2>&1 | Out-Null } else { cmd /c del /f /q /a $i.FullName 2>&1 | Out-Null }
-    if ($i.Attributes -band 16 -and (Test-Path -LiteralPath $i.FullName)) { & '{{anyreq}}' remove $i.FullName }
+    if ($i.Attributes -band 16) { $said += cmd /c rmdir /s /q $i.FullName 2>&1 | Select-Object -First 9 } else { cmd /c del /f /q /a $i.FullName 2>&1 | Out-Null }
+    if ($i.Attributes -band 16 -and (Test-Path -LiteralPath $i.FullName)) {
+        $lost = & '{{anyreq}}' remove $i.FullName
+        if (Test-Path -LiteralPath $i.FullName) { $said; $lost }
+    }
 }
 Get-ChildItem -Force -Name '{{l}}:\' | Where-Object { $_ -notin 'kept', 'System Volume Information', '$RECYCLE.BIN' }`
 

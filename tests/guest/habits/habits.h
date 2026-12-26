@@ -127,6 +127,7 @@ void check_rights_from_elsewhere(void);
 void check_emptied_without_the_right(void);
 void check_restored_from_a_backup(void);
 void check_effective_access(void);
+void check_wrong_descriptors(void);
 void check_volume_of_a_folder(void);
 void check_renamed_through_another_handle(void);
 void check_folder_into_itself(void);
