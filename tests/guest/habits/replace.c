@@ -160,7 +160,7 @@ static void check_new_name(const name_request* request, int names) {
     NtQueryInformationFile(h, &iosb, out, sizeof(out), NT_LINKS);
     NtQueryInformationFile(h, &iosb, out, sizeof(out), NT_LINK_IDS);
 
-    status = set_name(h, request->class, request->name);
+    status = set_name(h, request->class, request->name, false);
 
     // with a name left it's still a file, so it can have one more
     if (request->class == NT_LINK && names == 2) {
@@ -240,7 +240,51 @@ void check_deleted_by_both_names(void) {
     if (!has_at(two, 100000, "more", 4))
         report("what was written after that isn't there");
 
+    set_size(two, 5);
+    set_size(two, 5000);
+
+    if (!has_at(two, 0, "still\0\0", 7))
+        report("it was cut to 5 bytes, but holds something else");
+
     CloseHandle(two);
+}
+
+// A link that replaces a name of the same file changes nothing, also when the name the file was opened by is gone.
+void check_link_over_its_own_name(void) {
+    for (int gone = 0; gone < 2; gone++) {
+        BY_HANDLE_FILE_INFORMATION info = { 0 };
+        NTSTATUS status;
+        HANDLE h;
+
+        make_file(L"opened by", "still here");
+
+        if (!CreateHardLinkW(get_path(L"replaced"), get_path(L"opened by"), NULL)) {
+            DeleteFileW(get_path(L"opened by"));
+
+            return; // there are no links here
+        }
+
+        h = open_file(L"opened by", GENERIC_READ | DELETE, SHARE_ALL, OPEN_EXISTING, 0);
+
+        if (gone && !DeleteFileW(get_path(L"opened by")))
+            report("deleting the name it's open by: error %lu", GetLastError());
+
+        status = set_name(h, NT_LINK, L"replaced", true);
+
+        if (status < 0)
+            report("linking it (%d): %08lx", gone, status);
+
+        if (!GetFileInformationByHandle(h, &info) || info.nNumberOfLinks != (gone ? 1 : 2))
+            report("%lu links (%d)", info.nNumberOfLinks, gone);
+
+        CloseHandle(h);
+
+        if (!has_content(L"replaced", "still here"))
+            report("its contents are gone (%d)", gone);
+
+        DeleteFileW(get_path(L"opened by"));
+        DeleteFileW(get_path(L"replaced"));
+    }
 }
 
 // Who has a file open and lets nobody write to it keeps its contents, also from those who empty it as they open it.

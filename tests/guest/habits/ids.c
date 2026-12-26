@@ -115,3 +115,52 @@ void check_ids_in_a_listing(void) {
 
     CloseHandle(h);
 }
+
+static void open_by_short_id(HANDLE hint, LARGE_INTEGER id, const char* by) {
+    FILE_ID_DESCRIPTOR fid = { .dwSize = sizeof(fid), .Type = FileIdType, .FileId = id };
+    HANDLE h = OpenFileById(hint, &fid, GENERIC_READ, SHARE_ALL, NULL, 0);
+    char data[8] = "";
+    DWORD read;
+
+    if (h == INVALID_HANDLE_VALUE) {
+        report("by a handle of %s: error %lu", by, GetLastError());
+
+        return;
+    }
+
+    if (!ReadFile(h, data, sizeof(data), &read, NULL) || read != 5 || memcmp(data, "short", 5))
+        report("by a handle of %s: another file", by);
+
+    CloseHandle(h);
+}
+
+// A file is found by its ID of 8 bytes, whether the handle that says on which volume is of the file, a folder or the
+// volume itself.
+void check_ids_of_8_bytes(void) {
+    wchar_t name[] = L"\\\\.\\X:";
+    BY_HANDLE_FILE_INFORMATION info;
+    HANDLE file, folder, volume;
+    LARGE_INTEGER id;
+
+    make_file(L"short", "short");
+    CreateDirectoryW(get_path(L"beside"), NULL);
+
+    name[4] = get_path(L"short")[0];
+    file = open_file(L"short", GENERIC_READ, SHARE_ALL, OPEN_EXISTING, 0);
+    folder = open_file(L"beside", GENERIC_READ, SHARE_ALL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS);
+    volume = CreateFileW(name, GENERIC_READ, SHARE_ALL, NULL, OPEN_EXISTING, 0, NULL);
+
+    if (!GetFileInformationByHandle(file, &info))
+        report("no ID: error %lu", GetLastError());
+
+    id.LowPart = info.nFileIndexLow;
+    id.HighPart = (LONG)info.nFileIndexHigh;
+
+    open_by_short_id(file, id, "the file");
+    open_by_short_id(folder, id, "a folder");
+    open_by_short_id(volume, id, "the volume");
+
+    CloseHandle(file);
+    CloseHandle(folder);
+    CloseHandle(volume);
+}

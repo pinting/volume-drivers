@@ -169,3 +169,51 @@ void check_who_may_write_data(void) {
 
     CloseHandle(h);
 }
+
+static void flush_volume(void) {
+    wchar_t name[] = L"\\\\.\\X:";
+    HANDLE volume;
+
+    name[4] = dir[0];
+    volume = CreateFileW(name, GENERIC_READ | GENERIC_WRITE, SHARE_ALL, NULL, OPEN_EXISTING, 0, NULL);
+
+    if (!FlushFileBuffers(volume))
+        report("flushing the volume: error %lu", GetLastError());
+
+    CloseHandle(volume);
+}
+
+// Who still has a deleted link open may write to it, or be refused. Nothing happens to the file that has its name by then.
+void check_write_to_a_deleted_link(void) {
+    LARGE_INTEGER size = { .QuadPart = 3 };
+    DWORD written;
+    HANDLE h;
+
+    if (!CreateSymbolicLinkW(get_path(L"deleted link"), L"nowhere", 0)) {
+        report("making the link: error %lu", GetLastError());
+
+        return;
+    }
+
+    flush_volume();
+
+    h = open_file(L"deleted link", GENERIC_READ | GENERIC_WRITE, SHARE_ALL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT);
+
+    if (!DeleteFileW(get_path(L"deleted link")))
+        report("deleting it: error %lu", GetLastError());
+
+    flush_volume();
+    make_file(L"deleted link", "another file");
+    flush_volume();
+
+    // (the answers may be anything)
+    WriteFile(h, "text", 4, &written, NULL);
+    SetFilePointerEx(h, size, NULL, FILE_BEGIN);
+    SetEndOfFile(h);
+    flush_volume();
+    CloseHandle(h);
+    flush_volume();
+
+    if (!has_content(L"deleted link", "another file"))
+        report("the file that has its name now has lost its contents");
+}

@@ -157,8 +157,8 @@ void check_pages(HANDLE h, unsigned from, unsigned to, char c, const char* what)
     }
 }
 
-NTSTATUS set_name(HANDLE h, ULONG class, const wchar_t* name) {
-    rename_request ri = { 0 };
+NTSTATUS set_name(HANDLE h, ULONG class, const wchar_t* name, bool replace) {
+    rename_request ri = { .Flags = replace };
     IO_STATUS_BLOCK iosb;
 
     // a stream's name goes as it is

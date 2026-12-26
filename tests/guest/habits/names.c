@@ -71,7 +71,7 @@ void check_folder_into_itself(void) {
         NTSTATUS st;
 
         h = open_file(L"a folder", DELETE, SHARE_ALL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS);
-        st = set_name(h, NT_RENAME, to[i]);
+        st = set_name(h, NT_RENAME, to[i], false);
 
         CloseHandle(h);
 
@@ -108,7 +108,7 @@ void check_forbidden_characters(void) {
 
         for (int i = 0; i < 2; i++) {
             h = open_file(L"allowed", DELETE | FILE_WRITE_ATTRIBUTES, SHARE_ALL, OPEN_EXISTING, 0);
-            st = set_name(h, i ? NT_LINK : NT_RENAME, name);
+            st = set_name(h, i ? NT_LINK : NT_RENAME, name, false);
 
             CloseHandle(h);
 
