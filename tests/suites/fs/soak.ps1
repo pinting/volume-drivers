@@ -1,86 +1,180 @@
-# Test S1, on the volume $V ("P:"), for $Minutes. Each job prints "SOAK <job> rounds=<n> errors=<n>".
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# Copyright (C) 2026 Dénes Tornyi
+
+# S1: four jobs at once on the volume $V ("P:"), for $Minutes. Each prints "SOAK JOB rounds=N errors=N".
 $ErrorActionPreference = 'Stop'
-$vol = $V; $src = 'C:\soak_src'; $big = 'C:\soak_big.bin'
+$source = 'C:\soak_src'
+$bigFile = 'C:\soak_big.bin'
 $deadline = (Get-Date).AddMinutes($Minutes)
 
-# the source tree: 1,500 files of 1 KiB..512 KiB (log-uniform), 30 directories, fixed content
-Remove-Item -Recurse -Force $src -EA SilentlyContinue
-$rnd = New-Object System.Random 1234
-foreach ($i in 0..1499) {
-    $d = Join-Path $src ('d{0:D2}' -f ($i % 30)); if (-not (Test-Path $d)) { New-Item -ItemType Directory $d | Out-Null }
-    $b = New-Object byte[] ([int][Math]::Pow(2, 10 + $rnd.NextDouble() * 9)); $rnd.NextBytes($b)
-    [IO.File]::WriteAllBytes((Join-Path $d ('f{0:D4}.bin' -f $i)), $b)
-}
-$b = New-Object byte[] (1MB); $f = [IO.File]::Create($big)
-foreach ($i in 1..256) { $rnd.NextBytes($b); $f.Write($b, 0, $b.Length) }; $f.Close()
+# 1,500 files of 1 KiB to 512 KiB (log-uniform) in 30 folders, and one of 256 MiB; their contents are always the same.
+function New-Source {
+    $random = New-Object System.Random 1234
+    $block = New-Object byte[] 1MB
 
-$tree = {
-    param($vol, $src, $deadline)
-    $ErrorActionPreference = 'Stop'; $n = 0; $err = 0
-    $want = @{}; Get-ChildItem -Recurse -File $src | ForEach-Object { $want[$_.FullName.Substring($src.Length)] = (Get-FileHash $_.FullName).Hash }
-    while ((Get-Date) -lt $deadline) {
-        $dst = "$vol\tree$n"
-        robocopy $src $dst /E /MT:8 /NFL /NDL /NJH /NJS /NP | Out-Null
-        if ($LASTEXITCODE -ge 8) { $err++; "tree ${n}: robocopy exit $LASTEXITCODE" }
-        foreach ($k in $want.Keys) {
-            $p = $dst + $k
-            if (-not (Test-Path -LiteralPath $p) -or (Get-FileHash -LiteralPath $p).Hash -ne $want[$k]) { $err++; "tree ${n}: $k differs or is missing" }
+    Remove-Item -Recurse -Force $source -ErrorAction SilentlyContinue
+
+    foreach ($i in 0..1499) {
+        $folder = Join-Path $source ('d{0:D2}' -f ($i % 30))
+        $content = New-Object byte[] ([int][Math]::Pow(2, 10 + $random.NextDouble() * 9))
+
+        $random.NextBytes($content)
+        [IO.Directory]::CreateDirectory($folder) | Out-Null
+        [IO.File]::WriteAllBytes((Join-Path $folder ('f{0:D4}.bin' -f $i)), $content)
+    }
+
+    $file = [IO.File]::Create($bigFile)
+
+    foreach ($i in 1..256) {
+        $random.NextBytes($block)
+        $file.Write($block, 0, $block.Length)
+    }
+
+    $file.Close()
+}
+
+# What the jobs have in common. Each calls Invoke-Rounds with its name and what one round, number $round, does.
+$common = {
+    $ErrorActionPreference = 'Stop'
+    $script:errors = 0
+
+    function Write-Problem($text) {
+        $script:errors++
+        $text
+    }
+
+    function Invoke-Rounds($name, [scriptblock]$body) {
+        for ($round = 0; (Get-Date) -lt $deadline; $round++) { & $body }
+
+        "SOAK $name rounds=$round errors=$script:errors"
+    }
+}
+
+$copyTree = {
+    param($volume, $deadline, $source)
+
+    $hashes = @{}
+
+    Get-ChildItem -Recurse -File $source | ForEach-Object {
+        $hashes[$_.FullName.Substring($source.Length)] = (Get-FileHash $_.FullName).Hash
+    }
+
+    Invoke-Rounds 'tree' {
+        $copy = "$volume\tree$round"
+
+        robocopy.exe $source $copy /E /MT:8 /NFL /NDL /NJH /NJS /NP | Out-Null
+
+        if ($LASTEXITCODE -ge 8) { Write-Problem "tree ${round}: robocopy exit $LASTEXITCODE" }
+
+        foreach ($name in $hashes.Keys) {
+            $file = "$copy$name"
+
+            if (-not (Test-Path -LiteralPath $file) -or (Get-FileHash -LiteralPath $file).Hash -ne $hashes[$name]) {
+                Write-Problem "tree ${round}: $name differs or is missing"
+            }
         }
-        if ($n -ge 2) { Remove-Item -Recurse -Force "$vol\tree$($n - 2)" }
-        $n++
+
+        if ($round -ge 2) { Remove-Item -Recurse -Force "$volume\tree$($round - 2)" }
     }
-    "SOAK tree rounds=$n errors=$err"
 }
-$bigjob = {
-    param($vol, $big, $deadline)
-    $ErrorActionPreference = 'Stop'; $n = 0; $err = 0; $h = (Get-FileHash $big).Hash
-    while ((Get-Date) -lt $deadline) {
-        Copy-Item $big "$vol\big$n.bin"
-        Copy-Item "$vol\big$n.bin" "$env:TEMP\soak_back.bin" -Force
-        if ((Get-FileHash "$vol\big$n.bin").Hash -ne $h -or (Get-FileHash "$env:TEMP\soak_back.bin").Hash -ne $h) { $err++; "big $n differs" }
-        if ($n -ge 1) { Remove-Item "$vol\big$($n - 1).bin" }
-        $n++
+
+$copyBigFile = {
+    param($volume, $deadline, $bigFile)
+
+    $hash = (Get-FileHash $bigFile).Hash
+    $back = "$env:TEMP\soak_back.bin"
+
+    Invoke-Rounds 'big' {
+        $copy = "$volume\big$round.bin"
+
+        Copy-Item $bigFile $copy
+        Copy-Item $copy $back -Force
+
+        if ((Get-FileHash $copy).Hash -ne $hash -or (Get-FileHash $back).Hash -ne $hash) {
+            Write-Problem "big $round differs"
+        }
+
+        if ($round -ge 1) { Remove-Item "$volume\big$($round - 1).bin" }
     }
-    Remove-Item "$env:TEMP\soak_back.bin" -EA SilentlyContinue
-    "SOAK big rounds=$n errors=$err"
+
+    Remove-Item $back -ErrorAction SilentlyContinue
 }
-$churn = {
-    param($vol, $deadline)
-    $ErrorActionPreference = 'Stop'; $n = 0; $err = 0; $d = "$vol\churn"
-    New-Item -ItemType Directory -Force $d | Out-Null
-    while ((Get-Date) -lt $deadline) {
-        foreach ($i in 0..499) { [IO.File]::WriteAllText("$d\c$i.txt", "round $n file $i " + ('x' * ($i * 7))) }
-        foreach ($i in 0..499) { Rename-Item "$d\c$i.txt" "r$i.txt" }
+
+$changeSmallFiles = {
+    param($volume, $deadline)
+
+    $folder = "$volume\churn"
+
+    function Get-FileText($i) { "round $round file $i " + ('x' * ($i * 7)) }
+
+    New-Item -ItemType Directory -Force $folder | Out-Null
+
+    Invoke-Rounds 'churn' {
+        foreach ($i in 0..499) { [IO.File]::WriteAllText("$folder\c$i.txt", (Get-FileText $i)) }
+        foreach ($i in 0..499) { Rename-Item "$folder\c$i.txt" "r$i.txt" }
+
         foreach ($i in 0..499) {
-            if ([IO.File]::ReadAllText("$d\r$i.txt") -ne ("round $n file $i " + ('x' * ($i * 7)))) { $err++; "churn ${n}: r$i.txt differs" }
+            if ([IO.File]::ReadAllText("$folder\r$i.txt") -ne (Get-FileText $i)) {
+                Write-Problem "churn ${round}: r$i.txt differs"
+            }
         }
-        Get-ChildItem $d -File | Remove-Item
-        $n++
+
+        Get-ChildItem $folder -File | Remove-Item
     }
-    "SOAK churn rounds=$n errors=$err"
 }
-$append = {
-    param($vol, $deadline)
-    $ErrorActionPreference = 'Stop'; $n = 0; $err = 0; $p = "$vol\log.txt"; $lines = 0
-    Remove-Item $p -EA SilentlyContinue
-    while ((Get-Date) -lt $deadline) {
-        $f = [IO.FileStream]::new($p, [IO.FileMode]::Append, [IO.FileAccess]::Write, [IO.FileShare]::Read, [int]4096, [IO.FileOptions]::WriteThrough)
-        $w = New-Object IO.StreamWriter($f)
-        foreach ($i in 0..199) { $w.WriteLine("line $lines"); $lines++; if ($i % 20 -eq 0) { $w.Flush(); $f.Flush($true) } }
-        $w.Close()
-        $got = [IO.File]::ReadAllLines($p)
-        if ($got.Count -ne $lines -or $got[$lines - 1] -ne "line $($lines - 1)") { $err++; "append ${n}: $($got.Count) lines, $lines expected" }
-        if ($lines -ge 100000) { Remove-Item $p; $lines = 0 }
-        $n++
+
+$appendToLog = {
+    param($volume, $deadline)
+
+    $path = "$volume\log.txt"
+    $script:count = 0
+
+    Remove-Item $path -ErrorAction SilentlyContinue
+
+    Invoke-Rounds 'append' {
+        # (with names for the options, PowerShell doesn't know which constructor is meant)
+        $file = [IO.FileStream]::new($path, [IO.FileMode]::Append, [IO.FileAccess]::Write, [IO.FileShare]::Read, 4096,
+            [IO.FileOptions]::WriteThrough)
+
+        $writer = New-Object IO.StreamWriter $file
+
+        foreach ($i in 0..199) {
+            $writer.WriteLine("line $script:count")
+            $script:count++
+
+            if ($i % 20 -eq 0) {
+                $writer.Flush()
+                $file.Flush($true)
+            }
+        }
+
+        $writer.Close()
+
+        $lines = [IO.File]::ReadAllLines($path)
+
+        if ($lines.Count -ne $script:count -or $lines[-1] -ne "line $($script:count - 1)") {
+            Write-Problem "append ${round}: $($lines.Count) lines, $script:count expected"
+        }
+
+        if ($script:count -ge 100000) {
+            Remove-Item $path
+            $script:count = 0
+        }
     }
-    "SOAK append rounds=$n errors=$err"
 }
+
+New-Source
+
 $jobs = @(
-    (Start-Job $tree -ArgumentList $vol, $src, $deadline),
-    (Start-Job $bigjob -ArgumentList $vol, $big, $deadline),
-    (Start-Job $churn -ArgumentList $vol, $deadline),
-    (Start-Job $append -ArgumentList $vol, $deadline))
+    (Start-Job $copyTree -InitializationScript $common -ArgumentList $V, $deadline, $source),
+    (Start-Job $copyBigFile -InitializationScript $common -ArgumentList $V, $deadline, $bigFile),
+    (Start-Job $changeSmallFiles -InitializationScript $common -ArgumentList $V, $deadline),
+    (Start-Job $appendToLog -InitializationScript $common -ArgumentList $V, $deadline)
+)
+
 $jobs | Wait-Job | Out-Null
-foreach ($j in $jobs) { Receive-Job $j 2>&1 | ForEach-Object { "$_" } }
+
+foreach ($job in $jobs) { Receive-Job $job 2>&1 | ForEach-Object { "$_" } }
+
 $jobs | Remove-Job
-Remove-Item -Recurse -Force $src, $big
+Remove-Item -Recurse -Force $source, $bigFile
