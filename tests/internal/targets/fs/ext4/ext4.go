@@ -54,6 +54,7 @@ func (Ext4) Caps() fs.Caps {
 	return fs.Caps{
 		Journaled:  true,
 		Streams:    true,
+		ACLs:       true,
 		Sparse:     true,
 		HostFiles:  true,
 		HostOnly:   true,
