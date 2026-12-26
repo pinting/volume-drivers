@@ -105,6 +105,8 @@ static const check checks[] = {
     { "junctions of mklink", L"posix", check_mklink },
     { "reparse points of a program", L"posix", check_own_reparse_points },
     { "wrong reparse requests", L"posix", check_wrong_reparse_requests },
+    { "object IDs", L"objectid", check_object_ids },
+    { "renaming a folder around an open file", L"posix", check_rename_around_an_open_file },
     { "links to folders", L"posix", check_links_to_folders },
     { "links that lead elsewhere", L"posix", check_links_elsewhere },
 };

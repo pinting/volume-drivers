@@ -38,6 +38,7 @@ func listHabitWords(c *harness.Ctx) string {
 		{word: "posix", has: name != "exfat"},
 		{word: "clock", has: name != "exfat"}, // exFAT's change when the handle is closed, and count in 2 s
 		{word: "linknames", has: name != "exfat"},
+		{word: "objectid", has: name == "ntfs" || name == "ext4"},
 		{word: "dataname", has: caps.Streams && name != "ext4"}, // its streams are small, and somewhere else than the data
 	} {
 		if feature.has {

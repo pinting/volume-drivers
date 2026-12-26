@@ -142,6 +142,8 @@ void check_junctions(void);
 void check_mklink(void);
 void check_own_reparse_points(void);
 void check_wrong_reparse_requests(void);
+void check_object_ids(void);
+void check_rename_around_an_open_file(void);
 void check_links_to_folders(void);
 void check_links_elsewhere(void);
 void check_links_of_others(void);

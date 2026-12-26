@@ -73,9 +73,9 @@ func parseEntry(fields []string) (*Entry, error) {
 	return entry, err
 }
 
-// windowsXattrs are where the driver keeps attributes, streams and reparse points. It doesn't show them to Windows as
-// extended attributes.
-var windowsXattrs = regexp.MustCompile(`^user\.(DOSATTRIB=|DosStream\.|SmbReparse=)`)
+// windowsXattrs are where the driver keeps attributes, streams, reparse points and object IDs. It doesn't show them to
+// Windows as extended attributes.
+var windowsXattrs = regexp.MustCompile(`^user\.(DOSATTRIB=|DosStream\.|SmbReparse=|WindowsObjectId=)`)
 
 // KeepUserXattrs keeps the user.* xattrs of a manifest's xattr field that Windows is shown.
 func KeepUserXattrs(field string) string {
