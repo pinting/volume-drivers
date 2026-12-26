@@ -17,6 +17,10 @@ import (
 // stoppedByHost is wltest's exit code when the host is short of memory, or too much was written to its SSDs.
 const stoppedByHost = 3
 
+// unableToRun is its exit code when it couldn't even begin, as with a /ram that it may not write to: so it would be with
+// every other part, and a round in which nothing ran would look like one in which everything failed.
+const unableToRun = 4
+
 // runPart runs a part's tests that haven't passed yet. That some fail is no error.
 func (q queue) runPart(p part, stop <-chan os.Signal) error {
 	version := q.readVersion(p)
@@ -69,6 +73,10 @@ func (q queue) runPart(p part, stop <-chan os.Signal) error {
 
 	if cmd.ProcessState.ExitCode() == stoppedByHost {
 		return fmt.Errorf("wltest found no room on the host for more tests: see the end of %s.log", p.name)
+	}
+
+	if cmd.ProcessState.ExitCode() == unableToRun {
+		return fmt.Errorf("wltest can't run here: see the end of %s.log", p.name)
 	}
 
 	return nil

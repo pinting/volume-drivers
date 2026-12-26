@@ -42,6 +42,7 @@ import (
 const (
 	exitFailed = 1 // tests did
 	exitError  = 2
+	exitUnable = 4 // the host lacks something that every test needs
 )
 
 func main() {
@@ -79,7 +80,7 @@ func run(command string, cfg config) (int, error) {
 	env, err := createEnv(cfg)
 
 	if err != nil {
-		return exitError, err
+		return exitUnable, err
 	}
 
 	if command == "install" {
