@@ -25,9 +25,9 @@ Rows that exist already stay as they are. New findings and known ones at a new c
 empty `review` and `okay` columns.
 
 A reviewer writes the reasons into `review` and sets `okay` to `false` if code was copied. `true` means
-the similarity is only boilerplate or can't be copyrighted. It also stands for code that one
-author wrote for several of the drivers under licenses that allow it. Those reviews begin with `OWN_CODE`
-and say where the code was first.
+the similarity is only boilerplate or can't be copyrighted. It also covers code that one author wrote
+for several of the drivers if the licences allow that. Those reviews begin with `OWN_CODE` and say where
+the code was first.
 
 ## Usage
 

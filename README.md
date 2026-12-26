@@ -11,7 +11,7 @@
 > Everything is provided as is with no warranty of any kind!
 > It may corrupt your file system! Use at your own risk!
 
-So far the drivers have been tested for **over 130 hours**.
+So far the drivers have been tested for **over 140 hours**.
 
 * [WinLUKS](https://github.com/pinting/winluks) (`luks`) opens LUKS1 and LUKS2 containers as Windows volumes.
 * [WinExt4](https://github.com/pinting/winext4) (`ext4`) reads and writes ext2, ext3 and ext4. A complete rewrite based on [Ext4Fsd](https://github.com/bobranten/Ext4Fsd).
@@ -56,6 +56,8 @@ None of this would be possible without the people credited in each part.
   program and ext4 partitions get a drive letter by themselves.
 * Sends unbuffered I/O straight to the disk.
 * Caches inodes, directory blocks and name lookups.
+* Keeps Windows' attributes, access rights, named streams, object IDs and reparse points such as
+  junctions in extended attributes, most of them where Samba keeps them.
 * Journals metadata (jbd2) and replays the journal at mount. Freed space is TRIMmed once the
   journal can't bring it back.
 
@@ -106,12 +108,14 @@ WinLUKS:
   header.
 * The key is in kernel memory while a container is open. A crash dump can contain it.
 * It only supports AES and doesn't create containers or change key slots.
+* Detached headers have to be backups of the container's own header.
 * Its volumes can't hold shadow copies, paging files, hibernation files or crash dumps.
 
 WinExt4:
 
-* Linux permissions and ACLs aren't mapped to Windows ones. Only the read-only attribute follows
-  the write permission.
+* Windows and Linux don't see each other's access rights. Files without rights set in Windows are open
+  to every user of the PC.
+* A file's streams, access rights and other attributes share about 4 KB unless the volume has `ea_inode`.
 * A volume with pending fast commits mounts read-only until Linux or `e2fsck` has seen it.
 * Encrypted files (fscrypt) can't be read.
 
