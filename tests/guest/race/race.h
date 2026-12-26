@@ -32,3 +32,4 @@ void check_written(DWORD milliseconds);
 void check_names(DWORD milliseconds);
 void check_deleted(DWORD milliseconds);
 void check_mapped(bool can_wait);
+void check_listed(DWORD milliseconds);
