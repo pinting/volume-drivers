@@ -51,11 +51,11 @@ func countWritten() int64 {
 	return total
 }
 
-// busyShare is how much of the host's processors others and the VM may use before Windows misses its deadlines.
+// busyShare is how much of the host's processors may be in use before QEMU's USB disks lose requests.
 const busyShare = 0.6
 
-// IsHostBusy watches the host's processors for a second. When other programs take them all, nothing in the VM happens
-// in time: also NTFS then has a change on the disk only after a second and more.
+// IsHostBusy watches the host's processors for a second. When other programs take them all, QEMU's USB disks lose a
+// request now and then, and Windows repeats it only after 22 seconds (event 153 of "disk"). NVMe disks don't.
 func (c *Ctx) IsHostBusy() bool {
 	idle, total := readProcessorTimes()
 
