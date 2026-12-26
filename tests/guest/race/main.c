@@ -14,7 +14,8 @@
 // the file if it isn't there gets one; only a file about to be deleted may refuse it.
 //
 // Last, whether what a thread has written stays: while others open and close the file (the last close may empty the
-// file's cache), and while another one cuts the file short (it's all there then, or behind the end).
+// file's cache), and while another one cuts the file short (it's all there then, or behind the end). And whether the
+// space of a deleted or replaced file is free again when all who had it open have closed it at once.
 //
 // Prints how often each kind was tried, and RACE_OK or what went wrong.
 
@@ -89,6 +90,7 @@ int wmain(int argc, wchar_t** argv) {
     churn(milliseconds / 4);
     check_written(milliseconds / 8);
     check_names(milliseconds / 8);
+    check_deleted(milliseconds / 4);
     check_mapped(wcscmp(system, L"NTFS")); // (which refuses it at once)
 
     if (failures)

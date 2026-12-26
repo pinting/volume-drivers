@@ -57,3 +57,7 @@ HANDLE open_any(worker* w, target* what); // NULL if that failed
 
 // requests.c
 void send_request(worker* w, HANDLE h, target what);
+
+// remove.c (they print what went wrong)
+bool remove_folder(const wchar_t* path);
+bool make_unopenable(const wchar_t* folder);

@@ -4,6 +4,7 @@
 package btrfs
 
 import (
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -26,6 +27,30 @@ func DumpTree(tree string, devices ...string) ([]string, error) {
 	r, err := hostexec.Must(nil, append([]string{"btrfs", "inspect-internal", "dump-tree", "-t", tree}, devices...)...)
 
 	return strings.Split(string(r.Stdout), "\n"), err
+}
+
+// CountOrphans counts the files of the file system's main tree that have no name any more, but still their data: the driver
+// is to delete them once nobody has them open. After a clean dismount there is none.
+func CountOrphans(img string) (int, error) {
+	items, err := dumpItems("5", img)
+
+	if err != nil {
+		return 0, err
+	}
+
+	if len(items) == 0 {
+		return 0, fmt.Errorf("btrfs-progs printed no items of the main tree of %s", img)
+	}
+
+	count := 0
+
+	for _, item := range items {
+		if item.object == "ORPHAN" {
+			count++
+		}
+	}
+
+	return count, nil
 }
 
 // DumpStream has btrfs receive read a stream, checksums and all, without receiving it, and returns how many commands

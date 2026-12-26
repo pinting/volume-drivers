@@ -21,7 +21,7 @@ func init() {
 		Needs:     hasJournal,
 		NeedsWhat: "metadata journal, which exFAT lacks: Windows' own driver hangs in this test",
 		Title: "threads that create or open the same name at the same moment (files, streams, directories, hard links): " +
-			"it's one file for all of them, one alone creates it as new, one alone gets it unshared, and what they write stays",
+			"it's one file for all of them, one alone creates it as new, one alone gets it unshared, what they write stays, and a deleted file's space is free once all have closed it",
 	})
 }
 
@@ -34,5 +34,6 @@ func testSameName(c *harness.Ctx) {
 
 	c.Logf("F39:\n%s", strings.TrimSpace(out))
 	c.Expect(strings.Contains(out, "RACE_OK"), "F39: %s", out)
+	checkNoOrphans(c, v)
 	checkSettled(c, v)
 }

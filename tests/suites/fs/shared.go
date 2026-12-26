@@ -5,12 +5,14 @@ package fs
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
 	"volume-drivers.test/internal/common/image"
 	"volume-drivers.test/internal/common/report"
 	"volume-drivers.test/internal/harness"
+	btrfsfs "volume-drivers.test/internal/targets/fs/btrfs"
 )
 
 func init() {
@@ -51,6 +53,26 @@ func checkSettled(c *harness.Ctx, v *harness.Volume) {
 		"%s: files differ after a remount: %s", v.Spec.ID, report.Head(strings.Join(diffs, "; "), 1500))
 
 	v.FinishWith(want)
+}
+
+// checkNoOrphans checks on the host that no file without a name is left on a Btrfs volume (whose next mount would free it).
+func checkNoOrphans(c *harness.Ctx, v *harness.Volume) {
+	if c.FS.Name() != "btrfs" {
+		return
+	}
+
+	v.Unmount()
+
+	img := v.ExtractImage()
+
+	defer os.Remove(img)
+
+	count, err := btrfsfs.CountOrphans(img)
+
+	c.Must(err, "looking for files without a name")
+	c.Logf("%s: %d files without a name are left", v.Spec.ID, count)
+	c.Expect(count == 0, "%s: %d deleted files still have their data after the dismount", v.Spec.ID, count)
+	v.Mount()
 }
 
 func testPages(c *harness.Ctx) {

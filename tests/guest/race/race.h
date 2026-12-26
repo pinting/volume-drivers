@@ -30,4 +30,5 @@ void race_rounds(DWORD abilities, DWORD milliseconds);
 void churn(DWORD milliseconds);
 void check_written(DWORD milliseconds);
 void check_names(DWORD milliseconds);
+void check_deleted(DWORD milliseconds);
 void check_mapped(bool can_wait);

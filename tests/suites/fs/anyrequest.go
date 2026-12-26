@@ -64,7 +64,7 @@ icacls '{{l}}:\kept' /inheritance:r /grant 'Administrators:(OI)(CI)F' 'SYSTEM:(O
 `
 
 // deleteUsers deletes what the user made (in the root, too, by a rename to half a name), and prints what is left. It
-// may have any owner, permissions and reparse points by now.
+// may have any owner, permissions and reparse points by now, and on Btrfs names that only an ID opens.
 const deleteUsers = `
 foreach ($i in Get-ChildItem -Force '{{l}}:\' | Where-Object Name -notin 'kept', 'System Volume Information', '$RECYCLE.BIN') {
     takeown /f $i.FullName /r /d y 2>&1 | Out-Null
@@ -73,6 +73,7 @@ foreach ($i in Get-ChildItem -Force '{{l}}:\' | Where-Object Name -notin 'kept',
     attrib -r -s -h $i.FullName /l 2>&1 | Out-Null
     attrib -r -s -h "$($i.FullName)\*" /s /d /l 2>&1 | Out-Null
     if ($i.Attributes -band 16) { cmd /c rmdir /s /q $i.FullName 2>&1 | Out-Null } else { cmd /c del /f /q /a $i.FullName 2>&1 | Out-Null }
+    if ($i.Attributes -band 16 -and (Test-Path -LiteralPath $i.FullName)) { & '{{anyreq}}' remove $i.FullName }
 }
 Get-ChildItem -Force -Name '{{l}}:\' | Where-Object { $_ -notin 'kept', 'System Volume Information', '$RECYCLE.BIN' }`
 
@@ -100,9 +101,17 @@ func testAnyRequest(c *harness.Ctx) {
 	c.Expect(strings.Contains(out, "ANYREQ_DONE"), "F45: %s", out)
 	checkTree(c, v.Path("kept"), kept, "F45: what the user may only read")
 
+	if c.FS.Name() == "btrfs" { // (the random requests make such a name now and then)
+		code, out := c.Run(fmt.Sprintf("%s colon %s", c.Tool("anyreq.exe"), v.Path("any")), time.Minute)
+
+		c.Expect(code == 0, "F45: %s", out)
+	}
+
+	letter["anyreq"] = c.Tool("anyreq.exe")
 	left := c.RunPS(harness.RenderPS(deleteUsers, letter), 5*time.Minute).Stdout
 
 	c.Expect(strings.TrimSpace(left) == "", "F45: the user's files can't be deleted: %s", left)
+	checkNoOrphans(c, v)
 	checkSettled(c, v)
 }
 

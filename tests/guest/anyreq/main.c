@@ -4,6 +4,8 @@
 // Requests as no sensible program would make them, for test F45: any program may, and Windows has to survive it.
 //
 //   anyreq <directory> <seed> <seconds> [\Device\Name of a control device]...
+//   anyreq colon <directory>    makes a subvolume in it that Windows can't open by its name
+//   anyreq remove <directory>   deletes it, with what is in it, also such names
 //
 // Threads open files, streams and folders in the directory, its volume and the control devices, and send them random
 // requests: control codes, information of every class, EAs, security, listings, locks, reads, writes. Their buffers are
@@ -129,6 +131,12 @@ static void print_results(void) {
 int wmain(int argc, wchar_t** argv) {
     HANDLE threads[THREADS];
     ULONGLONG end;
+
+    if (argc == 3 && !wcscmp(argv[1], L"remove"))
+        return !remove_folder(argv[2]);
+
+    if (argc == 3 && !wcscmp(argv[1], L"colon"))
+        return !make_unopenable(argv[2]);
 
     if (argc < 4) {
         printf("usage: see anyreq/main.c\n");
