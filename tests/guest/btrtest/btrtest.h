@@ -50,6 +50,7 @@ HANDLE open_volume(const wchar_t* letter);
 void commit(const wchar_t* letter);
 void dismount(const wchar_t* letter);
 LONG nonpaged_pieces(void);
+LONG paged_pieces(void);
 
 // files.c
 void read_inode_info(HANDLE h, btrfs_inode_info* info);
@@ -117,3 +118,5 @@ int run_sendcancel(int argc, wchar_t** argv);
 int run_senddismount(int argc, wchar_t** argv);
 int run_delsubvol(int argc, wchar_t** argv);
 int run_samehash(int argc, wchar_t** argv);
+int run_commits(int argc, wchar_t** argv);
+int run_nearfull(int argc, wchar_t** argv);

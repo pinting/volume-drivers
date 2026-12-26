@@ -110,11 +110,11 @@ typedef struct {
     SIZE_T NonPagedUsed;
 } pool_tag;
 
-// how many pieces of nonpaged memory WinBtrfs has
-LONG nonpaged_pieces(void) {
+// what the kernel has counted of WinBtrfs' memory
+static pool_tag driver_memory(void) {
     ULONG size = 1 << 20;
     ULONG* buf = malloc(size);
-    LONG pieces = -1;
+    pool_tag found = { 0 };
 
     while (buf &&
            NtQuerySystemInformation((SYSTEM_INFORMATION_CLASS)22, buf, size, NULL) == STATUS_INFO_LENGTH_MISMATCH)
@@ -127,13 +127,26 @@ LONG nonpaged_pieces(void) {
         const pool_tag* t = (const pool_tag*)(buf + 2) + i;
 
         if (t->Tag == 0x7442484D)      // ALLOC_TAG in btrfs_drv.h
-            pieces = (LONG)(t->NonPagedAllocs - t->NonPagedFrees);
+            found = *t;
     }
 
     free(buf);
 
-    if (pieces < 0)
+    if (!found.Tag)
         die("finding WinBtrfs' tag");
 
-    return pieces;
+    return found;
+}
+
+// how many pieces of nonpaged memory WinBtrfs has
+LONG nonpaged_pieces(void) {
+    pool_tag memory = driver_memory();
+
+    return (LONG)(memory.NonPagedAllocs - memory.NonPagedFrees);
+}
+
+LONG paged_pieces(void) {
+    pool_tag memory = driver_memory();
+
+    return (LONG)(memory.PagedAllocs - memory.PagedFrees);
 }
