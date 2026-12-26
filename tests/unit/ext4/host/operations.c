@@ -387,6 +387,43 @@ static int remove_attribute(char** arguments) {
     return change_attribute(arguments[0], arguments[1], NULL, 0);
 }
 
+// The Windows attributes a file has: a number, or "none".
+static uint32_t parse_dos(const char* text) {
+    return strcmp(text, "none") ? (uint32_t)parse(text) | E4_DOS_KEPT : 0;
+}
+
+static int set_dos(char** arguments) {
+    struct e4_inode* inode;
+    int err = resolve(arguments[0], &inode);
+
+    if (err)
+        return err;
+
+    e4_ilock_excl(inode);
+
+    err = e4_dos_set(inode, parse_dos(arguments[1]));
+
+    e4_iunlock(inode);
+    e4_iput(inode);
+
+    return err;
+}
+
+// Fails with NODATA if the file has other ones.
+static int check_dos(char** arguments) {
+    struct e4_attr attributes;
+    struct e4_inode* inode;
+    int err = resolve(arguments[0], &inode);
+
+    if (err)
+        return err;
+
+    e4_getattr(inode, &attributes);
+    e4_iput(inode);
+
+    return attributes.dos == parse_dos(arguments[1]) ? 0 : E4_ERR_NODATA;
+}
+
 static int change(const char* path, const struct e4_setattr* attributes) {
     struct e4_inode* inode;
     int err = resolve(path, &inode);
@@ -566,6 +603,8 @@ int run_operation(char** words, int count) {
         { "rename", 2, rename_entry },
         { "setxattr", 4, set_attribute },
         { "rmxattr", 2, remove_attribute },
+        { "dos", 2, set_dos },
+        { "isdos", 2, check_dos },
         { "chmod", 2, change_mode },
         { "chown", 3, change_owner },
         { "utime", 3, change_time },

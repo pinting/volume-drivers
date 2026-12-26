@@ -4,7 +4,7 @@
 // What programs take for granted of a file system, one small check each, for test F37: who may read a
 // new file, when a file's times change, what may be replaced, what a zeroed range reads as.
 //
-//   habits <directory> [acl] [streams] [sparse] [posix] [hidden] [clock] [linknames] [@first-last]
+//   habits <directory> [acl] [streams] [sparse] [posix] [clock] [linknames] [@first-last]
 //       The words name what the file system has, @first-last (from 0) runs only some of the checks.
 //
 // Prints "OK <check>" or "BAD <check>: <why>" for each, and HABITS_DONE at the end.
@@ -25,7 +25,7 @@ static const check checks[] = {
     { "time of a file open for long", L"clock", check_time_of_a_long_open_file },
     { "replacing an open file", L"posix", check_replace_an_open_file },
     { "deleting a read-only file", L"posix", check_delete_read_only },
-    { "overwriting and hidden files", L"hidden", check_overwrite_hidden },
+    { "overwriting and hidden files", NULL, check_overwrite_hidden },
     { "attributes that aren't the caller's", NULL, check_attributes_of_others },
     { "zeroing a long range", L"sparse", check_zero_a_long_range },
     { "zeroing under a mapped view", L"sparse", check_zero_a_mapped_range },
@@ -83,6 +83,11 @@ static const check checks[] = {
     { "sharing with who has it mapped", NULL, check_sharing_with_who_has_it_mapped },
     { "a volume for oneself", NULL, check_volume_for_oneself },
     { "a volume locked by one", NULL, check_volume_locked_by_one },
+    { "the attributes of a file", L"posix", check_attributes_kept },
+    { "attributes from the start", L"posix", check_attributes_from_the_start },
+    { "names with a dot", L"posix", check_names_with_a_dot },
+    { "the sizes a file has", L"posix", check_sizes_told },
+    { "a sparse file's flag", L"sparse", check_sparse_flag },
 };
 
 static bool is_chosen(size_t number, const wchar_t* needs, int argc, wchar_t** argv) {
