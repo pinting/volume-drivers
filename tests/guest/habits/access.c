@@ -235,3 +235,75 @@ void check_emptied_without_the_right(void) {
     allow_everybody(L"readers");
     allow_everybody(L"readers\\theirs");
 }
+
+static bool can_create(const wchar_t* name, DWORD flags) {
+    HANDLE h = CreateFileW(get_path(name), GENERIC_WRITE | DELETE, SHARE_ALL, NULL, CREATE_NEW,
+                           flags | FILE_FLAG_DELETE_ON_CLOSE, NULL);
+
+    if (h == INVALID_HANDLE_VALUE)
+        return false;
+
+    CloseHandle(h);
+
+    return true;
+}
+
+// Who restores a backup may put files into a folder that is closed to them, if they say that it's a backup.
+void check_restored_from_a_backup(void) {
+    set_privilege(L"SeBackupPrivilege", false);
+    set_privilege(L"SeRestorePrivilege", false);
+    create_with_acl(L"nobody's", L"D:P(A;;0x1200a9;;;WD)", 0, true);
+
+    if (can_create(L"nobody's\\file", FILE_FLAG_BACKUP_SEMANTICS))
+        report("a file was made without the privilege");
+
+    set_privilege(L"SeRestorePrivilege", true);
+
+    if (can_create(L"nobody's\\file", 0))
+        report("a file was made by who didn't say that it's a backup");
+
+    if (!can_create(L"nobody's\\file", FILE_FLAG_BACKUP_SEMANTICS))
+        report("a file from a backup: error %lu", GetLastError());
+
+    set_privilege(L"SeRestorePrivilege", false);
+    allow_everybody(L"nobody's");
+}
+
+static ACCESS_MASK get_effective_access(const wchar_t* name) {
+    struct {
+        LARGE_INTEGER id, times[4], sizes[2];
+        ULONG attributes, tag, links;
+        ACCESS_MASK access;
+    } stat = { 0 };
+
+    HANDLE h = open_file(name, FILE_READ_ATTRIBUTES, SHARE_ALL, OPEN_EXISTING, 0);
+    IO_STATUS_BLOCK iosb;
+    NTSTATUS status = NtQueryInformationFile(h, &iosb, &stat, sizeof(stat), NT_STAT);
+
+    if (status < 0)
+        report("asking for it: %08lx", status);
+
+    CloseHandle(h);
+
+    return stat.access;
+}
+
+// WSL takes a file's permissions from what its user may do with it, not from what the handle was opened for.
+void check_effective_access(void) {
+    ACCESS_MASK access;
+
+    CloseHandle(create_with_acl(L"all may be done", L"D:P(A;;FA;;;WD)", GENERIC_WRITE, false));
+    CloseHandle(create_with_acl(L"to be read", L"D:P(A;;FR;;;WD)", GENERIC_READ, false));
+
+    access = get_effective_access(L"all may be done");
+
+    if (access != FILE_ALL_ACCESS)
+        report("where all is allowed it's %lx", access);
+
+    access = get_effective_access(L"to be read");
+
+    if (!(access & FILE_READ_DATA) || access & (FILE_WRITE_DATA | FILE_EXECUTE))
+        report("where reading is allowed it's %lx", access);
+
+    allow_everybody(L"to be read");
+}

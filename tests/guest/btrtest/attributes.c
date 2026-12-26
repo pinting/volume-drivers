@@ -48,6 +48,24 @@ static void name_files(wchar_t letter) {
     swprintf(gone_first, 32, L"%ls:first", gone);
 }
 
+// btrfs check takes a longer name for damage, as Linux knows none of more than 255 bytes.
+static void check_length_of_names(HANDLE h) {
+    char name[257] = "trusted.";
+    NTSTATUS status;
+
+    memset(name + 8, 'n', sizeof(name) - 9);
+
+    status = set_xattr(h, name, "value", 5);
+    expect(status < 0, "an xattr with a name of 256 bytes refused", status);
+
+    status = set_xattr(h, "", "value", 5);
+    expect(status < 0, "an xattr without a name refused", status);
+
+    name[255] = 0;
+    status = set_xattr(h, name, "value", 5);
+    expect(status >= 0, "an xattr with a name of 255 bytes", status);
+}
+
 static void change_places(const wchar_t* letter) {
     NTSTATUS status;
     HANDLE h;
@@ -61,6 +79,7 @@ static void change_places(const wchar_t* letter) {
     status = set_xattr(h, "trusted.through a stream", "value", 5);
 
     expect(status >= 0, "an xattr set through a stream's handle", status);
+    check_length_of_names(h);
     CloseHandle(h);
     put_text(to_stream, "of the file");
     put_text(to_stream_second, "of another stream");

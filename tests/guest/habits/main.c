@@ -66,6 +66,20 @@ static const check checks[] = {
     { "a stream deleted and made again", L"streams", check_stream_deleted_and_made_again },
     { "wild pointers of requests that wait", NULL, check_wild_pointers_that_wait },
     { "times by the clock", L"clock", check_times_by_the_clock },
+    { "emptying against the sharing", NULL, check_emptied_against_the_sharing },
+    { "a new file named as a deleted one", NULL, check_new_file_named_as_a_deleted_one },
+    { "a new file named as a folder", NULL, check_new_file_named_as_a_folder },
+    { "a deletion taken back", L"posix", check_deletion_taken_back },
+    { "a stream of a file that goes", L"streams", check_stream_of_a_file_that_goes },
+    { "a file restored from a backup", L"acl", check_restored_from_a_backup },
+    { "a new file through a link", L"posix", check_new_file_through_a_link },
+    { "requests of who may write data", L"posix", check_who_may_write_data },
+    { "the effective access", L"acl", check_effective_access },
+    { "an unbuffered write to a mapped file", NULL, check_unbuffered_write_to_a_mapped_file },
+    { "the list of a file's names", L"streams", check_list_of_names },
+    { "sharing with who has it mapped", NULL, check_sharing_with_who_has_it_mapped },
+    { "a volume for oneself", NULL, check_volume_for_oneself },
+    { "a volume locked by one", NULL, check_volume_locked_by_one },
 };
 
 static bool is_chosen(size_t number, const wchar_t* needs, int argc, wchar_t** argv) {

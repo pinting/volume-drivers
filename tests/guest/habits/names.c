@@ -218,3 +218,45 @@ void check_length_of_a_streams_name(void) {
     check_length_of(L"how long:is the stream's");
     DeleteFileW(get_path(L"how long:is the stream's")); // (the harness doesn't compare streams)
 }
+
+// Who asks with too small a buffer is told what size is enough.
+void check_list_of_names(void) {
+    enum { SMALL = 32 }; // the header and an entry without its name
+
+    static const wchar_t* const names[] = { L"one", L"another", L"a third one", L"4" };
+    struct {
+        ULONG needed, returned;
+        BYTE entries[1024];
+    } links = { 0 };
+    HANDLE h;
+    IO_STATUS_BLOCK iosb;
+    NTSTATUS status;
+
+    make_file(names[0], "x");
+
+    for (size_t i = 1; i < ARRAYSIZE(names); i++) {
+        DeleteFileW(get_path(names[i]));
+
+        if (!CreateHardLinkW(get_path(names[i]), get_path(names[0]), NULL))
+            report("making the link %ls: error %lu", names[i], GetLastError());
+    }
+
+    h = open_file(names[0], FILE_READ_ATTRIBUTES, SHARE_ALL, OPEN_EXISTING, 0);
+
+    status = NtQueryInformationFile(h, &iosb, &links, SMALL, NT_HARD_LINKS);
+
+    if (status != STATUS_MORE_NAMES || links.needed > sizeof(links))
+        report("with a small buffer: %08lx, %lu bytes needed", status, links.needed);
+    else {
+        status = NtQueryInformationFile(h, &iosb, &links, links.needed, NT_HARD_LINKS);
+
+        if (status < 0 || links.returned != ARRAYSIZE(names))
+            report("with the size that it said: %08lx, %lu names", status, links.returned);
+    }
+
+    CloseHandle(h);
+
+    for (size_t i = 0; i < ARRAYSIZE(names); i++) {
+        DeleteFileW(get_path(names[i]));
+    }
+}

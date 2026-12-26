@@ -113,3 +113,59 @@ void check_reparse_through_a_stream(void) {
 
     DeleteFileW(get_path(L"has a stream"));
 }
+
+// A link may lead to a file that isn't there yet: a new one is made there, and not where the link is.
+void check_new_file_through_a_link(void) {
+    HANDLE h;
+
+    DeleteFileW(get_path(L"leads there"));
+    DeleteFileW(get_path(L"there"));
+
+    if (!CreateSymbolicLinkW(get_path(L"leads there"), L"there", 0)) {
+        report("making the link: error %lu", GetLastError());
+
+        return;
+    }
+
+    h = open_file(L"leads there", GENERIC_WRITE, SHARE_ALL, CREATE_NEW, 0);
+
+    write_at(h, 0, "new", 3);
+    CloseHandle(h);
+
+    if (!has_content(L"there", "new"))
+        report("the new file isn't where the link leads");
+
+    h = CreateFileW(get_path(L"leads there"), GENERIC_WRITE, SHARE_ALL, NULL, CREATE_NEW, 0, NULL);
+
+    if (h != INVALID_HANDLE_VALUE || GetLastError() != ERROR_FILE_EXISTS)
+        report("a second one: error %lu", GetLastError());
+
+    h = CreateFileW(get_path(L"leads there"), GENERIC_WRITE, SHARE_ALL, NULL, CREATE_NEW, FILE_FLAG_OPEN_REPARSE_POINT,
+                    NULL);
+
+    if (h != INVALID_HANDLE_VALUE || GetLastError() != ERROR_FILE_EXISTS)
+        report("one in the link's own place: error %lu", GetLastError());
+
+    DeleteFileW(get_path(L"leads there"));
+    DeleteFileW(get_path(L"there"));
+}
+
+// The right to write a file's data is enough to make it sparse or to remove its reparse point.
+void check_who_may_write_data(void) {
+    REPARSE_GUID_DATA_BUFFER none = { .ReparseTag = IO_REPARSE_TAG_SYMLINK };
+    HANDLE h;
+    DWORD got;
+
+    make_file(L"written to", "x");
+
+    h = open_file(L"written to", FILE_WRITE_DATA | SYNCHRONIZE, SHARE_ALL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT);
+
+    if (!DeviceIoControl(h, FSCTL_SET_SPARSE, NULL, 0, NULL, 0, &got, NULL))
+        report("making it sparse: error %lu", GetLastError());
+
+    if (DeviceIoControl(h, FSCTL_DELETE_REPARSE_POINT, &none, REPARSE_HEADER, NULL, 0, &got, NULL) ||
+        GetLastError() != ERROR_NOT_A_REPARSE_POINT)
+        report("removing a reparse point: error %lu", GetLastError());
+
+    CloseHandle(h);
+}

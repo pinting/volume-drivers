@@ -30,6 +30,11 @@
 #define RENAME_POSIX 0x02
 #define NT_RENAME 10
 #define NT_LINK 11
+#define NT_HARD_LINKS 46
+#define NT_DISPOSITION_EX 64
+#define NT_STAT 68
+#define STATUS_FILE_DELETED ((NTSTATUS)0xC0000123)
+#define STATUS_MORE_NAMES ((NTSTATUS)0x80000005) // STATUS_BUFFER_OVERFLOW
 
 typedef struct {
     DWORD Flags;
@@ -74,12 +79,22 @@ void check_delete_read_only(void);
 void check_overwrite_hidden(void);
 void check_attributes_of_others(void);
 void check_emptied_while_open(void);
+void check_emptied_against_the_sharing(void);
+void check_new_file_named_as_a_deleted_one(void);
+void check_new_file_named_as_a_folder(void);
+void check_stream_of_a_file_that_goes(void);
+void check_list_of_names(void);
+void check_volume_for_oneself(void);
+void check_volume_locked_by_one(void);
+void check_deletion_taken_back(void);
 void check_deleted_file(void);
 void check_deleted_by_both_names(void);
 void check_zero_a_long_range(void);
 void check_zero_a_mapped_range(void);
 void check_ranges_of_a_sparse_file(void);
 void check_zero_past_the_end(void);
+void check_unbuffered_write_to_a_mapped_file(void);
+void check_sharing_with_who_has_it_mapped(void);
 void check_copy_of_a_file_being_written(void);
 void check_space_allocated(void);
 void check_cut_after_growing(void);
@@ -94,6 +109,8 @@ void check_acl_of_a_new_file(void);
 void check_replace_without_the_right(void);
 void check_rights_from_elsewhere(void);
 void check_emptied_without_the_right(void);
+void check_restored_from_a_backup(void);
+void check_effective_access(void);
 void check_volume_of_a_folder(void);
 void check_renamed_through_another_handle(void);
 void check_folder_into_itself(void);
@@ -106,6 +123,8 @@ void check_ids_in_a_listing(void);
 void check_not_a_reparse_point(void);
 void check_short_symlink(void);
 void check_reparse_through_a_stream(void);
+void check_new_file_through_a_link(void);
+void check_who_may_write_data(void);
 void check_callers_eas(void);
 void check_large_eas(void);
 void check_wild_pointers(void);

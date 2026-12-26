@@ -242,3 +242,153 @@ void check_deleted_by_both_names(void) {
 
     CloseHandle(two);
 }
+
+// Who has a file open and lets nobody write to it keeps its contents, also from those who empty it as they open it.
+void check_emptied_against_the_sharing(void) {
+    static const DWORD how[] = { CREATE_ALWAYS, TRUNCATE_EXISTING };
+    HANDLE user, h;
+
+    make_file(L"being read", "contents");
+
+    user = open_file(L"being read", GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING, 0);
+
+    for (int i = 0; i < 2; i++) {
+        h = CreateFileW(get_path(L"being read"), i ? GENERIC_WRITE : GENERIC_READ, SHARE_ALL, NULL, how[i], 0, NULL);
+
+        if (h != INVALID_HANDLE_VALUE) {
+            report("a file that's shared for reading only was emptied (%d)", i);
+            CloseHandle(h);
+        } else if (GetLastError() != ERROR_SHARING_VIOLATION)
+            report("emptying it (%d): error %lu", i, GetLastError());
+    }
+
+    if (!has_at(user, 0, "contents", 8))
+        report("its contents are gone");
+
+    CloseHandle(user);
+
+    // whoever has emptied it counts with the access that they asked for: others may write then
+    user = open_file(L"being read", GENERIC_READ, SHARE_ALL, CREATE_ALWAYS, 0);
+    h = CreateFileW(get_path(L"being read"), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+
+    if (h == INVALID_HANDLE_VALUE)
+        report("who emptied it to read it counts as a writer: error %lu", GetLastError());
+    else
+        CloseHandle(h);
+
+    CloseHandle(user);
+}
+
+// Until its last handle is closed a deleted file has its name. Programs that make a new one try again on "access denied",
+// but not if they're told that the file exists.
+void check_new_file_named_as_a_deleted_one(void) {
+    FILE_DISPOSITION_INFO gone = { .DeleteFile = TRUE };
+    HANDLE user, h;
+
+    make_file(L"going", "x");
+
+    user = open_file(L"going", GENERIC_READ | DELETE, SHARE_ALL, OPEN_EXISTING, 0);
+
+    if (!SetFileInformationByHandle(user, FileDispositionInfo, &gone, sizeof(gone)))
+        report("deleting it: error %lu", GetLastError());
+
+    h = CreateFileW(get_path(L"going"), GENERIC_WRITE, SHARE_ALL, NULL, CREATE_NEW, 0, NULL);
+
+    if (h != INVALID_HANDLE_VALUE) {
+        report("a second file of that name was made");
+        CloseHandle(h);
+    } else if (GetLastError() != ERROR_ACCESS_DENIED)
+        report("a new file while it's being deleted: error %lu", GetLastError());
+
+    CloseHandle(user);
+
+    h = open_file(L"going", GENERIC_WRITE, SHARE_ALL, CREATE_NEW, 0);
+
+    CloseHandle(h);
+}
+
+static NTSTATUS dispose(HANDLE h, ULONG flags) {
+    IO_STATUS_BLOCK iosb;
+
+    return NtSetInformationFile(h, &iosb, &flags, sizeof(flags), NT_DISPOSITION_EX);
+}
+
+// A deletion can be taken back until the handle is closed. After that the others are told that the file is gone.
+void check_deletion_taken_back(void) {
+    HANDLE other, h;
+    NTSTATUS status;
+
+    make_file(L"kept", "kept");
+
+    other = open_file(L"kept", GENERIC_READ, SHARE_ALL, OPEN_EXISTING, 0);
+    h = open_file(L"kept", DELETE, SHARE_ALL, OPEN_EXISTING, 0);
+
+    if (dispose(h, DISPOSE_DELETE | DISPOSE_POSIX) < 0 || (status = dispose(h, 0)) < 0)
+        report("deleting it and taking that back failed");
+
+    CloseHandle(h);
+    CloseHandle(other);
+
+    if (!has_content(L"kept", "kept"))
+        report("the file is gone though its deletion was taken back");
+
+    other = open_file(L"kept", GENERIC_READ | DELETE, SHARE_ALL, OPEN_EXISTING, 0);
+
+    if (!DeleteFileW(get_path(L"kept")))
+        report("deleting it: error %lu", GetLastError());
+
+    for (ULONG flags = 0; flags < 2; flags++) {
+        status = dispose(other, flags);
+
+        if (status != STATUS_FILE_DELETED)
+            report("deletion %lu of a file that is gone: %08lx", flags, status);
+    }
+
+    CloseHandle(other);
+    make_file(L"kept", "another");
+
+    if (!has_content(L"kept", "another"))
+        report("a new file of its name was deleted with it");
+}
+
+// Programs tell by the error whether a folder is in the way.
+void check_new_file_named_as_a_folder(void) {
+    HANDLE h;
+
+    CreateDirectoryW(get_path(L"a folder"), NULL);
+
+    h = CreateFileW(get_path(L"a folder"), GENERIC_WRITE, SHARE_ALL, NULL, CREATE_NEW, 0, NULL);
+
+    if (h != INVALID_HANDLE_VALUE || GetLastError() != ERROR_ACCESS_DENIED)
+        report("a new file: error %lu", GetLastError());
+
+    if (CreateDirectoryW(get_path(L"a folder"), NULL) || GetLastError() != ERROR_ALREADY_EXISTS)
+        report("a new folder: error %lu", GetLastError());
+
+    RemoveDirectoryW(get_path(L"a folder"));
+}
+
+// It can't be kept when its file is deleted, but whoever tries isn't told.
+void check_stream_of_a_file_that_goes(void) {
+    HANDLE file, stream;
+    NTSTATUS status;
+
+    make_file(L"goes", "file");
+    make_file(L"goes:stream", "stream");
+
+    file = open_file(L"goes", DELETE, SHARE_ALL, OPEN_EXISTING, 0);
+    stream = open_file(L"goes:stream", DELETE | GENERIC_READ, SHARE_ALL, OPEN_EXISTING, 0);
+
+    if ((status = dispose(file, DISPOSE_DELETE)) < 0)
+        report("deleting the file: %08lx", status);
+
+    CloseHandle(file);
+
+    if ((status = dispose(stream, 0)) < 0)
+        report("keeping the stream: %08lx", status);
+
+    CloseHandle(stream);
+
+    if (GetFileAttributesW(get_path(L"goes")) != INVALID_FILE_ATTRIBUTES)
+        report("the file is still there");
+}

@@ -71,11 +71,15 @@ func checkHabits(c *harness.Ctx, folder, create string) {
 	command := fmt.Sprintf("%s '%s' %s 2>&1 | Out-String", c.Tool("habits.exe"), folder, listHabitWords(c))
 	out := c.RunPS(command, 5*time.Minute).Stdout
 
-	for _, line := range strings.Split(out, "\n") {
-		problem, bad := strings.CutPrefix(line, "BAD ")
+	var problems []string
 
-		c.Expect(!bad, "F37 in %s: %s", folder, strings.TrimSpace(problem))
+	for _, line := range strings.Split(out, "\n") {
+		if problem, bad := strings.CutPrefix(line, "BAD "); bad {
+			problems = append(problems, strings.TrimSpace(problem))
+		}
 	}
+
+	c.Expect(len(problems) == 0, "F37 in %s:\n%s", folder, strings.Join(problems, "\n"))
 
 	c.Expect(strings.Contains(out, "HABITS_DONE"),
 		"F37 in %s didn't get to its end: %s", folder, report.Tail(out, 2000))
