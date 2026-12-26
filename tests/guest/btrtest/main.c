@@ -63,6 +63,7 @@
 //   delsubvol <letter> <rounds>        deletes subvolumes while their files are open and mapped, goes on using the
 //                                      handles, and asks for sends and snapshots of them; <letter>:\keep is a read-only
 //                                      subvolume for that; "DELSUBVOL rounds=N free=N to N"
+//   samehash <letter> add|change|drop  an extent with hundreds of references, four of which have the same hash, in <letter>:\many
 //   senddismount <letter> <subvolume>  dismounts the volume in the middle of a send, which then ends with an error
 // Each ends with "<COMMAND>_OK" if it worked.
 
@@ -112,6 +113,7 @@ static const command commands[] = {
     { L"sendcancel", 2, run_sendcancel },
     { L"senddismount", 2, run_senddismount },
     { L"delsubvol", 2, run_delsubvol },
+    { L"samehash", 2, run_samehash },
 };
 
 int wmain(int argc, wchar_t** argv) {
