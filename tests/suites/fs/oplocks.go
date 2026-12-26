@@ -35,8 +35,10 @@ func RunWinBtrfsTests(c *harness.Ctx, test, dir string) map[string]string {
 
 	rc, out := c.Run(fmt.Sprintf(`cmd /c "%s %s %s 2>&1"`, c.Tool("test.exe"), test, dir), 40*time.Minute)
 
-	c.Expect(rc == 0,
-		"WinBtrfs' test program (%s) didn't finish in %s (%d):\n%s", test, dir, rc, report.Tail(out, 2000))
+	if rc != 0 {
+		c.Fatalf("WinBtrfs' test program (%s) didn't finish in %s (%d):\n%s\n%s",
+			test, dir, rc, report.Tail(out, 2000), describeProgramCrash(c))
+	}
 
 	res := map[string]string{}
 	seen := map[string]int{}
@@ -64,6 +66,12 @@ func RunWinBtrfsTests(c *harness.Ctx, test, dir string) map[string]string {
 	}
 
 	return res
+}
+
+// describeProgramCrash returns what Windows has noted of the last program that crashed: the module and the place in it.
+func describeProgramCrash(c *harness.Ctx) string {
+	return c.RunPS("Get-WinEvent -MaxEvents 1 -FilterHashtable @{LogName='Application'; ProviderName='Application Error'} "+
+		"| ForEach-Object { $_.TimeCreated; $_.Message }", time.Minute).Stdout
 }
 
 // noOplocksOnDirs: our drivers grant none on directories, as Windows before 8. (Without one, SMB's clients
