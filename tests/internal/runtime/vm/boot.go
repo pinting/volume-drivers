@@ -168,7 +168,7 @@ func (m *Machine) waitDown(limit time.Duration, as string) error {
 		return fmt.Errorf("Windows didn't go down for %s within %s (QEMU: %s): %s", as, limit, status, m.Diagnose("down"))
 	}
 
-	if crash := m.q.readState().crash; crash != "" {
+	if crash := m.q.describeCrash(); crash != "" {
 		return fmt.Errorf("Windows crashed instead of going down for %s: %s", as, crash)
 	}
 

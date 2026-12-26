@@ -23,7 +23,7 @@ func (m *Machine) TakeCrashes() []string {
 	m.crashes = nil
 
 	if m.q != nil {
-		m.q.changeState(func(s *state) { s.crash = "" })
+		m.q.changeState(func(s *state) { s.crash, s.parameters = "", nil })
 	}
 
 	return crashes
@@ -35,7 +35,7 @@ func (m *Machine) noteCrash() {
 		return
 	}
 
-	if crash := m.q.readState().crash; crash != "" && !slices.Contains(m.crashes, crash) {
+	if crash := m.q.describeCrash(); crash != "" && !slices.Contains(m.crashes, crash) {
 		m.crashes = append(m.crashes, crash)
 	}
 }

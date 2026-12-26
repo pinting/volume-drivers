@@ -43,9 +43,10 @@ type qemu struct {
 
 // state is what is known from QEMU's events.
 type state struct {
-	crash string // the bugcheck Windows reported
-	ended string // why the guest has stopped for good: "guest-reset", "guest-shutdown", ...
-	fault string // a failure of the host's (no space for the guest's disk)
+	crash      string   // the bugcheck Windows reported
+	parameters []uint64 // of the bugcheck
+	ended      string   // why the guest has stopped for good: "guest-reset", "guest-shutdown", ...
+	fault      string   // a failure of the host's (no space for the guest's disk)
 }
 
 // startQEMU starts a process whose files are in dir.
@@ -145,7 +146,11 @@ func (q *qemu) handleCrash(e qmp.Event) {
 	i := data.Info
 	crash := fmt.Sprintf("bugcheck 0x%X (%x, %x, %x, %x) at %s", i.Arg1, i.Arg2, i.Arg3, i.Arg4, i.Arg5, e.At.Format("15:04:05"))
 
-	q.changeState(func(s *state) { s.crash = crash })
+	q.changeState(func(s *state) {
+		s.crash = crash
+		s.parameters = []uint64{i.Arg2, i.Arg3, i.Arg4, i.Arg5}
+	})
+
 	q.down(errors.New("Windows has crashed: " + crash))
 }
 
