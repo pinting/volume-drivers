@@ -4,7 +4,6 @@
 package harness
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -18,14 +17,13 @@ import (
 	"volume-drivers.test/internal/common/report"
 )
 
-// What the tests may take of the host: its memory, which it shares with others, and its SSDs, which every written
-// byte wears out. The test disks and Windows' changes go to RAM; these checks notice if that isn't so any more.
+// What the tests may take of the host's memory, which it shares with others. The test disks and Windows' changes go
+// there and not to the SSDs, which every written byte wears out.
 const (
-	maxWrittenPerDay = 40 << 30   // to the SSDs, by everybody
-	minMemory        = 1500 << 20 // available
-	minWork          = 6 << 30    // free for test disks; what failed tests left behind goes for it
-	minRAM           = 1 << 30    // free for the VM's layers
-	maxTop           = 3 << 30    // what Windows may have written to its disk before it gets a new one
+	minMemory = 1500 << 20 // available
+	minWork   = 6 << 30    // free for test disks; what failed tests left behind goes for it
+	minRAM    = 1 << 30    // free for the VM's layers
+	maxTop    = 3 << 30    // what Windows may have written to its disk before it gets a new one
 )
 
 // countWritten returns how many bytes were written to the host's SSDs since it started.
@@ -50,30 +48,6 @@ func countWritten() int64 {
 	}
 
 	return total
-}
-
-// countWrittenToday returns how much of it is today's. The file ledger remembers how much it was when the day's first
-// test began.
-func countWrittenToday(ledger string, now time.Time) int64 {
-	var entry struct {
-		Day   string
-		Start int64
-	}
-
-	data, _ := os.ReadFile(ledger)
-	_ = json.Unmarshal(data, &entry)
-	total, day := countWritten(), now.Format("2006-01-02")
-
-	if entry.Day == day && total >= entry.Start { // (less: the host has restarted)
-		return total - entry.Start
-	}
-
-	entry.Day = day
-	entry.Start = total
-	data, _ = json.Marshal(entry)
-	_ = os.WriteFile(ledger, data, 0o644)
-
-	return 0
 }
 
 // readMemory returns the host's available memory and how much of its swap space on disks is in use.
@@ -129,10 +103,6 @@ func checkPlace(path string) error {
 
 // checkHost says why the host has no room for another test.
 func (e *Env) checkHost() error {
-	if n := countWrittenToday(filepath.Join(e.Root, "build", "written.json"), time.Now()); n > maxWrittenPerDay {
-		return fmt.Errorf("%.1f GiB were written to the host's SSDs today", float64(n)/(1<<30))
-	}
-
 	available, swapped := readMemory()
 
 	if swapped > e.swapped+(64<<20) {

@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-// stoppedByHost is wltest's exit code when the host is short of memory, or too much was written to its SSDs.
+// stoppedByHost is wltest's exit code when the host is short of memory.
 const stoppedByHost = 3
 
 // unableToRun is its exit code when it couldn't even begin, as with a /ram that it may not write to: so it would be with
