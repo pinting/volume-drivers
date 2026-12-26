@@ -22,6 +22,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"volume-drivers.test/internal/common/dotenv"
 )
 
 func main() {
@@ -37,6 +39,10 @@ func main() {
 }
 
 func run(command string) error {
+	if err := dotenv.Load(); err != nil {
+		return err
+	}
+
 	exe, err := os.Executable()
 
 	if err != nil {

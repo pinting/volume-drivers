@@ -78,8 +78,8 @@ None of this would be possible without the people credited in each part.
 * `make setup` installs Windows 11 into a KVM virtual machine. The tests create disks on the host,
   plug them into the VM, let Windows use them and check the results on the host with independent
   tools such as `e2fsck` and `btrfs check`.
-* The test disks go to `/tmp/volume-drivers` and the VM's disk changes to `/ram/volume-drivers` if
-  `/ram` is mounted. With a `tmpfs` of 10 GiB on each they don't wear the host's SSD.
+* The test disks and the VM's disk changes go to `/tmp/volume-drivers`. A `.env` file can name other
+  directories (`cp .env.template .env`). With a `tmpfs` of 10 GiB there they don't wear the host's SSD.
 
 ## Limitations
 
@@ -194,8 +194,8 @@ make test-loop  # Run all of them in the background, round after round; see STAT
 
 `make setup` writes a small Windows without a desktop, a paging file or a TPM to `vm/windows11.qcow2`.
 The tests never change it. Each test starts in a few seconds in a new Windows with the drivers
-installed, and what that writes stays in RAM (`TEST_RAM`, `TEST_WORK`) until it is thrown away. If
-Windows crashes, the test's result has the debugger's analysis of the dump.
+installed. What that writes stays in RAM until it is thrown away (`.env` says where). If Windows
+crashes, the test's result has the debugger's analysis of the dump.
 
 The VM takes 4 GiB of RAM (6 GiB for one test) and 6 CPUs. `build/wlvm` runs commands in it, see
 `build/wlvm --help`. VNC listens on 127.0.0.1 (port 5900). The administrator is `admin` with the

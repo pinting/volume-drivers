@@ -26,6 +26,7 @@ import (
 	"os"
 	"strings"
 
+	"volume-drivers.test/internal/common/dotenv"
 	"volume-drivers.test/internal/harness"
 
 	_ "volume-drivers.test/internal/targets/fs/btrfs"
@@ -48,6 +49,11 @@ const (
 func main() {
 	if len(os.Args) < 2 || strings.HasPrefix(os.Args[1], "-") {
 		showUsage()
+		os.Exit(exitError)
+	}
+
+	if err := dotenv.Load(); err != nil {
+		fmt.Fprintln(os.Stderr, "wltest:", err)
 		os.Exit(exitError)
 	}
 

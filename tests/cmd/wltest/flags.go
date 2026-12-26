@@ -68,7 +68,7 @@ func parseFlags(command string, args []string) config {
 		"scratch directory for hot-plugged test disk images and logs (default: "+harness.DefaultWorkDir+"; env: WLTEST_WORK)")
 
 	flags.StringVar(&cfg.ram, "ram", os.Getenv("WLTEST_RAM"),
-		"directory in RAM for what Windows writes to its disk (default: "+vm.DefaultRAM+"; env: WLTEST_RAM)")
+		"directory for what Windows writes to its disk (default: "+vm.DefaultRAM+"; env: WLTEST_RAM)")
 
 	flag.CommandLine = flags
 	_ = flags.Parse(args)

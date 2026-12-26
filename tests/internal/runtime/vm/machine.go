@@ -23,8 +23,8 @@ import (
 	"volume-drivers.test/internal/runtime/qmp"
 )
 
-// DefaultRAM is where the VM's layers and state are: in the host's memory.
-const DefaultRAM = "/ram/volume-drivers"
+// DefaultRAM is where the VM's layers and state are, unless .env says otherwise.
+const DefaultRAM = "/tmp/volume-drivers"
 
 // Machine is the VM: QEMU, its test disks and the guest.
 type Machine struct {
@@ -49,10 +49,6 @@ type Machine struct {
 func New(root, ram, work string) *Machine {
 	if ram == "" {
 		ram = DefaultRAM
-
-		if _, err := os.Stat(filepath.Dir(ram)); err != nil {
-			ram = filepath.Join(os.TempDir(), "volume-drivers")
-		}
 	}
 
 	m := &Machine{

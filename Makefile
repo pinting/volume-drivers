@@ -10,7 +10,7 @@
 #   make stop       End the VM; all that it wrote is gone
 #
 #   make check      Run the host tests (FUZZ_SECONDS per fuzz target)
-#   make test       Run the integration tests in the VM (TEST_FLAGS, TEST_WORK)
+#   make test       Run the integration tests in the VM (TEST_FLAGS)
 #   make test-loop  Run all of them in the background, round after round (tests/queue.txt, STATE.txt)
 #
 #   make clean      Remove build outputs and scratch test data
@@ -25,13 +25,14 @@ SHELL := bash
 
 ISO ?= $(CURDIR)/windows.iso
 TEST_FLAGS ?=
-# test disks and logs; and what Windows writes to its system disk. Both should be in RAM
-TEST_WORK ?= /tmp/volume-drivers
-TEST_RAM ?= $(if $(shell mountpoint -q /ram && echo y),/ram/volume-drivers,/tmp/volume-drivers)
 FUZZ_SECONDS ?= 20
 
-export WLTEST_WORK := $(TEST_WORK)
-export WLTEST_RAM := $(TEST_RAM)
+# where images and temporary files go: as in the environment, .env (see .env.template) or here
+from_env = $(or $(shell sed -n 's/^$(1)=//p' .env 2>/dev/null),$(2))
+WLTEST_WORK ?= $(call from_env,WLTEST_WORK,/tmp/volume-drivers)
+WLTEST_RAM ?= $(call from_env,WLTEST_RAM,/tmp/volume-drivers)
+TMPDIR ?= $(call from_env,TMPDIR,/tmp)
+export WLTEST_WORK WLTEST_RAM TMPDIR
 
 DIST := dist
 
@@ -65,12 +66,12 @@ dist: build
 	ls -l $$id.zip $$id-source.zip
 
 check:
-	mkdir -p $(TEST_WORK) build/gotmp
-	BIN_DIR=$(CURDIR)/build/host_tests WORK=$(TEST_WORK)/host_tests bash tests/unit/run_host_tests.sh
+	mkdir -p $(WLTEST_WORK) $(TMPDIR) build/gotmp
+	BIN_DIR=$(CURDIR)/build/host_tests WORK=$(WLTEST_WORK)/host_tests bash tests/unit/run_host_tests.sh
 	# GOTMPDIR is for the test binaries alone (/tmp may be noexec): the tests' own temporary
-	# files, which t.TempDir puts there too if it is set, belong in /tmp
+	# files, which t.TempDir puts there too if it is set, belong in TMPDIR
 	(cd tests && GOTMPDIR=$(CURDIR)/build/gotmp go test -exec "env -u GOTMPDIR" ./...)
-	FUZZ_BIN=$(CURDIR)/build/fuzz FUZZ_OUT=$(TEST_WORK)/fuzz bash tests/fuzz/run_fuzz.sh $(FUZZ_SECONDS) $(TEST_WORK)/host_tests/images
+	FUZZ_BIN=$(CURDIR)/build/fuzz FUZZ_OUT=$(WLTEST_WORK)/fuzz bash tests/fuzz/run_fuzz.sh $(FUZZ_SECONDS) $(WLTEST_WORK)/host_tests/images
 
 test: build
 	[ -f vm/windows11.qcow2 ] || make setup
@@ -95,7 +96,11 @@ stop:
 	build/wlvm stop
 
 clean:
-	rm -rf build $(TEST_WORK) $(TEST_RAM)
+	rm -rf build
+	# (only what is ours for sure: .env may name any directory)
+	for d in $(WLTEST_WORK) $(WLTEST_RAM); do
+		case $$d in */volume-drivers) rm -rf "$$d" ;; *) echo "$$d stays: it isn't called volume-drivers" ;; esac
+	done
 	make -C luks clean
 	make -C ext4 clean
 	make -C btrfs clean

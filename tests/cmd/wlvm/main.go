@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"volume-drivers.test/internal/common/dotenv"
 	"volume-drivers.test/internal/runtime/vm"
 )
 
@@ -48,6 +49,10 @@ func (e exitCode) Error() string {
 }
 
 func main() {
+	if err := dotenv.Load(); err != nil {
+		os.Exit(explain(err))
+	}
+
 	ram := flag.String("ram", os.Getenv("WLTEST_RAM"),
 		"the directory of the VM's layers and state (default: "+vm.DefaultRAM+"; env: WLTEST_RAM)")
 
