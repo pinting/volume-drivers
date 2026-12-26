@@ -187,10 +187,11 @@ func (s *sendTest) makeSnapshots() {
 	s.snapshot("s4", "s4c")
 }
 
-// checkStoppedSends sends a snapshot that is deleted afterwards, and stops half way, and dismounts the volume under a
-// send.
+// checkStoppedSends sends a snapshot that is deleted afterwards, on a busy computer, and stops half way, and dismounts
+// the volume under a send.
 func (s *sendTest) checkStoppedSends() {
 	s.snapshot("work", "spare")
+	s.c.Logf("B17: %s", runTool(s.c, "sendbusy", s.v.Path("spare")))
 	s.c.Logf("B17: %s", runTool(s.c, "sendcancel", s.v.Path("spare")+" 60"))
 	s.c.Logf("B17: %s", runTool(s.c, "senddismount", s.v.Letter+" "+s.v.Path("s1")))
 	waitVolume(s.c, s.v.Letter)

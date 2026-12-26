@@ -68,6 +68,7 @@
 //   nearfull <letter> <seed> <rounds>  fills the volume, then replaces files by others of the same size, with a commit
 //                                      after each; what was written stays; "NEARFULL written=N full=N"
 //   samehash <letter> add|change|drop  an extent with hundreds of references, four of which have the same hash, in <letter>:\many
+//   sendbusy <subvolume>               sends it while all processors are busy; the reads come to an end
 //   senddismount <letter> <subvolume>  dismounts the volume in the middle of a send, which then ends with an error
 // Each ends with "<COMMAND>_OK" if it worked.
 
@@ -116,6 +117,7 @@ static const command commands[] = {
     { L"send", 3, run_send },
     { L"sendcancel", 2, run_sendcancel },
     { L"senddismount", 2, run_senddismount },
+    { L"sendbusy", 1, run_sendbusy },
     { L"delsubvol", 2, run_delsubvol },
     { L"samehash", 2, run_samehash },
     { L"commits", 2, run_commits },

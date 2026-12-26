@@ -134,6 +134,81 @@ int run_send(int argc, wchar_t** argv) {
     return 0;
 }
 
+static volatile LONG burning;
+
+static DWORD WINAPI burn(void* p) {
+    while (burning)
+        YieldProcessor();
+
+    return 0;
+}
+
+// Sends the subvolume and reads all of it, again and again.
+static DWORD WINAPI read_sends(void* p) {
+    const ULONG size = 1 << 20;
+    uint8_t* buf = malloc(size);
+
+    for (int i = 0; i < 5; i++) {
+        HANDLE h = open_path(p, FILE_READ_ATTRIBUTES, OPEN_EXISTING);
+        NTSTATUS status;
+        ULONG n;
+
+        check(start_send(h, 0, NULL), "FSCTL_BTRFS_SEND_SUBVOL");
+
+        do {
+            status = read_send(h, buf, size, &n);
+        } while (status >= 0);
+
+        if (status != STATUS_END_OF_FILE)
+            check(status, "FSCTL_BTRFS_READ_SEND_BUFFER");
+
+        CloseHandle(h);
+        printf("send %d ended\n", i);
+    }
+
+    free(buf);
+
+    return 0;
+}
+
+// On a busy computer, whoever reads a send asks for more before the driver's thread has come to its end.
+int run_sendbusy(int argc, wchar_t** argv) {
+    HANDLE reader, burners[64];
+    SYSTEM_INFO system;
+    DWORD count, result;
+
+    enable_manage_volume();
+    GetSystemInfo(&system);
+
+    count = min(system.dwNumberOfProcessors, ARRAYSIZE(burners));
+    burning = 1;
+
+    for (DWORD i = 0; i < count; i++) {
+        burners[i] = CreateThread(NULL, 0, burn, NULL, 0, NULL);
+        SetThreadPriority(burners[i], THREAD_PRIORITY_HIGHEST);
+    }
+
+    reader = CreateThread(NULL, 0, read_sends, argv[0], CREATE_SUSPENDED, NULL);
+    SetThreadPriority(reader, THREAD_PRIORITY_TIME_CRITICAL);
+    ResumeThread(reader);
+
+    result = WaitForSingleObject(reader, 120000);
+
+    burning = 0;
+    WaitForMultipleObjects(count, burners, TRUE, INFINITE);
+
+    // it may only have been slow
+    if (result == WAIT_TIMEOUT && WaitForSingleObject(reader, 10000) == WAIT_TIMEOUT) {
+        printf("FAIL reading the send hangs\n");
+
+        return 1;
+    }
+
+    printf("SENDBUSY_OK\n");
+
+    return 0;
+}
+
 int run_senddismount(int argc, wchar_t** argv) {
     uint8_t* buf = malloc(1 << 20);
     NTSTATUS status, again;
