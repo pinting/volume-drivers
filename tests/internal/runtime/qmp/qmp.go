@@ -163,7 +163,7 @@ func (q *Conn) Cmd(name string, args Args) (json.RawMessage, error) {
 	limit := time.Minute
 
 	if name == "dump-guest-memory" { // (all of the guest's memory)
-		limit = 15 * time.Minute
+		limit = 3 * time.Minute
 	}
 
 	_ = q.conn.SetWriteDeadline(time.Now().Add(limit))

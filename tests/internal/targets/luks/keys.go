@@ -5,6 +5,7 @@ package luks
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -55,7 +56,7 @@ type KeyFind struct {
 // 8 GiB guest's memory needn't be in a file); it is read to its end.
 func FindKeys(dump io.Reader, keys map[string][]byte) (map[string][]KeyFind, []string, error) {
 	const chunk = 64 << 20
-	const keep = 256 // kept from the chunk before: a piece across the boundary, and context
+	const keep = 1024 // kept from the chunk before: a piece across the boundary, and context
 
 	search := &keySearch{keys: keys, found: map[string][]KeyFind{}}
 	buffer := make([]byte, keep+chunk)
@@ -116,7 +117,7 @@ func (s *keySearch) scanPiece(data []byte, name string, piece int) {
 
 		if len(s.context) < 8 {
 			title := fmt.Sprintf("%s piece %d at %#x:\n", name, piece, s.base+int64(at))
-			s.context = append(s.context, title+s.dumpAround(data, at))
+			s.context = append(s.context, title+s.dumpAround(data, at)+describeTrapFrame(data, at))
 		}
 	}
 }
@@ -131,4 +132,34 @@ func (s *keySearch) dumpAround(data []byte, at int) string {
 	}
 
 	return strings.Join(rows, "\n")
+}
+
+// The parts of a KTRAP_FRAME, in which Windows saves the registers of what an interrupt has stopped.
+const (
+	trapMXCSR = 0x2c
+	trapXMM0  = 0x70
+	trapRIP   = 0x168
+	trapCS    = 0x170
+	trapRSP   = 0x180
+	trapSize  = 0x190
+	savedXMMs = 6
+	usualCSR  = 0x1f80 // what Windows runs with
+)
+
+// describeTrapFrame says which register a find is, if it is where a trap frame of the kernel's would have it: the frame's
+// MXCSR fits. The other registers are right only if nothing has used that part of the stack since (cs has to be 0x10).
+func describeTrapFrame(data []byte, at int) string {
+	for register := range savedXMMs {
+		frame := at - trapXMM0 - 16*register
+
+		if frame < 0 || frame+trapSize > len(data) || binary.LittleEndian.Uint32(data[frame+trapMXCSR:]) != usualCSR {
+			continue
+		}
+
+		read := func(offset int) uint64 { return binary.LittleEndian.Uint64(data[frame+offset:]) }
+
+		return fmt.Sprintf("\n  XMM%d of what looks like a trap frame: rip %#x, cs %#x, rsp %#x", register, read(trapRIP), read(trapCS), read(trapRSP))
+	}
+
+	return ""
 }
