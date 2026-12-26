@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -32,7 +33,7 @@ type Layer struct {
 	Make func(m *Machine) error
 }
 
-// layerFile is the image of the last of layers, whose name tells all that is in it.
+// layerFile is the image of the last of layers. Its name has those below it in front (removeLayer).
 func (m *Machine) layerFile(layers []Layer) string {
 	if len(layers) == 0 {
 		return m.Base
@@ -44,11 +45,29 @@ func (m *Machine) layerFile(layers []Layer) string {
 		fmt.Fprintf(h, "%d %d\n", st.Size(), st.ModTime().UnixNano())
 	}
 
+	var names []string
+
 	for _, l := range layers {
 		fmt.Fprintf(h, "%s\n%s\n", l.Name, l.Key)
+
+		names = append(names, l.Name+"-"+hex.EncodeToString(h.Sum(nil))[:16])
 	}
 
-	return filepath.Join(m.layerDir(), layers[len(layers)-1].Name+"-"+hex.EncodeToString(h.Sum(nil))[:16]+".qcow2")
+	return filepath.Join(m.layerDir(), strings.Join(names, "+")+layerSuffix)
+}
+
+const layerSuffix = ".qcow2"
+
+// removeLayer removes a layer with all that were made on it. They have only what differs from this very image: on
+// another one, also if it was made in the same way, Windows would find a damaged disk.
+func (m *Machine) removeLayer(file string) {
+	above := strings.TrimSuffix(file, layerSuffix) + "+"
+
+	for _, other := range m.listLayers() {
+		if other == file || strings.HasPrefix(other, above) {
+			_ = os.Remove(other)
+		}
+	}
 }
 
 func (m *Machine) layerDir() string {
@@ -95,6 +114,8 @@ func (m *Machine) Use(layers ...Layer) error {
 		m.layers = layers[:i+1]
 	}
 
+	m.touchLayers(layers) // (the new ones too)
+
 	return m.Fresh()
 }
 
@@ -129,7 +150,7 @@ func (m *Machine) pruneLayers(layers []Layer) {
 		total += getAllocated(file)
 
 		if total > maxOldLayers {
-			_ = os.Remove(file)
+			m.removeLayer(file)
 		}
 	}
 }
@@ -177,6 +198,8 @@ func (m *Machine) makeLayer(l Layer, file string) error {
 	if err := m.ShutDown(); err != nil {
 		return errors.Join(err, m.discard())
 	}
+
+	m.removeLayer(file) // (what was made on an earlier one)
 
 	return os.Rename(m.top(), file)
 }

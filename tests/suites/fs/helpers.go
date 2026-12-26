@@ -151,10 +151,30 @@ func openExplorer(c *harness.Ctx, letter, folder string) int {
 		return held > 0 && same > 4
 	})
 
-	c.Expect(held > 0, "Explorer holds no handle on %s: (the test would prove nothing)", letter)
+	if held == 0 {
+		c.Fatalf("Explorer holds no handle on %s: (the test would prove nothing)\n%s", letter, describeExplorer(c, letter))
+	}
+
 	c.Logf("Explorer holds %d handle(s) on %s:", held, letter)
 
 	return held
+}
+
+// describeExplorer tells an Explorer that hasn't opened its window from one that waits for the drive.
+func describeExplorer(c *harness.Ctx, letter string) string {
+	screen := c.VM.Diagnose("explorer")
+	out := c.RunPS(fmt.Sprintf(`$t = [Diagnostics.Stopwatch]::StartNew()
+Get-ChildItem -Force %s:\ | Out-Null
+"a listing of the drive takes $($t.ElapsedMilliseconds) ms"
+Get-Process explorer, dllhost, MsMpEng, SearchIndexer -ErrorAction SilentlyContinue |
+    Format-Table Id, ProcessName, StartTime, CPU, Responding, MainWindowTitle -AutoSize | Out-String -Width 200
+Get-Process explorer | ForEach-Object { $_.Threads } | Group-Object ThreadState, WaitReason -NoElement | Out-String
+Get-WinEvent -FilterHashtable @{LogName='Application'; Level=1,2; StartTime=(Get-Date).AddMinutes(-5)} -ErrorAction SilentlyContinue |
+    Select-Object -First 5 | ForEach-Object { $_.Message }`, letter), 2*time.Minute).Stdout
+
+	time.Sleep(time.Minute)
+
+	return fmt.Sprintf("%s\n%s\na minute later it holds %d", screen, out, countExplorerHandles(c, letter))
 }
 
 func countExplorerHandles(c *harness.Ctx, letter string) int {
