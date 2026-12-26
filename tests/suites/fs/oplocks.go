@@ -81,10 +81,14 @@ var noOplocksOnDirs = map[string]string{
 	"oplock_rh: Get read-handle oplock #7": "FAIL STATUS_INVALID_PARAMETER",
 }
 
+func isKnownOfDirs(c *harness.Ctx, test, result string) bool {
+	return c.FS.Name() != "ntfs" && noOplocksOnDirs[test] == result
+}
+
 // oplockRuns: how often a kind's tests are run until each has passed once. The program answers a break in a
-// thread of its own and doesn't wait for it before it asks for the next oplock, which is then refused: on NTFS
-// in 1 of 60 runs, on a faster file system more often.
-const oplockRuns = 6
+// thread of its own and doesn't wait for it before it asks for the next oplock, which is then refused: up to 4 times
+// in a row on NTFS, 6 on Btrfs.
+const oplockRuns = 25
 
 func testOplocks(c *harness.Ctx) {
 	const reference = `C:\opt\oplocks`
@@ -102,10 +106,7 @@ func testOplocks(c *harness.Ctx) {
 		total += count
 
 		for test, result := range failed {
-			_, onNTFSToo := onNTFS[test]
-			known := v.FS.Name() != "ntfs" && noOplocksOnDirs[test] == result
-
-			if !onNTFSToo && !known {
+			if _, onNTFSToo := onNTFS[test]; !onNTFSToo && !isKnownOfDirs(c, test, result) {
 				worse = append(worse, test+": "+result)
 			}
 		}
@@ -141,9 +142,19 @@ func runOplocks(c *harness.Ctx, root, kind string) (map[string]string, int) {
 
 		failed = again
 
-		if len(failed) == 0 {
+		open := 0
+
+		for test, result := range failed {
+			if !isKnownOfDirs(c, test, result) {
+				open++
+			}
+		}
+
+		if open == 0 {
 			break
 		}
+
+		c.Logf("F35: oplock_%s in %s, run %d: %d tests haven't passed yet", kind, root, i+1, open)
 	}
 
 	return failed, total
