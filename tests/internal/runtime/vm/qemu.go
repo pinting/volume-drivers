@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -55,6 +56,10 @@ func startQEMU(dir string, h hardware) (*qemu, error) {
 		return nil, fmt.Errorf("QEMU runs already (process %d)", pid)
 	}
 
+	if err := waitPortFree(); err != nil {
+		return nil, err
+	}
+
 	for _, name := range []string{"qmp.sock", "qmp-cli.sock", "qemu.pid", "serial.log", "qemu.log"} {
 		_ = os.Remove(filepath.Join(dir, name))
 	}
@@ -71,6 +76,31 @@ func startQEMU(dir string, h hardware) (*qemu, error) {
 	}
 
 	return connectQEMU(dir)
+}
+
+// waitPortFree waits until QEMU can listen on the agent's port. The last QEMU's socket may outlive its process for a moment.
+func waitPortFree() error {
+	var problem error
+
+	free := wait.Until(30*time.Second, 50*time.Millisecond, func() bool {
+		listener, err := net.Listen("tcp", AgentAddress)
+
+		if err != nil {
+			problem = err
+
+			return false
+		}
+
+		problem = listener.Close()
+
+		return problem == nil
+	})
+
+	if !free {
+		return fmt.Errorf("the port for the agent is taken: %w", problem)
+	}
+
+	return nil
 }
 
 // readLastWords returns the end of QEMU's log, where its errors go (-D).
