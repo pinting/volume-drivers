@@ -71,7 +71,7 @@ func overwriteOddFile(c *harness.Ctx, d *testDisk) {
 }
 
 // repairRights checks that an administrator can give a file other access rights if those on the disk are damaged: once
-// nobody could do anything with it any more.
+// nobody could do anything with it any more. (icacls adds what the root hands down, too.)
 func repairRights(c *harness.Ctx, d *testDisk) {
 	got := strings.TrimSpace(d.mustRunPS(`
 $f = '{{l}}:\locked'
@@ -81,7 +81,7 @@ icacls $f /grant 'Users:(R)' | Out-Null
 [IO.File]::Delete($f)
 Test-Path -LiteralPath $f`, time.Minute))
 
-	c.Expect(strings.Join(strings.Fields(got), " ") == "1 2 False", "a file with damaged access rights: %s", got)
+	c.Expect(strings.Join(strings.Fields(got), " ") == "1 3 False", "a file with damaged access rights: %s", got)
 }
 
 // shareXattrBlock gives shared2 the block of attributes that shared1 has.
