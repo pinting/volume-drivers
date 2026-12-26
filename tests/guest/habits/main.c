@@ -101,6 +101,11 @@ static const check checks[] = {
     { "data that becomes a stream", L"dataname", check_data_made_a_stream },
     { "a file renamed with an open stream", L"streams", check_file_renamed_with_an_open_stream },
     { "a mapped stream", L"streams", check_mapped_stream },
+    { "junctions", L"posix", check_junctions },
+    { "junctions of mklink", L"posix", check_mklink },
+    { "reparse points of a program", L"posix", check_own_reparse_points },
+    { "links to folders", L"posix", check_links_to_folders },
+    { "links that lead elsewhere", L"posix", check_links_elsewhere },
 };
 
 static bool is_chosen(const check* c, int argc, wchar_t** argv) {

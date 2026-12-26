@@ -23,12 +23,19 @@ func TestDosAttributes(t *testing.T) {
 			runEntries(t, walker, img,
 				"create f 644", "isdos f none", "dos f 0x22", "isdos f 0x22", "mkdir d 755", "dos d 0x10000007", "create zero 644",
 				"dos zero 0", "isdos zero 0", "create gone 644", "dos gone 6", "dos gone none", "dos gone none",
-				"setxattr f user.other 40 1", "isdos f 0x22")
+				"setxattr f user.other 40 1", "isdos f 0x22",
+				// (Linux has no attributes of users for links)
+				"symlink l f", "isdos l none", "dos l 0x12", "isdos l 0x12",
+				"symlink long "+strings.Repeat("a/", 100)+"f", "dos long 0x10", "isdos long 0x10")
 
 			for path, want := range map[string]string{"/f": `"0x22"`, "/d": `"0x10000007"`, "/zero": `"0x0"`} {
 				if out := runCommand(t, "debugfs", "-R", "ea_get "+path+" user.DOSATTRIB", img); !strings.Contains(out, want) {
 					t.Errorf("%s: debugfs reads %q, want %s", path, out, want)
 				}
+			}
+
+			if out := runCommand(t, "debugfs", "-R", "ea_get /l trusted.DOSATTRIB", img); !strings.Contains(out, `"0x12"`) {
+				t.Errorf("the link: debugfs reads %q", out)
 			}
 
 			if out := runCommand(t, "debugfs", "-R", "ea_list /gone", img); strings.Contains(out, "DOSATTRIB") {

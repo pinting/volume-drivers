@@ -30,6 +30,7 @@ $r += "rel="     + (Get-Content -LiteralPath '{{l}}:\rel')
 $r += "dirlink=" + (Get-Content -LiteralPath '{{l}}:\dirlink\f.txt')
 $r += "up="      + (Get-Content -LiteralPath '{{l}}:\d\up')
 $r += "relattr=" + (Get-Item -LiteralPath '{{l}}:\rel' -Force).Attributes
+$r += "folders=" + ((Get-ChildItem -LiteralPath '{{l}}:\' -Directory -Attributes ReparsePoint).Name -join '+')
 $r += "target="  + (Get-Item -LiteralPath '{{l}}:\rel' -Force).Target
 try { Get-Content -LiteralPath '{{l}}:\abs' -ErrorAction Stop; $r += "abs=read" } catch { $r += "abs=refused" }
 try { Get-Content -LiteralPath '{{l}}:\dangling' -ErrorAction Stop; $r += "dangling=read" } catch { $r += "dangling=refused" }
@@ -97,7 +98,7 @@ func checkLinksFromLinux(c *harness.Ctx, d *testDisk, want ext4img.Tree) {
 	out := d.runPS(linksScript, 5*time.Minute)
 
 	for _, text := range []string{
-		"rel=target", "dirlink=through a link", "up=target", "relattr=", "ReparsePoint",
+		"rel=target", "dirlink=through a link", "up=target", "relattr=", "ReparsePoint", "folders=dirlink\r\n",
 		"target=target.txt", "abs=refused", "dangling=refused", "fifo=refused",
 	} {
 		c.Expect(strings.Contains(out, text), "E6 links: expected %q in:\n%s", text, out)

@@ -5,6 +5,7 @@ package ext4img
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -20,7 +21,7 @@ type Entry struct {
 	GID     uint32
 	Size    int64
 	Content string // crc32c, or ->target, or major,minor
-	Xattrs  string // user.* only, sorted
+	Xattrs  string // those of user.* that are extended attributes for Windows, too, sorted
 	Mtime   int64
 	Nsec    int64 // -1: don't compare
 	Ino     uint64
@@ -72,11 +73,17 @@ func parseEntry(fields []string) (*Entry, error) {
 	return entry, err
 }
 
-// KeepUserXattrs keeps the user.* xattrs of a manifest's xattr field.
+// windowsXattrs are where the driver keeps attributes, streams and reparse points. It doesn't show them to Windows as
+// extended attributes.
+var windowsXattrs = regexp.MustCompile(`^user\.(DOSATTRIB=|DosStream\.|SmbReparse=)`)
+
+// KeepUserXattrs keeps the user.* xattrs of a manifest's xattr field that Windows is shown.
 func KeepUserXattrs(field string) string {
 	xattrs := strings.Split(field, ";")
 
-	return formatXattrs(slices.DeleteFunc(xattrs, func(xattr string) bool { return !strings.HasPrefix(xattr, "user.") }))
+	return formatXattrs(slices.DeleteFunc(xattrs, func(xattr string) bool {
+		return !strings.HasPrefix(xattr, "user.") || windowsXattrs.MatchString(xattr)
+	}))
 }
 
 // ReadUserXattrs is a host file's user.* xattrs in the manifest's format.

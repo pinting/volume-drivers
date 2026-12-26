@@ -89,7 +89,8 @@ func compareEntries(want, got *ext4img.Entry) []string {
 		add("inode %d != %d", got.Ino, want.Ino)
 	}
 
-	if want.Typ != 'd' && got.Size != want.Size {
+	// (Windows is told that links have no size, as they have none on NTFS)
+	if want.Typ != 'd' && want.Typ != 'l' && got.Size != want.Size {
 		add("size %d != %d", got.Size, want.Size)
 	}
 
