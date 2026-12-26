@@ -67,12 +67,21 @@ func startQEMU(dir string, h hardware) (*qemu, error) {
 	out, err := exec.Command("qemu-system-x86_64", h.args(dir)...).CombinedOutput()
 
 	if err != nil {
-		log, _ := os.ReadFile(filepath.Join(dir, "qemu.log")) // (-D: that's where its errors go)
-
-		return nil, fmt.Errorf("failed to start QEMU: %w: %s", err, report.Tail(string(out)+string(log), 2000))
+		return nil, fmt.Errorf("failed to start QEMU: %w: %s%s", err, out, readLastWords(dir))
 	}
 
 	return connectQEMU(dir)
+}
+
+// readLastWords returns the end of QEMU's log, where its errors go (-D).
+func readLastWords(dir string) string {
+	log, err := os.ReadFile(filepath.Join(dir, "qemu.log"))
+
+	if err != nil {
+		return err.Error()
+	}
+
+	return report.Tail(string(log), 2000)
 }
 
 // createFirmwareVars makes the firmware's memory, unless Windows has started with it already.
@@ -100,7 +109,7 @@ func connectQEMU(dir string) (*qemu, error) {
 
 	go func() {
 		<-q.mon.Closed()
-		q.down(errors.New("QEMU has ended"))
+		q.down(fmt.Errorf("QEMU has ended: %s", readLastWords(dir)))
 	}()
 
 	if status := q.status(); status == "shutdown" || status == "io-error" { // (it happened before)
