@@ -22,6 +22,7 @@ import (
 const (
 	minMemory = 1500 << 20 // available
 	minWork   = 6 << 30    // free for test disks; what failed tests left behind goes for it
+	leastWork = 3 << 30    // without it, no test begins: others may have filled the place
 	minRAM    = 1 << 30    // free for the VM's layers
 	maxTop    = 3 << 30    // what Windows may have written to its disk before it gets a new one
 )
@@ -48,6 +49,48 @@ func countWritten() int64 {
 	}
 
 	return total
+}
+
+// busyShare is how much of the host's processors others and the VM may use before Windows misses its deadlines.
+const busyShare = 0.6
+
+// IsHostBusy watches the host's processors for a second. When other programs take them all, nothing in the VM happens
+// in time: also NTFS then has a change on the disk only after a second and more.
+func (c *Ctx) IsHostBusy() bool {
+	idle, total := readProcessorTimes()
+
+	time.Sleep(time.Second)
+
+	idleAfter, totalAfter := readProcessorTimes()
+	share := 1 - float64(idleAfter-idle)/float64(max(totalAfter-total, 1))
+
+	if share > busyShare {
+		c.Logf("the host is busy: %.0f %% of its processors", share*100)
+	}
+
+	return share > busyShare
+}
+
+// readProcessorTimes returns how long the processors were idle, and all of their time, in ticks.
+func readProcessorTimes() (int64, int64) {
+	var idle, total int64
+
+	data, _ := os.ReadFile("/proc/stat")
+	line, _, _ := strings.Cut(string(data), "\n")
+
+	for i, field := range strings.Fields(line) {
+		n, _ := strconv.ParseInt(field, 10, 64)
+
+		if i == 4 || i == 5 { // idle, and waiting for a disk
+			idle += n
+		}
+
+		if i > 0 && i < 9 { // (what follows is in the others already)
+			total += n
+		}
+	}
+
+	return idle, total
 }
 
 // readMemory returns the host's available memory and how much of its swap space on disks is in use.
@@ -111,6 +154,10 @@ func (e *Env) checkHost() error {
 
 	if available < minMemory {
 		return fmt.Errorf("the host has only %d MiB of memory left", available>>20)
+	}
+
+	if f := getFreeBytes(e.Work); f >= 0 && f < leastWork {
+		return fmt.Errorf("only %d MiB are left in %s", f>>20, e.Work)
 	}
 
 	if f := getFreeBytes(filepath.Dir(e.VM.Dir)); f >= 0 && f < minRAM {

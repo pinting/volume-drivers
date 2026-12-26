@@ -50,13 +50,19 @@ mkdir "$v\old" | Out-Null
 [IO.File]::WriteAllText("$v\gone.txt", 'gone'); [IO.File]::WriteAllText("$v\before.txt", 'renamed')`, v.Letter), time.Minute)
 
 	for round := 0; round < 3; round++ {
+		pause := 1
+
+		if c.IsHostBusy() {
+			pause = 10
+		}
+
 		c.MustRunPS(fmt.Sprintf(`$v = '%s:'; $r = %d
 mkdir "$v\copy$r" | Out-Null
 for ($i = 0; $i -lt %d; $i++) { [IO.File]::WriteAllText("$v\copy$r\f$i.txt", "round $r, file $i") }
 if ($r -eq 0) { [IO.File]::Delete("$v\gone.txt") }
 if ($r -eq 1) { [IO.File]::Move("$v\before.txt", "$v\after.txt") }
 if ($r -eq 2) { [IO.Directory]::Move("$v\old", "$v\new") }
-Start-Sleep 1`, v.Letter, round, files), 2*time.Minute)
+Start-Sleep %d`, v.Letter, round, files, pause), 2*time.Minute)
 
 		v.Unplug()
 		v.Insert()

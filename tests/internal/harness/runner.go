@@ -35,6 +35,8 @@ func (e *Env) RunInstances(insts []Instance, o Options, prior []Result) ([]Resul
 	}
 
 	for _, inst := range insts {
+		e.pruneFailedWork(minWork)
+
 		if err := e.checkHost(); err != nil {
 			e.Stopped = err
 
@@ -146,8 +148,6 @@ func (e *Env) createCtx(inst Instance, name string) *Ctx {
 		Seed:  seed,
 		Work:  filepath.Join(e.Work, "t", safeName(name)),
 	}
-
-	e.pruneFailedWork(minWork)
 
 	_ = os.RemoveAll(c.Work)
 
