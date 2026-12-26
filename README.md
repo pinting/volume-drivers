@@ -11,7 +11,7 @@
 > Everything is provided as is with no warranty of any kind!
 > It may corrupt your file system! Use at your own risk!
 
-So far the drivers have been tested for **over 120 hours**.
+So far the drivers have been tested for **over 130 hours**.
 
 * [WinLUKS](https://github.com/pinting/winluks) (`luks`) opens LUKS1 and LUKS2 containers as Windows volumes.
 * [WinExt4](https://github.com/pinting/winext4) (`ext4`) reads and writes ext2, ext3 and ext4. A complete rewrite based on [Ext4Fsd](https://github.com/bobranten/Ext4Fsd).
@@ -78,8 +78,8 @@ None of this would be possible without the people credited in each part.
 * `make setup` installs Windows 11 into a KVM virtual machine. The tests create disks on the host,
   plug them into the VM, let Windows use them and check the results on the host with independent
   tools such as `e2fsck` and `btrfs check`.
-* The VM's disk changes and all test data go to `/tmp/volume-drivers`. With a `tmpfs` there (about
-  24 GiB) they don't wear the host's SSD.
+* The test disks go to `/tmp/volume-drivers` and the VM's disk changes to `/ram/volume-drivers` if
+  `/ram` is mounted. With a `tmpfs` of 10 GiB on each they don't wear the host's SSD.
 
 ## Limitations
 
@@ -90,10 +90,12 @@ These are the most important ones. The READMEs of [WinLUKS](https://github.com/p
 All drivers:
 
 * They are test-signed. Secure Boot has to be off and test signing on (`install.bat` turns it on).
-* USB and other removable disks are left alone unless you allow them when installing. If such a
-  disk is pulled out, what isn't written yet is lost.
+* USB and other removable disks are left alone unless you allow them with `--allow-removable`. If such
+  a disk is pulled out, what isn't written yet is lost.
 * Hibernation and Fast Startup have to be off (`powercfg /h off`). While hibernation is on, WinLUKS
-  opens nothing and WinExt4 mounts read-only.
+  opens nothing. WinExt4 and WinBtrfsFork mount read-only because Linux could change a volume while
+  Windows is off. Volumes that are already open are closed before Windows sleeps, hibernates or shuts
+  down.
 * Replacing WinExt4 or WinBtrfsFork takes a restart. WinLUKS can't be replaced while containers are
   open.
 
@@ -119,7 +121,7 @@ WinBtrfsFork:
   once.
 * If a commit fails, the volume is read-only until it is mounted again.
 * Defragmentation isn't implemented. Quotas aren't kept up to date.
-* RAID on removable disks only works with partitions of a Linux type.
+* RAID on removable disks also needs partitions of a Linux type.
 
 ## Installing
 
@@ -149,6 +151,8 @@ Back up your disks first.
    | Permissions of new files | `--file-mode MODE` | 644 |
    | Permissions of new folders | `--dir-mode MODE` | 755 |
    | Use USB and other removable disks | `--allow-removable`, `--no-removable` | no |
+
+   To change an answer later, run it again with the flag and restart.
 
    If Defender quarantines the files, exclude them:
    `Add-MpPreference -ExclusionPath C:\opt,C:\Windows\System32\drivers`
