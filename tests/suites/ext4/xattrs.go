@@ -9,6 +9,7 @@ import (
 	"os"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"volume-drivers.test/internal/common/hostexec"
@@ -32,6 +33,7 @@ func testXattrs(c *harness.Ctx) {
 	changeWithWalker(c, part.image, "e7_shared",
 		"create shared1 644",
 		"create shared2 644",
+		"create odd 644",
 		"setxattr shared1 user.same 200 11",
 		"setxattr shared2 user.same 200 11",
 		"commit",
@@ -39,10 +41,24 @@ func testXattrs(c *harness.Ctx) {
 
 	shareXattrBlock(c, part.image)
 
+	// Only links and devices keep their streams there: a volume that has this is damaged, but e2fsck doesn't mind.
+	changeWithDebugfs(c, part.image, "ea_set /odd trusted.DosStream.odd:$DATA x")
+
 	d := attachDisk(c, "e7", "E7 xattrs", part, harness.DiskOpts{NVMe: true})
 
 	d.runTool("XATTRS_OK", `xattrs {{l}}:\ big`, 5*time.Minute)
+	overwriteOddFile(c, d)
 	d.finish(d.readTree())
+}
+
+// overwriteOddFile overwrites the file with an attribute that looks like a stream but isn't one: the driver once looked for
+// streams to remove for ever.
+func overwriteOddFile(c *harness.Ctx, d *testDisk) {
+	streams := strings.TrimSpace(d.mustRunPS(`
+[IO.File]::WriteAllText('{{l}}:\odd', 'new')
+(Get-Item -LiteralPath '{{l}}:\odd' -Stream *).Stream -join ' '`, time.Minute))
+
+	c.Expect(streams == ":$DATA", "the file with a stream in the wrong namespace has these streams: %s", streams)
 }
 
 // shareXattrBlock gives shared2 the block of attributes that shared1 has.
