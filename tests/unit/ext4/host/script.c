@@ -9,7 +9,9 @@
 //   falloc P OFFSET SIZE FLAGS      link OLD NEW [replace]
 //   rename OLD NEW [noreplace]      unlink P
 //   setxattr P NAME SIZE SEED       rmxattr P NAME
+//   mvxattr P OLD NEW
 //   dos P VALUE|none                isdos P VALUE|none (Windows' attributes)
+//   names P DIRECTORY COUNT         as many names has P, whether they are looked for in DIRECTORY first or not
 //   chmod P MODE                    chown P UID GID
 //   utime P SECONDS NANOSECONDS     chproj P ID
 //   mksym P TARGET                  an empty file becomes a symbolic link

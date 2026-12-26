@@ -387,6 +387,79 @@ static int remove_attribute(char** arguments) {
     return change_attribute(arguments[0], arguments[1], NULL, 0);
 }
 
+static int rename_attribute(char** arguments) {
+    struct e4_inode* inode;
+    const char *name, *to;
+    int index = parse_attribute(arguments[1], &name);
+    int err;
+
+    if (parse_attribute(arguments[2], &to) != index)
+        return E4_ERR_INVAL;
+
+    err = resolve(arguments[0], &inode);
+
+    if (err)
+        return err;
+
+    e4_ilock_excl(inode);
+
+    err = e4_xattr_rename(inode, index, name, strlen(name), to, strlen(to));
+
+    e4_iunlock(inode);
+    e4_iput(inode);
+
+    return err;
+}
+
+typedef struct {
+    uint32_t count;
+} found_names;
+
+static int count_name(void* context, uint32_t directory, const char* name, unsigned length) {
+    found_names* found = context;
+
+    found->count++;
+
+    return 0;
+}
+
+// Fails with NODATA if another number of names than this is found, with a directory to look in first and without.
+static int count_names(char** arguments) {
+    found_names found = { 0 };
+    const struct e4_name_search search = { .found = count_name, .ctx = &found };
+    struct e4_inode *inode, *hint = NULL;
+    uint32_t hints[2] = { 0 };
+    int err = resolve(arguments[0], &inode);
+
+    if (err)
+        return err;
+
+    err = resolve(arguments[1], &hint);
+
+    if (!err) {
+        hints[1] = e4_ino(hint);
+        err = e4_find_names(inode, hints, 2, &search);
+
+        if (!err && found.count != parse(arguments[2]))
+            err = E4_ERR_NODATA;
+
+        found.count = 0;
+    }
+
+    if (!err)
+        err = e4_find_names(inode, NULL, 0, &search);
+
+    if (!err && found.count != parse(arguments[2]))
+        err = E4_ERR_NODATA;
+
+    if (hint)
+        e4_iput(hint);
+
+    e4_iput(inode);
+
+    return err;
+}
+
 // The Windows attributes a file has: a number, or "none".
 static uint32_t parse_dos(const char* text) {
     return strcmp(text, "none") ? (uint32_t)parse(text) | E4_DOS_KEPT : 0;
@@ -603,6 +676,8 @@ int run_operation(char** words, int count) {
         { "rename", 2, rename_entry },
         { "setxattr", 4, set_attribute },
         { "rmxattr", 2, remove_attribute },
+        { "mvxattr", 3, rename_attribute },
+        { "names", 3, count_names },
         { "dos", 2, set_dos },
         { "isdos", 2, check_dos },
         { "chmod", 2, change_mode },

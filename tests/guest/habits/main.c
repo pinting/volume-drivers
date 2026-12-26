@@ -4,8 +4,9 @@
 // What programs take for granted of a file system, one small check each, for test F37: who may read a
 // new file, when a file's times change, what may be replaced, what a zeroed range reads as.
 //
-//   habits <directory> [acl] [streams] [sparse] [posix] [clock] [linknames] [@first-last]
-//       The words name what the file system has, @first-last (from 0) runs only some of the checks.
+//   habits <directory> [acl] [streams] [sparse] [posix] [clock] [linknames] [dataname]
+//       [@text ...]
+//       The words name what the file system has. With @text only the checks run that have it in their names.
 //
 // Prints "OK <check>" or "BAD <check>: <why>" for each, and HABITS_DONE at the end.
 
@@ -53,6 +54,8 @@ static const check checks[] = {
     { "IDs after a move", L"posix", check_ids_after_a_move },
     { "IDs in a listing", L"posix", check_ids_in_a_listing },
     { "IDs of 8 bytes", L"posix", check_ids_of_8_bytes },
+    { "paths of files opened by ID", L"streams", check_paths_by_id },
+    { "the lists of names of others", L"linknames", check_links_of_others },
     { "the time after a stream was written", L"streams", check_time_after_a_stream },
     { "the caller's list of attributes", L"posix", check_callers_eas },
     { "the length of a name", NULL, check_length_of_a_name },
@@ -79,7 +82,7 @@ static const check checks[] = {
     { "requests of who may write data", L"posix", check_who_may_write_data },
     { "the effective access", L"acl", check_effective_access },
     { "an unbuffered write to a mapped file", NULL, check_unbuffered_write_to_a_mapped_file },
-    { "the list of a file's names", L"streams", check_list_of_names },
+    { "the list of a file's names", L"linknames", check_list_of_names },
     { "sharing with who has it mapped", NULL, check_sharing_with_who_has_it_mapped },
     { "a volume for oneself", NULL, check_volume_for_oneself },
     { "a volume locked by one", NULL, check_volume_locked_by_one },
@@ -88,21 +91,33 @@ static const check checks[] = {
     { "names with a dot", L"posix", check_names_with_a_dot },
     { "the sizes a file has", L"posix", check_sizes_told },
     { "a sparse file's flag", L"sparse", check_sparse_flag },
+    { "names with colons", L"streams", check_names_with_colons },
+    { "streams by a handle", L"streams", check_streams_by_a_handle },
+    { "the file of a stream", L"streams", check_file_of_a_stream },
+    { "the streams of an emptied file", L"streams", check_streams_of_an_emptied_file },
+    { "the sharing of streams", L"streams", check_sharing_of_streams },
+    { "streams that are renamed", L"streams", check_streams_renamed },
+    { "a copy with a large stream", L"streams", check_copy_with_a_large_stream },
+    { "data that becomes a stream", L"dataname", check_data_made_a_stream },
+    { "a file renamed with an open stream", L"streams", check_file_renamed_with_an_open_stream },
+    { "a mapped stream", L"streams", check_mapped_stream },
 };
 
-static bool is_chosen(size_t number, const wchar_t* needs, int argc, wchar_t** argv) {
-    bool has = !needs, chosen = true;
+static bool is_chosen(const check* c, int argc, wchar_t** argv) {
+    bool has = !c->needs, chosen = false, choosy = false;
+    wchar_t name[64];
+
+    swprintf(name, ARRAYSIZE(name), L"%hs", c->name);
 
     for (int i = 0; i < argc; i++) {
-        unsigned first, last;
-
-        if (swscanf(argv[i], L"@%u-%u", &first, &last) == 2)
-            chosen = number >= first && number <= last;
-        else if (needs && !wcscmp(argv[i], needs))
+        if (argv[i][0] == L'@') {
+            choosy = true;
+            chosen = chosen || wcsstr(name, argv[i] + 1);
+        } else if (c->needs && !wcscmp(argv[i], c->needs))
             has = true;
     }
 
-    return has && chosen;
+    return has && (chosen || !choosy);
 }
 
 int wmain(int argc, wchar_t** argv) {
@@ -117,7 +132,7 @@ int wmain(int argc, wchar_t** argv) {
     dir = argv[1];
 
     for (size_t i = 0; i < ARRAYSIZE(checks); i++) {
-        if (!is_chosen(i, checks[i].needs, argc - 2, argv + 2))
+        if (!is_chosen(&checks[i], argc - 2, argv + 2))
             continue;
 
         check_name = checks[i].name;

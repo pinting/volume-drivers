@@ -36,16 +36,17 @@ func listHabitWords(c *harness.Ctx) string {
 		{word: "streams", has: caps.Streams},
 		{word: "sparse", has: caps.Sparse},
 		{word: "posix", has: name != "exfat"},
-		{word: "clock", has: name != "exfat"},                       // exFAT's change when the handle is closed, and count in 2 s
-		{word: "linknames", has: name != "exfat" && name != "ext4"}, // ext4 doesn't store them with the file
+		{word: "clock", has: name != "exfat"}, // exFAT's change when the handle is closed, and count in 2 s
+		{word: "linknames", has: name != "exfat"},
+		{word: "dataname", has: caps.Streams && name != "ext4"}, // its streams are small, and somewhere else than the data
 	} {
 		if feature.has {
 			words = append(words, feature.word)
 		}
 	}
 
-	if only := os.Getenv("HABITS"); only != "" { // such as @3-5: only these checks
-		words = append(words, "'"+strings.ReplaceAll(only, ",", "' '")+"'")
+	if only := os.Getenv("HABITS"); only != "" { // such as "stream,by ID": only the checks with that in their names
+		words = append(words, "'@"+strings.ReplaceAll(only, ",", "' '@")+"'")
 	}
 
 	return strings.Join(words, " ")
@@ -83,5 +84,6 @@ func checkHabits(c *harness.Ctx, folder, create string) {
 	c.Expect(strings.Contains(out, "HABITS_DONE"),
 		"F37 in %s didn't get to its end: %s", folder, report.Tail(out, 2000))
 
+	c.Expect(strings.Contains(out, "OK ") || len(problems) != 0, "F37 in %s: no check ran", folder)
 	c.Logf("F37: %d checks in %s", strings.Count(out, "OK "), folder)
 }

@@ -176,6 +176,18 @@ func (m *model) addXattr(addTry func(string, func(bool))) {
 		return
 	}
 
+	if to := names[m.random.Intn(3)]; strings.HasPrefix(name, "user.") && m.random.Intn(4) == 0 {
+		addTry(fmt.Sprintf("mvxattr %s %s %s", p, name, to), func(ok bool) {
+			if ok && to != name {
+				n.xattrs[to] = n.xattrs[name]
+
+				delete(n.xattrs, name)
+			}
+		})
+
+		return
+	}
+
 	var size int
 
 	switch m.random.Intn(5) {

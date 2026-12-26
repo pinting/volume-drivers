@@ -260,3 +260,61 @@ void check_list_of_names(void) {
         DeleteFileW(get_path(names[i]));
     }
 }
+
+// Folders have one name, and a list that nothing fits into is refused.
+void check_links_of_others(void) {
+    struct {
+        ULONG needed, returned, next, pad;
+        LONGLONG parent;
+        ULONG length;
+        WCHAR name[300];
+    } links;
+    static const struct {
+        const wchar_t* path;
+        const wchar_t* name;
+    } others[] = { { L"has a name", L"has a name" }, { L"has a name\\file", L"file" }, { L"has a name\\file:stream", L"file" } };
+    static const ULONG small[] = { 0, 8, 28, 31, 32 };
+    BY_HANDLE_FILE_INFORMATION folder;
+    IO_STATUS_BLOCK iosb;
+    NTSTATUS status;
+    HANDLE h;
+
+    CreateDirectoryW(get_path(L"has a name"), NULL);
+    make_file(L"has a name\\file", "x");
+    make_file(L"has a name\\file:stream", "x");
+
+    h = open_file(L"has a name", FILE_READ_ATTRIBUTES, SHARE_ALL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS);
+    GetFileInformationByHandle(h, &folder);
+    CloseHandle(h);
+
+    for (size_t i = 0; i < ARRAYSIZE(others); i++) {
+        h = open_file(others[i].path, FILE_READ_ATTRIBUTES, SHARE_ALL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS);
+        status = NtQueryInformationFile(h, &iosb, &links, sizeof(links), NT_HARD_LINKS);
+
+        if (status || links.returned != 1 || links.next || links.length != wcslen(others[i].name) ||
+            memcmp(links.name, others[i].name, links.length * sizeof(WCHAR)))
+            report("%ls: %08lx, %lu names", others[i].path, status, links.returned);
+        else if (links.needed != ((28 + links.length * sizeof(WCHAR) + 7) & ~7ull) || iosb.Information != links.needed)
+            report("%ls: %lu bytes needed, %lu returned", others[i].path, links.needed, (ULONG)iosb.Information);
+
+        if (i && links.parent != (LONGLONG)((ULONGLONG)folder.nFileIndexHigh << 32 | folder.nFileIndexLow))
+            report("%ls: another folder", others[i].path);
+
+        CloseHandle(h);
+    }
+
+    h = open_file(L"has a name\\file", FILE_READ_ATTRIBUTES, SHARE_ALL, OPEN_EXISTING, 0);
+
+    for (size_t i = 0; i < ARRAYSIZE(small); i++) {
+        NTSTATUS expected = small[i] < 32 ? 0xC0000004 : 0x80000005;
+
+        status = NtQueryInformationFile(h, &iosb, &links, small[i], NT_HARD_LINKS);
+
+        if (status != expected)
+            report("with %lu bytes: %08lx instead of %08lx", small[i], status, expected);
+    }
+
+    CloseHandle(h);
+    DeleteFileW(get_path(L"has a name\\file"));
+    RemoveDirectoryW(get_path(L"has a name"));
+}

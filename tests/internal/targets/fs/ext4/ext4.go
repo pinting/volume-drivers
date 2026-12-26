@@ -53,6 +53,7 @@ func (Ext4) DriverName() string {
 func (Ext4) Caps() fs.Caps {
 	return fs.Caps{
 		Journaled:  true,
+		Streams:    true,
 		Sparse:     true,
 		HostFiles:  true,
 		HostOnly:   true,

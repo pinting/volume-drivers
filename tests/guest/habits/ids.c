@@ -6,6 +6,7 @@
 #include "habits.h"
 
 #define INFO_EXTD_DIRECTORY 19
+#define STATUS_NOT_BY_ID ((NTSTATUS)0xC000000D) // STATUS_INVALID_PARAMETER
 
 static bool get_id(const wchar_t* name, FILE_ID_INFO* id) {
     HANDLE h = open_file(name, FILE_READ_ATTRIBUTES, SHARE_ALL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS);
@@ -163,4 +164,81 @@ void check_ids_of_8_bytes(void) {
     CloseHandle(file);
     CloseHandle(folder);
     CloseHandle(volume);
+}
+
+static HANDLE open_by_its_id(const wchar_t* name, DWORD access, DWORD flags) {
+    FILE_ID_DESCRIPTOR fid = { .dwSize = sizeof(fid), .Type = ExtendedFileIdType };
+    HANDLE folder, h;
+    FILE_ID_INFO id;
+
+    if (!get_id(name, &id))
+        return INVALID_HANDLE_VALUE;
+
+    fid.ExtendedFileId = id.FileId;
+    folder = open_file(L".", GENERIC_READ, SHARE_ALL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS);
+    h = OpenFileById(folder, &fid, access, SHARE_ALL, NULL, FILE_FLAG_BACKUP_SEMANTICS | flags);
+
+    if (h == INVALID_HANDLE_VALUE)
+        report("opening %ls by its ID: error %lu", name, GetLastError());
+
+    CloseHandle(folder);
+
+    return h;
+}
+
+static void expect_path(HANDLE h, const wchar_t* name) {
+    wchar_t path[MAX_PATH] = L"";
+
+    GetFinalPathNameByHandleW(h, path, MAX_PATH, 0);
+
+    if (wcslen(path) < wcslen(name) || wcscmp(path + wcslen(path) - wcslen(name), name))
+        report("%ls is called %ls", name, path);
+}
+
+// Who has a file or folder open by its ID can ask for its path and make a link to it, but not rename or delete it: that
+// would be about one of its names.
+void check_paths_by_id(void) {
+    static const wchar_t* const names[] = { L"by id\\folder", L"by id\\folder\\file" };
+    FILE_DISPOSITION_INFO gone = { TRUE };
+    NTSTATUS status;
+    HANDLE h;
+
+    CreateDirectoryW(get_path(L"by id"), NULL);
+    CreateDirectoryW(get_path(names[0]), NULL);
+    make_file(names[1], "x");
+
+    for (int i = 0; i < 2; i++) {
+        h = open_by_its_id(names[i], GENERIC_READ | DELETE, 0);
+
+        expect_path(h, names[i]);
+
+        if ((status = set_name(h, NT_RENAME, L"by id\\renamed", false)) != STATUS_NOT_BY_ID)
+            report("renaming %ls: %08lx", names[i], status);
+
+        if (SetFileInformationByHandle(h, FileDispositionInfo, &gone, sizeof(gone)))
+            report("%ls was deleted", names[i]);
+        else if (GetLastError() != ERROR_INVALID_PARAMETER)
+            report("deleting %ls: error %lu", names[i], GetLastError());
+
+        if (i && (status = set_name(h, NT_LINK, L"by id\\linked", false)) != 0)
+            report("linking to %ls: %08lx", names[i], status);
+
+        CloseHandle(h);
+    }
+
+    if (!has_content(L"by id\\linked", "x"))
+        report("the link has other contents");
+
+    DeleteFileW(get_path(L"by id\\linked"));
+
+    h = open_by_its_id(names[1], GENERIC_READ | DELETE, FILE_FLAG_DELETE_ON_CLOSE);
+
+    CloseHandle(h);
+
+    if (GetFileAttributesW(get_path(names[1])) == INVALID_FILE_ATTRIBUTES)
+        report("it was deleted on close");
+
+    DeleteFileW(get_path(names[1]));
+    RemoveDirectoryW(get_path(names[0]));
+    RemoveDirectoryW(get_path(L"by id"));
 }

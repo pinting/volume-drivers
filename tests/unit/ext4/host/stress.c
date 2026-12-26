@@ -429,6 +429,15 @@ static void remove_attribute(struct e4_inode* inode, const char* name, unsigned 
     e4_iunlock(inode);
 }
 
+static void rename_attribute(worker* w, struct e4_inode* inode, const char* name, unsigned length) {
+    char to[32];
+    unsigned to_length = (unsigned)sprintf(to, "a%u", get_random(w) % 6);
+
+    e4_ilock_excl(inode);
+    check("xattr rename", e4_xattr_rename(inode, E4_XATTR_INDEX_USER, name, length, to, to_length));
+    e4_iunlock(inode);
+}
+
 static void change_inode(worker* w, struct e4_inode* inode) {
     struct e4_setattr attributes = {
         .mask = E4_SET_MODE | E4_SET_UID | E4_SET_MTIME,
@@ -450,10 +459,13 @@ static void use_attributes(worker* w) {
     if (!inode)
         return;
 
-    switch (get_random(w) % 6) {
+    switch (get_random(w) % 7) {
         case 0:
         case 1:
             set_attribute(w, inode, name, length);
+            break;
+        case 4:
+            rename_attribute(w, inode, name, length);
             break;
         case 2:
             remove_attribute(inode, name, length);

@@ -194,7 +194,7 @@ void check_times_by_the_clock(void) {
 }
 
 #define STREAM_FILES 60
-#define STREAM_SIZE 5000
+#define STREAM_SIZE 3000 // (ext4 has no room for more than a block)
 
 static void make_with_stream(const wchar_t* name, const wchar_t* stream, DWORD stream_size, LONGLONG write_time) {
     static const char data[STREAM_SIZE];
