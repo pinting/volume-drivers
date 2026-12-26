@@ -58,9 +58,11 @@ func checkStaleTail(c *harness.Ctx) {
 }
 
 // stressVolume makes a volume with a subvolume and a folder for snapshots, and has btrtest's stress write to it. It
-// returns what that printed and whether it succeeded.
+// returns what that printed and whether it succeeded. QEMU shows Windows an NVMe disk (its image is in /tmp, as all are):
+// its USB storage loses a request now and then under this load, whatever the file system, and Windows repeats it after
+// 20 s in which nothing happens.
 func stressVolume(c *harness.Ctx, id, options string) (*harness.Volume, string, bool) {
-	v := c.NewVolume(harness.VolumeSpec{ID: id, Size: 1 << 30})
+	v := c.NewVolume(harness.VolumeSpec{ID: id, Size: 1 << 30, NVMe: true})
 
 	runTool(c, "subvol", v.Letter+`:\ work`)
 	c.MustRunPS(renderPS(`New-Item -ItemType Directory {{l}}:\snaps | Out-Null`, v.Letter), time.Minute)

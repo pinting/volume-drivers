@@ -20,7 +20,7 @@
 //   flush <letter>                     FlushFileBuffers of the whole volume; "FLUSH error=N"
 //   fill <file>                        writes until the volume is full; "FILL bytes=N error=N"
 //   stress <subvolume> <dir> <seed> <seconds> [ops]  writers against a model, snapshots of the subvolume (into dir)
-//                                      checked against it, a balance on the way (test B10); "STRESS ops=N ..."; ops (to
+//                                      checked against it, a balance on the way, no operation of 10 s (B10); "STRESS ops=N ..."; ops (to
 //                                      narrow a failure down): letters of what is done, of "wutrdcvfsb" (write,
 //                                      unbuffered, truncate, replace, delete, clone, verify, flush, snapshot, balance);
 //                                      k keeps the snapshots

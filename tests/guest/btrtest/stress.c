@@ -16,6 +16,7 @@
 #define FILE_MAX (4u << 20)
 #define SNAPSHOTS 256
 #define READ_SIZE (1u << 20)
+#define FROZEN 10000 // ms for one operation: nobody would wait for that
 #define HASH_START 0xcbf29ce484222325ULL
 
 typedef struct {
@@ -31,6 +32,8 @@ typedef struct {
     unsigned long operations, reads;
     uint8_t* buf; // FILE_MAX bytes, page aligned (for unbuffered writes)
     uint8_t* read_buf;
+    volatile wchar_t doing; // the letter of the operation it's in, 0: none
+    volatile ULONGLONG since;
 } writer;
 
 typedef enum { SNAPSHOT_NONE, SNAPSHOT_TAKEN, SNAPSHOT_CHECKED, SNAPSHOT_DELETED } snapshot_state;
@@ -58,7 +61,10 @@ static writer writers[WRITERS];
 static snapshot snapshots[SNAPSHOTS];
 static int taken;
 static unsigned long checked, deleted;
+static ULONGLONG started;
 static uint8_t* check_buf; // READ_SIZE bytes, for the snapshots
+static ULONGLONG longest; // operation, in ms
+static wchar_t longest_operation;
 
 static bool is_chosen(wchar_t operation) {
     return wcschr(chosen, operation) != NULL;
@@ -382,7 +388,40 @@ static void do_operation(writer* w) {
         return;
 
     make_path(path, subvolume, w->id, i, L"bin");
+
+    w->since = GetTickCount64();
+    w->doing = operations[k].letter;
     operations[k].run(w, i, path);
+    w->doing = 0;
+}
+
+// Tells of operations that take long while they do: a driver that waits for something looks frozen.
+static DWORD WINAPI watch_writers(void* p) {
+    ULONGLONG told[WRITERS] = { 0 };
+
+    for (;;) {
+        Sleep(250);
+
+        for (int i = 0; i < WRITERS; i++) {
+            ULONGLONG since = writers[i].since, now = GetTickCount64();
+            wchar_t doing = writers[i].doing;
+
+            if (!doing || writers[i].since != since)
+                continue;
+
+            if (now - since > longest) {
+                longest = now - since;
+                longest_operation = doing;
+            }
+
+            if (now - since > 3000 && told[i] != since) {
+                told[i] = since;
+                printf("SLOW writer %d has been doing '%lc' for 3 s, %llu ms after the start\n", i, doing, now - started);
+            }
+        }
+    }
+
+    return 0;
 }
 
 static DWORD WINAPI run_writer(void* p) {
@@ -558,8 +597,10 @@ int run_stress(int argc, wchar_t** argv) {
     if (argc >= 5)
         chosen = argv[4];
 
+    started = start;
     enable_manage_volume();
     prepare_writers(seed);
+    CreateThread(NULL, 0, watch_writers, NULL, 0, NULL);
 
     for (int w = 0; w < WRITERS; w++)
         threads[w] = CreateThread(NULL, 0, run_writer, &writers[w], 0, NULL);
@@ -583,6 +624,9 @@ int run_stress(int argc, wchar_t** argv) {
     InterlockedExchange(&stopped, 1);
     WaitForMultipleObjects(WRITERS, threads, TRUE, INFINITE);
 
+    if (longest > FROZEN)
+        fail("an operation ('%lc') took %llu ms", longest_operation, longest);
+
     if (!failed)
         check_all();
 
@@ -594,8 +638,9 @@ int run_stress(int argc, wchar_t** argv) {
         reads += writers[w].reads;
     }
 
-    printf("STRESS ops=%lu reads=%lu snapshots=%d checked=%lu deleted=%lu balanced=%d\nSTRESS_OK\n", operations, reads,
-           taken, checked, deleted, balanced);
+    printf("STRESS ops=%lu reads=%lu snapshots=%d checked=%lu deleted=%lu balanced=%d longest=%llu ms ('%lc')\n",
+           operations, reads, taken, checked, deleted, balanced, longest, longest_operation ? longest_operation : L'-');
+    printf("STRESS_OK\n");
 
     return 0;
 }
