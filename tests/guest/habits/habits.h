@@ -141,6 +141,7 @@ void check_paths_by_id(void);
 void check_junctions(void);
 void check_mklink(void);
 void check_own_reparse_points(void);
+void check_wrong_reparse_requests(void);
 void check_links_to_folders(void);
 void check_links_elsewhere(void);
 void check_links_of_others(void);
