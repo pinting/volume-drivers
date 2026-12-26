@@ -96,7 +96,7 @@ func (m *Machine) ScanRAM(path string, scan func(io.Reader) error) error {
 
 	if err := m.QMP("dump-guest-memory", qmp.Args{"paging": false, "protocol": "file:" + pipe}, nil); err != nil {
 		if errors.Is(err, qmp.ErrHung) { // (it was seen to: it had opened the pipe, and wrote nothing)
-			err = fmt.Errorf("%w\n%s", err, m.q.describeThreads())
+			err = fmt.Errorf("%w\n%s", err, m.q.describeThreads(readPID(m.q.dir)))
 			_ = m.q.kill() // it would hold the pipe open, and the reader would wait for the end of it
 		}
 

@@ -82,7 +82,7 @@ func (m *Machine) Diagnose(tag string) string {
 	status := m.q.status()
 
 	if status == "?" {
-		return "QEMU hangs or has ended; its threads:\n" + m.q.describeThreads() + m.describeCaches()
+		return "QEMU hangs or has ended; its threads:\n" + m.q.describeThreads(readPID(m.q.dir)) + m.describeCaches()
 	}
 
 	state := m.q.readState()

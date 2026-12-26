@@ -32,21 +32,26 @@ func readPID(dir string) int {
 func findQEMU(dir string) (int, bool) {
 	pid := readPID(dir)
 
+	return pid, isQEMU(dir, pid)
+}
+
+// isQEMU reports whether a process is the QEMU of dir and still runs.
+func isQEMU(dir string, pid int) bool {
 	if pid <= 0 {
-		return 0, false
+		return false
 	}
 
 	cmdline, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
 
 	if err != nil {
-		return pid, false
+		return false
 	}
 
 	if len(cmdline) == 0 { // it is ending: its memory is gone, and the command line with it
-		return pid, isEnding(pid)
+		return isEnding(pid)
 	}
 
-	return pid, strings.Contains(string(cmdline), pidFile(dir))
+	return strings.Contains(string(cmdline), pidFile(dir))
 }
 
 // isEnding reports whether a process without memory may still have its ports and files: until its last thread has
@@ -63,9 +68,12 @@ func isEnding(pid int) bool {
 }
 
 func killQEMU(dir string) error {
-	pid, ok := findQEMU(dir)
+	return killProcess(dir, readPID(dir))
+}
 
-	if !ok {
+// killProcess ends a process if it is the QEMU of dir.
+func killProcess(dir string, pid int) error {
+	if !isQEMU(dir, pid) {
 		return nil
 	}
 
@@ -73,7 +81,7 @@ func killQEMU(dir string) error {
 		return err
 	}
 
-	if !waitQEMUGone(dir, 30*time.Second) {
+	if !waitQEMUGone(dir, pid, 30*time.Second) {
 		return fmt.Errorf("QEMU (process %d) doesn't end", pid)
 	}
 
@@ -82,10 +90,9 @@ func killQEMU(dir string) error {
 	return nil
 }
 
-func waitQEMUGone(dir string, limit time.Duration) bool {
+// waitQEMUGone waits for the process itself: a QEMU that quits removes its pid file long before it has closed its ports.
+func waitQEMUGone(dir string, pid int, limit time.Duration) bool {
 	return wait.Until(limit, 20*time.Millisecond, func() bool {
-		_, running := findQEMU(dir)
-
-		return !running
+		return !isQEMU(dir, pid)
 	})
 }

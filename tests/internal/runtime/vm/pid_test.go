@@ -76,3 +76,26 @@ func TestAlive(t *testing.T) {
 
 	_ = cmd.Wait()
 }
+
+// A QEMU that quits removes its pid file first, and closes its ports later.
+func TestGoneWithoutPIDFile(t *testing.T) {
+	dir := t.TempDir()
+	cmd := exec.Command(os.Args[0], "-pidfile", pidFile(dir))
+	cmd.Env = append(os.Environ(), dyingEnv+"=1")
+
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+
+	pid := cmd.Process.Pid // (there is no pid file any more)
+
+	if waitQEMUGone(dir, pid, 500*time.Millisecond) {
+		t.Error("it still runs, but counts as ended")
+	}
+
+	if !waitQEMUGone(dir, pid, 5*time.Second) {
+		t.Error("it has ended, but counts as alive")
+	}
+
+	_ = cmd.Wait()
+}

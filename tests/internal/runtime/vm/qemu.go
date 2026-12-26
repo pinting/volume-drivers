@@ -27,6 +27,9 @@ import (
 // AgentAddress is where the guest's agent answers on the host.
 var AgentAddress = fmt.Sprintf("127.0.0.1:%d", agent.Port)
 
+// screenAddress is where VNC shows the guest's screen: display 0 (hardware.args).
+const screenAddress = "127.0.0.1:5900"
+
 // qemu is one QEMU process. It never restarts Windows: when the guest resets or powers off, QEMU pauses, and the
 // next boot gets a new process (firmware and devices are sometimes stuck after a warm reset, and a new
 // process gives the host the guest's memory back).
@@ -56,7 +59,7 @@ func startQEMU(dir string, h hardware) (*qemu, error) {
 		return nil, fmt.Errorf("QEMU runs already (process %d)", pid)
 	}
 
-	if err := waitPortFree(); err != nil {
+	if err := waitPortsFree(); err != nil {
 		return nil, err
 	}
 
@@ -78,12 +81,22 @@ func startQEMU(dir string, h hardware) (*qemu, error) {
 	return connectQEMU(dir)
 }
 
-// waitPortFree waits until QEMU can listen on the agent's port. The last QEMU's socket may outlive its process for a moment.
-func waitPortFree() error {
+// waitPortsFree waits until QEMU can listen on its ports. The last QEMU's sockets may outlive its process for a moment.
+func waitPortsFree() error {
+	for _, address := range []string{AgentAddress, screenAddress} {
+		if err := waitPortFree(address); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func waitPortFree(address string) error {
 	var problem error
 
 	free := wait.Until(30*time.Second, 50*time.Millisecond, func() bool {
-		listener, err := net.Listen("tcp", AgentAddress)
+		listener, err := net.Listen("tcp", address)
 
 		if err != nil {
 			problem = err
@@ -97,7 +110,7 @@ func waitPortFree() error {
 	})
 
 	if !free {
-		return fmt.Errorf("the port for the agent is taken: %w", problem)
+		return fmt.Errorf("a port for QEMU is taken: %w", problem)
 	}
 
 	return nil
@@ -266,9 +279,11 @@ func (q *qemu) waitStatus(timeout time.Duration, want ...string) string {
 // quit ends the process after it has written what it still holds of the guest's disk's image: a power cut for
 // the guest, unless that is off. If QEMU has to be killed for it, the image can't be trusted any more.
 func (q *qemu) quit() error {
+	pid := readPID(q.dir)
+
 	_, _ = q.mon.Cmd("stop", nil)
 	_, _ = q.mon.Cmd("quit", nil) // (it may close the socket before it replies)
-	ended := waitQEMUGone(q.dir, time.Minute)
+	ended := waitQEMUGone(q.dir, pid, time.Minute)
 
 	q.mon.Close()
 
@@ -278,7 +293,7 @@ func (q *qemu) quit() error {
 		return nil
 	}
 
-	return errors.Join(errors.New("QEMU didn't quit: it had to be killed\n"+q.describeThreads()), q.kill())
+	return errors.Join(errors.New("QEMU didn't quit: it had to be killed\n"+q.describeThreads(pid)), killProcess(q.dir, pid))
 }
 
 // kill ends the process at once. The guest's disk is lost with it.
@@ -292,9 +307,9 @@ func (q *qemu) kill() error {
 
 // describeThreads describes what a hung QEMU waits for, without ptrace (Yama forbids attaching a debugger): each
 // thread's state and what it sleeps in.
-func (q *qemu) describeThreads() string {
+func (q *qemu) describeThreads(pid int) string {
 	var b strings.Builder
-	tasks, _ := filepath.Glob(fmt.Sprintf("/proc/%d/task/*", readPID(q.dir)))
+	tasks, _ := filepath.Glob(fmt.Sprintf("/proc/%d/task/*", pid))
 
 	for _, t := range tasks {
 		comm, _ := os.ReadFile(filepath.Join(t, "comm"))
