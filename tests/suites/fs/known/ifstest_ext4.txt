@@ -40,7 +40,9 @@ ObjectId:SetObjectIDVolumeTest
 ObjectId:SetUniqueObjectIDDuplicateNameTest
 ObjectId:SetUniqueObjectIDNameCollisionTest
 ObjectId:TunnelObjectIDTest
+OpenCreateGeneral:AlternateStreamTest 4096
 OpenCreateGeneral:ShortFileNameTest
+OpenCreateGeneral:StreamShareTest 4096
 OpenCreateParameters:ExecuteAccessTest
 Quotas:QuerySetQueryQuotaTest
 Quotas:VolumeQuotaEnforceTest

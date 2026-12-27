@@ -14,12 +14,14 @@ import (
 	"volume-drivers.test/internal/common/report"
 	"volume-drivers.test/internal/harness"
 	"volume-drivers.test/internal/targets/enc"
+	"volume-drivers.test/internal/targets/luks"
 )
 
 // Differential tests run a third-party file system suite on an unencrypted baseline volume
 // (enc = none) and on the active encryption layer: nothing that passes on the plain disk
 // may fail under encryption. What fails on the plain disk has to be known: known/<suite>_<fs>.txt
-// lists it, so that a file system's driver can't get worse unnoticed.
+// lists it, so that a file system's driver can't get worse unnoticed. A number after a test's name: it's known to
+// fail on disks with sectors of that size only.
 
 // Outcome is the result of a single third-party test case.
 type Outcome struct {
@@ -35,7 +37,7 @@ type Outcome struct {
 var knownFailures embed.FS
 
 // readKnown returns how many tests of a suite there are at least, and which of them are known to fail.
-func readKnown(c *harness.Ctx, name string) (int, map[string]bool) {
+func readKnown(c *harness.Ctx, name string, sector int) (int, map[string]bool) {
 	text, err := knownFailures.ReadFile("known/" + name)
 
 	c.Must(err, "the known failures")
@@ -49,8 +51,12 @@ func readKnown(c *harness.Ctx, name string) (int, map[string]bool) {
 
 	c.Must(err, "known/%s: the number of tests", name)
 
-	for _, line := range strings.Fields(rest) {
-		known[line] = true
+	for line := range strings.Lines(rest) {
+		words := strings.Fields(line)
+
+		if len(words) == 1 || len(words) == 2 && words[1] == fmt.Sprint(sector) {
+			known[words[0]] = true
+		}
 	}
 
 	return atLeast, known
@@ -58,9 +64,9 @@ func readKnown(c *harness.Ctx, name string) (int, map[string]bool) {
 
 // checkKnown compares what failed on a plain disk with the list of known failures. The list as it would be after this
 // run is left in the work directory, and beside it why each test failed.
-func checkKnown(c *harness.Ctx, suite string, base Outcomes) {
+func checkKnown(c *harness.Ctx, suite string, sector int, base Outcomes) {
 	name := suite + "_" + c.FS.Name() + ".txt"
-	atLeast, known := readKnown(c, name)
+	atLeast, known := readKnown(c, name, sector)
 	failing := base.listFailing()
 
 	var reasons, unknown, better []string
@@ -130,17 +136,29 @@ func (o Outcomes) listPassing() map[string]bool {
 	return pass
 }
 
+// getSector returns the sector size of the volumes under test. The baseline's disk has the same: some tests write a
+// sector, and one of 4096 bytes doesn't fit wherever one of 512 does.
+func getSector(c *harness.Ctx) int {
+	if c.Enc.IsEncrypted() {
+		return luks.Default().EncSector()
+	}
+
+	return 512
+}
+
 // runBaseline runs suite on an unencrypted (enc.None) volume once per run and caches the results.
 func runBaseline(c *harness.Ctx, suite string, size int64, run func(v *harness.Volume) Outcomes) Outcomes {
-	key := fmt.Sprintf("%s@%s@none", suite, c.FS.Name())
+	sector := getSector(c)
+	key := fmt.Sprintf("%s@%s@none@%d", suite, c.FS.Name(), sector)
 
 	return c.Cache(key, func() any {
 		v := c.NewVolume(harness.VolumeSpec{
-			ID:    strings.ToLower(c.Test.ID) + "b",
-			Size:  size,
-			NVMe:  true, // (QEMU 10.2's USB disks lose a status packet now and then: 20 s each)
-			Enc:   enc.None{},
-			Label: "BASE",
+			ID:         strings.ToLower(c.Test.ID) + "b",
+			Size:       size,
+			DiskSector: sector,
+			NVMe:       true, // (QEMU 10.2's USB disks lose a status packet now and then: 20 s each)
+			Enc:        enc.None{},
+			Label:      "BASE",
 		})
 
 		res := run(v)
@@ -159,7 +177,7 @@ func runDifferential(c *harness.Ctx, suite string, size int64, run func(v *harne
 	basePass := base.listPassing()
 
 	c.Logf("%s on plain %s: %d tests, %d pass", suite, c.FS.Windows(), len(base), len(basePass))
-	checkKnown(c, suite, base)
+	checkKnown(c, suite, getSector(c), base)
 
 	if !c.Enc.IsEncrypted() {
 		return nil
