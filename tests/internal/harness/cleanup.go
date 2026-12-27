@@ -56,8 +56,9 @@ func (c *Ctx) examineDeadWindows() []string {
 
 	problems = append(problems, report.Tail(analysis, 6000))
 	_ = c.runDeferred()
+	problems = append(problems, c.stopCaches()...)
 
-	return append(problems, c.stopCaches()...)
+	return append(problems, c.findChangedRegions()...)
 }
 
 func (c *Ctx) analyzeDeadWindows(crashed bool) (string, error) {
