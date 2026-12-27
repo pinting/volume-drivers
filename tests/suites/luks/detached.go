@@ -4,6 +4,7 @@
 package luks
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"strings"
@@ -64,28 +65,75 @@ func isLeftAlone(c *harness.Ctx, id string) bool {
 	c.ExpectNoneOpen("a refused open left a volume behind")
 	c.Detach(id)
 
-	return hashImage(c, disk) == before
+	changes := listChanges(before, readImage(c, disk))
+
+	for _, change := range changes[:min(len(changes), 20)] {
+		c.Logf("%s: %s", id, change)
+	}
+
+	return len(changes) == 0
 }
 
-// waitSettled waits until Windows writes nothing more to a volume, and returns the hash of its disk.
-func waitSettled(c *harness.Ctx, letter, disk string) string {
+func readImage(c *harness.Ctx, disk string) []byte {
+	data, err := os.ReadFile(disk)
+
+	c.Must(err, "reading %s", disk)
+
+	return data
+}
+
+// listChanges describes the places in which two images of a disk differ: where, how much, and what is there now (NTFS
+// marks its records: FILE, INDX, and RSTR and RCRD in its log).
+func listChanges(before, after []byte) []string {
+	const record = 1024
+
+	var changes []string
+
+	for at := 0; at < len(before); at += record {
+		was, is := before[at:at+record], after[at:at+record]
+
+		if bytes.Equal(was, is) {
+			continue
+		}
+
+		count, first := 0, -1
+
+		for i := range was {
+			if was[i] != is[i] {
+				count++
+
+				if first < 0 {
+					first = i
+				}
+			}
+		}
+
+		changes = append(changes, fmt.Sprintf("%d bytes from %#x on changed, in a record that begins with %q",
+			count, at+first, is[:4]))
+	}
+
+	return changes
+}
+
+// waitSettled waits until Windows writes nothing more to a volume, and returns what is on its disk.
+func waitSettled(c *harness.Ctx, letter, disk string) []byte {
 	c.MustRunPS("Write-VolumeCache "+letter, time.Minute)
 
-	hash := hashImage(c, disk)
+	data := readImage(c, disk)
 
 	for range 10 {
 		time.Sleep(3 * time.Second)
 		c.MustRunPS("Write-VolumeCache "+letter, time.Minute)
 
-		before := hash
-		hash = hashImage(c, disk)
+		before := data
+		data = readImage(c, disk)
 
-		if hash == before {
+		if bytes.Equal(data, before) {
 			break
 		}
 	}
 
-	return hash
+	return data
 }
 
 // openDetached expects a device to be refused with the reason.
