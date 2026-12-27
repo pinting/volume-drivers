@@ -67,6 +67,24 @@ void read_overlapped(int i) {
     close(h);
 }
 
+// Reads a file that spans several stripes of an array, and twice, as its copies take turns: for each disk, some of the
+// reads go there.
+void read_from_disk(int i) {
+    static _Alignas(4096) char b[65536];
+    HANDLE h = open_file(L"on disk", GENERIC_READ, SHARE_ALL, OPEN_EXISTING, FILE_FLAG_NO_BUFFERING);
+
+    for (int round = 0; round < 2; round++) {
+        DWORD n;
+
+        SetFilePointer(h, 0, NULL, FILE_BEGIN);
+
+        while (ReadFile(h, b, sizeof(b), &n, NULL) && n)
+            ;
+    }
+
+    close(h);
+}
+
 void resize(int i) {
     HANDLE h = open_rw(L"sized");
 

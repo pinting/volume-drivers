@@ -25,7 +25,7 @@ static const struct {
     REQUEST(open_readonly), REQUEST(violate_sharing), REQUEST(overwrite), REQUEST(create_delete),
     REQUEST(delete_on_close), REQUEST(create_folder), REQUEST(delete_full_folder), REQUEST(write_small),
     REQUEST(write_large), REQUEST(write_flushed), REQUEST(use_unbuffered), REQUEST(read_small),
-    REQUEST(read_overlapped), REQUEST(resize), REQUEST(allocate), REQUEST(map), REQUEST(rename_there_and_back),
+    REQUEST(read_overlapped), REQUEST(read_from_disk), REQUEST(resize), REQUEST(allocate), REQUEST(map), REQUEST(rename_there_and_back),
     REQUEST(rename_across), REQUEST(rename_folder), REQUEST(rename_onto), REQUEST(rename_below_itself),
     REQUEST(rename_replacing), REQUEST(replace_file), REQUEST(rename_posix), REQUEST(delete_posix),
     REQUEST(link_unlink), REQUEST(link_existing), REQUEST(list_link_names), REQUEST(write_stream),
@@ -73,6 +73,19 @@ static void make_file(const wchar_t* name) {
     close(h);
 }
 
+// Makes the file of read_from_disk. An odd number of stripes: with an even one, the turns of a RAID10's copies would fall
+// together with its stripes, and half of the disks were never asked.
+static void make_file_on_disk(void) {
+    HANDLE h = open_rw(L"on disk");
+    DWORD done;
+
+    for (int i = 0; i < 7; i++)
+        WriteFile(h, buf, sizeof(buf), &done, NULL);
+
+    FlushFileBuffers(h);
+    close(h);
+}
+
 static void prepare(void) {
     CreateDirectoryW(dir, NULL);
     CreateDirectoryW(get_path(L"folder"), NULL);
@@ -83,6 +96,7 @@ static void prepare(void) {
     SetFileAttributesW(get_path(L"hidden"), FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM);
     CreateSymbolicLinkW(get_path(L"to folder"), L"folder", SYMBOLIC_LINK_FLAG_DIRECTORY);
     make_file(L"a");
+    make_file_on_disk();
 
     for (wchar_t c = L'b'; c <= L'z'; c++) {
         wchar_t name[32];

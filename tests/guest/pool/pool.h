@@ -61,6 +61,7 @@ void write_flushed(int i);
 void use_unbuffered(int i);
 void read_small(int i);
 void read_overlapped(int i);
+void read_from_disk(int i);
 void resize(int i);
 void allocate(int i);
 void map(int i);

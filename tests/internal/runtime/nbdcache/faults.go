@@ -40,6 +40,15 @@ func (s *Server) FailReads(bad ...Range) {
 	s.healed = map[int64]bool{}
 }
 
+// FailReadsForGood is FailReads for a disk that can't be helped: what is written there can't be read either.
+func (s *Server) FailReadsForGood(bad ...Range) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.badReads = bad
+	s.healed = nil
+}
+
 // FailWrites has every write that touches one of these parts of the disk fail from now on, and change nothing (of no
 // part: all writes work again).
 func (s *Server) FailWrites(bad ...Range) {

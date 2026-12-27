@@ -54,7 +54,7 @@ type Server struct {
 	refuse    bool               // see RefuseWrites
 	badReads  []Range            // see FailReads
 	badWrites []Range            // see FailWrites
-	healed    map[int64]bool     // the atoms of badReads that have been written since
+	healed    map[int64]bool     // the atoms of badReads that have been written since (nil: none ever is)
 	armed     *armedCrash
 	stats     Stats
 	err       error // the first failure of the image file

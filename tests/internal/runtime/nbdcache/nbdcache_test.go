@@ -296,6 +296,13 @@ func TestFailReads(t *testing.T) {
 		t.Error("failed reads aren't counted")
 	}
 
+	s.FailReadsForGood(Range{16384, 32768})
+	qemuIO(t, sock, "writeback", "write -P 1 16k 4k")
+
+	if !read("12k 4k") || read("16k 4k") {
+		t.Error("a sector that never works again was read, or another one wasn't")
+	}
+
 	s.FailReads()
 
 	if !read("20k 4k") {

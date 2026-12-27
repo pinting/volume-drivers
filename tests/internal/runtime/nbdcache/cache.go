@@ -83,7 +83,7 @@ func (s *Server) write(off int64, data []byte, fua bool) error {
 
 		copy(version[low-start:high-start], data[low-off:high-off])
 
-		if whole && len(s.badReads) > 0 {
+		if whole && s.healed != nil {
 			s.healed[atom] = true
 		}
 
