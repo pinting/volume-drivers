@@ -42,8 +42,9 @@ type node struct {
 	children     map[string]*node
 	mtime        int64 // set by utime (0: not compared)
 	mtimeNsec    int64
-	names        int  // non-directories: their names
-	foreign      bool // a directory of the original image: only our entries are modelled
+	names        int             // non-directories: their names
+	foreign      bool            // a directory of the original image: only our entries are modelled
+	taken        map[string]bool // in lower case, the names the original image has in it
 }
 
 type model struct {
@@ -94,6 +95,10 @@ func newModel(p ext4img.Profile, img string, original ext4img.Tree, seed int64) 
 		}
 	}
 
+	for path := range original {
+		m.addTaken(path)
+	}
+
 	return m
 }
 
@@ -112,6 +117,27 @@ func (m *model) addForeign(path string, perm uint32) {
 
 		folder = child
 	}
+}
+
+// addTaken notes the name of an entry of the original image, which the model doesn't know if it isn't a folder.
+func (m *model) addTaken(path string) {
+	folder := m.root
+	names := strings.Split(path, "/")
+	last := len(names) - 1
+
+	for _, name := range names[:last] {
+		folder = folder.children[name]
+
+		if folder == nil {
+			return // too deep: nothing is written there
+		}
+	}
+
+	if folder.taken == nil {
+		folder.taken = map[string]bool{}
+	}
+
+	folder.taken[strings.ToLower(names[last])] = true
 }
 
 func newFolder(perm uint32) *node {
@@ -203,7 +229,7 @@ func (m *model) findName(folder *node) string {
 
 		name := m.createText(alphabet, length)
 
-		if name != "." && name != ".." && folder.children[name] == nil {
+		if name != "." && name != ".." && folder.children[name] == nil && !folder.taken[name] {
 			return name
 		}
 	}
