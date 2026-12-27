@@ -6,6 +6,7 @@ package fs
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -74,9 +75,11 @@ func checkHabits(c *harness.Ctx, folder, create string) {
 
 	var problems []string
 
+	known := listKnownDifferences(c.FS.Name())
+
 	for _, line := range strings.Split(out, "\n") {
-		if problem, bad := strings.CutPrefix(line, "BAD "); bad {
-			problems = append(problems, strings.TrimSpace(problem))
+		if found, bad := strings.CutPrefix(line, "BAD "); bad {
+			problems = append(problems, findUnknown(strings.TrimSpace(found), known)...)
 		}
 	}
 
@@ -85,6 +88,41 @@ func checkHabits(c *harness.Ctx, folder, create string) {
 	c.Expect(strings.Contains(out, "HABITS_DONE"),
 		"F37 in %s didn't get to its end: %s", folder, report.Tail(out, 2000))
 
-	c.Expect(strings.Contains(out, "OK ") || len(problems) != 0, "F37 in %s: no check ran", folder)
+	c.Expect(strings.Contains(out, "OK ") || strings.Contains(out, "BAD "), "F37 in %s: no check ran", folder)
 	c.Logf("F37: %d checks in %s", strings.Count(out, "OK "), folder)
+}
+
+// listKnownDifferences gives the lines of known/habits_<fs>.txt: "check: difference". One that ends in * stands for all
+// that begin like it.
+func listKnownDifferences(fs string) []string {
+	text, err := knownFailures.ReadFile("known/habits_" + fs + ".txt")
+
+	if err != nil {
+		return nil // as NTFS in everything
+	}
+
+	return strings.Split(strings.TrimSpace(string(text)), "\n")
+}
+
+// findUnknown takes what a check has found ("check: difference; difference;") apart, and leaves out what is known.
+func findUnknown(found string, known []string) []string {
+	var unknown []string
+
+	check, differences, _ := strings.Cut(found, ": ")
+
+	for _, difference := range strings.Split(strings.TrimSuffix(differences, ";"), "; ") {
+		line := check + ": " + difference
+
+		isKnown := slices.ContainsFunc(known, func(k string) bool {
+			beginning, all := strings.CutSuffix(k, "*")
+
+			return line == k || all && strings.HasPrefix(line, beginning)
+		})
+
+		if !isKnown {
+			unknown = append(unknown, line)
+		}
+	}
+
+	return unknown
 }

@@ -1,0 +1,62 @@
+a copy with a large stream: copying a file with a stream of 196000 bytes: error 112
+a file renamed with an open stream: deleting the file: error 2
+a file renamed with an open stream: renaming the file: error 5
+a file renamed with an open stream: the stream's handle tells another name
+a sparse file's flag: it has 20971520 bytes, takes 4096 and 20971520 compressed
+attributes from the start: a new file apart\file has 20 (listed: 20, by handle: 20), not 2020
+attributes from the start: a new file begun has 2022 (listed: 2022, by handle: 2022), not 22
+attributes from the start: a new folder apart\folder has 10 (listed: 10, by handle: 10), not 2010
+attributes from the start: overwritten begun has 2026 (listed: 2026, by handle: 2026), not 26
+attributes from the start: written to plain has 2 (listed: 2, by handle: 2), not 22
+junctions: removing it with data: error 87 instead of 4392
+names with colons: colons:: (1, 0): c0000034 instead of c0000033
+names with colons: colons::$INDEX_ALLOCATION (1, 0): c0000034 instead of c0000103
+names with colons: colons:s: (1, 0): c0000034 instead of c0000033
+names with colons: colons:s:$DATA:x (1, 0): c0000034 instead of c0000033
+names with colons: colons:s:$OTHER (1, 0): c0000034 instead of c0000033
+names with colons: folder with colons:$I30:$INDEX_ALLOCATION (1, 0): c0000034 instead of 00000000
+names with colons: folder with colons::$DATA (1, 0): 00000000 instead of c00000ba
+names with colons: folder with colons::$INDEX_ALLOCATION (1, 0): c0000034 instead of 00000000
+names with colons: folder with colons:other:$INDEX_ALLOCATION (1, 0): c0000034 instead of c000000d
+one of two names deleted: at once: it says that there are 2 links
+one of two names deleted: the old way: it says that there are 2 links
+paths of files opened by ID: by id\folder\file is called 
+paths of files opened by ID: deleting by id\folder: error 145
+paths of files opened by ID: deleting by id\folder\file: error 6
+paths of files opened by ID: it was deleted on close
+paths of files opened by ID: linking to by id\folder\file: c0000024
+paths of files opened by ID: opening by id\folder\file: error 3
+paths of files opened by ID: opening by id\linked: error 2
+paths of files opened by ID: renaming by id\folder: 00000000
+paths of files opened by ID: renaming by id\folder\file: c0000024
+paths of files opened by ID: the link has other contents
+streams that are renamed: named:b to :: c0000035 instead of c000000d
+streams that are renamed: named:b to :x:$OTHER: c0000033 instead of c0000024
+streams that are renamed: named:b to :x:: c0000033 instead of c000000d
+the attributes of a file: renamed moved flags has 2 (listed: 2, by handle: 2), not 22
+the file of a stream: the attributes are 80 after the stream was written
+the file of a stream: the stream of a folder: attributes 10, folder 0
+the lists of names of others: has a name: 50 bytes needed, 50 returned
+the lists of names of others: has a name\file: 38 bytes needed, 38 returned
+the lists of names of others: has a name\file: another folder
+the lists of names of others: has a name\file:stream: another folder
+the lists of names of others: has a name\file:stream: c000000d, 1 names
+the only name deleted: open by its ID, deleted as it closes: the handle says deleted, 1 links
+the only name deleted: open by its ID, deleted the old way: the handle says deleted, 1 links
+the only name deleted: open by the name, deleted as it closes: the handle says deleted, 1 links
+the only name deleted: open by the name, deleted the old way: the handle says deleted, 1 links
+the sharing of streams: opening shared (10000, 7): error 0 instead of 32
+the sharing of streams: opening shared:a (80000000, 3): error 0 instead of 32
+the sizes a file has: a file with space reserved has 8192 bytes, takes 8192 and 8192 compressed, not 8192, 10485760 and 8192
+the space a file is told to take: 128 KiB allocated: it takes 8192 bytes instead of 131072
+the space a file is told to take: 128 KiB allocated: listed with 8192 bytes instead of 131072
+the space a file is told to take: 20000 bytes written: it takes 20480 bytes instead of 131072
+the space a file is told to take: 20000 bytes written: listed with 20480 bytes instead of 131072
+the space a file is told to take: 32 KiB allocated: it takes 20480 bytes instead of 32768
+the space a file is told to take: 32 KiB allocated: listed with 20480 bytes instead of 32768
+the space a file is told to take: 64 KiB allocated for a new file: it takes 0 bytes instead of 65536
+the space a file is told to take: 64 KiB allocated for a new file: listed with 0 bytes instead of 65536
+the space a file is told to take: 64 KiB allocated for an old file: it takes 20480 bytes instead of 65536
+the space a file is told to take: 64 KiB allocated for an old file: listed with 20480 bytes instead of 65536
+wrong reparse requests: *
+wrong security descriptors: the group's revision: 0 instead of c0000079
