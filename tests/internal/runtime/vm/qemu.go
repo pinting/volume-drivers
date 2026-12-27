@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -116,6 +117,22 @@ func waitPortFree(address string) error {
 	return nil
 }
 
+// countOutOfMemoryKills returns how many processes the host's kernel has killed for want of memory since it started (0 if
+// it doesn't say). A QEMU that is killed leaves no last words.
+func countOutOfMemoryKills() int {
+	counters, _ := os.ReadFile("/proc/vmstat")
+
+	for _, line := range strings.Split(string(counters), "\n") {
+		if value, ok := strings.CutPrefix(line, "oom_kill "); ok {
+			count, _ := strconv.Atoi(value)
+
+			return count
+		}
+	}
+
+	return 0
+}
+
 // readLastWords returns the end of QEMU's log, where its errors go (-D).
 func readLastWords(dir string) string {
 	log, err := os.ReadFile(filepath.Join(dir, "qemu.log"))
@@ -150,9 +167,14 @@ func connectQEMU(dir string) (*qemu, error) {
 		return nil, err
 	}
 
+	killedBefore := countOutOfMemoryKills()
+
 	go func() {
 		<-q.mon.Closed()
-		q.down(fmt.Errorf("QEMU has ended: %s", readLastWords(dir)))
+
+		killed := countOutOfMemoryKills() - killedBefore
+
+		q.down(fmt.Errorf("QEMU has ended (processes that the host killed for want of memory meanwhile: %d): %s", killed, readLastWords(dir)))
 	}()
 
 	if status := q.status(); status == "shutdown" || status == "io-error" { // (it happened before)

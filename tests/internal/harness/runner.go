@@ -168,6 +168,11 @@ func (e *Env) runOne(inst Instance, label string) Result {
 	started, writtenBefore := time.Now(), countWritten()
 	peakUsage := e.watchUsage(c.Work)
 	status, message := e.runInWindows(c)
+
+	if e.interrupted.Load() {
+		select {} // the process is about to exit
+	}
+
 	peak := peakUsage()
 	result := Result{
 		Test:    name,

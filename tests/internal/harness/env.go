@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 
 	"volume-drivers.test/internal/runtime/vm"
 )
@@ -37,6 +38,16 @@ type Env struct {
 	current Profile        // what the VM is now
 	dirty   string         // why the next test needs a new Windows ("": it doesn't)
 	swapped int64          // the host's swap space in use when the run began
+
+	interrupted atomic.Bool
+}
+
+// Interrupt ends the VM before the process exits. The test that runs fails by that, which says nothing about it: it gets
+// no result.
+func (e *Env) Interrupt() error {
+	e.interrupted.Store(true)
+
+	return e.VM.Kill()
 }
 
 // NewEnv initializes a run's state and its scratch directory (work, ram: "" means the default), and takes the VM.

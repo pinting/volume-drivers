@@ -64,7 +64,7 @@ func stopWhenInterrupted(env *harness.Env) {
 	go func() {
 		report.Logf("%v: ending the VM", <-interrupted)
 
-		_ = env.VM.Kill()
+		_ = env.Interrupt()
 
 		os.Exit(130)
 	}()
