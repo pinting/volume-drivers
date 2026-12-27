@@ -260,9 +260,12 @@ func (c *crashTest) checkReplays(t *testing.T, img, what string) ext4img.Tree {
 		copyFile(t, img, linux)
 	}
 
-	repairImage(t, linux, what)
-	checkImage(t, linux, what+", replayed by e2fsck")
-	compareTrees(t, what+": the core's replay vs e2fsck's", written, walkImage(t, c.walker, 0, linux), true)
+	if leavesValues(repairImage(t, linux, what)) {
+		t.Logf("%s: e2fsck has left a deleted file's xattr behind", what)
+	} else {
+		checkImage(t, linux, what+", replayed by e2fsck")
+		compareTrees(t, what+": the core's replay vs e2fsck's", written, walkImage(t, c.walker, 0, linux), true)
+	}
 
 	if !keepsWork() {
 		os.Remove(linux)
@@ -279,8 +282,16 @@ func isTornForGood(img string) bool {
 		!strings.Contains(string(info), "Backup superblock")
 }
 
-// repairImage runs e2fsck, which may find something to repair (exit code 1), and has to repair all of it.
-func repairImage(t *testing.T, img, what string) {
+// leavesValues says whether e2fsck has met a fault of its own (1.47.2; the same with an image that only e2fsprogs has
+// touched): it deletes an orphan, but not the inodes with the values of its xattrs. It finds these a moment later, moves
+// them to lost+found and gets the quota wrong.
+func leavesValues(repairs string) bool {
+	return strings.Contains(repairs, "Clearing orphaned inode") && strings.Contains(repairs, "has EA_INODE flag set")
+}
+
+// repairImage runs e2fsck, which may find something to repair (exit code 1), and has to repair all of it. It returns
+// what e2fsck says.
+func repairImage(t *testing.T, img, what string) string {
 	t.Helper()
 
 	cmd := exec.Command("e2fsck", "-fy", img)
@@ -289,6 +300,8 @@ func repairImage(t *testing.T, img, what string) {
 	if err != nil && (cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 1) {
 		t.Fatalf("%s: e2fsck -fy: %v\n%s", what, err, getTail(string(out)))
 	}
+
+	return string(out)
 }
 
 func (c *crashTest) checkRound(t *testing.T, round int) {
