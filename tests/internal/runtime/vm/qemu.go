@@ -172,6 +172,12 @@ func connectQEMU(dir string) (*qemu, error) {
 	go func() {
 		<-q.mon.Closed()
 
+		if q.mon.Hung() {
+			q.down(errors.New("QEMU hangs; its threads:\n" + q.describeThreads(readPID(dir))))
+
+			return
+		}
+
 		killed := countOutOfMemoryKills() - killedBefore
 
 		q.down(fmt.Errorf("QEMU has ended (processes that the host killed for want of memory meanwhile: %d): %s", killed, readLastWords(dir)))

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -59,6 +60,7 @@ type Conn struct {
 	command sync.Mutex // one command at a time
 	replies chan message
 	closed  chan struct{}
+	hung    atomic.Bool
 }
 
 // Dial connects; events go to onEvent (may be nil), one after the other.
@@ -143,6 +145,11 @@ func (q *Conn) Closed() <-chan struct{} {
 	return q.closed
 }
 
+// Hung says whether the session has ended because QEMU didn't answer in time. (Its process may be there still.)
+func (q *Conn) Hung() bool {
+	return q.hung.Load()
+}
+
 // Cmd runs one command and returns its "return" value (raw JSON).
 func (q *Conn) Cmd(name string, args Args) (json.RawMessage, error) {
 	q.command.Lock()
@@ -186,6 +193,7 @@ func (q *Conn) waitReply(name string, limit time.Duration) (json.RawMessage, err
 	case <-q.closed:
 		return nil, fmt.Errorf("QMP %s: %w", name, ErrClosed)
 	case <-time.After(limit):
+		q.hung.Store(true)
 		q.conn.Close() // a late answer would be taken for the next command's
 
 		return nil, fmt.Errorf("QMP %s: %w", name, ErrHung)
