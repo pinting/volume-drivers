@@ -161,5 +161,7 @@ void check_who_may_write_data(void);
 void check_callers_eas(void);
 void check_large_eas(void);
 void check_oplock_after_oplock(void);
+void check_killed_while_waiting(void);
+void check_open_cancelled_while_waiting(void);
 void check_wild_pointers(void);
 void check_wild_pointers_that_wait(void);

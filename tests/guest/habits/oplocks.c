@@ -98,3 +98,122 @@ void check_oplock_after_oplock(void) {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
     SetThreadAffinityMask(GetCurrentThread(), all);
 }
+
+// Opens a file for writing at once, though the holder of its oplock hasn't answered yet.
+static HANDLE open_without_waiting(const wchar_t* name) {
+    HANDLE h = INVALID_HANDLE_VALUE;
+    OBJECT_ATTRIBUTES attributes;
+    wchar_t path[MAX_PATH + 8];
+    IO_STATUS_BLOCK iosb;
+    UNICODE_STRING us;
+    NTSTATUS status;
+
+    swprintf(path, ARRAYSIZE(path), L"\\??\\%ls", get_path(name));
+    RtlInitUnicodeString(&us, path);
+    InitializeObjectAttributes(&attributes, &us, OBJ_CASE_INSENSITIVE, NULL, NULL);
+
+    status = NtCreateFile(&h, FILE_WRITE_DATA | SYNCHRONIZE, &attributes, &iosb, NULL, 0, SHARE_ALL, FILE_OPEN,
+                          FILE_COMPLETE_IF_OPLOCKED | FILE_NON_DIRECTORY_FILE, NULL, 0);
+
+    if (status < 0) {
+        report("opening without waiting: %08lx", (unsigned long)status);
+
+        return INVALID_HANDLE_VALUE;
+    }
+
+    return h;
+}
+
+static DWORD WINAPI write_to_it(void* h) {
+    OVERLAPPED ov = { .hEvent = CreateEventW(NULL, TRUE, FALSE, NULL) };
+    DWORD n, error = ERROR_SUCCESS;
+
+    if ((!WriteFile(h, "late", 4, NULL, &ov) && GetLastError() != ERROR_IO_PENDING) || !GetOverlappedResult(h, &ov, &n, TRUE))
+        error = GetLastError();
+
+    CloseHandle(ov.hEvent);
+
+    return error;
+}
+
+// Who writes is killed while it waits for the holder of an oplock. The holder may still have changes of its own: the write
+// mustn't happen without its answer. (CancelIoEx is no test for that: Windows' filter manager keeps its APC from a thread that
+// waits in a driver, and it returns only when the holder has answered. NTFS doesn't wait in the thread.)
+void check_killed_while_waiting(void) {
+    HANDLE holder, writer, thread;
+    OVERLAPPED held;
+
+    make_file(L"held", "text");
+    holder = CreateFileW(get_path(L"held"), GENERIC_READ, SHARE_ALL, NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
+
+    if (!ask(holder, FSCTL_REQUEST_BATCH_OPLOCK, NULL, 0, NULL, 0, &held))
+        report("not granted: error %lu", GetLastError());
+
+    writer = open_without_waiting(L"held");
+    thread = CreateThread(NULL, 0, write_to_it, writer, 0, NULL);
+
+    if (WaitForSingleObject(thread, 500) != WAIT_TIMEOUT)
+        report("the write doesn't wait for the holder");
+
+    TerminateThread(thread, 0);
+
+    if (WaitForSingleObject(thread, 5000) != WAIT_OBJECT_0)
+        report("who writes can't be killed");
+
+    CloseHandle(holder);
+    WaitForSingleObject(thread, INFINITE);
+    CloseHandle(thread);
+    CloseHandle(writer);
+    CloseHandle(held.hEvent);
+
+    if (!has_content(L"held", "text"))
+        report("what it wrote is in the file");
+
+    DeleteFileW(get_path(L"held"));
+}
+
+static DWORD WINAPI open_unreported(void* unused) {
+    HANDLE h = CreateFileW(get_path(L"held"), GENERIC_WRITE, SHARE_ALL, NULL, OPEN_EXISTING, 0, NULL);
+
+    if (h == INVALID_HANDLE_VALUE)
+        return GetLastError();
+
+    CloseHandle(h);
+
+    return ERROR_SUCCESS;
+}
+
+// Whoever gives up an open that waits needn't wait for the holder either.
+void check_open_cancelled_while_waiting(void) {
+    DWORD error = ERROR_SUCCESS;
+    HANDLE holder, thread;
+    OVERLAPPED held;
+
+    make_file(L"held", "text");
+    holder = CreateFileW(get_path(L"held"), GENERIC_READ, SHARE_ALL, NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
+
+    if (!ask(holder, FSCTL_REQUEST_BATCH_OPLOCK, NULL, 0, NULL, 0, &held))
+        report("not granted: error %lu", GetLastError());
+
+    thread = CreateThread(NULL, 0, open_unreported, NULL, 0, NULL);
+
+    if (WaitForSingleObject(thread, 500) != WAIT_TIMEOUT)
+        report("the open doesn't wait for the holder");
+
+    if (!CancelSynchronousIo(thread))
+        report("CancelSynchronousIo: error %lu", GetLastError());
+
+    if (WaitForSingleObject(thread, 5000) != WAIT_OBJECT_0)
+        report("the open can't be cancelled");
+
+    CloseHandle(holder);
+    WaitForSingleObject(thread, INFINITE);
+    GetExitCodeThread(thread, &error);
+
+    if (error != ERROR_OPERATION_ABORTED)
+        report("the cancelled open: error %lu", error);
+
+    CloseHandle(thread);
+    CloseHandle(held.hEvent);
+    DeleteFileW(get_path(L"held"));
+}

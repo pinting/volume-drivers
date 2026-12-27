@@ -32,6 +32,8 @@ static const check checks[] = {
     { "zeroing under a mapped view", L"sparse", check_zero_a_mapped_range },
     { "the ranges of a sparse file", L"sparse", check_ranges_of_a_sparse_file },
     { "an oplock right after another", NULL, check_oplock_after_oplock },
+    { "a writer killed while it waits", NULL, check_killed_while_waiting },
+    { "an open cancelled while it waits", NULL, check_open_cancelled_while_waiting },
     { "wild pointers", NULL, check_wild_pointers },
     { "a copy of a file being written", NULL, check_copy_of_a_file_being_written },
     { "emptying an open file", NULL, check_emptied_while_open },
