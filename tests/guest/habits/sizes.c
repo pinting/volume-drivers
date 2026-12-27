@@ -45,6 +45,111 @@ void check_space_allocated(void) {
     check_with_space(1 << 20);
 }
 
+// The space that the folder's listing shows for a file; -1: it isn't listed.
+static LONGLONG get_listed_space(const wchar_t* name) {
+    static __attribute__((aligned(8))) BYTE list[65536];
+    HANDLE h = open_file(L"", FILE_LIST_DIRECTORY, SHARE_ALL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS);
+    LONGLONG space = -1;
+
+    while (space < 0 && GetFileInformationByHandleEx(h, FileFullDirectoryInfo, list, sizeof(list))) {
+        const FILE_FULL_DIR_INFO* entry = (const FILE_FULL_DIR_INFO*)list;
+
+        while (true) {
+            if (entry->FileNameLength == wcslen(name) * sizeof(WCHAR) &&
+                !memcmp(entry->FileName, name, entry->FileNameLength))
+                space = entry->AllocationSize.QuadPart;
+
+            if (!entry->NextEntryOffset)
+                break;
+
+            entry = (const FILE_FULL_DIR_INFO*)((const BYTE*)entry + entry->NextEntryOffset);
+        }
+    }
+
+    CloseHandle(h);
+
+    return space;
+}
+
+// What a handle is told of the space that a file has, after each thing that changes it.
+void check_space_told(void) {
+    enum { ALLOCATE, CUT, WRITE, FLUSH, REOPEN, OTHER };
+    static const struct {
+        const char* what;
+        int does;
+        LONGLONG size;
+        LONGLONG want;
+    } steps[] = {
+        { "64 KiB allocated for a new file", ALLOCATE, 65536, 65536 },
+        { "its size set to 1", CUT, 1, 4096 },
+        { "a byte written", WRITE, 1, 4096 },
+        { "flushed", FLUSH, 0, 4096 },
+        { "asked by another handle", OTHER, 0, 4096 },
+        { "its size set to 5000", CUT, 5000, 8192 },
+        { "its size set to 100000", CUT, 100000, 102400 },
+        { "its size set to 5000 again", CUT, 5000, 8192 },
+        { "128 KiB allocated", ALLOCATE, 131072, 131072 },
+        { "20000 bytes written", WRITE, 20000, 131072 },
+        { "cut to what it has", CUT, 20000, 20480 },
+        { "32 KiB allocated", ALLOCATE, 32768, 32768 },
+        { "closed and opened", REOPEN, 0, 20480 },
+        { "64 KiB allocated for an old file", ALLOCATE, 65536, 65536 },
+        { "its size set to 60000", CUT, 60000, 61440 },
+        { "closed and opened again", REOPEN, 0, 61440 },
+    };
+    static char data[20000];
+    HANDLE h = open_file(L"told", GENERIC_READ | GENERIC_WRITE, SHARE_ALL, CREATE_ALWAYS, 0);
+
+    for (size_t i = 0; i < ARRAYSIZE(steps); i++) {
+        FILE_ALLOCATION_INFO space = { .AllocationSize.QuadPart = steps[i].size };
+        FILE_STANDARD_INFO info = { 0 };
+        HANDLE asked = h;
+
+        switch (steps[i].does) {
+        case ALLOCATE:
+            if (!SetFileInformationByHandle(h, FileAllocationInfo, &space, sizeof(space)))
+                report("%s: error %lu", steps[i].what, GetLastError());
+
+            break;
+        case CUT:
+            set_size(h, steps[i].size);
+
+            break;
+        case WRITE:
+            write_at(h, 0, data, (DWORD)steps[i].size);
+
+            break;
+        case FLUSH:
+            FlushFileBuffers(h);
+
+            break;
+        case REOPEN:
+            CloseHandle(h);
+            asked = h = open_file(L"told", GENERIC_READ | GENERIC_WRITE, SHARE_ALL, OPEN_EXISTING, 0);
+
+            break;
+        case OTHER:
+            asked = open_file(L"told", GENERIC_READ, SHARE_ALL, OPEN_EXISTING, 0);
+
+            break;
+        }
+
+        GetFileInformationByHandleEx(asked, FileStandardInfo, &info, sizeof(info));
+
+        if (info.AllocationSize.QuadPart != steps[i].want)
+            report("%s: it takes %lld bytes instead of %lld", steps[i].what, info.AllocationSize.QuadPart, steps[i].want);
+
+        if (get_listed_space(L"told") != steps[i].want)
+            report("%s: listed with %lld bytes instead of %lld", steps[i].what, get_listed_space(L"told"), steps[i].want);
+
+        if (asked != h)
+            CloseHandle(asked);
+    }
+
+    CloseHandle(h);
+    DeleteFileW(get_path(L"told"));
+}
+
 // A small file that's on the disk, made longer, and cut to a size in between before that's there too.
 void check_cut_after_growing(void) {
     static const struct { DWORD small, longer, cut; } sizes[] = {

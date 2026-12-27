@@ -4,7 +4,6 @@ create_test
 getvolinfo_test
 querydir_buffer_overflow_test
 querydir_namelen_test
-rename_test
 stream_create_overwrite_test
 stream_create_test
 stream_rename_flipflop_test

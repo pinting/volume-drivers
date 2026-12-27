@@ -66,7 +66,7 @@ func checkKnown(c *harness.Ctx, suite string, base Outcomes) {
 	var reasons, unknown, better []string
 
 	for _, test := range failing {
-		reason := fmt.Sprintf("%s: %s %s", test, base[test].State, report.Head(base[test].Detail, 300))
+		reason := fmt.Sprintf("%s: %s %s", test, base[test].State, report.Head(base[test].Detail, 900))
 		reasons = append(reasons, reason)
 
 		if !known[test] {

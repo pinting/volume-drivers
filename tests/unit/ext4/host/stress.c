@@ -483,10 +483,10 @@ static void use_attributes(worker* w) {
 static int look_at_entry(void* context, const char* name, unsigned length, uint32_t ino, unsigned type, uint64_t next) {
     struct e4_attr attributes;
     struct e4_inode* inode;
-    int64_t open_size;
+    struct e4_open_sizes open;
     bool xattrs;
 
-    if (e4_cached_attr(fs, ino, &attributes, &open_size, &xattrs) || e4_iget(fs, ino, &inode))
+    if (e4_cached_attr(fs, ino, &attributes, &open, &xattrs) || e4_iget(fs, ino, &inode))
         return 0;
 
     if (e4_ilock_tryshared(inode)) {

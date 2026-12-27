@@ -427,7 +427,7 @@ static void reserve(const request* r) {
 
 static void do_rare_things(const request* r) {
     struct e4_attr attributes;
-    int64_t open_size;
+    struct e4_open_sizes open;
     bool xattrs;
 
     if (r->c < 40 && r->type == E4_S_IFDIR)
@@ -435,7 +435,7 @@ static void do_rare_things(const request* r) {
     else if (r->c < 60)
         reserve(r);
     else if (r->c < 120)
-        e4_cached_attr(fs, e4_ino(r->inode), &attributes, &open_size, &xattrs);
+        e4_cached_attr(fs, e4_ino(r->inode), &attributes, &open, &xattrs);
     else
         keep(r->place, NULL);
 }

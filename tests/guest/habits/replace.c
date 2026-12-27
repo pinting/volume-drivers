@@ -249,6 +249,196 @@ void check_deleted_by_both_names(void) {
     CloseHandle(two);
 }
 
+typedef enum { DELETE_THE_OLD_WAY, DELETE_AS_IT_CLOSES, DELETE_AT_ONCE } way;
+
+static const char* const ways[] = { "the old way", "as it closes", "at once" };
+
+static bool exists(const wchar_t* name) {
+    return GetFileAttributesW(get_path(name)) != INVALID_FILE_ATTRIBUTES;
+}
+
+static HANDLE open_to_delete(const wchar_t* name, way how) {
+    HANDLE h = open_file(name, GENERIC_READ | DELETE, SHARE_ALL, OPEN_EXISTING,
+                         how == DELETE_AS_IT_CLOSES ? FILE_FLAG_DELETE_ON_CLOSE : 0);
+    DWORD posix = DISPOSE_DELETE | DISPOSE_POSIX;
+    FILE_DISPOSITION_INFO old = { TRUE };
+    bool done = true;
+
+    if (how == DELETE_THE_OLD_WAY)
+        done = SetFileInformationByHandle(h, FileDispositionInfo, &old, sizeof(old));
+    else if (how == DELETE_AT_ONCE)
+        done = SetFileInformationByHandle(h, INFO_DISPOSITION_EX, &posix, sizeof(posix));
+
+    if (!done)
+        report("deleting %ls (%d): error %lu", name, how, GetLastError());
+
+    return h;
+}
+
+static bool make_two_names(void) {
+    DeleteFileW(get_path(L"one name"));
+    DeleteFileW(get_path(L"two names"));
+    make_file(L"one name", "still here");
+
+    return CreateHardLinkW(get_path(L"two names"), get_path(L"one name"), NULL);
+}
+
+// It's a name that is deleted, not the file: the others can be opened meanwhile, and be deleted, too.
+void check_one_name_deleted(void) {
+    for (way how = DELETE_THE_OLD_WAY; how <= DELETE_AT_ONCE; how++) {
+        HANDLE one, two;
+        FILE_STANDARD_INFO info = { 0 };
+
+        if (!make_two_names())
+            return; // there are no links here
+
+        // One goes while the other is open.
+        two = open_file(L"two names", GENERIC_READ, SHARE_ALL, OPEN_EXISTING, 0);
+        one = open_to_delete(L"one name", how);
+
+        GetFileInformationByHandleEx(two, FileStandardInfo, &info, sizeof(info));
+
+        if (info.DeletePending)
+            report("%s: the other name's handle says that it is being deleted", ways[how]);
+
+        if (info.NumberOfLinks != (how == DELETE_AS_IT_CLOSES ? 2 : 1))
+            report("%s: it says that there are %lu links", ways[how], info.NumberOfLinks);
+
+        if (!has_content(L"two names", "still here"))
+            report("%s: the other name can't be opened meanwhile: error %lu", ways[how], GetLastError());
+
+        CloseHandle(one);
+
+        if (exists(L"one name"))
+            report("%s: the name is there until the other one's handle is closed", ways[how]);
+
+        CloseHandle(two);
+
+        if (exists(L"one name") || !has_content(L"two names", "still here"))
+            report("%s: deleting one name left %d and %d", ways[how], exists(L"one name"), exists(L"two names"));
+
+        // Both go, each by a handle of its own.
+        for (way other = DELETE_THE_OLD_WAY; other <= DELETE_AT_ONCE; other++) {
+            if (!make_two_names())
+                return;
+
+            one = open_to_delete(L"one name", how);
+            two = open_to_delete(L"two names", other);
+
+            CloseHandle(one);
+            CloseHandle(two);
+
+            if (exists(L"one name") || exists(L"two names"))
+                report("%s, the other %s: deleting both left %d and %d", ways[how], ways[other], exists(L"one name"),
+                       exists(L"two names"));
+        }
+    }
+
+    DeleteFileW(get_path(L"one name"));
+    DeleteFileW(get_path(L"two names"));
+}
+
+// Who has a file open to delete it by one name doesn't take what was written from its other name, if the first one is
+// somebody else's by then.
+void check_replaced_before_deleted(void) {
+    for (way how = DELETE_THE_OLD_WAY; how <= DELETE_AT_ONCE; how++) {
+        HANDLE h, usurper;
+
+        if (!make_two_names())
+            return; // there are no links here
+
+        make_file(L"usurper", "another");
+
+        h = open_file(L"one name", GENERIC_READ | GENERIC_WRITE | DELETE, SHARE_ALL, OPEN_EXISTING,
+                      how == DELETE_AS_IT_CLOSES ? FILE_FLAG_DELETE_ON_CLOSE : 0);
+        write_at(h, 0, "written now", 11);
+
+        usurper = open_file(L"usurper", DELETE | SYNCHRONIZE, SHARE_ALL, OPEN_EXISTING, 0);
+
+        if (!rename_to(usurper, L"one name", RENAME_REPLACE | RENAME_POSIX))
+            report("replacing it: error %lu", GetLastError());
+
+        CloseHandle(usurper);
+
+        if (how != DELETE_AS_IT_CLOSES) {
+            DWORD flags = DISPOSE_DELETE | (how == DELETE_AT_ONCE ? DISPOSE_POSIX : 0);
+
+            SetFileInformationByHandle(h, INFO_DISPOSITION_EX, &flags, sizeof(flags));
+        }
+
+        CloseHandle(h);
+
+        if (!has_content(L"one name", "another"))
+            report("deleted %s: the file that took its name is gone", ways[how]);
+
+        if (!has_content(L"two names", "written now"))
+            report("deleted %s: its other name lost what was written", ways[how]);
+
+        DeleteFileW(get_path(L"one name"));
+        DeleteFileW(get_path(L"two names"));
+        DeleteFileW(get_path(L"usurper"));
+    }
+}
+
+static HANDLE open_by_id(const wchar_t* name) {
+    BY_HANDLE_FILE_INFORMATION info = { 0 };
+    FILE_ID_DESCRIPTOR id = { .dwSize = sizeof(id), .Type = FileIdType };
+    HANDLE h = open_file(name, GENERIC_READ, SHARE_ALL, OPEN_EXISTING, 0), by_id;
+
+    GetFileInformationByHandle(h, &info);
+    id.FileId.LowPart = info.nFileIndexLow;
+    id.FileId.HighPart = (LONG)info.nFileIndexHigh;
+    by_id = OpenFileById(h, &id, GENERIC_READ, SHARE_ALL, NULL, 0);
+    CloseHandle(h);
+
+    return by_id;
+}
+
+// The file's only name is deleted by one handle, while another is open that doesn't have the name.
+void check_only_name_deleted(void) {
+    enum { BY_ID, BY_A_NAME_THAT_IS_GONE, BY_THE_NAME, KINDS };
+    static const char* const kinds[] = { "by its ID", "by a name that's gone", "by the name" };
+
+    for (int kind = 0; kind < KINDS; kind++) {
+        for (way how = DELETE_THE_OLD_WAY; how <= DELETE_AT_ONCE; how++) {
+            HANDLE other, h;
+            FILE_STANDARD_INFO info = { 0 };
+            DWORD error;
+
+            if (!make_two_names())
+                return; // there are no links here
+
+            other = kind == BY_ID ? open_by_id(L"one name")
+                                  : open_file(kind == BY_THE_NAME ? L"one name" : L"two names", GENERIC_READ, SHARE_ALL,
+                                              OPEN_EXISTING, 0);
+
+            CloseHandle(open_to_delete(L"two names", DELETE_AT_ONCE));
+
+            CloseHandle(open_to_delete(L"one name", how));
+
+            h = CreateFileW(get_path(L"one name"), GENERIC_READ, SHARE_ALL, NULL, OPEN_EXISTING, 0, NULL);
+            error = h == INVALID_HANDLE_VALUE ? GetLastError() : 0;
+            GetFileInformationByHandleEx(other, FileStandardInfo, &info, sizeof(info));
+
+            // a name is there as long as a handle by it is, and the file's last one as long as one by its ID
+            if (error != (kind != BY_A_NAME_THAT_IS_GONE && how != DELETE_AT_ONCE ? ERROR_ACCESS_DENIED : ERROR_FILE_NOT_FOUND))
+                report("open %s, deleted %s: opening the name: error %lu", kinds[kind], ways[how], error);
+
+            if (!info.DeletePending || info.NumberOfLinks)
+                report("open %s, deleted %s: the handle says %s, %lu links", kinds[kind], ways[how],
+                       info.DeletePending ? "deleted" : "not deleted", info.NumberOfLinks);
+
+            if (!error)
+                CloseHandle(h);
+
+            CloseHandle(other);
+
+            if (exists(L"one name"))
+                report("open %s, deleted %s: the name is still there", kinds[kind], ways[how]);
+        }
+    }
+}
+
 // A link that replaces a name of the same file changes nothing, also when the name the file was opened by is gone.
 void check_link_over_its_own_name(void) {
     for (int gone = 0; gone < 2; gone++) {
