@@ -323,3 +323,49 @@ func TestWritesIntoOwnBlocks(t *testing.T) {
 		})
 	}
 }
+
+// TestWritesWhileFreedBlocksWait writes into files' own blocks while the blocks of a large deleted file wait for a
+// commit: they count as free, but nothing can have them yet. New data once took what is kept for the extent trees
+// then, and a file whose tree couldn't be written made the whole volume read-only.
+func TestWritesWhileFreedBlocksWait(t *testing.T) {
+	const (
+		files     = 400
+		blockSize = 4096
+	)
+
+	walker := buildWalker(t)
+	img := createImage(t, "64M", "-m", "0")
+
+	var entries []string
+
+	// (one extent more than there is room for in the inode, so that a block holds them)
+	for i := range files {
+		entries = append(entries, fmt.Sprintf("create own%d 644", i))
+
+		for k := range 5 {
+			entries = append(entries, fmt.Sprintf("falloc own%d %d %d 0", i, k*10*blockSize, 2*blockSize))
+		}
+	}
+
+	entries = append(entries, "create large 644")
+	entries = append(entries, listFillEntries(64<<20, blockSize)...)
+
+	for i := range entries {
+		entries[i] = strings.Replace(entries[i], " fill ", " large ", 1)
+	}
+
+	runEntries(t, walker, img, append(entries, "commit")...)
+
+	entries = []string{"unlink large", "create new 644"}
+
+	for i := range files {
+		entries = append(entries, fmt.Sprintf("try falloc new %d %d 0", 2*i*blockSize, blockSize))
+
+		for k := range 5 {
+			entries = append(entries, fmt.Sprintf("write own%d %d %d 5", i, k*10*blockSize, 2*blockSize))
+		}
+	}
+
+	runEntries(t, walker, img, append(entries, "commit")...)
+	checkImage(t, img, "after the writes")
+}

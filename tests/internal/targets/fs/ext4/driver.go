@@ -6,6 +6,7 @@ package ext4
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,7 +19,12 @@ import (
 // Compile-time check that Ext4 implements fs.Driver.
 var _ fs.Driver = Ext4{}
 
-var ext4LogProblems = regexp.MustCompile(`(?i)corrupt|bugcheck|assert`)
+var (
+	ext4LogProblems = regexp.MustCompile(`(?i)corrupt|bugcheck|assert`)
+
+	// why a volume went read-only by itself, in brackets
+	ext4GivenUp = regexp.MustCompile(`failed \((.*)\): the volume is read-only from now on`)
+)
 
 // CheckInstalled checks that the driver runs and passed the tests it makes when it starts.
 func (Ext4) CheckInstalled(g *vm.Guest) error {
@@ -77,7 +83,11 @@ func findLogProblems(log string) []string {
 	var problems []string
 
 	for _, line := range strings.Split(log, "\n") {
-		if ext4LogProblems.MatchString(line) {
+		// (tests take the disk or the memory away, or use the disk elsewhere; anything else is the driver's own fault)
+		givenUp := ext4GivenUp.FindStringSubmatch(line)
+		isOwnFault := givenUp != nil && !slices.Contains([]string{"I/O error", "out of memory", "busy"}, givenUp[1])
+
+		if isOwnFault || ext4LogProblems.MatchString(line) {
 			problems = append(problems, "WinExt4 log: "+strings.TrimSpace(line))
 		}
 	}
