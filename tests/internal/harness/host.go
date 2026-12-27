@@ -27,30 +27,6 @@ const (
 	maxTop    = 3 << 30    // what Windows may have written to its disk before it gets a new one
 )
 
-// countWritten returns how many bytes were written to the host's SSDs since it started.
-func countWritten() int64 {
-	var total int64
-
-	stats, _ := filepath.Glob("/sys/block/*/stat")
-
-	for _, path := range stats {
-		name := filepath.Base(filepath.Dir(path))
-
-		if !strings.HasPrefix(name, "nvme") && !strings.HasPrefix(name, "sd") {
-			continue
-		}
-
-		data, _ := os.ReadFile(path)
-
-		if fields := strings.Fields(string(data)); len(fields) > 6 {
-			sectors, _ := strconv.ParseInt(fields[6], 10, 64)
-			total += sectors * 512
-		}
-	}
-
-	return total
-}
-
 // busyShare is how much of the host's processors may be in use before QEMU's USB disks lose requests.
 const busyShare = 0.6
 

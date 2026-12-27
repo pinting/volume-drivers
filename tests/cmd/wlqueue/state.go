@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// progress is what the logs of a round tell, as lines of STATE.txt.
+// progress is what the logs of a round tell, as lines of the state.
 type progress struct {
 	rows   []string // one for each part
 	failed []string
@@ -20,21 +20,17 @@ type progress struct {
 	left   int      // minutes, roughly
 }
 
-// writeState writes STATE.txt.
-func (q queue) writeState() error {
+// printState prints how the round is going.
+func (q queue) printState() error {
 	text, err := q.describeState(time.Now().UTC())
 
 	if err != nil {
 		return err
 	}
 
-	written := filepath.Join(q.root, ".STATE.tmp")
+	fmt.Print(text)
 
-	if err := os.WriteFile(written, []byte(text), 0o644); err != nil {
-		return err
-	}
-
-	return os.Rename(written, filepath.Join(q.root, "STATE.txt"))
+	return nil
 }
 
 func (q queue) describeState(now time.Time) (string, error) {
@@ -51,19 +47,15 @@ func (q queue) describeState(now time.Time) (string, error) {
 	}
 
 	round := q.readProgress(parts, current)
-	sections := []string{
-		"STATE.txt: how the tests are progressing. Written by build/wlqueue every 30 seconds; don't edit.\n" +
-			"Updated: " + now.Format("2006-01-02 15:04:05 UTC") +
-			". If that is more than 2 minutes ago, it has stopped: build/wlqueue start.",
-	}
+
+	var sections []string
 
 	add := func(title, text string) {
 		if text != "" {
-			sections = append(sections, strings.TrimPrefix(title+"\n"+text, "\n"))
+			sections = append(sections, title+"\n"+text)
 		}
 	}
 
-	add("", q.readText("handover.txt")) // what whoever continues must know first: the goal, the rules, what's next
 	add("NOW", q.describeNow(now, current, round.left))
 	add("PARTS (tests/queue.txt; in this order)", strings.Join(round.rows, "\n"))
 
@@ -75,7 +67,6 @@ func (q queue) describeState(now time.Time) (string, error) {
 	add("FAILED, THEN PASSED (a bug that shows now and then, unless the test or a driver was corrected in between)",
 		strings.Join(round.again, "\n"))
 
-	add("NOTES (build/logs/notes.txt)", indent(q.readText("notes.txt")))
 	add("VERSIONS UNDER TEST (a part runs again when a driver of it changed)", q.describeVersions())
 
 	return strings.Join(sections, "\n\n") + "\n", nil
@@ -86,14 +77,6 @@ func (q queue) readText(name string) string {
 	text, _ := os.ReadFile(q.path(name))
 
 	return strings.TrimSpace(string(text))
-}
-
-func indent(text string) string {
-	if text == "" {
-		return ""
-	}
-
-	return "  " + strings.ReplaceAll(text, "\n", "\n  ")
 }
 
 // readProgress reads the logs of all parts. current is the running one ("": none).
@@ -110,7 +93,7 @@ func (q queue) readProgress(parts []part, current string) progress {
 			if r.status != "PASS" {
 				failed++
 
-				round.failed = append(round.failed, describeFailure(p, r))
+				round.failed = append(round.failed, q.describeFailure(p, r))
 
 				continue
 			}
@@ -151,11 +134,11 @@ func (q queue) getStatus(p part, current string, results, failed int) string {
 	}
 }
 
-func describeFailure(p part, r result) string {
+func (q queue) describeFailure(p part, r result) string {
 	pattern := strings.NewReplacer("[", `\[`, "]", `\]`).Replace(r.test)
 
-	return fmt.Sprintf("  %s: %s: %s at %s   (grep -A30 '%s.*: %s' build/logs/%s.log)",
-		p.name, r.test, r.status, r.at, pattern, r.status, p.name)
+	return fmt.Sprintf("  %s: %s: %s at %s   (grep -A30 '%s.*: %s' %s)",
+		p.name, r.test, r.status, r.at, pattern, r.status, q.path(p.name+".log"))
 }
 
 // describeNow says what is running, and how long the round will take.

@@ -97,7 +97,6 @@ func (q queue) run() error {
 
 	for {
 		passed, err := q.runRound(stop)
-		_ = q.writeState()
 
 		if err != nil {
 			q.logf("%v", err)
@@ -106,7 +105,7 @@ func (q queue) run() error {
 		}
 
 		if !passed {
-			q.logf("the round is over; some parts failed: see STATE.txt")
+			q.logf("the round is over; some parts failed: see \"wlqueue state\"")
 
 			return nil
 		}

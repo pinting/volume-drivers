@@ -165,7 +165,7 @@ func (e *Env) runOne(inst Instance, label string) Result {
 	report.Logf("===== %s: %s", name, inst.Test.Title)
 
 	c := e.createCtx(inst, name)
-	started, writtenBefore := time.Now(), countWritten()
+	started := time.Now()
 	peakUsage := e.watchUsage(c.Work)
 	status, message := e.runInWindows(c)
 
@@ -189,7 +189,7 @@ func (e *Env) runOne(inst Instance, label string) Result {
 		result.FS = inst.FS.Name()
 	}
 
-	note := describeUsage(peak, countWritten()-writtenBefore)
+	note := describeUsage(peak)
 
 	if status == statusPass {
 		_ = os.RemoveAll(c.Work)
@@ -240,14 +240,8 @@ func (e *Env) spoilAfter(test *Test, status string) {
 	}
 }
 
-func describeUsage(peak usage, writtenToSSD int64) string {
-	text := fmt.Sprintf("%d MiB of test disks, %d MiB on C:", peak.work>>20, peak.top>>20)
-
-	if writtenToSSD > 256<<20 {
-		text += fmt.Sprintf(", %d MiB written to the host's SSDs", writtenToSSD>>20)
-	}
-
-	return text
+func describeUsage(peak usage) string {
+	return fmt.Sprintf("%d MiB of test disks, %d MiB on C:", peak.work>>20, peak.top>>20)
 }
 
 func safeName(name string) string {

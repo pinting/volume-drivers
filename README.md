@@ -193,7 +193,7 @@ make setup      # Make the test VM's Windows (needs windows.iso)
 make start      # Boot the VM with the drivers installed
 make check      # Run the host tests
 make test       # Run the VM tests, e.g. TEST_FLAGS="--enc luks --fs ext4"
-make test-loop  # Run all of them in the background, round after round; see STATE.txt
+make test-loop  # Run all of them in the background, round after round; see build/wlqueue state
 ```
 
 `make setup` writes a small Windows without a desktop, a paging file or a TPM to `vm/windows11.qcow2`.

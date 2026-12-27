@@ -8,7 +8,5 @@
 # the drivers with their installers (make build, make dist)
 /dist/
 /*.zip
-/STATE.txt
 # where the images of this computer go (.env.template)
 /.env
-/.STATE.tmp

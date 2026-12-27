@@ -11,7 +11,7 @@
 #
 #   make check      Run the host tests (FUZZ_SECONDS per fuzz target)
 #   make test       Run the integration tests in the VM (TEST_FLAGS)
-#   make test-loop  Run all of them in the background, round after round (tests/queue.txt, STATE.txt)
+#   make test-loop  Run all of them in the background, round after round (tests/queue.txt)
 #
 #   make clean      Remove build outputs and scratch test data
 
@@ -32,7 +32,8 @@ from_env = $(or $(shell sed -n 's/^$(1)=//p' .env 2>/dev/null),$(2))
 WLTEST_WORK ?= $(call from_env,WLTEST_WORK,/tmp/volume-drivers)
 WLTEST_RAM ?= $(call from_env,WLTEST_RAM,/tmp/volume-drivers)
 TMPDIR ?= $(call from_env,TMPDIR,/tmp)
-export WLTEST_WORK WLTEST_RAM TMPDIR
+GOCACHE ?= $(TMPDIR)/go-build
+export WLTEST_WORK WLTEST_RAM TMPDIR GOCACHE
 
 DIST := dist
 
@@ -66,12 +67,12 @@ dist: build
 	ls -l $$id.zip $$id-source.zip
 
 check:
-	mkdir -p $(WLTEST_WORK) $(TMPDIR) build/gotmp
-	BIN_DIR=$(CURDIR)/build/host_tests WORK=$(WLTEST_WORK)/host_tests bash tests/unit/run_host_tests.sh
-	# GOTMPDIR is for the test binaries alone (/tmp may be noexec): the tests' own temporary
-	# files, which t.TempDir puts there too if it is set, belong in TMPDIR
-	(cd tests && GOTMPDIR=$(CURDIR)/build/gotmp go test -exec "env -u GOTMPDIR" ./...)
-	FUZZ_BIN=$(CURDIR)/build/fuzz FUZZ_OUT=$(WLTEST_WORK)/fuzz bash tests/fuzz/run_fuzz.sh $(FUZZ_SECONDS) $(WLTEST_WORK)/host_tests/images
+	mkdir -p $(WLTEST_WORK)/gotmp $(TMPDIR)
+	BIN_DIR=$(WLTEST_WORK)/bin/host_tests WORK=$(WLTEST_WORK)/host_tests bash tests/unit/run_host_tests.sh
+	# GOTMPDIR is for the test binaries alone: the tests' own temporary files, which t.TempDir
+	# puts there too if it is set, belong in TMPDIR
+	(cd tests && GOTMPDIR=$(WLTEST_WORK)/gotmp go test -exec "env -u GOTMPDIR" ./...)
+	FUZZ_BIN=$(WLTEST_WORK)/bin/fuzz FUZZ_OUT=$(WLTEST_WORK)/fuzz bash tests/fuzz/run_fuzz.sh $(FUZZ_SECONDS) $(WLTEST_WORK)/host_tests/images
 
 test: build
 	[ -f vm/windows11.qcow2 ] || make setup
@@ -80,7 +81,7 @@ test: build
 test-loop: build
 	[ -f vm/windows11.qcow2 ] || make setup
 	build/wlqueue start
-	echo "Progress: STATE.txt. To stop: build/wlqueue stop"
+	echo "Progress: build/wlqueue state. To stop: build/wlqueue stop"
 
 setup: build
 	[ -f vm/windows11.qcow2 ] && [ -z "$(FORCE)" ] && { echo "vm/windows11.qcow2 is there (FORCE=1 makes it anew)."; exit 0; }

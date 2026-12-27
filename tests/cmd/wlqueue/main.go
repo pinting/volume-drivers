@@ -1,29 +1,29 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Command wlqueue runs all the integration tests in the VM, part by part and round after round,
-// and keeps STATE.txt in the repository's root up to date.
+// Command wlqueue runs all the integration tests in the VM, part by part and round after round.
 //
 //	wlqueue start   run in the background (nothing if it runs already)
 //	wlqueue stop    stop it; the running test starts over next time
 //	wlqueue run     run in the foreground
-//	wlqueue state   write STATE.txt once
+//	wlqueue state   print how the round is going
 //	wlqueue hours   hours of tests done, in all rounds whose logs are here
 //
-// The parts are the lines of tests/queue.txt. A part's log is build/logs/<part>.log; one that passed
-// has a <part>.ok. A part that is started again skips the tests its log says passed, unless a driver
+// The parts are the lines of tests/queue.txt. The logs are in the folder logs of WLTEST_WORK (.env): a part's is
+// <part>.log; one that passed has a <part>.ok. A part that is started again skips the tests its log says passed, unless a driver
 // changed since: then all of it runs again, with another seed. What failed gets one more try at the end of the round;
-// after a round in which everything passed the logs move to build/logs/round-<date>, and the next
+// after a round in which everything passed the logs move to round-<date>, and the next
 // one starts. After a round with failures the queue stops, for somebody to look at them.
-// build/logs/handover.txt (goal, rules, next tasks) and notes.txt are copied into STATE.txt.
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
 
 	"volume-drivers.test/internal/common/dotenv"
+	"volume-drivers.test/internal/harness"
 )
 
 func main() {
@@ -50,7 +50,7 @@ func run(command string) error {
 	}
 
 	root := filepath.Dir(filepath.Dir(exe)) // of build/wlqueue
-	q := queue{root: root, logs: filepath.Join(root, "build", "logs")}
+	q := queue{root: root, logs: filepath.Join(cmp.Or(os.Getenv("WLTEST_WORK"), harness.DefaultWorkDir), "logs")}
 
 	if err := os.MkdirAll(q.logs, 0o755); err != nil {
 		return err
@@ -64,7 +64,7 @@ func run(command string) error {
 	case "run":
 		return q.run()
 	case "state":
-		return q.writeState()
+		return q.printState()
 	case "hours":
 		fmt.Printf("%.1f\n", q.countHours())
 

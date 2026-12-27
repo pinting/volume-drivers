@@ -55,7 +55,7 @@ func (q queue) runPart(p part, stop <-chan os.Signal) error {
 
 	defer os.Remove(q.path("current"))
 
-	stopped, err := q.wait(cmd, stop)
+	stopped, err := wait(cmd, stop)
 
 	if stopped {
 		q.logf("%s: stopped", p.name)
@@ -82,28 +82,19 @@ func (q queue) runPart(p part, stop <-chan os.Signal) error {
 	return nil
 }
 
-// wait keeps STATE.txt up to date until the tests have ended. It returns whether they had to, and how they did.
-func (q queue) wait(cmd *exec.Cmd, stop <-chan os.Signal) (bool, error) {
+// wait returns when the tests have ended: whether they had to, and how they did.
+func wait(cmd *exec.Cmd, stop <-chan os.Signal) (bool, error) {
 	ended := make(chan error, 1)
 
 	go func() { ended <- cmd.Wait() }()
 
-	tick := time.NewTicker(30 * time.Second)
+	select {
+	case <-stop:
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
 
-	defer tick.Stop()
-
-	for {
-		_ = q.writeState()
-
-		select {
-		case <-tick.C:
-		case <-stop:
-			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
-
-			return true, <-ended
-		case err := <-ended:
-			return false, err
-		}
+		return true, <-ended
+	case err := <-ended:
+		return false, err
 	}
 }
 
