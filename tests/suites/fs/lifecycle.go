@@ -34,6 +34,7 @@ func init() {
 		Desktop:    true,
 		OnlyEnc:    "luks",
 		OnlyEncWhy: "tests WinLUKS PnP USB removal",
+		KeepsNTFS:  true, // (it pulls the disk ten times while files are in use)
 		Title:      "USB removal with mounted FS: safe removal vetoed when open and succeeds with Explorer showing drive; surprise removal tears down cleanly, also during a forced close; replug works",
 	})
 
