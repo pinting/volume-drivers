@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -25,6 +26,8 @@ import (
 
 // DefaultRAM is where the VM's layers and state are, unless .env says otherwise.
 const DefaultRAM = "/tmp/volume-drivers"
+
+const defaultCPUs = 6
 
 // Machine is the VM: QEMU, its test disks and the guest.
 type Machine struct {
@@ -57,7 +60,7 @@ func New(root, ram, work string) *Machine {
 		Dist:   filepath.Join(root, "dist"),
 		Work:   work,
 		Memory: 4096,
-		CPUs:   6,
+		CPUs:   countCPUs(),
 		disks:  map[string]*Disk{},
 	}
 
@@ -69,6 +72,17 @@ func New(root, ram, work string) *Machine {
 	}
 
 	return m
+}
+
+// countCPUs reads WLTEST_CPUS, for computers with fewer CPUs than the VM usually has.
+func countCPUs() int {
+	count, err := strconv.Atoi(os.Getenv("WLTEST_CPUS"))
+
+	if err != nil || count < 1 {
+		return defaultCPUs
+	}
+
+	return count
 }
 
 // Lock keeps every other harness away from the VM until this process ends.

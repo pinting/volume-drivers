@@ -200,9 +200,9 @@ The tests never change it. Each test starts in a few seconds in a new Windows wi
 installed. What that writes stays in RAM until it is thrown away (`.env` says where). If Windows
 crashes, the test's result has the debugger's analysis of the dump.
 
-The VM takes 4 GiB of RAM (6 GiB for one test) and 6 CPUs. `build/wlvm` runs commands in it, see
-`build/wlvm --help`. VNC listens on 127.0.0.1 (port 5900). The administrator is `admin` with the
-password `KvmTest123!`.
+The VM takes 4 GiB of RAM (6 GiB for one test) and 6 CPUs (`WLTEST_CPUS` in `.env`). `build/wlvm`
+runs commands in it, see `build/wlvm --help`. VNC listens on 127.0.0.1 (port 5900). The administrator
+is `admin` with the password `KvmTest123!`.
 
 ## Licence
 
