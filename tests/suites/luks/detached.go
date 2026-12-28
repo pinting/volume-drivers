@@ -117,13 +117,13 @@ func listChanges(before, after []byte) []string {
 
 // waitSettled waits until Windows writes nothing more to a volume, and returns what is on its disk.
 func waitSettled(c *harness.Ctx, letter, disk string) []byte {
-	c.MustRunPS("Write-VolumeCache "+letter, time.Minute)
+	c.Flush(letter)
 
 	data := readImage(c, disk)
 
 	for range 10 {
 		time.Sleep(3 * time.Second)
-		c.MustRunPS("Write-VolumeCache "+letter, time.Minute)
+		c.Flush(letter)
 
 		before := data
 		data = readImage(c, disk)

@@ -25,7 +25,7 @@ foreach ($folder in {{folders}}) {
     if ($LASTEXITCODE -ge 8) { throw "robocopy: $LASTEXITCODE" }
 }
 Remove-Item -Recurse -Force {{from}}
-Write-VolumeCache {{l}} -ErrorAction Stop
+{{flush}}
 exit 0`
 
 // putFiles copies files into folders of a volume ("" is its root), over those that are there, and flushes it.

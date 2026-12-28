@@ -111,7 +111,7 @@ func (f *featuresTest) checkCompression() {
 	f.mustRunPS(`New-Item -ItemType Directory {{l}}:\packed | Out-Null`)
 	f.runTool("compress", `{{l}}:\packed`)
 	f.mustRunPS(`[IO.File]::WriteAllBytes('{{l}}:\packed\text.txt', [IO.File]::ReadAllBytes('{{l}}:\text.txt'))
-Write-VolumeCache {{l}}`)
+{{flush}}`)
 
 	f.want["packed/text.txt"] = f.want["text.txt"]
 	sizes := findField(f.runTool("info", `{{l}}:\packed\text.txt`), `size=(\d+/\d+/\d+/\d+)`)

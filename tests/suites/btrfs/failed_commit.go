@@ -86,7 +86,7 @@ func (f *failedCommits) check(change failingChange) {
 		f.c.MustRunPS(f.render(change.before), 5*time.Minute)
 	}
 
-	f.c.MustRunPS("Write-VolumeCache "+f.v.Letter, time.Minute)
+	f.c.Flush(f.v.Letter)
 	f.failCommit(change)
 	f.checkFolders(change.name)
 	checkFiles(f.c, f.v.Letter, f.want, change.name+", after a failed commit")
@@ -94,7 +94,7 @@ func (f *failedCommits) check(change failingChange) {
 	f.v.Remount()
 	checkFiles(f.c, f.v.Letter, f.want, change.name+", after the next mount")
 	f.c.MustRunPS(f.render(`[IO.File]::WriteAllText('{{l}}:\after a round.txt', 'works again')
-Write-VolumeCache {{l}} -ErrorAction Stop`), time.Minute)
+{{flush}}`), time.Minute)
 }
 
 func (f *failedCommits) render(script string) string {
@@ -113,7 +113,7 @@ mkdir {{l}}:\newdir\deeper | Out-Null
 
 const commitScript = `
 foreach ($k in 0..9) { try { [IO.File]::WriteAllText("{{l}}:\late$k.txt", 'late') } catch { "late$k.txt: $_" } }
-try { Write-VolumeCache {{l}} -ErrorAction Stop; 'FLUSHED' } catch { "flush: $_" }
+try { {{flush}}; 'FLUSHED' } catch { "flush: $_" }
 try { [IO.File]::WriteAllText('{{l}}:\after.txt', 'after'); 'WRITTEN' } catch { "after: $_" }`
 
 // failCommit has the disk refuse all writes of the next commit.

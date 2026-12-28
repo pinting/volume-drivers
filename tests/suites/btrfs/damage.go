@@ -177,7 +177,7 @@ func checkDamagedData(disk *goodDisk, rng *rand.Rand, files image.Files) {
 // rewriteDamaged writes the damaged file again, after which a scrub finds nothing.
 func rewriteDamaged(c *harness.Ctx, v *harness.Volume) {
 	c.MustRunPS(renderPS(`[IO.File]::WriteAllText('{{l}}:\victim.bin', 'written again')
-Write-VolumeCache {{l}}`, v.Letter), time.Minute)
+{{flush}}`, v.Letter), time.Minute)
 
 	errors, _ := scrub(c, v.Letter)
 
@@ -219,7 +219,7 @@ const useDamagedScript = `
 try {
     [IO.File]::WriteAllText('{{l}}:\new.txt', 'new')
     Remove-Item -Recurse -Force '{{l}}:\dir1'
-    Write-VolumeCache {{l}}
+    {{flush}}
 } catch { }`
 
 // checkDamagedAnywhere damages blocks at random, wherever the file system has written something: whatever still reads

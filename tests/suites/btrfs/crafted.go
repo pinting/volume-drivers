@@ -92,7 +92,7 @@ New-Item -ItemType Directory "${r}c" | Out-Null
 & C:\opt\bin\btrfs.exe property set "${r}c" compression zstd | Out-Null
 [IO.File]::WriteAllText("${r}c\c.txt", 'compress me ' * 30000)
 fsutil file createnew "${r}prealloc" 3000000 | Out-Null
-Write-VolumeCache {{l}}`
+{{flush}}`
 
 // writeMetadata puts metadata into the file system, encrypted if that is.
 func (d *craftedDisk) writeMetadata(off int64, b []byte) {

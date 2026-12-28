@@ -12,9 +12,18 @@ import (
 	"volume-drivers.test/internal/runtime/vm"
 )
 
-// RenderPS substitutes {{key}} placeholders in a multi-line PowerShell script template.
+// flushScript writes out all that is cached of a volume, and fails if that does. Not Write-VolumeCache: Windows' storage
+// cmdlets don't know the volumes of WinLUKS, and without -ErrorAction Stop the script goes on as if they had been flushed.
+const flushScript = `$flushed = & C:\winluks\btrtest.exe flush %s 2>&1 | Out-String
+if ($flushed -notmatch 'FLUSH error=0\b') { throw "flush: $flushed" }`
+
+// RenderPS substitutes {{key}} placeholders in a multi-line PowerShell script template. {{flush}} flushes the volume {{l}}.
 func RenderPS(tmpl string, vars map[string]string) string {
-	pairs := make([]string, 0, len(vars)*2)
+	pairs := make([]string, 0, len(vars)*2+2)
+
+	if letter, ok := vars["l"]; ok {
+		pairs = append(pairs, "{{flush}}", fmt.Sprintf(flushScript, letter))
+	}
 
 	for k, v := range vars {
 		pairs = append(pairs, "{{"+k+"}}", v)
@@ -39,6 +48,11 @@ func (c *Ctx) MustRunPS(script string, timeout time.Duration) string {
 	c.Must(err, "PowerShell")
 
 	return out
+}
+
+// Flush writes out all that is cached of a volume.
+func (c *Ctx) Flush(letter string) {
+	c.MustRunPS(fmt.Sprintf(flushScript, letter), time.Minute)
 }
 
 // Run runs a command line in the guest (PowerShell syntax); returns the last program's exit code, and

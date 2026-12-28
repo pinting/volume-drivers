@@ -228,7 +228,7 @@ func (a *leafTest) checkWithoutLeaf(what string, l *leaf, want leafContents) {
 	a.checkAll(what + " can be read again")
 	a.c.MustRunPS(renderPS(`[IO.File]::WriteAllText('{{l}}:\after.txt', 'x')
 Remove-Item {{l}}:\after.txt
-Write-VolumeCache {{l}}`, a.letter), time.Minute)
+{{flush}}`, a.letter), time.Minute)
 
 	a.checkMedium(what)
 }

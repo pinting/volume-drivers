@@ -46,7 +46,7 @@ func checkOtherCard(c *harness.Ctx, what string, partitioned bool) {
 	}
 
 	run(`[IO.File]::WriteAllText('{{l}}:\kept.txt', 'kept')
-Write-VolumeCache {{l}}
+{{flush}}
 [IO.File]::WriteAllBytes('{{l}}:\late.bin', (New-Object byte[] 3000000))`)
 
 	// a handle that stays open over the swap, and data nobody flushed
@@ -134,7 +134,7 @@ func checkSameCard(c *harness.Ctx) {
 	fs.LoadVerifyFilter(c, c.DiskNumber("e21"))
 	checkVerifiedCard(c, letter)
 
-	script := harness.RenderPS(`[IO.File]::WriteAllText('{{l}}:\kept.txt', 'kept'); Write-VolumeCache {{l}}`, vars)
+	script := harness.RenderPS(`[IO.File]::WriteAllText('{{l}}:\kept.txt', 'kept'); {{flush}}`, vars)
 
 	c.MustRunPS(script, time.Minute)
 	c.Must(c.VM.ChangeMedium("e21", card), "E21: taking the card out and putting it back")
@@ -150,7 +150,7 @@ func checkSameCard(c *harness.Ctx) {
 	c.Expect(text == "kept",
 		"E21: the file isn't there on the card that was put back: %q\n%s", text, ext4fs.ReadLog(c.Guest))
 
-	script = harness.RenderPS(`[IO.File]::WriteAllText('{{l}}:\after.txt', 'after'); Write-VolumeCache {{l}}`, vars)
+	script = harness.RenderPS(`[IO.File]::WriteAllText('{{l}}:\after.txt', 'after'); {{flush}}`, vars)
 
 	c.MustRunPS(script, time.Minute)
 	c.Detach("e21")

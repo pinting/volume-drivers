@@ -52,7 +52,7 @@ func testManyLinks(c *harness.Ctx) {
 	files := image.Files{"links/many.txt": []byte("one file")}
 	v := c.NewVolume(harness.VolumeSpec{ID: "b15", Size: 400 * mib, HostFiles: files})
 
-	c.MustRunPS("Write-VolumeCache "+v.Letter, time.Minute)
+	c.Flush(v.Letter)
 	c.MustRunPS(renderPS(makeLinksScript, v.Letter, "n", manyLinks, "name", longLinkName), 5*time.Minute)
 
 	for i := range manyLinks {

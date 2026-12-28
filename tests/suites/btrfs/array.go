@@ -99,7 +99,7 @@ func (a *array) getDiskID(i int) string {
 }
 
 const remountScript = `
-Write-VolumeCache {{l}} -ErrorAction Stop
+{{flush}}
 fsutil volume dismount {{l}}: | Out-Null
 if ($LASTEXITCODE) { throw "dismounting: $LASTEXITCODE" }
 ` + waitVolumeScript
@@ -117,7 +117,7 @@ func (a *array) remountFailed() {
 }
 
 func (a *array) dismount() {
-	a.c.MustRunPS(renderPS(`Write-VolumeCache {{l}} -ErrorAction Stop
+	a.c.MustRunPS(renderPS(`{{flush}}
 fsutil volume dismount {{l}}: | Out-Null
 mountvol {{l}}: /D`, a.letter), 5*time.Minute)
 }

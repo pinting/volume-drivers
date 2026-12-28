@@ -42,7 +42,7 @@ func testVirtualDisk(c *harness.Ctx) {
 	c.Expect(strings.Contains(out, "ATTACH=0") && strings.Contains(out, "DETACH=0"),
 		"E23: the virtual disk: %s", report.Tail(out, 2000))
 
-	c.RunPS("Write-VolumeCache "+letter, time.Minute)
+	c.Flush(letter)
 	c.Detach("e23")
 	c.Must(c.Guest.WaitDriveGone(letter, time.Minute), "E23: after the unplugging")
 	fs.CheckNVMeStarts(c)

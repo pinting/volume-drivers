@@ -30,7 +30,7 @@ try { for (; $n -lt 3000; $n++) { [IO.File]::WriteAllText("{{l}}:\small\$n.txt",
 "SMALL=$n"
 Remove-Item '{{l}}:\fill.bin' -ErrorAction Stop
 Remove-Item -Recurse -Force '{{l}}:\small' -ErrorAction Stop
-Write-VolumeCache {{l}}
+{{flush}}
 Start-Sleep 5
 "FREE=" + (Get-PSDrive {{l}}).Free`
 

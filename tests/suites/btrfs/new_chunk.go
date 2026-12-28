@@ -26,7 +26,7 @@ $d = '{{l}}:\d{{round}}'
 [IO.Directory]::CreateDirectory($d) | Out-Null
 $s = 'x' * 2000
 for ($i = 0; $i -lt {{n}}; $i++) { [IO.File]::WriteAllText("$d\f$i", $s) }
-Write-VolumeCache {{l}}`
+{{flush}}`
 
 // testNewChunk: a new chunk's entries in the free space tree come right after those of the chunk before, whose last one
 // was taken away. That chunk's own update repaired it, unless nothing in it had changed: here it's a data chunk, and
@@ -43,7 +43,7 @@ func testNewChunk(c *harness.Ctx) {
 $f = [IO.File]::Create('{{l}}:\data.bin')
 for ($i = 0; $i -lt 40; $i++) { $f.Write($b, 0, $b.Length) }
 $f.Close()
-Write-VolumeCache {{l}}`, v.Letter), 2*time.Minute)
+{{flush}}`, v.Letter), 2*time.Minute)
 
 	before := listChunkKinds(c, v)
 

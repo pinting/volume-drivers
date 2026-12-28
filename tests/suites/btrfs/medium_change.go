@@ -64,7 +64,7 @@ func checkSwap(c *harness.Ctx, what string, quiet time.Duration) {
 
 	c.Must(err, "preparing the second card")
 
-	script := renderPS(`[IO.File]::WriteAllText('{{l}}:\kept.txt', 'kept'); Write-VolumeCache {{l}}`, first.Letter)
+	script := renderPS(`[IO.File]::WriteAllText('{{l}}:\kept.txt', 'kept'); {{flush}}`, first.Letter)
 
 	c.MustRunPS(script, time.Minute)
 
@@ -138,7 +138,7 @@ func checkSameCard(c *harness.Ctx) {
 	fs.LoadVerifyFilter(c, v.Disk)
 	checkVerifiedCard(c, v)
 
-	script := renderPS(`[IO.File]::WriteAllText('{{l}}:\kept.txt', 'kept'); Write-VolumeCache {{l}}`, v.Letter)
+	script := renderPS(`[IO.File]::WriteAllText('{{l}}:\kept.txt', 'kept'); {{flush}}`, v.Letter)
 
 	c.MustRunPS(script, time.Minute)
 	unplugCard(c, v)
@@ -161,7 +161,7 @@ func checkVerifiedCard(c *harness.Ctx, v *harness.Volume) {
 	for i := range 12 {
 		fs.RequestVerify(c, "same")
 		// (some of them meet a commit)
-		c.RunPS("Write-VolumeCache "+v.Letter+" -ErrorAction SilentlyContinue", time.Minute)
+		c.RunPS(renderPS(`try { {{flush}} } catch { }`, v.Letter), time.Minute)
 		time.Sleep(time.Second)
 		c.Expect(c.Guest.Alive(writer), "B12: fsx stopped (medium check %d): %s", i, fs.FindVerdict(c.ReadText(out)))
 	}

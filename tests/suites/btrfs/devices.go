@@ -90,7 +90,7 @@ func (a *movingArray) checkNoRoom() {
 	checkDevices(a.c, a.array, 2, 3)
 	a.checkAll("after a removal there was no room for")
 
-	script := renderPS(`Remove-Item {{l}}:\fill.bin -ErrorAction Stop; Write-VolumeCache {{l}}`, a.letter)
+	script := renderPS(`Remove-Item {{l}}:\fill.bin -ErrorAction Stop; {{flush}}`, a.letter)
 
 	a.c.MustRunPS(script, time.Minute)
 	a.addFile("last.bin", 3*mib)

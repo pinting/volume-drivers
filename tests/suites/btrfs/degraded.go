@@ -172,7 +172,7 @@ const deleteGapsScript = `
 for ($i = 0; $i -lt {{n}}; $i++) {
     if ($i % 4) { [IO.File]::Delete(('{{l}}:\gaps\{0:d4}.bin' -f $i)) }
 }
-Write-VolumeCache {{l}} -ErrorAction Stop`
+{{flush}}`
 
 // makeGaps fills stripes and leaves them full of gaps: whatever is written into one keeps a neighbour that was written
 // long before, maybe while a disk was away. The stripe gets new parity then, which mustn't be made from what that disk
@@ -214,7 +214,7 @@ func (a *degradedArray) addFolder(name string) {
 }
 
 func (a *degradedArray) deleteFile(name string) {
-	script := renderPS(`[IO.File]::Delete('{{l}}:\{{name}}'); Write-VolumeCache {{l}}`, a.letter,
+	script := renderPS(`[IO.File]::Delete('{{l}}:\{{name}}'); {{flush}}`, a.letter,
 		"name", strings.ReplaceAll(name, "/", `\`))
 
 	a.c.MustRunPS(script, time.Minute)
@@ -236,9 +236,9 @@ func (a *degradedArray) checkNotAllowed(others []int) {
 
 const commitTwiceScript = `
 [IO.File]::WriteAllText('{{l}}:\ahead', 'x')
-Write-VolumeCache {{l}}
+{{flush}}
 [IO.File]::Delete('{{l}}:\ahead')
-Write-VolumeCache {{l}}`
+{{flush}}`
 
 // checkWithoutFirst reads and writes with all disks but the first, which is out of date from then on.
 func (a *degradedArray) checkWithoutFirst(others []int) {

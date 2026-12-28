@@ -174,7 +174,7 @@ try { [IO.File]::AppendAllText("${r}c\c.txt", 'more') } catch { }
 Rename-Item "${r}dir2" dir2b -ErrorAction SilentlyContinue
 Remove-Item "${r}dir3" -Recurse -Force -ErrorAction SilentlyContinue
 & C:\opt\bin\btrfs.exe subvolume delete "${r}snap" 2>&1 | Out-Null
-Write-VolumeCache {{l}} -ErrorAction SilentlyContinue`
+try { {{flush}} } catch { }`
 
 // checkSpoiledBlocks makes something wrong in up to three blocks, of any trees, or in the superblock, and uses the
 // volume.
@@ -257,7 +257,7 @@ const useUnlistedScript = `
 Get-ChildItem {{l}}:\ -Recurse -Force -ErrorAction SilentlyContinue |
     ForEach-Object { try { [void][IO.File]::ReadAllBytes($_.FullName) } catch { } }
 [IO.File]::WriteAllBytes('{{l}}:\new.bin', (New-Object byte[] 300000))
-Write-VolumeCache {{l}}`
+{{flush}}`
 
 // checkUnlistedTrees: one of the trees that every volume has isn't listed: its ROOT_ITEM is an item of an unknown type.
 func (d *craftedDisk) checkUnlistedTrees() {

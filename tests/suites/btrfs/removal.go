@@ -32,7 +32,7 @@ $b = New-Object byte[] 1000000
 $f.Write($b, 0, $b.Length)
 $f.Flush($true)
 $f.Close()
-Write-VolumeCache {{l}}`
+{{flush}}`
 
 // testRemoval uses a USB disk that isn't removable media: Windows takes it for a fixed disk, and QEMU pulls it out at
 // once (an NVMe disk's unplug only asks the guest, which refuses while fsx has its file open).
