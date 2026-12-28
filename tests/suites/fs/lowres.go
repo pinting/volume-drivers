@@ -181,7 +181,7 @@ func (r *lowresRounds) checkEnd() {
 		written = true
 	}
 
-	read := hashes["X"] != "" && (r.flushed == "" || hashes["W"] != "")
+	read := (r.hashX == "" || hashes["X"] != "") && (r.flushed == "" || hashes["W"] != "")
 
 	r.c.Expect(read && written, "at the end:\n%s", out)
 }

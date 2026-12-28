@@ -153,7 +153,15 @@ func judgeDiskIO(c *harness.Ctx, what, how, out string) string {
 	c.Logf("%s: %s, %d passed, %d failure line(s), %d MiB moved; bandwidths (MB/s): %s",
 		what, how, passed, len(failed), moved/MiB, strings.Join(bandwidths, ", "))
 
-	if moved < GiB {
+	// DiskIO's writes come with write-through, by way of the share. Btrfs commits before each of them returns, so it moves
+	// less; before c4c1cf6c it only said that they were on the disk.
+	atLeast := int64(GiB)
+
+	if c.FS.Name() == "btrfs" {
+		atLeast = 256 * MiB
+	}
+
+	if moved < atLeast {
 		failed = append(failed, fmt.Sprintf("moved only %d bytes", moved))
 	}
 
