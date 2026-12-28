@@ -125,5 +125,11 @@ func testPulledWhileOpen(c *harness.Ctx) {
 		c.Expect(out == "DONE", "F43, round %d: after the disk was pulled out: %s", round, out)
 	}
 
+	// exFAT has no journal, and notes what an open file takes only at a flush or its close: pulled out before, it gives the
+	// same clusters to the next file, on a plain disk as well.
+	if c.FS.Name() == "exfat" {
+		return
+	}
+
 	checkSettled(c, v)
 }
