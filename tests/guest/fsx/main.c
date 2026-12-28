@@ -21,6 +21,9 @@
 //       The same, but nothing is flushed: the files are opened with FILE_FLAG_WRITE_THROUGH, and
 //       replaced with MOVEFILE_WRITE_THROUGH.
 //
+//   fsx fsx-flushed ...
+//       Like fsx, but every write through a mapping is flushed, for NTFS (see random.c).
+//
 //   fsx fill <dir> <seed>
 //       Writes 4 MiB files until the volume is full, then checks that the error was a clean
 //       "disk full" and that every file written before is intact.
@@ -60,6 +63,7 @@ typedef struct {
 
 static const command commands[] = {
     { L"fsx", 5, run_fsx },
+    { L"fsx-flushed", 5, run_fsx_flushed },
     { L"journal", 4, run_journal },
     { L"through", 4, run_through },
     { L"fill", 2, run_fill },

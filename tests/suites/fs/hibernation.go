@@ -166,7 +166,7 @@ func (h *hibernator) startWriters(tag string) []int {
 
 		c.Remove(out)
 
-		pids = append(pids, c.Spawn(fmt.Sprintf("%s fsx %s %d 1000000 8388608 %s", c.Tool("fsx.exe"), v.Path("fsx_"+tag+".bin"), c.Seed,
+		pids = append(pids, c.Spawn(fmt.Sprintf("%s %s %d 1000000 8388608 %s", getFsxCommand(c), v.Path("fsx_"+tag+".bin"), c.Seed,
 			c.Tool(fmt.Sprintf("f12_%s_model.bin", v.Letter))), out))
 	}
 

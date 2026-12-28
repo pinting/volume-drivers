@@ -217,7 +217,7 @@ func checkRemovalRacingClose(c *harness.Ctx, v *harness.Volume) {
 	for round := 0; round < 9; round++ {
 		v.Insert()
 
-		writer := c.Spawn(fmt.Sprintf("%s fsx %s %d 1000000 8388608 %s", c.Tool("fsx.exe"), v.Path("race.bin"),
+		writer := c.Spawn(fmt.Sprintf("%s %s %d 1000000 8388608 %s", getFsxCommand(c), v.Path("race.bin"),
 			c.Seed+uint64(round), c.Tool("f6_model.bin")), c.Tool("f6_fsx.txt"))
 
 		time.Sleep(4 * time.Second)

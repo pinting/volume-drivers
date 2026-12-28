@@ -89,7 +89,7 @@ func startFsx(c *harness.Ctx, v *harness.Volume, number int, seed uint64) fsxRun
 
 	c.Remove(output)
 
-	pid := c.Spawn(fmt.Sprintf("%s fsx %s %d %d %d %s", c.Tool("fsx.exe"), v.Path(fmt.Sprintf("fsx%d.bin", number)),
+	pid := c.Spawn(fmt.Sprintf("%s %s %d %d %d %s", getFsxCommand(c), v.Path(fmt.Sprintf("fsx%d.bin", number)),
 		seed, operations, size, c.Tool(name+".bin")), output)
 
 	return fsxRun{

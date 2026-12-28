@@ -104,6 +104,7 @@ static struct {
     uint64_t size, maxsize, maxwrite;
     bool compressible; // what the next write writes
     bool no_zeroing; // the file system doesn't know FSCTL_SET_ZERO_DATA
+    bool flushes_views; // after every write through a mapping, not only after some
 } x;
 
 // where an operation was, for the history
@@ -157,7 +158,7 @@ static void mapped_op(span at, bool write) {
         new_data(at);
         memcpy(v + at.off, x.buf, (size_t)at.len);
 
-        if (rng_next(&x.rng) & 1)
+        if ((rng_next(&x.rng) & 1) || x.flushes_views)
             FlushViewOfFile(v, 0);
     } else
         check(x.model, v + at.off, at.off, (size_t)at.len, "mapped read");
@@ -364,4 +365,13 @@ int run_fsx(int argc, wchar_t** argv) {
     printf("FSX_OK ops=%lu size=%llu\n", ops, (unsigned long long)x.size);
 
     return 0;
+}
+
+// For NTFS, which loses what was written through a mapping behind the last byte written otherwise (its "valid data"), if
+// the program hasn't flushed it: 18 of 33 seeds failed with files of 12 KiB, on a Windows without our drivers. With this
+// none did.
+int run_fsx_flushed(int argc, wchar_t** argv) {
+    x.flushes_views = true;
+
+    return run_fsx(argc, argv);
 }

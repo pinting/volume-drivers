@@ -78,7 +78,7 @@ func testMediumCheck(c *harness.Ctx) {
 
 // startMediumFsx starts an fsx, which checks what it wrote, and lets it run for a while.
 func startMediumFsx(c *harness.Ctx, v *harness.Volume, seed uint64) int {
-	command := fmt.Sprintf("%s fsx %s %d 1000000 8388608 %s", c.Tool("fsx.exe"), v.Path("fsx.bin"), seed, c.Tool("f20_model.bin"))
+	command := fmt.Sprintf("%s %s %d 1000000 8388608 %s", getFsxCommand(c), v.Path("fsx.bin"), seed, c.Tool("f20_model.bin"))
 	pid := c.Spawn(command,
 		c.Tool("f20_fsx.txt"))
 

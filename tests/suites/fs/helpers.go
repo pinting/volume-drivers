@@ -82,12 +82,22 @@ func checkTree(c *harness.Ctx, root string, want image.Tree, what string, ignore
 // against a model file) on a file of up to size bytes; returns the model's path.
 func RunFsx(c *harness.Ctx, path string, seed uint64, ops, size int) string {
 	model := c.Tool(fmt.Sprintf("%s_model_%s", strings.ToLower(c.Test.ID), strings.NewReplacer(":", "", `\`, "_").Replace(path)))
-	rc, out := c.Run(fmt.Sprintf(`& %s fsx %s %d %d %d %s`, c.Tool("fsx.exe"), path, seed, ops, size, model), time.Hour)
+	rc, out := c.Run(fmt.Sprintf(`& %s %s %d %d %d %s`, getFsxCommand(c), path, seed, ops, size, model), time.Hour)
 
 	c.Expect(rc == 0,
 		"fsx on %s (%s, up to %d bytes) failed: %s\n%s", c.FS.Windows(), path, size, FindVerdict(out), report.Tail(out, 3000))
 
 	return model
+}
+
+// getFsxCommand returns the command that runs fsx on the test's file system: NTFS, not ours, needs one that flushes its
+// mapped writes (tests/guest/fsx/random.c).
+func getFsxCommand(c *harness.Ctx) string {
+	if c.FS.Name() == "ntfs" {
+		return c.Tool("fsx.exe") + " fsx-flushed"
+	}
+
+	return c.Tool("fsx.exe") + " fsx"
 }
 
 // RunSmallFsx runs fsx on files of a few KiB in a folder: how those are stored (in the metadata, compressed,
