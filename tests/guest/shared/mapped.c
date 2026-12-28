@@ -158,6 +158,10 @@ static void do_step(step s) {
     if (s == REPLACE_IT)
         DeleteFileW(path);
 
+    // exFAT refuses while the file is mapped: now it can go, and its space with it
+    if (error && !DeleteFileW(s == REPLACE_IT ? new_path : path))
+        die("deleting a file that isn't mapped any more");
+
     printf("%s: error %lu, %u of %u pages of the view wrong, %u other files wrong\n", step_names[s], error, bad,
            SIZE / 4096, spoilt);
 }
