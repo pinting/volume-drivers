@@ -26,6 +26,7 @@ type DiskOpts struct {
 	NVMe      bool // an NVMe disk on a PCIe hotplug port instead of USB storage (Windows doesn't TRIM USB disks)
 	Serial    string
 	Cache     *nbdcache.Server // served through a volatile-cache NBD disk instead of the image file
+	FUA       bool             // with Cache, USB: writes marked FUA stay so. Else QEMU takes the mark away, as a bad disk would
 	NoDiscard bool             // TRIM is accepted but leaves the image's storage allocated (benchmarks)
 }
 
@@ -60,7 +61,7 @@ func createBlockNode(id, image string, o DiskOpts) qmp.Args {
 		"read-only": o.ReadOnly,
 		"discard":   discard,
 		"file":      file,
-		"cache":     map[string]any{"direct": false, "no-flush": true},
+		"cache":     map[string]any{"direct": false, "no-flush": !o.FUA},
 	}
 }
 

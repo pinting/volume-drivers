@@ -25,6 +25,7 @@ type VolumeSpec struct {
 	NVMe       bool        // attach as NVMe (TRIM, internal disk) instead of USB storage
 	Removable  bool        // set USB removable-media bit
 	Cached     bool        // serve through volatile-cache NBD server (power-cut tests)
+	FUA        bool        // with Cached: the disk honours FUA; without it every power cut is as on a disk that ignores FUA
 	HostMade   bool        // format the file system on the host via FS.Mkfs
 	HostFiles  image.Files // initial files populated during host-side Mkfs
 	Label      string      // volume label (truncated to 11 chars)
@@ -146,6 +147,7 @@ func (v *Volume) diskOpts() DiskOpts {
 		NVMe:      v.Spec.NVMe,
 		Removable: v.Spec.Removable,
 		Cache:     v.Cache,
+		FUA:       v.Spec.FUA,
 		NoDiscard: v.Spec.Preallocate,
 	}
 }

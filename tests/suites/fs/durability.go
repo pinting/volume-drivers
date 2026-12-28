@@ -114,7 +114,7 @@ func runThrough(c *harness.Ctx, v *harness.Volume, verb string) string {
 }
 
 func testFlush(c *harness.Ctx) {
-	v := c.NewVolume(harness.VolumeSpec{ID: "f4", Size: 128 * MiB, Cached: true})
+	v := c.NewVolume(harness.VolumeSpec{ID: "f4", Size: 128 * MiB, Cached: true, FUA: true})
 
 	time.Sleep(3 * time.Second) // (for what mounting still writes)
 
