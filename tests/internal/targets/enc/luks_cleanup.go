@@ -167,10 +167,11 @@ func listHolders(g *vm.Guest) string {
 const rawOnlyLinger = "WinLUKS's image stays loaded, held only by RAW volumes Windows mounted on its devices"
 
 // ntfsLinger starts the problem reported when WinLUKS can't unload and Windows has nothing but closed NTFS volumes on
-// its devices. NTFS keeps a volume for some 20 s after a dismount when many files and folders were deleted just before,
-// also on a plain disk; without the PnP removal that a disk's volume gets, sometimes for good (kernel dumps: the
-// streams of the deleted folders and of $LogFile are left). It sends nothing to WinLUKS then, whatever that answers, and
-// refuses FSCTL_INVALIDATE_VOLUMES.
+// its devices. NTFS keeps some volumes for good whose disk was pulled out while files were read, on a plain USB disk as
+// well (4 of 13 there, 3 of 13 inside LUKS). After a close it does so at times when many files and folders were deleted
+// just before (kernel dumps: the streams of the deleted folders and of $LogFile are left); on a plain disk those
+// volumes went within 30 s. It sends nothing to WinLUKS then, whatever that answers, and refuses
+// FSCTL_INVALIDATE_VOLUMES.
 const ntfsLinger = "WinLUKS can't unload, held only by NTFS volumes that Windows keeps after the close"
 
 // listVolumes lists the filter manager's volumes on WinLUKS devices if there are some and all of them have that file

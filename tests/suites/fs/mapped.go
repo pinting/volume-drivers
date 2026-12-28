@@ -24,10 +24,12 @@ func init() {
 	})
 
 	harness.Register(harness.Test{
-		ID:    "F32",
-		Name:  "pulled-while-read",
-		Run:   testPulledWhileRead,
-		Title: "a USB disk pulled out again and again while programs open and read its files: Windows goes on, and the files are all there",
+		ID:   "F32",
+		Name: "pulled-while-read",
+		Run:  testPulledWhileRead,
+		// (it does so on a plain disk, too)
+		KeepsNTFS: true,
+		Title:     "a USB disk pulled out again and again while programs open and read its files: Windows goes on, and the files are all there",
 	})
 }
 
