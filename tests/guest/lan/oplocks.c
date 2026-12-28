@@ -217,10 +217,20 @@ static DWORD try_while_mapped(HANDLE h) {
     return error;
 }
 
+static bool is_exfat(HANDLE h) {
+    wchar_t name[MAX_PATH];
+
+    if (!GetVolumeInformationByHandleW(h, NULL, 0, NULL, NULL, NULL, name, MAX_PATH))
+        die("asking for the file system's name");
+
+    return !_wcsicmp(name, L"exFAT");
+}
+
 // Nobody may cache writes of a file that somebody else has open, whatever the name it was opened by.
 static bool check_not_alone(const wchar_t* path) {
     DWORD alone, by_name, by_link, mapped;
     wchar_t link[MAX_PATH];
+    bool links;
     HANDLE h;
 
     swprintf(link, MAX_PATH, L"%ls.link", path);
@@ -228,12 +238,17 @@ static bool check_not_alone(const wchar_t* path) {
 
     h = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, SHARE_ALL, NULL, CREATE_ALWAYS, FILE_FLAG_OVERLAPPED, NULL);
 
-    if (h == INVALID_HANDLE_VALUE || !CreateHardLinkW(link, path, NULL))
+    if (h == INVALID_HANDLE_VALUE)
+        die("creating a file");
+
+    links = !is_exfat(h); // (it has none: each file has a single name)
+
+    if (links && !CreateHardLinkW(link, path, NULL))
         die("making a hard link");
 
     alone = try_oplock(h, RWH);
     by_name = try_while_open(h, path);
-    by_link = try_while_open(h, link);
+    by_link = try_while_open(h, links ? link : path);
     mapped = try_while_mapped(h);
 
     CloseHandle(h);
