@@ -76,7 +76,9 @@ func (LUKS) Cleanup(g *vm.Guest) Left {
 // analyzeHolders crashes Windows: a dump may tell who holds the device: a volume of the filter manager's, or a thread
 // that's still in a driver. (There's nothing left to do in this Windows anyway.)
 func analyzeHolders(g *vm.Guest) string {
-	analysis, err := g.CrashDump("!fltkd.volumes", "!stacks 2 winluks", "!stacks 2 btrfs", "!stacks 2 winext4")
+	// (the end is what's kept: the most telling comes last)
+	analysis, err := g.CrashDump("!stacks 2 btrfs", "!stacks 2 winext4", "!stacks 2 winluks", "!fltkd.volumes",
+		`!drvobj \Driver\winluks 1`)
 
 	if err != nil {
 		return "no dump: " + err.Error()

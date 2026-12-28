@@ -15,28 +15,31 @@ import (
 
 func init() {
 	harness.Register(harness.Test{
-		ID:   "F30",
-		Name: "pulled-after-copy",
-		Run:  testPulledAfterCopy,
-		SkipOn: func(fileSystem string, encrypted bool) string {
-			// Windows' NTFS makes the MFT's bitmap longer without clearing the new part: pulled out then, it has
-			// whatever the disk held there, and chkdsk complains ("BITMAP attribute is incorrect"; the files are all
-			// there). Plain NTFS does so on a disk filled with random data; a new container reads like one.
-			if fileSystem == "ntfs" && encrypted {
-				return "a bug of NTFS's own"
-			}
-
-			return ""
-		},
-		Title: "a USB disk pulled out a second after files were copied, renamed and deleted on it, without \"Safely remove\" (Windows' quick-removal policy): all of it is there",
+		ID:     "F30",
+		Name:   "pulled-after-copy",
+		Run:    testPulledAfterCopy,
+		SkipOn: skipPulledNTFS,
+		Title:  "a USB disk pulled out a second after files were copied, renamed and deleted on it, without \"Safely remove\" (Windows' quick-removal policy): all of it is there",
 	})
 
 	harness.Register(harness.Test{
-		ID:    "F43",
-		Name:  "pulled-while-open",
-		Run:   testPulledWhileOpen,
-		Title: "a USB disk pulled out while a program has files open that it wrote to a few seconds before: what it wrote is there",
+		ID:     "F43",
+		Name:   "pulled-while-open",
+		Run:    testPulledWhileOpen,
+		SkipOn: skipPulledNTFS,
+		Title:  "a USB disk pulled out while a program has files open that it wrote to a few seconds before: what it wrote is there",
 	})
+}
+
+// skipPulledNTFS: Windows' NTFS makes the MFT's bitmap longer without clearing the new part: pulled out then, it has
+// whatever the disk held there, and chkdsk complains ("BITMAP attribute is incorrect"; the files are all there). Plain
+// NTFS does so on a disk filled with random data; a new container reads like one.
+func skipPulledNTFS(fileSystem string, encrypted bool) string {
+	if fileSystem == "ntfs" && encrypted {
+		return "a bug of NTFS's own"
+	}
+
+	return ""
 }
 
 // testPulledAfterCopy: Windows tells people that a USB disk needn't be ejected, so what a program did is on
