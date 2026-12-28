@@ -198,11 +198,11 @@ func (a *array) failDisks(i, faulty int) {
 }
 
 // listUnreadable is what an unreadable disk can't read: all but its first MiB, with the superblock, and that one's
-// copy.
+// copy, with no more than the 64 KiB that Btrfs keeps free there: a file's data in a wider gap could be read.
 func listUnreadable() []nbdcache.Range {
 	return []nbdcache.Range{
 		{Start: partOf + mib, End: partOf + superblock2},
-		{Start: partOf + superblock2 + mib, End: partOf + arrayDisk},
+		{Start: partOf + superblock2 + 64<<10, End: partOf + arrayDisk},
 	}
 }
 

@@ -78,8 +78,12 @@ void read_from_disk(int i) {
 
         SetFilePointer(h, 0, NULL, FILE_BEGIN);
 
-        while (ReadFile(h, b, sizeof(b), &n, NULL) && n)
-            ;
+        for (int piece = 0; piece < ON_DISK_PIECES; piece++) {
+            if (!ReadFile(h, b, sizeof(b), &n, NULL) || n != sizeof(b))
+                fail("reading", piece);
+            else if (b[0] != 'a' + piece || memcmp(b, b + 1, sizeof(b) - 1))
+                fail("wrong data in", piece);
+        }
     }
 
     close(h);

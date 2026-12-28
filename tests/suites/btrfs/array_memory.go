@@ -70,6 +70,6 @@ func (a *array) expectNoLeaks(when, word string) {
 	command := fmt.Sprintf(`%s %s:\pool %d %s 2>&1 | Out-String -Width 400`, a.c.Tool("pool.exe"), a.letter, leakTimes, word)
 	out := a.c.RunPS(command, 20*time.Minute).Stdout
 
-	a.c.Expect(strings.Contains(out, "POOL_DONE") && !strings.Contains(out, "LEAK"), "B35 %s, %s: %s", a.profile, when, out)
+	a.c.Expect(strings.Contains(out, "POOL_DONE") && !strings.Contains(out, "LEAK") && !strings.Contains(out, "POOL_FAILED"), "B35 %s, %s: %s", a.profile, when, out)
 	a.c.Logf("B35 %s, %s: nothing left behind", a.profile, when)
 }

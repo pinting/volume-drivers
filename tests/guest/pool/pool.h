@@ -26,6 +26,9 @@ const wchar_t* get_path(const wchar_t* name); // good for four calls
 HANDLE open_file(const wchar_t* name, DWORD access, DWORD share, DWORD disposition, DWORD flags);
 HANDLE open_rw(const wchar_t* name); // creates it if needed
 void close(HANDLE h); // INVALID_HANDLE_VALUE is all right
+void fail(const char* what, int where);
+
+#define ON_DISK_PIECES 7 // of 64 KiB, in the file of read_from_disk: each has a letter of its own
 
 // count.c
 void check_leak(const char* name, request_fn run, int times);

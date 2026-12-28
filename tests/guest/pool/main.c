@@ -77,13 +77,28 @@ static void make_file(const wchar_t* name) {
 // together with its stripes, and half of the disks were never asked.
 static void make_file_on_disk(void) {
     HANDLE h = open_rw(L"on disk");
+    static char b[sizeof(buf)];
     DWORD done;
 
-    for (int i = 0; i < 7; i++)
-        WriteFile(h, buf, sizeof(buf), &done, NULL);
+    for (int i = 0; i < ON_DISK_PIECES; i++) {
+        memset(b, 'a' + i, sizeof(b));
 
-    FlushFileBuffers(h);
+        if (!WriteFile(h, b, sizeof(b), &done, NULL) || done != sizeof(b))
+            fail("writing", i);
+    }
+
+    if (!FlushFileBuffers(h))
+        fail("flushing", 0);
+
     close(h);
+}
+
+// Says what a request that has to work couldn't do, but not hundreds of times.
+void fail(const char* what, int where) {
+    static int n;
+
+    if (n++ < 10)
+        printf("POOL_FAILED %s %d: error %lu\n", what, where, GetLastError());
 }
 
 static void prepare(void) {
