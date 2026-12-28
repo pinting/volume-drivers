@@ -81,7 +81,30 @@ var noOplocksOnDirs = map[string]string{
 	"oplock_rh: Get read-handle oplock #7": "FAIL STATUS_INVALID_PARAMETER",
 }
 
-func isKnownOfDirs(c *harness.Ctx, test, result string) bool {
+// notOnExFAT: what Windows' exFAT doesn't do, on a plain disk as well, in every kind's tests: hard links, zeroing a
+// range and FILE_RESERVE_OPFILTER.
+var notOnExFAT = map[string]string{
+	"Create hardlink": "FAIL STATUS_INVALID_DEVICE_REQUEST",
+	"Set zero data":   "FAIL STATUS_INVALID_DEVICE_REQUEST",
+	"Try to open second handle with FILE_RESERVE_OPFILTER": "FAIL Status was STATUS_SUCCESS, expected STATUS_OPLOCK_NOT_GRANTED",
+}
+
+// notZeroedOnExFAT: the checks after zeroing a range: nothing was written, so no oplock had to be broken.
+var notZeroedOnExFAT = map[string]string{
+	"oplock_ii: Check oplock broken #10": "FAIL Oplock is not broken",
+	"oplock_r: Check oplock broken #9":   "FAIL Oplock is not broken",
+}
+
+// isKnown tells whether a failed test's result is one that the file system is known for.
+func isKnown(c *harness.Ctx, test, result string) bool {
+	if c.FS.Name() == "exfat" {
+		_, name, _ := strings.Cut(test, ": ")
+
+		if notOnExFAT[name] == result || notZeroedOnExFAT[test] == result {
+			return true
+		}
+	}
+
 	return c.FS.Name() != "ntfs" && noOplocksOnDirs[test] == result
 }
 
@@ -106,7 +129,7 @@ func testOplocks(c *harness.Ctx) {
 		total += count
 
 		for test, result := range failed {
-			if _, onNTFSToo := onNTFS[test]; !onNTFSToo && !isKnownOfDirs(c, test, result) {
+			if _, onNTFSToo := onNTFS[test]; !onNTFSToo && !isKnown(c, test, result) {
 				worse = append(worse, test+": "+result)
 			}
 		}
@@ -145,7 +168,7 @@ func runOplocks(c *harness.Ctx, root, kind string) (map[string]string, int) {
 		open := 0
 
 		for test, result := range failed {
-			if !isKnownOfDirs(c, test, result) {
+			if !isKnown(c, test, result) {
 				open++
 			}
 		}
