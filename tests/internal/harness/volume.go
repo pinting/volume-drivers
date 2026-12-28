@@ -359,6 +359,14 @@ func (v *Volume) FinishWith(want image.Tree) {
 	v.LastVerify(want)
 }
 
+// Replace checks the volume and goes on with a new one of the same kind, under another letter.
+func (v *Volume) Replace() {
+	v.CheckOut()
+	v.Done()
+
+	*v = *v.c.NewVolume(v.Spec)
+}
+
 // Done verifies encryption-layer metadata integrity and deletes the disk image.
 func (v *Volume) Done() {
 	err := v.Enc.CheckIntegrity(v.Prepared)

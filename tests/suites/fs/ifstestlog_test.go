@@ -18,6 +18,11 @@ const ifsSample = "+TEST+INFO : Status-Test: Read:Simple\r\n" +
 	"+TEST+BLOCK : another test's entry\r\n" +
 	"Group : Links\r\n" +
 	"Test : Rename\r\n" +
+	"EB8.EBC :  +TEST+INFO      : :: Status-Test: Locks:Key  \r\n" +
+	"EB8.EBC :  +TEST+BLOCK     : Test         :OpLocks\r\n" +
+	"Group        :OpLocks\r\n" +
+	"Status       :C0000056 (IFSTEST_SETUP_NTAPI_CREATE_DIR_FAILURE)\r\n" +
+	"WDKTUID: A72C4D26\r\n" +
 	"+TEST+INFO : Status-Test: Close:Last\r\n"
 
 func TestParseIfsTest(t *testing.T) {
@@ -27,6 +32,8 @@ func TestParseIfsTest(t *testing.T) {
 		"Read:Simple":  "FAIL",
 		"Write:Hole":   "WARN",
 		"Links:Rename": "BLOCK",
+		"Locks:Key":    "PASS",
+		"OpLocks:*":    "BLOCK",
 		"Close:Last":   "PASS",
 	}
 

@@ -31,6 +31,9 @@ var (
 	ifsRanks = map[string]int{"PASS": 0, "WARN": 1, "BLOCK": 2, "FAIL": 3}
 )
 
+// ifsWholeGroup stands for a test's name in the outcome of a group that couldn't begin.
+const ifsWholeGroup = "*"
+
 // ifsLog reads IfsTest's log.
 type ifsLog struct {
 	outcomes Outcomes
@@ -76,7 +79,7 @@ func (l *ifsLog) readLine(line string) {
 	}
 
 	l.state = ifsStates[line[found[2]:found[3]]]
-	l.entry = []string{line[found[1]:]}
+	l.entry = []string{strings.TrimSpace(line[found[1]:])}
 }
 
 // endEntry notes the entry that was being read, if one was.
@@ -96,8 +99,14 @@ func (l *ifsLog) endEntry() {
 	test := l.current
 	group, name := fields["Group"], fields["Test"]
 
-	if group != "" && name != "" && group != name {
-		test = group + ":" + name
+	if group != "" && name != "" {
+		// (A group that couldn't begin is blocked under its own name: none of its tests ran, and the last
+		// one that did has nothing to do with it.)
+		if group != name {
+			test = group + ":" + name
+		} else if l.state == "BLOCK" {
+			test = group + ":" + ifsWholeGroup
+		}
 	}
 
 	if test != "" {

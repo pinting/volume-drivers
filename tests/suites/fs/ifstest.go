@@ -63,7 +63,8 @@ Set-Location '{{dir}}'
 		c.Enc.Name(), c.Work, strings.Join(regressions[:min(40, len(regressions))], "\n"))
 }
 
-// runIfsTest runs all of IfsTest on a volume. A test that hangs is left out of another run.
+// runIfsTest runs all of IfsTest on a volume. A test that hangs is left out of another run, on a new volume: the
+// deletions of an IfsTest that was killed can stay pending (exFAT), and no group can make its folder again then.
 func runIfsTest(c *harness.Ctx, v *harness.Volume, device string) Outcomes {
 	started := time.Now()
 
@@ -73,6 +74,8 @@ func runIfsTest(c *harness.Ctx, v *harness.Volume, device string) Outcomes {
 
 	for stalled != "" && len(hung) < ifsRestarts {
 		c.Logf("ifstest on %s:: %s stalled for %s; restarting without it", v.Letter, stalled, ifsStall)
+
+		v.Replace()
 
 		hung = append(hung, stalled)
 		outcomes, stalled = runIfsTestWithout(c, v, device, hung)
