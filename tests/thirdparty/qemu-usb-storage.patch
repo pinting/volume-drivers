@@ -1,0 +1,33 @@
+QEMU's USB disks lose a request now and then, and Windows repeats it only after 21 seconds (event 153 of "disk").
+Seen with QEMU 10.2.1; the master branch of 2026-12-28 has the same code.
+
+usb_msd_command_complete() completed the guest's packet before it forgot the request that had just ended. The host
+controller submits the guest's next packet from in there. If that was the read of the command's status, it found the
+request "still in flight" and waited for its end, which had already been.
+
+--- a/hw/usb/dev-storage.c
++++ b/hw/usb/dev-storage.c
+@@ -295,13 +295,21 @@
+                 s->mode = USB_MSDM_CSW;
+             }
+         }
+-        /* USB_RET_SUCCESS status clears previous ASYNC status */
+-        usb_msd_packet_complete(s, USB_RET_SUCCESS);
+     } else if (s->data_len == 0) {
+         s->mode = USB_MSDM_CSW;
+     }
+     scsi_req_unref(req);
+     s->req = NULL;
++
++    /*
++     * Last: the host controller may submit the guest's next packet from in
++     * here. If that is the status read, it must not find the request that has
++     * just ended "still in flight": nobody would complete it.
++     */
++    if (p) {
++        /* USB_RET_SUCCESS status clears previous ASYNC status */
++        usb_msd_packet_complete(s, USB_RET_SUCCESS);
++    }
+ }
+ 
+ void usb_msd_request_cancelled(SCSIRequest *req)

@@ -54,6 +54,11 @@ type state struct {
 	fault      string   // a failure of the host's (no space for the guest's disk)
 }
 
+// getQEMU returns the program: WLTEST_QEMU can name a patched one (tests/thirdparty/qemu-usb-storage.patch).
+func getQEMU() string {
+	return cmp.Or(os.Getenv("WLTEST_QEMU"), "qemu-system-x86_64")
+}
+
 // startQEMU starts a process whose files are in dir.
 func startQEMU(dir string, h hardware) (*qemu, error) {
 	if pid, ok := findQEMU(dir); ok {
@@ -73,7 +78,7 @@ func startQEMU(dir string, h hardware) (*qemu, error) {
 	}
 
 	// (it returns as soon as the sockets are there)
-	out, err := exec.Command("qemu-system-x86_64", h.args(dir)...).CombinedOutput()
+	out, err := exec.Command(getQEMU(), h.args(dir)...).CombinedOutput()
 
 	if err != nil {
 		return nil, fmt.Errorf("failed to start QEMU: %w: %s%s", err, out, readLastWords(dir))

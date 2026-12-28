@@ -31,7 +31,8 @@ const (
 const busyShare = 0.6
 
 // IsHostBusy watches the host's processors for a second. When other programs take them all, QEMU's USB disks lose a
-// request now and then, and Windows repeats it only after 22 seconds (event 153 of "disk"). NVMe disks don't.
+// request now and then, and Windows repeats it only after 22 seconds (event 153 of "disk"). NVMe disks don't, nor does
+// a QEMU with tests/thirdparty/qemu-usb-storage.patch.
 func (c *Ctx) IsHostBusy() bool {
 	idle, total := readProcessorTimes()
 
