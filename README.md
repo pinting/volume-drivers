@@ -10,8 +10,10 @@
 >
 > Everything is provided as is with no warranty of any kind!
 > It may corrupt your file system! Use at your own risk!
+>
+> **Work in progress!**
 
-So far the drivers have been tested for **over 140 hours**.
+So far the drivers have been tested for **over 140 hours**. Commit `641b4b0` was near a complete pass, but due to feature requests, the drivers (especially WinBtrfsFork) has became unstable again, so **stil not recommending them for daily use!**
 
 * [WinLUKS](https://github.com/pinting/winluks) (`luks`) opens LUKS1 and LUKS2 containers as Windows volumes.
 * [WinExt4](https://github.com/pinting/winext4) (`ext4`) reads and writes ext2, ext3 and ext4. A complete rewrite based on [Ext4Fsd](https://github.com/bobranten/Ext4Fsd).
