@@ -101,6 +101,8 @@ func (c *Ctx) cleanUpDrivers() []string {
 		// Windows keeps its own RAW mounts after mounts that failed for want of memory, and some NTFS volumes.
 		if !c.Test.LowResources && !(c.Test.KeepsNTFS && c.FS.Name() == "ntfs") {
 			problems = append(problems, left.Known)
+		} else {
+			c.Logf("allowed here: %s", left.Known)
 		}
 
 		c.spoil(left.Known)
