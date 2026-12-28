@@ -4,7 +4,7 @@
 // What programs take for granted of a file system, one small check each, for test F37: who may read a
 // new file, when a file's times change, what may be replaced, what a zeroed range reads as.
 //
-//   habits <directory> [acl] [streams] [sparse] [posix] [clock] [linknames] [dataname]
+//   habits <directory> [acl] [streams] [sparse] [posix] [clock] [linknames] [cancel] [objectid] [dataname]
 //       [@text ...]
 //       The words name what the file system has. With @text only the checks run that have it in their names.
 //
@@ -33,7 +33,7 @@ static const check checks[] = {
     { "the ranges of a sparse file", L"sparse", check_ranges_of_a_sparse_file },
     { "an oplock right after another", NULL, check_oplock_after_oplock },
     { "a writer killed while it waits", NULL, check_killed_while_waiting },
-    { "an open cancelled while it waits", NULL, check_open_cancelled_while_waiting },
+    { "an open cancelled while it waits", L"cancel", check_open_cancelled_while_waiting },
     { "wild pointers", NULL, check_wild_pointers },
     { "a copy of a file being written", NULL, check_copy_of_a_file_being_written },
     { "emptying an open file", NULL, check_emptied_while_open },
