@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -39,6 +40,12 @@ var ifsDevices = map[string]string{
 	"btrfs": `\Btrfs`,
 }
 
+// ifsHangs are the tests that hang on a file system of Windows' own each time, on a plain disk, too. They are left out
+// from the start: each would cost ifsStall.
+var ifsHangs = map[string][]string{
+	"exfat": {"ChangeNotification:NotificationSecurityTest"},
+}
+
 //go:embed ifstest.ps1
 var ifsScript string
 
@@ -68,11 +75,14 @@ Set-Location '{{dir}}'
 func runIfsTest(c *harness.Ctx, v *harness.Volume, device string) Outcomes {
 	started := time.Now()
 
-	var hung []string
+	hung := slices.Clone(ifsHangs[c.FS.Name()])
+	restarts := 0
 
 	outcomes, stalled := runIfsTestWithout(c, v, device, hung)
 
-	for stalled != "" && len(hung) < ifsRestarts {
+	for stalled != "" && restarts < ifsRestarts {
+		restarts++
+
 		c.Logf("ifstest on %s:: %s stalled for %s; restarting without it", v.Letter, stalled, ifsStall)
 
 		v.Replace()
@@ -84,7 +94,7 @@ func runIfsTest(c *harness.Ctx, v *harness.Volume, device string) Outcomes {
 	c.Expect(stalled == "", "ifstest on %s: %s stalled, after %s", v.Letter, stalled, strings.Join(hung, ", "))
 
 	for _, test := range hung {
-		outcomes[test] = Outcome{State: "HUNG", Detail: fmt.Sprintf("no progress for %s", ifsStall)}
+		outcomes[test] = Outcome{State: "HUNG", Detail: fmt.Sprintf("no progress for %s, now or in earlier runs", ifsStall)}
 	}
 
 	counts := map[string]int{}
