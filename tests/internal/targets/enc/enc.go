@@ -64,7 +64,8 @@ type MountResult struct {
 type Left struct {
 	Log      string // the driver's
 	Problems []string
-	// Known is a problem of Windows' own under the low-resources simulation, which isn't one of the driver's then.
+	// Known is a problem of Windows' own that isn't one of the driver's in the tests that expect it: those under the
+	// low-resources simulation, and those with KeepsNTFS.
 	// Windows has to start anew after it.
 	Known string
 }

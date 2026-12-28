@@ -43,12 +43,21 @@ function Wait-Until([scriptblock]$condition) {
     for ($i = 0; $i -lt 75 -and -not (& $condition); $i++) { Start-Sleep -Milliseconds 200 }
 }
 
-# Returns every file's path, size, time of change and hash.
-function Get-Tree($root) {
+# Returns the time that a file on $V has after a program has set it: exFAT rounds it up to the next even second.
+function Get-StoredTime([DateTime]$time) {
+    if (([IO.DriveInfo]$V).DriveFormat -ne 'exFAT') { return $time }
+
+    $unit = 2 * [TimeSpan]::TicksPerSecond
+
+    $time.AddTicks(($unit - $time.Ticks % $unit) % $unit)
+}
+
+# Returns every file's path, size, time of change and hash. $convert may change the times.
+function Get-Tree($root, [scriptblock]$convert = { param($time) $time }) {
     $length = (Get-Item -LiteralPath $root).FullName.TrimEnd('\').Length
 
     Get-ChildItem -LiteralPath $root -Recurse -Force -File | ForEach-Object {
-        $time = $_.LastWriteTimeUtc.ToString('yyyyMMddHHmmss')
+        $time = (& $convert $_.LastWriteTimeUtc).ToString('yyyyMMddHHmmss')
         $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA1).Hash
 
         '{0}|{1}|{2}|{3}' -f $_.FullName.Substring($length), $_.Length, $time, $hash
@@ -75,15 +84,16 @@ function Invoke-Diskpart {
 
 function Test-Robocopy {
     $back = 'C:\opt\f29back'
+    $copied = Get-Tree $source { param($time) Get-StoredTime $time }
 
     Invoke-Program 1 robocopy.exe $source "$V\copy" /E /COPY:DAT /DCOPY:DAT /R:0 /W:0 /MT:8 /NP
-    Assert-Same $tree (Get-Tree "$V\copy") 'the copy'
+    Assert-Same $copied (Get-Tree "$V\copy") 'the copy'
 
     # everything has the times and sizes it was given: there's nothing to do
     Invoke-Program 0 robocopy.exe $source "$V\copy" /MIR /COPY:DAT /DCOPY:DAT /R:0 /W:0 /NP
 
     robocopy.exe "$V\copy" $back /MIR /COPY:DAT /R:0 /W:0 /NP
-    Assert-Same $tree (Get-Tree $back) 'the copy back'
+    Assert-Same $copied (Get-Tree $back) 'the copy back'
     Remove-Item $back -Recurse -Force
 }
 
@@ -91,7 +101,11 @@ function Test-Tar {
     New-Item -ItemType Directory "$V\untar"
     Invoke-Program 0 tar.exe -cf "$V\tree.tar" -C $source dir0 dir1 dir2
     Invoke-Program 0 tar.exe -xf "$V\tree.tar" -C "$V\untar"
-    Assert-Same ($tree | Where-Object { $_ -match '^\\dir[012]\\' }) (Get-Tree "$V\untar") 'the extracted tree'
+
+    # (tar keeps whole seconds)
+    $extracted = Get-Tree $source { param($time) Get-StoredTime $time.AddTicks(-($time.Ticks % [TimeSpan]::TicksPerSecond)) }
+
+    Assert-Same ($extracted | Where-Object { $_ -match '^\\dir[012]\\' }) (Get-Tree "$V\untar") 'the extracted tree'
 }
 
 function Test-Zip {
@@ -266,7 +280,6 @@ function Test-SmallFiles {
     Assert-That (-not (Test-Path "$V\obj")) 'rd /s left something'
 }
 
-$tree = Get-Tree $source
 
 Invoke-Step 'robocopy' { Test-Robocopy }
 Invoke-Step 'tar' { Test-Tar }

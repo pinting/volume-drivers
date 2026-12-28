@@ -19,6 +19,8 @@ func init() {
 		ID:   "F29",
 		Name: "everyday-programs",
 		Run:  testEveryday,
+		// (its last step deletes thousands of files)
+		KeepsNTFS: true,
 		Title: "what Windows and its programs do all day: robocopy (a second run copies nothing), tar, ZIP files, saving with ReplaceFile, " +
 			"programs run from the volume, a virtual disk on it, change notifications, the recycle bin, a build's worth of small files",
 	})

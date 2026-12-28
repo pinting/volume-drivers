@@ -96,11 +96,15 @@ for ($i = 0; $i -lt 60; $i++) {
 `
 
 // unload has the idle driver stop. It returns why the driver doesn't, or why its image stays; or else a known problem
-// of Windows' (see rawOnlyLinger).
+// of Windows' (see rawOnlyLinger, ntfsLinger).
 func unload(g *vm.Guest) (string, string) {
 	state := stopDriver(g)
 
 	if !strings.Contains(state, "STOPPED") {
+		if ntfs := listVolumes(g, "NTFS"); ntfs != "" {
+			return "", ntfsLinger + ": " + ntfs
+		}
+
 		return "idle WinLUKS driver did not unload (leaked device object?): " + strings.TrimSpace(state) +
 			"\nwhat holds it:\n" + listHolders(g), ""
 	}
@@ -119,7 +123,7 @@ func unload(g *vm.Guest) (string, string) {
 	// referenced, and until it goes no new instance can load ("can't open the driver", error 2).
 	// That's a reference leak (WinExt4 once kept the one the I/O manager takes for each mount),
 	// unless only RAW volumes hold it.
-	if raw := listRawVolumes(g); raw != "" {
+	if raw := listVolumes(g, "RAW"); raw != "" {
 		return "", rawOnlyLinger + ": " + raw
 	}
 
@@ -162,10 +166,17 @@ func listHolders(g *vm.Guest) string {
 // device gone). It passes in low-resources tests only.
 const rawOnlyLinger = "WinLUKS's image stays loaded, held only by RAW volumes Windows mounted on its devices"
 
-// listRawVolumes lists the filter manager's volumes on WinLUKS devices if there are some and
-// all of them are RAW; else "".
-func listRawVolumes(g *vm.Guest) string {
-	var raw []string
+// ntfsLinger starts the problem reported when WinLUKS can't unload and Windows has nothing but closed NTFS volumes on
+// its devices. NTFS keeps a volume for some 20 s after a dismount when many files and folders were deleted just before,
+// also on a plain disk; without the PnP removal that a disk's volume gets, sometimes for good (kernel dumps: the
+// streams of the deleted folders and of $LogFile are left). It sends nothing to WinLUKS then, whatever that answers, and
+// refuses FSCTL_INVALIDATE_VOLUMES.
+const ntfsLinger = "WinLUKS can't unload, held only by NTFS volumes that Windows keeps after the close"
+
+// listVolumes lists the filter manager's volumes on WinLUKS devices if there are some and all of them have that file
+// system; else "".
+func listVolumes(g *vm.Guest, system string) string {
+	var volumes []string
 
 	for _, line := range strings.Split(g.ReadOutput(`fltmc volumes 2>&1`, time.Minute), "\n") {
 		_, volume, ok := strings.Cut(line, `\Device\WinLuksVolume`)
@@ -176,12 +187,12 @@ func listRawVolumes(g *vm.Guest) string {
 
 		fields := strings.Fields(volume)
 
-		if len(fields) < 2 || !strings.EqualFold(fields[1], "RAW") { // fltmc says "Raw"
+		if len(fields) < 2 || !strings.EqualFold(fields[1], system) { // fltmc says "Raw"
 			return ""
 		}
 
-		raw = append(raw, `\Device\WinLuksVolume`+fields[0])
+		volumes = append(volumes, `\Device\WinLuksVolume`+fields[0])
 	}
 
-	return strings.Join(raw, " ")
+	return strings.Join(volumes, " ")
 }

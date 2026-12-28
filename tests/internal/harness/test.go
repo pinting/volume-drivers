@@ -53,6 +53,9 @@ type Test struct {
 	Memory int
 	// LowResources marks tests that run only in Driver Verifier's fault-injection pass.
 	LowResources bool
+	// KeepsNTFS marks tests after which Windows may keep an NTFS volume that WinLUKS has closed (see
+	// enc.ntfsLinger).
+	KeepsNTFS bool
 	// OwnDriver restricts the test to file systems whose driver is ours (ext4, Btrfs): Driver
 	// Verifier's low-resources simulation fails only our drivers' allocations.
 	OwnDriver bool
