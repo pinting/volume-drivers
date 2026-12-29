@@ -208,3 +208,32 @@ void check_zero_past_the_end(void) {
 
     free(data);
 }
+
+// Zeroing is a write, so it fails if another handle has locked some of the range. The handle with the lock
+// can still do it.
+void check_zero_a_locked_range(void) {
+    HANDLE owner = open_file(L"locked", GENERIC_READ | GENERIC_WRITE, SHARE_ALL, CREATE_ALWAYS, 0);
+    HANDLE other = open_file(L"locked", GENERIC_READ | GENERIC_WRITE, SHARE_ALL, OPEN_EXISTING, 0);
+
+    fill_pages(owner, 32, 'l');
+
+    if (!LockFile(owner, 8 * 4096 + 10, 0, 100, 0))
+        report("LockFile: error %lu", GetLastError());
+
+    if (zero_range(other, 4 * 4096, 16 * 4096))
+        report("a range that another handle has locked was zeroed");
+    else if (GetLastError() != ERROR_LOCK_VIOLATION)
+        report("locked by another handle: error %lu", GetLastError());
+    else
+        check_pages(owner, 0, 32, 'l', "the file after a refused request");
+
+    if (!zero_range(other, 16 * 4096, 20 * 4096))
+        report("behind the locked range: error %lu", GetLastError());
+
+    if (!zero_range(owner, 4 * 4096, 16 * 4096))
+        report("locked by the same handle: error %lu", GetLastError());
+
+    check_pages(owner, 4, 20, 0, "the zeroed range");
+    CloseHandle(other);
+    CloseHandle(owner);
+}
