@@ -12,6 +12,7 @@ import (
 
 	"volume-drivers.test/internal/common/image"
 	"volume-drivers.test/internal/harness"
+	"volume-drivers.test/internal/runtime/nbdcache"
 )
 
 func init() {
@@ -60,7 +61,7 @@ func testBenchAB(c *harness.Ctx) {
 		Preallocate: true,
 	})
 
-	plainImage, plainLetter := createPlainNTFS(c)
+	plainImage, plainLetter := createPlainNTFS(c, nil)
 	plain, this := map[string][]float64{}, map[string][]float64{}
 
 	measure := func(letter string, into map[string][]float64) {
@@ -97,12 +98,20 @@ func testBenchAB(c *harness.Ctx) {
 	v.Done()
 }
 
-// createPlainNTFS creates the volume to compare with, and returns its image and drive letter.
-func createPlainNTFS(c *harness.Ctx) (string, string) {
+// createPlainNTFS creates the volume to compare with, and returns its image and drive letter. If
+// cache isn't nil, this is set to the server of the disk, which counts what's written to it.
+func createPlainNTFS(c *harness.Ctx, cache **nbdcache.Server) (string, string) {
 	path := c.Path("p2p.img")
 
 	c.Must(image.CreateSparse(path, benchDisk), "plain image")
 	c.Must(image.Preallocate(path), "preallocating the plain image")
+
+	opts := harness.DiskOpts{NVMe: true, NoDiscard: true}
+
+	if cache != nil {
+		*cache = c.CacheDisk("p2p", path, 512)
+		opts.Cache, opts.FUA = *cache, true
+	}
 
 	letter := c.NextLetter()
 
@@ -110,7 +119,7 @@ func createPlainNTFS(c *harness.Ctx) (string, string) {
 Initialize-Disk -Number {{disk}} -PartitionStyle GPT
 New-Partition -DiskNumber {{disk}} -UseMaximumSize -DriveLetter {{l}} |
     Format-Volume -FileSystem NTFS -NewFileSystemLabel PLAIN -Confirm:$false | Out-Null`, map[string]string{
-		"disk": strconv.Itoa(c.Attach("p2p", path, harness.DiskOpts{NVMe: true, NoDiscard: true})),
+		"disk": strconv.Itoa(c.Attach("p2p", path, opts)),
 		"l":    letter,
 	}), 5*time.Minute)
 

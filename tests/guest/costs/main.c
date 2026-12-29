@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Dénes Tornyi
 
 // Measures operations that get slower if a volume has many files, a big directory, or fragmented
-// files or free space (tests P9 to P12). Each result is printed as "RESULT name value".
+// files or free space (tests P9 to P12), and forced writes (P14). Each result is printed as "RESULT name value".
 //
 //   costs files DIR COUNT           creates, renames and deletes many small files, with commits
 //   costs fragmented DIR MB         uses a volume whose free space consists of many small pieces.
@@ -13,6 +13,8 @@
 //   costs overwrite DIR COUNT [flush]
 //                                   writes 4 KB to random places in the file, optionally followed by
 //                                   a flush each time
+//   costs prepare-forced DIR        creates the files for the next command
+//   costs forced DIR COUNT KIND     forces COUNT writes to the disk, see forced.c for the kinds
 //   costs bases                     prints the base addresses of all drivers, for profiling
 //
 // Prints COSTS_OK at the end if nothing has failed.
@@ -128,6 +130,10 @@ int main(int argc, char** argv) {
         prepare_overwrite(argv[2]);
     else if (!strcmp(command, "overwrite") && count > 0)
         run_overwrite(argv[2], count, argc > 4);
+    else if (!strcmp(command, "prepare-forced") && argc > 2)
+        prepare_forced(argv[2]);
+    else if (!strcmp(command, "forced") && count > 0 && argc > 4)
+        run_forced(argv[2], count, argv[4]);
     else if (!strcmp(command, "bases"))
         print_bases();
     else {

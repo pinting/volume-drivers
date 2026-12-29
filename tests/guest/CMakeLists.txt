@@ -12,7 +12,7 @@
 #   fsbench.exe  filesystem benchmark (test P1)
 #   btrtest.exe  WinBtrfs' own control codes (snapshots, scrub, balance; tests B4 to B6, B17 to B19 and B26)
 #   costs.exe    how long operations take with many files, big directories, fragmented files and free space
-#                (tests P9 to P12)
+#                (tests P9 to P12 and P14)
 #   forced.exe   forced writes to existing files, for power cuts (tests B36 and B38)
 #   newfiles.exe  new, renamed and deleted files with forced writes, for power cuts (test B39)
 #   shared.exe   several writers using the same file: records, SQLite (tests F27 and F28)

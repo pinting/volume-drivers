@@ -23,7 +23,7 @@ func init() {
 
 func testBenchPhase(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "p13v", Size: benchDisk, NVMe: true, Label: "BENCH", Preallocate: true})
-	_, plain := createPlainNTFS(c)
+	_, plain := createPlainNTFS(c, nil)
 	phases := strings.Fields(os.Getenv("P13_PHASES"))
 
 	runBench(c, v.Letter+":", 1)

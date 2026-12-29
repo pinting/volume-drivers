@@ -34,4 +34,6 @@ void make_directory(const char* dir, int count);
 void use_directory(const char* dir, int count);
 void prepare_overwrite(const char* dir);
 void run_overwrite(const char* dir, int count, bool flush);
+void prepare_forced(const char* dir);
+void run_forced(const char* dir, int count, const char* kind);
 void print_bases(void);

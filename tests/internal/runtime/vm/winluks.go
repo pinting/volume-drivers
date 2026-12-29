@@ -65,7 +65,25 @@ func (g *Guest) Winluks(args string, o WinluksOpts) (int, string, error) {
 
 	if found == nil && strings.TrimSpace(r.Stderr) != "" { // it couldn't be started, and PowerShell's error says why
 		out += "\n" + r.Stderr
+
+		if strings.Contains(r.Stderr, "contains a virus") {
+			out += "\nDefender: " + g.describeDetections()
+		}
 	}
 
 	return code, out, nil
+}
+
+// describeDetections returns what Defender has detected. It occasionally takes winluks.exe for
+// malware, as this isn't signed by a known publisher.
+func (g *Guest) describeDetections() string {
+	r, err := g.RunPS(`Get-MpThreatDetection | Format-List ThreatID, ProcessName, Resources, InitialDetectionTime, DetectionSourceTypeID
+Get-MpThreat | Format-List ThreatID, ThreatName, SeverityID, CategoryID
+Get-MpComputerStatus | Format-List AntivirusSignatureVersion, AntivirusSignatureLastUpdated, AMEngineVersion`, 2*time.Minute)
+
+	if err != nil {
+		return err.Error()
+	}
+
+	return strings.TrimSpace(r.Stdout + r.Stderr)
 }
