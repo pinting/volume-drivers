@@ -109,6 +109,10 @@ func createEnv(cfg config) (*harness.Env, error) {
 		root = found
 	}
 
+	if err := dotenv.LoadFrom(root); err != nil {
+		return nil, err
+	}
+
 	env, err := harness.NewEnv(root, cfg.work, cfg.ram, cfg.seed)
 
 	if err != nil {

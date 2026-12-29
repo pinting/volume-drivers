@@ -22,7 +22,12 @@ func Load() error {
 		return err
 	}
 
-	return loadFile(filepath.Join(filepath.Dir(filepath.Dir(exe)), ".env"))
+	return LoadFrom(filepath.Dir(filepath.Dir(exe)))
+}
+
+// LoadFrom does the same for the .env in this directory. It's for programs that aren't in build/.
+func LoadFrom(root string) error {
+	return loadFile(filepath.Join(root, ".env"))
 }
 
 func loadFile(path string) error {

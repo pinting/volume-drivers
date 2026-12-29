@@ -232,5 +232,5 @@ func (m *Machine) LogSetup() {
 		names = append(names, fmt.Sprintf("%s (%d MiB)", l.Name, getAllocated(m.layerFile(m.layers[:len(names)+1]))>>20))
 	}
 
-	report.Logf("VM: %d MiB of memory, %d CPUs; layers: %s", m.Memory, m.CPUs, strings.Join(append(names, "top"), ", "))
+	report.Logf("VM: %d MiB of memory, %d CPUs, %s; layers: %s", m.Memory, m.CPUs, getQEMU(), strings.Join(append(names, "top"), ", "))
 }
