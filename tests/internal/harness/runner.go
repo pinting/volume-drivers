@@ -15,6 +15,10 @@ import (
 	"volume-drivers.test/internal/common/report"
 )
 
+// qemuHangs is part of the message if a test has failed because QEMU doesn't answer, see
+// vm.Machine.Diagnose.
+const qemuHangs = "QEMU hangs"
+
 // Options are the options for a test run.
 type Options struct {
 	KeepGoing bool   // carry on after a failure
@@ -46,6 +50,13 @@ func (e *Env) RunInstances(insts []Instance, o Options, prior []Result) ([]Resul
 		}
 
 		result := e.runOne(inst, o.Label)
+
+		// QEMU occasionally hangs when we plug or unplug a USB disk. This says nothing about the drivers.
+		if result.Status == statusError && strings.Contains(result.Message, qemuHangs) {
+			report.Logf("QEMU hung during %s, running it again", inst.Name())
+			result = e.runOne(inst, o.Label)
+		}
+
 		results = append(results, result)
 
 		e.saveResults(results)
