@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -88,6 +89,14 @@ func testForcedWrites(c *harness.Ctx) {
 		if hasLog(c, v) {
 			cut.log = true
 			logs++
+		}
+
+		// keep the file system as it was after the power cut
+		if keep := os.Getenv("B36_KEEP"); keep != "" {
+			name := filepath.Join(keep, fmt.Sprintf("cut%d", i))
+
+			c.Must(os.Rename(v.ExtractImage(), name+".img"), "keeping the copy")
+			c.Must(os.WriteFile(name+".acked", []byte(fmt.Sprintf("%d %s", c.Seed, cut.acked)), 0o644), "keeping the numbers")
 		}
 
 		v.Insert()

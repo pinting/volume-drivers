@@ -112,12 +112,16 @@ static volatile LONG acked[FILES];
 static HANDLE ack_file;
 static CRITICAL_SECTION ack_lock;
 
-static HANDLE open_file(int file, DWORD flags, DWORD how) {
+static HANDLE try_open(int file, const char* ending, DWORD flags, DWORD how) {
     char path[300];
-    HANDLE h;
 
-    sprintf(path, "%s\\w%d.bin", dir, file);
-    h = CreateFileA(path, GENERIC_READ | GENERIC_WRITE | DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, how, flags, NULL);
+    sprintf(path, "%s\\w%d.%s", dir, file, ending);
+
+    return CreateFileA(path, GENERIC_READ | GENERIC_WRITE | DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, how, flags, NULL);
+}
+
+static HANDLE open_file(int file, DWORD flags, DWORD how) {
+    HANDLE h = try_open(file, "bin", flags, how);
 
     if (h == INVALID_HANDLE_VALUE)
         die("opening", file, 0);
@@ -233,13 +237,31 @@ static void apply(const op* o, uint32_t number, uint32_t* units, uint32_t* size)
         *size = o->start + o->count;
 }
 
+// Whether the power could have been cut while the file had its other name. Its last write that we know of is
+// done, so the next one has to be one that renames it.
+static int could_be_renamed(int file, uint32_t done) {
+    plan p = new_plan(seed, file);
+
+    for (uint32_t number = 1; number <= done + 100; number++) {
+        op o = next_op(&p);
+
+        if (number > done && !o.cut)
+            return o.rename;
+    }
+
+    return 0;
+}
+
 static int check(int file, uint32_t count) {
     uint32_t *units = malloc(MAX_UNITS * 4), *found = malloc(MAX_UNITS * 4), size = FIRST_UNITS, found_size, bad = 0, ahead = 0;
     uint8_t *good = calloc(MAX_UNITS, 1), *buf = malloc(2048 * UNIT), want[UNIT];
-    HANDLE h = open_file(file, 0, OPEN_EXISTING);
+    HANDLE h = try_open(file, "tmp", 0, OPEN_EXISTING);
     LARGE_INTEGER bytes;
     plan p = new_plan(seed, file);
-    int size_good = 0;
+    int size_good = 0, renamed = h != INVALID_HANDLE_VALUE;
+
+    if (!renamed)
+        h = open_file(file, 0, OPEN_EXISTING);
 
     for (uint32_t i = 0; i < MAX_UNITS; i++) {
         units[i] = i < FIRST_UNITS ? 0 : NOTHING;
@@ -312,6 +334,16 @@ static int check(int file, uint32_t count) {
 
     if (!size_good) {
         printf("file %d: %u units long, after write %u\n", file, found_size, count);
+        bad++;
+    }
+
+    if (renamed && try_open(file, "bin", 0, OPEN_EXISTING) != INVALID_HANDLE_VALUE) {
+        printf("file %d has both of its names\n", file);
+        bad++;
+    }
+
+    if (renamed && !could_be_renamed(file, ahead ? ahead : count)) {
+        printf("file %d still has the name that it had during an earlier write\n", file);
         bad++;
     }
 
