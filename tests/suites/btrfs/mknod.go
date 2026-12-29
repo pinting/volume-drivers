@@ -61,6 +61,8 @@ func testNodes(c *harness.Ctx) {
 	t.tryTool("opened by ID", "byid", kinds)
 	t.checkACLs(again, " after a remount")
 	t.tryTool("a name shorter than the padding of the request's structure", "mknod", t.v.Path("acls")+" a f")
+	t.refuse(strings.Repeat("n", 256))     // Linux couldn't have names this long
+	t.refuse(strings.Repeat("\u20ac", 86)) // short enough for Windows, but 258 bytes in UTF-8
 
 	// do this last, as it used to crash Windows
 	c.Logf("B26: %s", strings.TrimSpace(runTool(c, "snapvolume", t.v.Letter)))
@@ -75,6 +77,17 @@ func (t *nodesTest) tryTool(what, command, args string) {
 
 	if !ok {
 		t.wrong = append(t.wrong, what+": "+out)
+	}
+}
+
+// refuse makes sure that a file with this name can't be created, not even through our FSCTL.
+func (t *nodesTest) refuse(name string) {
+	out, ok := tryTool(t.c, "mknod", t.v.Path("acls")+" "+name+" f")
+
+	t.c.Logf("B26, name of %d bytes: %s", len(name), out)
+
+	if ok {
+		t.wrong = append(t.wrong, fmt.Sprintf("a file with a name of %d bytes (%.8s) was created", len(name), name))
 	}
 }
 
