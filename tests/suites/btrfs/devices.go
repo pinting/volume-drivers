@@ -35,7 +35,9 @@ type movingArray struct {
 	want image.Tree
 }
 
-const addedDisk = 384 * mib // size of the disks that get added
+// addedDisk is the space that Btrfs can use on the disks that get added. They're a bit larger, but
+// not by a whole sector of the filesystem.
+const addedDisk = 384 * mib
 
 // getAddedImage returns the path of the image for the disk that gets added as device i.
 func (a *array) getAddedImage(i int) string {
@@ -45,7 +47,7 @@ func (a *array) getAddedImage(i int) string {
 // plugInNew attaches a new empty disk, to be added as device i, and returns its disk number in
 // Windows.
 func (a *array) plugInNew(i int) int {
-	a.c.Must(image.CreateSparse(a.getAddedImage(i), addedDisk), "making a disk")
+	a.c.Must(image.CreateSparse(a.getAddedImage(i), addedDisk+3*512), "making a disk")
 
 	return a.c.Attach(fmt.Sprintf("%sa%d", a.id, i), a.getAddedImage(i), harness.DiskOpts{})
 }
@@ -61,7 +63,9 @@ func testDevices(c *harness.Ctx) {
 		runTool(c, "adddev", fmt.Sprintf("%s %d", a.letter, a.plugInNew(i)))
 	}
 
-	checkDevices(c, a.array, 1, 2, 3)
+	sizes := checkDevices(c, a.array, 1, 2, 3)
+
+	c.Expect(sizes[1] == addedDisk && sizes[2] == addedDisk, "B18: the added disks have %v bytes, not %d", sizes[1:], addedDisk)
 
 	for i := range 3 {
 		a.addFile(fmt.Sprintf("new%d.bin", i), 15*mib+i*1001)
