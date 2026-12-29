@@ -12,8 +12,8 @@
 //   (FindFirstFile), stat (GetFileAttributesEx), unbuffered open + read + close, rename, delete.
 //
 // If a phase is given (create, enum, stat, read, rename, delete), it only runs this step of the
-// small files workload once, using the files left by a previous "create". This is for profiling,
-// e.g. with e4diag perf.
+// small files workload once, using the files left by a previous "create". The phases buffered,
+// buffered_huge, random_write and random_read create their own file. This is for profiling, e.g. with e4diag perf.
 //
 // Prints a single line, RESULT key=value ..., with MB/s in MiB per second, *_iops in operations per
 // second, and the numbers for small files in files per second.
@@ -169,17 +169,30 @@ static int run_phase(const wchar_t* dir, const wchar_t* phase) {
     double start = get_seconds(), seconds;
     int count = 0;
 
-    if (!wcscmp(phase, L"buffered")) {
+    if (!wcscmp(phase, L"buffered") || !wcscmp(phase, L"buffered_huge")) {
+        const uint64_t size = !wcscmp(phase, L"buffered") ? BUFFERED_SIZE : BUFFERED_HUGE_SIZE;
         wchar_t path[MAX_PATH];
 
         swprintf(path, MAX_PATH, L"%ls_large.bin", dir);
 
         for (int i = 0; i < 5; i++) {
-            write_buffered(path, BUFFERED_SIZE);
+            write_buffered(path, size);
             show_buffered();
+            delete_large(path);
         }
 
         count = 5;
+    } else if (!wcscmp(phase, L"random_write") || !wcscmp(phase, L"random_read")) {
+        const bool write = !wcscmp(phase, L"random_write");
+        wchar_t path[MAX_PATH];
+
+        swprintf(path, MAX_PATH, L"%ls_large.bin", dir);
+        create_large(path);
+
+        count = 20000;
+        printf("%.0f per second\n", measure_direct(path, (direct_load){ SMALL_BLOCK, 1, count, write, true }, 0xCAFEBABE12345678ull));
+
+        delete_large(path);
     } else if (!wcscmp(phase, L"create")) {
         CreateDirectoryW(dir, NULL);
 
