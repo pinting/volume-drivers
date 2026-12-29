@@ -105,8 +105,7 @@ func testForcedAB(c *harness.Ctx) {
 
 	writeResults(c, "forced_ab_"+c.FS.Name()+"_"+c.Enc.Name()+".json", compareRuns(c, plain.results, this.results))
 
-	c.Detach("p2p")
-	c.DoneWith(plainImage)
+	detachPlainNTFS(c, plainImage, letter)
 	v.Unplug()
 	v.LastCheck()
 }

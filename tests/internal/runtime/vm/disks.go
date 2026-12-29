@@ -226,6 +226,25 @@ func (m *Machine) Detach(id string) error {
 	return m.unplug(id)
 }
 
+// DetachDead does the same as Detach for a disk whose requests all fail. Windows refuses to let go of
+// an NVMe disk if a file system can't write its last changes to it, so ask again, like a user would.
+// It returns how many times Windows had to be asked.
+func (m *Machine) DetachDead(id string) (int, error) {
+	defer delete(m.disks, id)
+
+	var err error
+
+	for asked := 1; asked <= 3; asked++ {
+		if err = m.unplug(id); !errors.Is(err, errKept) {
+			return asked, err
+		}
+	}
+
+	return 3, err
+}
+
+var errKept = errors.New("the guest doesn't let go of the disk")
+
 func (m *Machine) unplug(id string) error {
 	if err := m.QMP("device_del", qmp.Args{"id": "d" + id}, nil); err != nil && !isRefused(err, "not found") {
 		return err
@@ -260,7 +279,7 @@ func (m *Machine) waitUnplugged(id string) error {
 	})
 
 	if !gone {
-		return fmt.Errorf("the guest doesn't let go of the disk %s", id)
+		return fmt.Errorf("%w %s", errKept, id)
 	}
 
 	return err

@@ -180,12 +180,12 @@ func testReplayCut(c *harness.Ctx) {
 			v.Plug()
 			err := v.TryMount()
 			cutResult := <-result
-			v.Unplug()
+			v.UnplugDead()
 			v.Cache.Stop()
 			v.Cache = nil
 
 			after := hasLog(c, v)
-			c.Logf("B38: cut %d.%d: %s; log %v -> %v; mount: %v", i, n, cutResult, before, after, err != nil)
+			c.Logf("B38: cut %d.%d: %s; log %v -> %v; mounted: %v", i, n, cutResult, before, after, err == nil)
 
 			if before {
 				inReplay++

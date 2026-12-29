@@ -186,9 +186,21 @@ func (v *Volume) Plug() {
 	v.Disk = v.c.Attach(v.Spec.ID, v.Image, v.diskOpts())
 }
 
-// Unplug detaches the volume's disk from the VM. If it's still mounted this is a surprise removal.
+// Unplug detaches the volume's disk from the VM. If it's still mounted, this is a surprise removal for
+// USB disks. For NVMe disks Windows gets asked first, and refuses if the volume is in use.
 func (v *Volume) Unplug() {
 	v.c.Detach(v.Spec.ID)
+}
+
+// UnplugDead does the same as Unplug after the simulated power cut of a mounted disk, see DetachDead.
+func (v *Volume) UnplugDead() {
+	asked, err := v.c.VM.DetachDead(v.Spec.ID)
+
+	if asked > 1 {
+		v.c.Logf("Windows had to be asked %d times to let go of %s:\n%s", asked, v.Spec.ID, v.c.whyKept())
+	}
+
+	v.c.Must(err, "detaching %s", v.Spec.ID)
 }
 
 // Insert attaches the volume's disk and mounts it.

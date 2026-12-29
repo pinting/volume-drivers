@@ -42,7 +42,28 @@ func (c *Ctx) Attach(id, img string, o DiskOpts) int {
 
 // Detach unplugs a test disk from the VM.
 func (c *Ctx) Detach(id string) {
-	c.Must(c.VM.Detach(id), "detaching %s", id)
+	err := c.VM.Detach(id)
+
+	if err != nil {
+		c.Logf("Windows' log after the failed removal of %s:\n%s", id, c.whyKept())
+	}
+
+	c.Must(err, "detaching %s", id)
+}
+
+// whyKept returns what Windows has logged about removing devices in the last two minutes. An NVMe
+// disk only gets removed if Windows agrees to it, and it names the process that prevented it.
+func (c *Ctx) whyKept() string {
+	r, err := c.Guest.RunPS(`Get-WinEvent -FilterHashtable @{LogName='System'; StartTime=(Get-Date).AddMinutes(-2)} -ErrorAction SilentlyContinue |
+    Where-Object ProviderName -match 'PnP|disk|stornvme|volmgr|partmgr|Ntfs|pci' | Sort-Object TimeCreated |
+    ForEach-Object { "$($_.TimeCreated.ToString('HH:mm:ss.fff')) $($_.ProviderName) $($_.Id): $($_.Message)" }
+Get-PnpDevice -PresentOnly -Class DiskDrive, Volume | ForEach-Object { "$($_.Status) $($_.Problem) $($_.InstanceId)" }`, time.Minute)
+
+	if err != nil {
+		return err.Error()
+	}
+
+	return strings.TrimSpace(r.Stdout + r.Stderr)
 }
 
 // DetachAll unplugs all test disks from the VM.

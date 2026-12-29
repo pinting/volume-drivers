@@ -4,6 +4,7 @@
 package fs
 
 import (
+	"fmt"
 	"maps"
 	"os"
 	"slices"
@@ -93,8 +94,7 @@ func testBenchAB(c *harness.Ctx) {
 		c.Expect(result.Ratio >= slowest, "%s is at %.3f of plain NTFS", metric, result.Ratio)
 	}
 
-	c.Detach("p2p")
-	c.DoneWith(plainImage)
+	detachPlainNTFS(c, plainImage, plainLetter)
 	v.Unplug()
 	v.Done()
 }
@@ -125,6 +125,14 @@ New-Partition -DiskNumber {{disk}} -UseMaximumSize -DriveLetter {{l}} |
 	}), 5*time.Minute)
 
 	return path, letter
+}
+
+// detachPlainNTFS dismounts the volume and removes its disk. Windows might refuse to remove an NVMe
+// disk while the volume is mounted.
+func detachPlainNTFS(c *harness.Ctx, path, letter string) {
+	c.MustRunPS(fmt.Sprintf("Get-Partition -DriveLetter %s | Get-Disk | Set-Disk -IsOffline $true", letter), 5*time.Minute)
+	c.Detach("p2p")
+	c.DoneWith(path)
 }
 
 func compareRuns(c *harness.Ctx, plain, this map[string][]float64) map[string]comparison {
