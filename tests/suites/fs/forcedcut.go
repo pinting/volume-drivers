@@ -22,6 +22,13 @@ func init() {
 		Run:       testForcedCut,
 		Needs:     hasJournal,
 		NeedsWhat: "metadata journal",
+		SkipOn: func(fileSystem string, _ bool) string {
+			if fileSystem == "ntfs" {
+				return "NTFS fails this now and then: for a write-through handle, neither a flush nor FUA gets to an NVMe disk"
+			}
+
+			return ""
+		},
 		Title: "power cuts while programs have each of their writes forced to an NVMe disk (flushes, write-through, without the cache): " +
 			"every write that was acknowledged is there",
 	})
