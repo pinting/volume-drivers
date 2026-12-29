@@ -16,6 +16,7 @@ const (
 	superFree     = superStart + 0x0C // number of free blocks
 	superUUID     = superStart + 0x68
 	superHashSeed = superStart + 0xEC
+	superOptions  = superStart + 0x200 // mount options, which begin in the second sector
 	superSeed     = superStart + 0x270 // seed for checksums
 	superChecksum = superStart + 0x3FC
 )
@@ -35,7 +36,11 @@ type tornCase struct {
 	backups bool  // also corrupt the checksums of the backups
 	refused bool
 	moved   bool // names in directories are looked for in the wrong places, so the files are different
+	garbled int  // offset of 16 bytes to invert, which the mount has to restore
 }
+
+// journalStart is how the superblock of a journal begins: the magic number and the block's type.
+var journalStart = []byte{0xC0, 0x3B, 0x39, 0x98, 0, 0, 0, 4}
 
 // TestTornSuper mounts a volume whose superblock was half written during a power cut, i.e. it has
 // the counters of one version and the checksum of another. If a backup confirms the fields that
@@ -79,6 +84,12 @@ func (v tornVolume) check(t *testing.T, walker string) {
 		}
 	}
 
+	journal := bytes.Index(content, journalStart)
+
+	if journal < 0 {
+		t.Fatal("no journal superblock")
+	}
+
 	hasBackups := v.backups != nil
 
 	for _, tc := range []tornCase{
@@ -88,12 +99,21 @@ func (v tornVolume) check(t *testing.T, walker string) {
 		// the hash seed isn't covered by the descriptor
 		{name: "hash seed", damage: []int{superHashSeed}, refused: hasBackups, moved: true},
 		{name: "backups", damage: []int{superFree}, backups: true, refused: hasBackups},
+		// encrypted with CBC in sectors of 4096 bytes, the 16 bytes after the tear are garbled as well
+		{name: "options", damage: []int{superFree}, garbled: superOptions},
+		{name: "journal", garbled: journal + 512},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			torn := bytes.Clone(content)
 
 			for _, at := range tc.damage {
 				torn[at] ^= 0xFF
+			}
+
+			if tc.garbled != 0 {
+				for i := range 16 {
+					torn[tc.garbled+i] ^= 0xFF
+				}
 			}
 
 			if tc.backups {
@@ -144,6 +164,10 @@ func (tc tornCase) check(t *testing.T, walker string, torn []byte, want string) 
 
 	if readOnly != want || written != want {
 		t.Errorf("the files differ:\nwant %s\nread-only %s\nread-write %s", want, readOnly, written)
+	}
+
+	if tc.garbled != 0 && !bytes.Equal(readFile(t, img)[tc.garbled:tc.garbled+16], make([]byte, 16)) {
+		t.Error("the garbled bytes are still there")
 	}
 
 	checkImage(t, img, "the read-write mount")
