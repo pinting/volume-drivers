@@ -112,7 +112,10 @@ func testForcedWrites(c *harness.Ctx) {
 // testReplayCut cuts the power, and then cuts it again before one of the first writes during each
 // of the following mounts.
 func testReplayCut(c *harness.Ctx) {
-	v := c.NewVolume(harness.VolumeSpec{ID: "b38", Size: 1024 * mib, Cached: true, FUA: true, NVMe: c.Seed%2 == 1})
+	// We have to restart a USB disk to enable its cache. Windows already mounts a plain volume before that,
+	// and if the power is cut then the disk doesn't come back.
+	nvme := c.Seed%2 == 1 || !c.Enc.IsEncrypted()
+	v := c.NewVolume(harness.VolumeSpec{ID: "b38", Size: 1024 * mib, Cached: true, FUA: true, NVMe: nvme})
 
 	tool, ack, out := c.Tool("forced.exe"), c.Tool("b38_ack.txt"), c.Tool("b38_out.txt")
 
