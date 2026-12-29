@@ -10,6 +10,10 @@
 //   newfiles check DIR SEED N    checks the directory. N is the last step that was acknowledged. This
 //                                also works on Linux.
 //
+// The files are in two directories. They get renamed, moved from one to the other, and put in the place
+// of other files. Some have a stream. The check on Linux also makes sure that they still have their
+// permissions.
+//
 // The steps are determined by the seed. Files consist of units of 512 bytes, each of which contains
 // the number of the step that wrote it.
 
@@ -23,15 +27,17 @@
 #else
 #include <dirent.h>
 #include <sys/stat.h>
+#include <sys/xattr.h>
 #endif
 
 #define UNIT 512u
 #define MAX_FILES 48
 #define MAX_UNITS 640u
 #define MAX_STEPS 4000000u
+#define SUBFOLDER "d/"
 #define AHEAD 3000u // maximum number of steps after the last acknowledged one
 
-enum { CREATE, WRITE, FORCE, REMOVE, RENAME, HIDE };
+enum { CREATE, WRITE, FORCE, REMOVE, RENAME, HIDE, REPLACE, STREAM };
 
 typedef struct {
     char name[24];
@@ -39,7 +45,7 @@ typedef struct {
     uint32_t stamp[MAX_UNITS]; // step that wrote each unit
     uint32_t safe; // step of the last forced write
     int hidden, safe_hidden;
-    int isnew;
+    uint32_t stream; // the step that wrote its stream, or 0
 } file;
 
 typedef struct {
@@ -49,11 +55,12 @@ typedef struct {
     int num;
     // remaining steps of the current group, in reverse order
     int queue[8], queued, target;
-    int calm; // for this many more steps, only rename and delete new files
 } model;
 
 typedef struct {
     int kind, target;
+    int other; // the file that is replaced
+    int through; // a rename that has to be on the disk when it returns
     uint32_t start, count;
     char name[24];
 } step;
@@ -77,14 +84,13 @@ static step choose(model* m) {
     if (m->queued == 0) {
         dice = next(m) % 100;
 
-        if (m->calm-- <= 0)
-            m->calm = next(m) % 2 ? 400 : 0;
-
         m->target = -1;
 
         if (m->num == 0 || (dice < 60 && m->num < MAX_FILES)) { // new file; the last step is pushed first
             if (dice < 20) // like a journal, which gets deleted after the transaction
                 push(m, REMOVE);
+            else if (dice < 35) // like an editor saving a file
+                push(m, REPLACE);
 
             if (dice % 8 != 0)
                 push(m, FORCE);
@@ -97,18 +103,17 @@ static step choose(model* m) {
             if (dice % 3 == 0)
                 push(m, WRITE);
 
+            if (dice % 13 == 0) // before the content, as this takes a commit
+                push(m, STREAM);
+
             push(m, CREATE);
         } else {
             m->target = (int)(next(m) % (uint64_t)m->num);
 
-            // deleting or renaming a file that's in the last commit makes the driver commit
-            if (m->calm > 0 && !m->files[m->target].isnew && dice >= 75)
-                dice = 70;
-
             if (m->num == MAX_FILES || dice >= 90)
                 push(m, REMOVE);
             else if (dice >= 80)
-                push(m, RENAME);
+                push(m, dice % 2 ? RENAME : REPLACE);
             else {
                 push(m, FORCE);
                 push(m, WRITE);
@@ -123,9 +128,21 @@ static step choose(model* m) {
 
     s.target = m->target;
 
-    if (s.kind == CREATE || s.kind == RENAME)
-        sprintf(s.name, next(m) % 2 ? "f%u.tmp" : "Some file %u", m->step);
-    else if (s.kind == WRITE) {
+    if (s.kind == REPLACE && m->num < 2)
+        s.kind = RENAME;
+
+    if (s.kind == RENAME || s.kind == REPLACE)
+        s.through = next(m) % 3 == 0;
+
+    if (s.kind == REPLACE) {
+        s.other = (int)(next(m) % (uint64_t)(m->num - 1));
+        s.other += s.other >= s.target;
+        strcpy(s.name, m->files[s.other].name);
+    } else if (s.kind == CREATE || s.kind == RENAME) {
+        uint64_t a = next(m);
+
+        sprintf(s.name, a % 2 ? "%sf%u.tmp" : "%sSome file %u", a / 2 % 3 == 0 ? SUBFOLDER : "", m->step);
+    } else if (s.kind == WRITE) {
         const file* f = &m->files[s.target];
         uint64_t a = next(m), b = next(m);
 
@@ -151,7 +168,6 @@ static void apply(model* m, const step* s) {
         case CREATE:
             memset(f, 0, sizeof(*f));
             strcpy(f->name, s->name);
-            f->isnew = 1;
             m->num++;
             break;
 
@@ -177,7 +193,16 @@ static void apply(model* m, const step* s) {
 
         case RENAME:
             strcpy(f->name, s->name);
-            f->isnew = 0;
+            break;
+
+        case REPLACE:
+            strcpy(f->name, s->name);
+            m->num--;
+            m->files[s->other] = m->files[m->num];
+            break;
+
+        case STREAM:
+            f->stream = m->step;
             break;
 
         case HIDE:
@@ -200,6 +225,8 @@ typedef struct {
     char name[256];
     uint64_t size;
     int hidden;
+    uint32_t stream; // the step in there, or 0
+    int secured; // has permissions of its own
     uint8_t* data;
 } found;
 
@@ -221,15 +248,38 @@ static void load(found* f) {
     }
 
     fclose(h);
+
+#ifdef _WIN32
+    f->secured = 1;
+    strcat(path, ":s");
+    h = fopen(path, "rb");
+
+    if (h) {
+        if (fread(&f->stream, 1, sizeof(f->stream), h) != sizeof(f->stream))
+            f->stream = 0;
+
+        fclose(h);
+    }
+#else
+    char text[32] = "";
+
+    f->secured = getxattr(path, "security.NTACL", NULL, 0) > 0;
+
+    if (getxattr(path, "user.s", &f->stream, sizeof(f->stream)) != sizeof(f->stream))
+        f->stream = 0;
+
+    if (getxattr(path, "user.DOSATTRIB", text, sizeof(text) - 1) > 0)
+        f->hidden = !!(strtoul(text, NULL, 16) & 2);
+#endif
 }
 
-static void look(void) {
+static void look_into(const char* folder) {
 #ifdef _WIN32
     WIN32_FIND_DATAA d;
     char path[600];
     HANDLE h;
 
-    sprintf(path, "%s\\*", dir);
+    sprintf(path, "%s\\%s*", dir, folder);
     h = FindFirstFileA(path, &d);
 
     if (h == INVALID_HANDLE_VALUE) {
@@ -243,7 +293,7 @@ static void look(void) {
         if (d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
             continue;
 
-        strcpy(f->name, d.cFileName);
+        sprintf(f->name, "%s%s", folder, d.cFileName);
         f->size = (uint64_t)d.nFileSizeHigh << 32 | d.nFileSizeLow;
         f->hidden = !!(d.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN);
         num_there++;
@@ -251,15 +301,24 @@ static void look(void) {
 
     FindClose(h);
 #else
-    DIR* h = opendir(dir);
+    char name[600];
+    DIR* h;
     struct dirent* d;
+
+    sprintf(name, "%s/%s", dir, folder);
+    h = opendir(name);
+
+    if (!h) {
+        printf("BAD: the directory can't be listed\n");
+        exit(1);
+    }
 
     while (h && (d = readdir(h))) {
         char path[600];
         struct stat st;
         found* f = &there[num_there];
 
-        sprintf(path, "%s/%s", dir, d->d_name);
+        sprintf(path, "%s/%s%s", dir, folder, d->d_name);
 
         if (stat(path, &st) != 0) {
             printf("BAD: %s has no inode\n", d->d_name);
@@ -269,12 +328,17 @@ static void look(void) {
         if (!S_ISREG(st.st_mode))
             continue;
 
-        strcpy(f->name, d->d_name);
+        sprintf(f->name, "%s%s", folder, d->d_name);
         f->size = (uint64_t)st.st_size;
-        f->hidden = -1;
+        f->hidden = 0;
         num_there++;
     }
 #endif
+}
+
+static void look(void) {
+    look_into("");
+    look_into(SUBFOLDER);
 
     for (int i = 0; i < num_there; i++) {
         load(&there[i]);
@@ -312,7 +376,17 @@ static int right_content(const file* f, char* why) {
         return 0;
     }
 
-    if (t->hidden >= 0 && f->safe && t->hidden != f->hidden && t->hidden != f->safe_hidden) {
+    if (f->safe && !t->secured) {
+        sprintf(why, "%s: its permissions are gone", f->name);
+        return 0;
+    }
+
+    if (f->safe && f->stream && t->stream != f->stream) {
+        sprintf(why, "%s: its stream has %u instead of %u", f->name, t->stream, f->stream);
+        return 0;
+    }
+
+    if (f->safe && t->hidden != f->hidden && t->hidden != f->safe_hidden) {
         sprintf(why, "%s: its attributes are wrong", f->name);
         return 0;
     }
@@ -364,7 +438,13 @@ static int check(uint64_t seed, uint32_t acked) {
             names++;
 
             for (int i = 0; i < m.num && good; i++) {
-                good = right_content(&m.files[i], why);
+                char what[400];
+
+                good = right_content(&m.files[i], what);
+
+                // the first step that fits is the most likely one
+                if (!good && !why[0])
+                    strcpy(why, what);
             }
 
             if (good) {
@@ -394,7 +474,7 @@ static void die(const char* what, const model* m) {
 }
 
 static HANDLE open_it(const model* m, const char* name, DWORD how, DWORD flags) {
-    char path[600];
+    char path[700];
     HANDLE h;
 
     sprintf(path, "%s\\%s", dir, name);
@@ -451,9 +531,33 @@ static void perform(const model* m, const step* s) {
         case RENAME:
             sprintf(path2, "%s\\%s", dir, s->name);
 
-            if (!MoveFileExA(path, path2, 0))
+            if (!MoveFileExA(path, path2, s->through ? MOVEFILE_WRITE_THROUGH : 0))
                 die("renaming", m);
             break;
+
+        case REPLACE:
+            sprintf(path2, "%s\\%s", dir, s->name);
+
+            if (!MoveFileExA(path, path2, MOVEFILE_REPLACE_EXISTING | (s->through ? MOVEFILE_WRITE_THROUGH : 0)))
+                die("replacing", m);
+            break;
+
+        case STREAM: {
+            uint32_t stamp = m->step + 1;
+
+            sprintf(path2, "%s:s", name);
+            h = open_it(m, path2, CREATE_ALWAYS, 0);
+
+            if (!WriteFile(h, &stamp, sizeof(stamp), &done, NULL) || done != sizeof(stamp))
+                die("writing a stream", m);
+
+            // flushing the file itself doesn't include its streams
+            if (!FlushFileBuffers(h))
+                die("flushing a stream", m);
+
+            CloseHandle(h);
+            break;
+        }
 
         case HIDE:
             if (!SetFileAttributesA(path, FILE_ATTRIBUTE_HIDDEN))
@@ -467,7 +571,11 @@ static void run(uint64_t seed, const char* ack) {
     HANDLE a = CreateFileA(ack, GENERIC_WRITE, 7, NULL, CREATE_ALWAYS, 0, NULL);
 
     m.state = seed;
+    char path[600];
+
+    sprintf(path, "%s\\d", dir);
     CreateDirectoryA(dir, NULL);
+    CreateDirectoryA(path, NULL);
 
     while (m.step < MAX_STEPS) {
         step s = choose(&m);
@@ -475,7 +583,7 @@ static void run(uint64_t seed, const char* ack) {
         perform(&m, &s);
         apply(&m, &s);
 
-        if (s.kind == FORCE) {
+        if (s.kind == FORCE || s.through) {
             char line[32];
             DWORD done;
 

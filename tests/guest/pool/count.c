@@ -110,8 +110,10 @@ static growth measure(request_fn run, int times, const char* only) {
     for (int wait = 0; wait < 9; wait++) {
         pool_tags* after;
 
+        // Settling keeps the volume busy. So the last time leave it alone for longer, as WinExt4 keeps
+        // changed blocks in memory until it has been idle for 5 seconds.
         if (wait > 0)
-            Sleep(1000);
+            Sleep(wait == 8 ? 12000 : 1000);
 
         settle();
 
