@@ -120,8 +120,8 @@ WinExt4:
 
 WinBtrfsFork:
 
-* If Linux crashed and left a log tree on the volume, it mounts read-only until Linux has mounted it
-  once.
+* If Linux crashed and left a log tree with renames or deletions on the volume, it mounts read-only
+  until Linux has mounted it once.
 * If a commit fails, the volume is read-only until it is mounted again.
 * Defragmentation isn't implemented. Quotas aren't kept up to date.
 * RAID on removable disks also needs partitions of a Linux type.
