@@ -6,9 +6,13 @@ package vm
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
+
+	"volume-drivers.test/internal/common/report"
 )
 
 const (
@@ -46,6 +50,10 @@ if ($i -eq 120) { throw "Windows wrote no dump" }
 		err = errors.New(r.Stderr)
 	}
 
+	if dir := os.Getenv("WLTEST_KEEP_DUMP"); dir != "" {
+		report.Logf("keeping the dump: %v", g.saveDump(dir))
+	}
+
 	if _, analysis, ok := strings.Cut(r.Stdout, "Bugcheck Analysis"); ok {
 		r.Stdout = analysis
 	}
@@ -54,4 +62,18 @@ if ($i -eq 120) { throw "Windows wrote no dump" }
 	lines = slices.DeleteFunc(lines, func(l string) bool { return strings.HasPrefix(l, "NatVis script") })
 
 	return nameFunctions(strings.Join(lines, "\n"), g.m.Dist), err
+}
+
+// saveDump copies the dump of the last crash to a directory of the host, so that we can look at it
+// again later.
+func (g *Guest) saveDump(dir string) error {
+	f, err := os.Create(filepath.Join(dir, time.Now().Format("150405")+".dmp"))
+
+	if err != nil {
+		return err
+	}
+
+	defer f.Close()
+
+	return g.m.agent().GetFile(dumpFile, f)
 }

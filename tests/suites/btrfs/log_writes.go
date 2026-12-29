@@ -41,9 +41,8 @@ type forcedCut struct {
 
 func testForcedWrites(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "b36", Size: 1024 * mib, Cached: true, FUA: true, NVMe: c.Seed%2 == 1})
-	c.Must(c.Guest.PushTree("/tmp/forcedw", `C:\forcedw`), "copying the program")
 
-	tool, ack, out := `C:\forcedw\forcedw.exe`, c.Tool("b36_ack.txt"), c.Tool("b36_out.txt")
+	tool, ack, out := c.Tool("forced.exe"), c.Tool("b36_ack.txt"), c.Tool("b36_out.txt")
 
 	c.Expect(strings.Contains(c.RunPS(fmt.Sprintf(`%s prepare %s %d`, tool, v.Path("w"), c.Seed), 5*time.Minute).Stdout, "ALL GOOD"), "B36: making the files")
 	c.Flush(v.Letter)
@@ -91,12 +90,6 @@ func testForcedWrites(c *harness.Ctx) {
 			logs++
 		}
 
-		if keep := os.Getenv("B36_KEEP"); keep != "" && i < 6 {
-			img := v.ExtractImage()
-			_ = os.Rename(img, fmt.Sprintf("%s/cut%d.img", keep, i))
-			_ = os.WriteFile(fmt.Sprintf("%s/cut%d.acked", keep, i), []byte(fmt.Sprintf("%d %s\n", c.Seed, cut.acked)), 0o644)
-		}
-
 		v.Insert()
 
 		checked := strings.TrimSpace(c.RunPS(fmt.Sprintf(`%s check %s %d %s 2>&1 | Out-String; try { [IO.File]::WriteAllText('%s', 'x'); 'WRITABLE' } catch { "$_" }`,
@@ -120,9 +113,8 @@ func testForcedWrites(c *harness.Ctx) {
 // of the following mounts.
 func testReplayCut(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "b38", Size: 1024 * mib, Cached: true, FUA: true, NVMe: c.Seed%2 == 1})
-	c.Must(c.Guest.PushTree("/tmp/forcedw", `C:\forcedw`), "copying the program")
 
-	tool, ack, out := `C:\forcedw\forcedw.exe`, c.Tool("b38_ack.txt"), c.Tool("b38_out.txt")
+	tool, ack, out := c.Tool("forced.exe"), c.Tool("b38_ack.txt"), c.Tool("b38_out.txt")
 
 	c.Expect(strings.Contains(c.RunPS(fmt.Sprintf(`%s prepare %s %d`, tool, v.Path("w"), c.Seed), 5*time.Minute).Stdout, "ALL GOOD"), "B38: making the files")
 	c.Flush(v.Letter)

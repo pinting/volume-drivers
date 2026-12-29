@@ -69,9 +69,7 @@ func testBenchAB(c *harness.Ctx) {
 		}
 	}
 
-	if profile := os.Getenv("P2_PROF"); profile != "" {
-		defer sample(c, profile)()
-	}
+	defer startProfile(c, os.Getenv("P2_PROF"))()
 
 	for round := range harness.GetEnvInt("AB_ROUNDS", 6) {
 		if round%2 == 0 {

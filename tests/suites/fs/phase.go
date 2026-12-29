@@ -41,10 +41,12 @@ func testBenchPhase(c *harness.Ctx) {
 	}
 
 	if profile := os.Getenv("P13_PROF"); profile != "" {
-		stop := sample(c, profile)
+		stop := startProfile(c, profile)
+
 		for range 12 {
 			round(v.Letter)
 		}
+
 		stop()
 	}
 }

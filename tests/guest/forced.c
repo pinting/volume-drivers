@@ -1,0 +1,357 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+// Copyright (C) 2026 Dénes Tornyi
+
+// Writes to existing files and forces each write to the disk (tests B36 and B38). Every write that
+// has been acknowledged must survive a power cut.
+//
+//   forced prepare DIR SEED          creates the files
+//   forced run DIR SEED ACK          writes to each file in its own thread, forcing each write to the
+//                                    disk in one of several ways, and then writes its number to ACK
+//   forced check DIR SEED N0 N1 ...  checks that each file has at least its first N writes. Any part
+//                                    of the file can also have the data of a later write.
+//
+// The writes are determined by the seed. Files consist of units of 512 bytes, each of which contains
+// the number of the write that it's from.
+
+#define _CRT_SECURE_NO_WARNINGS
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <windows.h>
+
+#define FILES 4
+#define UNIT 512u
+#define MAX_UNITS (24u << 11) // 24 MB
+#define FIRST_UNITS (12u << 11)
+#define MAX_OP 512u // units: 256 KB
+#define AHEAD 4000 // maximum number of writes after the last acknowledged one
+
+typedef struct {
+    uint64_t state;
+} rng;
+
+static uint64_t next(rng* r) {
+    uint64_t z = (r->state += 0x9e3779b97f4a7c15ull);
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
+    z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
+    return z ^ (z >> 31);
+}
+
+enum { FLUSH, THROUGH, UNCACHED, OTHER_HANDLE, WAYS };
+
+typedef struct {
+    uint32_t start, count; // units
+    uint32_t cut; // if not 0, truncate the file to this number of units instead
+    int way;
+    int rename; // rename the file and back before the write
+} op;
+
+typedef struct {
+    int file;
+    rng r;
+    uint32_t size; // units
+} plan;
+
+static plan new_plan(uint64_t seed, int file) {
+    plan p = { file, { seed * 31 + (uint64_t)file }, FIRST_UNITS };
+    return p;
+}
+
+static op next_op(plan* p) {
+    op o = { 0 };
+    uint64_t kind = next(&p->r) % 1000, a = next(&p->r), b = next(&p->r);
+
+    o.way = (int)(next(&p->r) % WAYS);
+
+    if (kind < 3 && p->size > 4096) {
+        o.cut = p->size - 1 - (uint32_t)(a % 2048);
+        p->size = o.cut;
+        return o;
+    }
+
+    o.rename = kind < 6;
+    o.count = b % 4 != 0 ? 8 : 1 + (uint32_t)(b / 4 % (b % 32 == 0 ? MAX_OP : 64));
+
+    if (kind < 80 && p->size + MAX_OP + 512 < MAX_UNITS) // at the end, or slightly beyond it
+        o.start = p->size + (kind < 20 ? (uint32_t)(a % 512) : 0);
+    else
+        o.start = (uint32_t)(a % (p->size - o.count));
+
+    if (o.way == UNCACHED || b % 3 != 0) { // use whole disk sectors (4 KB)
+        o.start &= ~7u;
+        o.count = (o.count + 7) & ~7u;
+    }
+
+    if (o.start + o.count > p->size)
+        p->size = o.start + o.count;
+
+    return o;
+}
+
+static void fill(uint8_t* p, int file, uint32_t unit, uint32_t number) {
+    rng r = { ((uint64_t)number << 32 | unit) * 7 + (uint64_t)file };
+    uint64_t* w = (uint64_t*)p;
+
+    w[0] = (uint64_t)number << 32 | unit;
+
+    for (unsigned i = 1; i < UNIT / 8; i++) {
+        w[i] = next(&r);
+    }
+}
+
+static void die(const char* what, int file, uint32_t number) {
+    printf("file %d, write %u: %s: error %lu\n", file, number, what, GetLastError());
+    fflush(stdout);
+    ExitProcess(1);
+}
+
+static const char* dir;
+static uint64_t seed;
+static volatile LONG acked[FILES];
+static HANDLE ack_file;
+static CRITICAL_SECTION ack_lock;
+
+static HANDLE open_file(int file, DWORD flags, DWORD how) {
+    char path[300];
+    HANDLE h;
+
+    sprintf(path, "%s\\w%d.bin", dir, file);
+    h = CreateFileA(path, GENERIC_READ | GENERIC_WRITE | DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, how, flags, NULL);
+
+    if (h == INVALID_HANDLE_VALUE)
+        die("opening", file, 0);
+
+    return h;
+}
+
+static void note(int file, uint32_t number) {
+    char text[200];
+    DWORD n;
+    LARGE_INTEGER zero = { 0 };
+
+    EnterCriticalSection(&ack_lock);
+    acked[file] = (LONG)number;
+    n = (DWORD)sprintf(text, "%-10ld %-10ld %-10ld %-10ld\r\n", acked[0], acked[1], acked[2], acked[3]);
+    SetFilePointerEx(ack_file, zero, NULL, FILE_BEGIN);
+    WriteFile(ack_file, text, n, &n, NULL);
+    LeaveCriticalSection(&ack_lock);
+}
+
+static void rename_there_and_back(int file) {
+    char a[300], b[300];
+
+    sprintf(a, "%s\\w%d.bin", dir, file);
+    sprintf(b, "%s\\w%d.tmp", dir, file);
+
+    if (!MoveFileA(a, b) || !MoveFileA(b, a))
+        die("renaming", file, 0);
+}
+
+static DWORD WINAPI __attribute__((noreturn)) writer(void* arg) {
+    int file = (int)(intptr_t)arg;
+    plan p = new_plan(seed, file);
+    HANDLE cached = open_file(file, 0, OPEN_EXISTING), through = open_file(file, FILE_FLAG_WRITE_THROUGH, OPEN_EXISTING);
+    HANDLE uncached = open_file(file, FILE_FLAG_NO_BUFFERING, OPEN_EXISTING);
+    uint8_t* buf = VirtualAlloc(NULL, MAX_OP * UNIT + 8192, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+
+    for (uint32_t number = 1;; number++) {
+        op o = next_op(&p);
+        LARGE_INTEGER at;
+        DWORD n, len = o.count * UNIT;
+        HANDLE h = o.way == THROUGH ? through : o.way == UNCACHED ? uncached : cached;
+
+        if (o.cut) {
+            at.QuadPart = (int64_t)o.cut * UNIT;
+
+            if (!SetFilePointerEx(cached, at, NULL, FILE_BEGIN) || !SetEndOfFile(cached) || !FlushFileBuffers(cached))
+                die("cutting", file, number);
+        } else {
+            if (o.rename)
+                rename_there_and_back(file);
+
+            for (uint32_t i = 0; i < o.count; i++) {
+                fill(buf + (i * UNIT), file, o.start + i, number);
+            }
+
+            at.QuadPart = (int64_t)o.start * UNIT;
+
+            if (!SetFilePointerEx(h, at, NULL, FILE_BEGIN) || !WriteFile(h, buf, len, &n, NULL) || n != len)
+                die("writing", file, number);
+
+            if (o.way != THROUGH && !FlushFileBuffers(o.way == OTHER_HANDLE ? through : h))
+                die("flushing", file, number);
+        }
+
+        note(file, number);
+    }
+}
+
+static void prepare(void) {
+    uint8_t* buf = malloc(2048 * UNIT);
+
+    CreateDirectoryA(dir, NULL);
+
+    for (int file = 0; file < FILES; file++) {
+        HANDLE h = open_file(file, 0, CREATE_ALWAYS);
+
+        for (uint32_t unit = 0; unit < FIRST_UNITS; unit += 2048) {
+            DWORD n;
+
+            for (uint32_t i = 0; i < 2048; i++) {
+                fill(buf + (i * UNIT), file, unit + i, 0);
+            }
+
+            if (!WriteFile(h, buf, 2048 * UNIT, &n, NULL))
+                die("writing", file, 0);
+        }
+
+        if (!FlushFileBuffers(h))
+            die("flushing", file, 0);
+
+        CloseHandle(h);
+    }
+}
+
+#define NOTHING 0xffffffffu // unit that was never written, which should contain zeroes
+
+static void apply(const op* o, uint32_t number, uint32_t* units, uint32_t* size) {
+    if (o->cut) {
+        for (uint32_t i = o->cut; i < *size; i++) {
+            units[i] = NOTHING;
+        }
+
+        *size = o->cut;
+        return;
+    }
+
+    for (uint32_t i = 0; i < o->count; i++) {
+        units[o->start + i] = number;
+    }
+
+    if (o->start + o->count > *size)
+        *size = o->start + o->count;
+}
+
+static int check(int file, uint32_t count) {
+    uint32_t *units = malloc(MAX_UNITS * 4), *found = malloc(MAX_UNITS * 4), size = FIRST_UNITS, found_size, bad = 0, ahead = 0;
+    uint8_t *good = calloc(MAX_UNITS, 1), *buf = malloc(2048 * UNIT), want[UNIT];
+    HANDLE h = open_file(file, 0, OPEN_EXISTING);
+    LARGE_INTEGER bytes;
+    plan p = new_plan(seed, file);
+    int size_good = 0;
+
+    for (uint32_t i = 0; i < MAX_UNITS; i++) {
+        units[i] = i < FIRST_UNITS ? 0 : NOTHING;
+    }
+
+    GetFileSizeEx(h, &bytes);
+    found_size = (uint32_t)(bytes.QuadPart / UNIT);
+
+    for (uint32_t unit = 0; unit < found_size; unit += 2048) {
+        DWORD n;
+
+        if (!ReadFile(h, buf, 2048 * UNIT, &n, NULL))
+            die("reading", file, unit);
+
+        for (uint32_t i = 0; i < n / UNIT; i++) {
+            uint8_t* u = buf + (i * UNIT);
+            uint64_t head = *(uint64_t*)u;
+
+            if (head == 0 && u[8] == 0 && !memcmp(u, u + 8, UNIT - 8)) {
+                found[unit + i] = NOTHING;
+                continue;
+            }
+
+            fill(want, file, (uint32_t)head, (uint32_t)(head >> 32));
+
+            if ((uint32_t)head != unit + i || memcmp(want, u, UNIT)) {
+                if (bad++ < 5)
+                    printf("file %d: unit %u is garbage\n", file, unit + i);
+
+                good[unit + i] = 1; // already reported
+            }
+
+            found[unit + i] = (uint32_t)(head >> 32);
+        }
+    }
+
+    for (uint32_t number = 1; number <= count; number++) {
+        op o = next_op(&p);
+        apply(&o, number, units, &size);
+    }
+
+    for (uint32_t i = 0; i < found_size; i++) {
+        if (found[i] == units[i])
+            good[i] = 1;
+    }
+
+    size_good = size == found_size;
+
+    for (uint32_t number = count + 1; number <= count + AHEAD; number++) {
+        op o = next_op(&p);
+        uint32_t from = o.cut ? o.cut : min(o.start, size), to = o.cut ? size : o.start + o.count;
+
+        apply(&o, number, units, &size);
+
+        for (uint32_t i = from; i < to && i < found_size; i++) {
+            if (!good[i] && found[i] == units[i]) {
+                good[i] = 1;
+                ahead = number;
+            }
+        }
+
+        if (!size_good && size == found_size)
+            size_good = 1;
+    }
+
+    for (uint32_t i = 0; i < found_size; i++) {
+        if (!good[i] && bad++ < 5)
+            printf("file %d: unit %u is of write %d, which isn't what it was after write %u or later\n", file, i, (int)found[i], count);
+    }
+
+    if (!size_good) {
+        printf("file %d: %u units long, after write %u\n", file, found_size, count);
+        bad++;
+    }
+
+    printf("file %d: %u writes acknowledged, up to %u found, %u units wrong\n", file, count, ahead ? ahead : count, bad);
+    CloseHandle(h);
+
+    return bad != 0;
+}
+
+int main(int argc, char** argv) {
+    int failed = 0;
+
+    if (argc < 4)
+        return 2;
+
+    dir = argv[2];
+    seed = strtoull(argv[3], NULL, 10);
+
+    if (!strcmp(argv[1], "prepare"))
+        prepare();
+    else if (!strcmp(argv[1], "run") && argc == 5) {
+        HANDLE threads[FILES];
+
+        InitializeCriticalSection(&ack_lock);
+        ack_file = CreateFileA(argv[4], GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, 0, NULL);
+
+        for (int i = 0; i < FILES; i++) {
+            threads[i] = CreateThread(NULL, 0, writer, (void*)(intptr_t)i, 0, NULL);
+        }
+
+        WaitForMultipleObjects(FILES, threads, TRUE, INFINITE);
+    } else if (!strcmp(argv[1], "check") && argc == 4 + FILES) {
+        for (int i = 0; i < FILES; i++) {
+            failed |= check(i, (uint32_t)atoi(argv[4 + i]));
+        }
+    } else
+        return 2;
+
+    if (!failed)
+        printf("ALL GOOD\n");
+
+    return failed;
+}

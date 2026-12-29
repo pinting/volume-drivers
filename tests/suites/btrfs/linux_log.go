@@ -17,13 +17,13 @@ import (
 )
 
 func init() {
-	harness.Register(harness.Test{
+	register(harness.Test{
 		ID:      "B37",
 		Name:    "btrfs-linux-log",
 		OnlyEnc: "none",
 		Run:     testLinuxLog,
 		Title: "volumes that Linux left with a log when it crashed: what programs had changed in a file and forced to the disk is " +
-			"there; with a new file in the log, the volume is read-only, and nothing on the disk changes",
+			"there, also a file that was new, and the volume can be changed afterwards",
 	})
 }
 
@@ -36,44 +36,36 @@ var linuxLogs embed.FS
 // overHash is the hash of a.bin at the time that Linux crashed.
 const overHash = "4ced400598744ed9bdbef826d2622de0f5a0ef5b1797e99ca3fa4b3251a1feaf"
 
+// newHash is the hash of new.bin, which was only in the log.
+const newHash = "3076b329352d06460a71d244b40965935f26e42c11a78b2f4960af119f93df19"
+
 const linuxLogSize = 128 * mib
 
 func testLinuxLog(c *harness.Ctx) {
-	disk, start := makeLinuxLogDisk(c, "over")
-	letter := mountLogDisk(c, disk)
-	hash := strings.TrimSpace(c.RunPS(renderPS(`(Get-FileHash '{{l}}:\a.bin' -Algorithm SHA256).Hash`, letter), time.Minute).Stdout)
+	checkLinuxLog(c, "over", "a.bin", overHash)
+	checkLinuxLog(c, "new", "new.bin", newHash)
+}
 
-	c.Expect(strings.EqualFold(hash, overHash), "B37: a.bin isn't what Linux forced to the disk: %s", hash)
+// checkLinuxLog mounts an image, checks the hash of the file that Linux forced to the disk, and then
+// changes the volume and has it checked on the host.
+func checkLinuxLog(c *harness.Ctx, name, file, want string) {
+	disk, start := makeLinuxLogDisk(c, name)
+	letter := mountLogDisk(c, disk)
+	hash := strings.TrimSpace(c.RunPS(renderPS(`(Get-FileHash '{{l}}:\`+file+`' -Algorithm SHA256).Hash`, letter), time.Minute).Stdout)
+
+	c.Expect(strings.EqualFold(hash, want), "B37: %s of the image %s isn't what Linux forced to the disk: %s", file, name, hash)
 
 	out := c.RunPS(renderPS(`[IO.File]::WriteAllText('{{l}}:\new.txt', 'x'); 'done'`, letter), time.Minute).Stdout
 
-	c.Expect(strings.TrimSpace(out) == "done", "B37: the volume can't be written to once its log has been replayed: %s", out)
+	c.Expect(strings.TrimSpace(out) == "done", "B37: the volume can't be written to once the log of the image %s has been replayed: %s", name, out)
 	unmountLogDisk(c, letter)
 
 	part := c.Path("b37_after.img")
 
-	c.Must(image.CopyRegion(disk, start, part, 0, linuxLogSize, true), "copying the file system")
+	c.Must(image.CopyRegion(disk, start, part, 0, linuxLogSize, true), "copying the filesystem")
 	c.HostCheckFS(part, "B37")
 
 	_ = os.Remove(part)
-	_ = os.Remove(disk)
-
-	disk, _ = makeLinuxLogDisk(c, "new")
-	before, err := image.HashFile(disk)
-
-	c.Must(err, "hashing the disk")
-
-	letter = mountLogDisk(c, disk)
-	out = strings.TrimSpace(c.RunPS(renderPS(tryChangesScript, letter), time.Minute).Stdout)
-
-	c.Expect(out == "refused refused refused refused", "B37: changes to a volume with a new file in its log: %s", out)
-	unmountLogDisk(c, letter)
-
-	after, err := image.HashFile(disk)
-
-	c.Must(err, "hashing the disk")
-	c.Expect(after == before, "B37: the disk with a new file in its log was written to")
-
 	_ = os.Remove(disk)
 }
 

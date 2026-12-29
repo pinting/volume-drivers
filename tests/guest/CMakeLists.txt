@@ -11,6 +11,10 @@
 #   e4diag.exe   WinExt4's counters and debug log, using its control device
 #   fsbench.exe  filesystem benchmark (test P1)
 #   btrtest.exe  WinBtrfs' own control codes (snapshots, scrub, balance; tests B4 to B6, B17 to B19 and B26)
+#   costs.exe    how long operations take with many files, big directories, fragmented files and free space
+#                (tests P9 to P12)
+#   forced.exe   forced writes to existing files, for power cuts (tests B36 and B38)
+#   newfiles.exe  new, renamed and deleted files with forced writes, for power cuts (test B39)
 #   shared.exe   several writers using the same file: records, SQLite (tests F27 and F28)
 #   through.exe  changes that have to be on the disk when the call returns (test F33)
 #   lan.exe      a shared directory used through the network and locally at the same time (test F34)
@@ -33,8 +37,9 @@ endif()
 
 set(CMAKE_C_STANDARD 11)
 
-set(folders anyreq blktest btrtest e4diag e4test fsbench fsx full habits lan pool race shared through)
-set(files ejector)
+set(folders anyreq blktest btrtest costs e4diag e4test fsbench fsx full habits lan pool race shared through)
+set(files ejector forced newfiles)
+set(narrow costs forced newfiles) # these have main rather than wmain
 
 foreach(tool ${folders})
     file(GLOB sources CONFIGURE_DEPENDS ${tool}/*.c)
@@ -47,9 +52,14 @@ endforeach()
 
 foreach(tool ${folders} ${files})
     target_compile_definitions(${tool} PRIVATE _WIN32_WINNT=0x0A00)
-    target_compile_options(${tool} PRIVATE -Wall -Wextra -Wno-unused-parameter -O2 -municode)
-    target_link_options(${tool} PRIVATE -municode -static -static-libgcc)
+    target_compile_options(${tool} PRIVATE -Wall -Wextra -Wno-unused-parameter -O2)
+    target_link_options(${tool} PRIVATE -static -static-libgcc)
     target_link_libraries(${tool} setupapi cfgmgr32 ntdll)
+
+    if(NOT tool IN_LIST narrow)
+        target_compile_options(${tool} PRIVATE -municode)
+        target_link_options(${tool} PRIVATE -municode)
+    endif()
 endforeach()
 
 add_library(verifydisk SHARED verifydisk.c)

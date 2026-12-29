@@ -27,9 +27,8 @@ func init() {
 
 func testNewFiles(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "b39", Size: 1024 * mib, Cached: true, FUA: true, NVMe: c.Seed%2 == 1})
-	c.Must(c.Guest.PushTree("/tmp/names", `C:\names`), "copying the program")
 
-	tool, ack, out := `C:\names\names.exe`, c.Tool("b39_ack.txt"), c.Tool("b39_out.txt")
+	tool, ack, out := c.Tool("newfiles.exe"), c.Tool("b39_ack.txt"), c.Tool("b39_out.txt")
 	folder := v.Path("n")
 
 	c.Remove(ack)
@@ -74,11 +73,6 @@ func testNewFiles(c *harness.Ctx) {
 		if hasLog(c, v) {
 			cut.log = true
 			logs++
-		}
-
-		if keep := os.Getenv("B39_KEEP"); keep != "" {
-			_ = os.Rename(v.ExtractImage(), fmt.Sprintf("%s/cut%d.img", keep, i))
-			_ = os.WriteFile(fmt.Sprintf("%s/cut%d.acked", keep, i), []byte(fmt.Sprintf("%d %s\n", c.Seed, cut.acked)), 0o644)
 		}
 
 		v.Insert()
