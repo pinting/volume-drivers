@@ -35,7 +35,7 @@ func testFsxParallel(c *harness.Ctx) {
 
 	volumes := []*harness.Volume{
 		c.NewVolume(harness.VolumeSpec{ID: "f19n", Size: 384 * MiB, NVMe: canUseNVMe(c)}),
-		c.NewVolume(harness.VolumeSpec{ID: "f19u", Size: 384 * MiB}),
+		c.NewVolume(harness.VolumeSpec{ID: "f19u", Size: 384 * MiB, NVMe: harness.GetEnvInt("FSX_NVME", 0) != 0}),
 	}
 
 	var bad []string
@@ -58,6 +58,11 @@ func testFsxParallel(c *harness.Ctx) {
 		}
 
 		c.WaitPIDs(pids, 30*time.Minute)
+		if len(bad) > 0 && harness.GetEnvInt("FSX_STOP", 0) != 0 {
+			break
+		}
+
+		c.Logf("F19: round %d finished, %d failed so far", round, len(bad))
 
 		for _, run := range runs {
 			total++
@@ -65,7 +70,7 @@ func testFsxParallel(c *harness.Ctx) {
 			if text := c.ReadText(run.output); !strings.Contains(text, "FSX_OK") {
 				c.Logf("F19: round %d, %s: %s", round, run.what, FindVerdict(text))
 
-				bad = append(bad, fmt.Sprintf("round %d, %s: %s\n%s", round, run.what, FindVerdict(text), report.Tail(text, 1200)))
+				bad = append(bad, fmt.Sprintf("round %d, %s: %s\n%s", round, run.what, FindVerdict(text), report.Tail(text, 6000)))
 			}
 		}
 	}
@@ -81,7 +86,7 @@ func testFsxParallel(c *harness.Ctx) {
 func startFsx(c *harness.Ctx, v *harness.Volume, number int, seed uint64) fsxRun {
 	name := fmt.Sprintf("f19_%s_%d", v.Letter, number)
 	output := c.Tool(name + ".txt")
-	operations, size := 3000, 8*MiB
+	operations, size := harness.GetEnvInt("FSX_OPS", 3000), harness.GetEnvInt("FSX_MB", 8)*MiB
 
 	if number == 2 { // (small files are stored in other ways: see RunSmallFsx)
 		operations, size = 20000, 12<<10

@@ -14,6 +14,8 @@ static HANDLE open_buffered(const wchar_t* path, DWORD access, DWORD disposition
     return h;
 }
 
+double buffered_parts[2]; // of the last write_buffered: until all is written, and the flush
+
 double write_buffered(const wchar_t* path) {
     static uint8_t data[LARGE_BLOCK];
     double start;
@@ -31,8 +33,12 @@ double write_buffered(const wchar_t* path) {
             fail("WriteFile (buffered)");
     }
 
+    buffered_parts[0] = get_seconds() - start;
+
     if (!FlushFileBuffers(h))
         fail("FlushFileBuffers (buffered)");
+
+    buffered_parts[1] = get_seconds() - start - buffered_parts[0];
 
     CloseHandle(h);
 

@@ -47,7 +47,25 @@ func (Btrfs) CheckInstalled(g *vm.Guest) error {
 		return fmt.Errorf("WinBtrfs doesn't run: %q", status)
 	}
 
-	return nil
+	// only errors; the driver watches its key
+	_, err := g.MustRunPS(`Set-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\btrfs -Name DebugLogLevel -Value 1 -Type DWord; Start-Sleep 1`, time.Minute)
+
+	return err
+}
+
+// readLog returns what WinBtrfs has logged. The driver keeps the file open.
+func readLog(g *vm.Guest) string {
+	r, err := g.RunPS(`if (Test-Path C:\btrfs.log) {
+    $f = [IO.File]::Open('C:\btrfs.log', 'Open', 'Read', 'ReadWrite')
+    if ($f.Length -gt 200KB) { [void]$f.Seek(-200KB, 'End') }
+    (New-Object IO.StreamReader $f).ReadToEnd()
+}`, time.Minute)
+
+	if err != nil {
+		return "(couldn't read WinBtrfs' log: " + err.Error() + ")"
+	}
+
+	return r.Stdout
 }
 
 // volumeFunctions defines Btrfs-Volumes: "\\?\Volume{...}\ {fsid}" for each volume that WinBtrfs
@@ -131,6 +149,8 @@ func (Btrfs) UnmountOwnVolume(g *vm.Guest, disk int, letter string) error {
 
 // Cleanup verifies that WinBtrfs has let go of its volumes once all test disks are unplugged.
 func (Btrfs) Cleanup(g *vm.Guest, expectCorruption bool) (string, []string) {
+	log := "--- winbtrfs ---\n" + readLog(g)
+
 	var left string
 	var err error
 
@@ -141,14 +161,14 @@ func (Btrfs) Cleanup(g *vm.Guest, expectCorruption bool) (string, []string) {
 	})
 
 	if err != nil {
-		return "", []string{"listing WinBtrfs' volumes: " + err.Error()}
+		return log, []string{"listing WinBtrfs' volumes: " + err.Error()}
 	}
 
 	if left != "" {
-		return "", []string{"WinBtrfs still has volumes after disks were unplugged: " + left}
+		return log, []string{"WinBtrfs still has volumes after disks were unplugged: " + left}
 	}
 
-	return "", nil
+	return log, nil
 }
 
 func listVolumes(g *vm.Guest) (string, error) {

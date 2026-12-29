@@ -150,7 +150,18 @@ static int run_phase(const wchar_t* dir, const wchar_t* phase) {
     double start = get_seconds(), seconds;
     int count = 0;
 
-    if (!wcscmp(phase, L"create")) {
+    if (!wcscmp(phase, L"buffered")) {
+        wchar_t path[MAX_PATH];
+
+        swprintf(path, MAX_PATH, L"%ls_large.bin", dir);
+
+        for (int i = 0; i < 5; i++) {
+            write_buffered(path);
+            printf("buffered: written in %.0f ms, flushed in %.0f ms\n", buffered_parts[0] * 1000, buffered_parts[1] * 1000);
+        }
+
+        count = 5;
+    } else if (!wcscmp(phase, L"create")) {
         CreateDirectoryW(dir, NULL);
 
         count = create_small(dir);

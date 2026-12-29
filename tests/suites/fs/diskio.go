@@ -83,8 +83,8 @@ func runDiskIO(c *harness.Ctx, v *harness.Volume, pass int, args string) string 
 		// DiskIO's file takes nearly all the free space by default. Btrfs writes a rewritten block somewhere
 		// new (copy-on-write) and frees the old extent only once nothing of it is used, so rewriting such a
 		// file runs out of space - "not enough space on the disk", then "data corruption" where those writes
-		// failed - as it would under Linux too. A third of the volume leaves room for the copies.
-		args += fmt.Sprintf(" /s %dMB", v.Spec.Size/MiB/3)
+		// failed - as it would under Linux too. A file of 512 MB has been seen to take 1366 MB, everything there was.
+		args += fmt.Sprintf(" /s %dMB", v.Spec.Size/MiB/6)
 	}
 
 	_, err := c.Guest.RunInteractive(fmt.Sprintf(`cd /d %s && DiskIO.exe /d \\localhost\wldiskio\ %s /t %d /c %s > %s 2>&1`,

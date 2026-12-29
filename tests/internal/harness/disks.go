@@ -28,7 +28,7 @@ func (c *Ctx) Attach(id, img string, o DiskOpts) int {
 	// Windows remembers the Offline state for reused PCIe hotplug NVMe ports and USB serials.
 	c.RunPS(fmt.Sprintf("Set-Disk -Number %d -IsOffline $false -ErrorAction SilentlyContinue", diskNum), time.Minute)
 
-	if o.Cache != nil {
+	if o.Cache != nil && !o.NVMe { // (Windows has the cache of an NVMe disk on, unless it's told otherwise)
 		c.Must(c.Guest.EnableWriteCache(o.Serial), "enabling write cache on %s", id)
 
 		diskNum, err = c.Guest.WaitDisk(o.Serial, time.Minute)

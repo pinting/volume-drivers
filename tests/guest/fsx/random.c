@@ -44,6 +44,23 @@ static void dump_history(void) {
     }
 }
 
+static HANDLE hb, hd, hw; // buffered, unbuffered and write-through
+
+// after a mismatch: what a place holds when it's read once more, and what the disk has there
+static void read_again(uint64_t off) {
+    uint64_t sector = off & ~(uint64_t)(ALIGN - 1);
+    uint8_t* page = VirtualAlloc(NULL, ALIGN, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    size_t n;
+
+    if (!page)
+        return;
+
+    n = read_at(hb, sector, page, ALIGN, "reading again");
+    printf("  read again through the cache: %02x (%llu bytes)\n", page[off - sector], (unsigned long long)n);
+    n = read_at(hd, sector, page, ALIGN, "reading again unbuffered");
+    printf("  read again unbuffered: %02x (%llu bytes)\n", page[off - sector], (unsigned long long)n);
+}
+
 static void check(const uint8_t* model, const uint8_t* got, uint64_t off, size_t len, const char* how) {
     size_t i;
 
@@ -56,11 +73,22 @@ static void check(const uint8_t* model, const uint8_t* got, uint64_t off, size_t
     printf("MISMATCH (%s) at file offset %llu (region %llu+%llu): expected %02x, got %02x\n", how,
            (unsigned long long)(off + i), (unsigned long long)off, (unsigned long long)len, model[off + i], got[i]);
 
+    for (size_t end = i; end <= len; end++) {
+        if (end == len || model[off + end] == got[end]) {
+            printf("  wrong up to %llu at least\n", (unsigned long long)(off + end));
+            break;
+        }
+    }
+
+    OVERLAPPED asks = { .Offset = 0, .OffsetHigh = 0x70 }; // (a debug driver prints what it did, then)
+    void* page = VirtualAlloc(NULL, ALIGN, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    DWORD none;
+
+    ReadFile(hd, page, ALIGN, &none, &asks);
+    read_again(off + i);
     dump_history();
     exit(1);
 }
-
-static HANDLE hb, hd, hw; // buffered, unbuffered and write-through
 
 static void open_handles(const wchar_t* path, DWORD disp) {
     DWORD share = SHARE_ALL;
@@ -104,6 +132,7 @@ static struct {
     uint64_t size, maxsize, maxwrite;
     bool compressible; // what the next write writes
     bool no_zeroing; // the file system doesn't know FSCTL_SET_ZERO_DATA
+    bool cuts; // mostly cached writes, cuts and growth, and reads of all the file
     bool flushes_views; // after every write through a mapping, not only after some
 } x;
 
@@ -239,7 +268,7 @@ static span do_op(op_kind op, const wchar_t* path) {
 
             break;
         case READ:
-            at = inside(x.size);
+            at = x.cuts && below(2) ? (span){ 0, x.size } : inside(x.size);
 
             read_op(hb, at, "buffered read");
 
@@ -290,8 +319,14 @@ static span do_op(op_kind op, const wchar_t* path) {
     return at;
 }
 
+static op_kind choose_op(void) {
+    static const op_kind when_cutting[] = { WRITE, WRITE, WRITE, WTWRITE, TRUNCATE, TRUNCATE, READ, READ, MAPREAD, REOPEN, FLUSH, DWRITE };
+
+    return x.cuts ? when_cutting[below(ARRAYSIZE(when_cutting))] : (op_kind)below(OP_COUNT);
+}
+
 static void run_op(const wchar_t* path) {
-    op_kind op = (op_kind)below(OP_COUNT);
+    op_kind op = choose_op();
     bool needs_data = op == READ || op == MAPREAD || op == DREAD || op == MAPWRITE || op == ZERO;
     span at;
 
@@ -372,6 +407,13 @@ int run_fsx(int argc, wchar_t** argv) {
 // none did.
 int run_fsx_flushed(int argc, wchar_t** argv) {
     x.flushes_views = true;
+
+    return run_fsx(argc, argv);
+}
+
+// What a file had behind its end mustn't be there again when it has grown.
+int run_fsx_cuts(int argc, wchar_t** argv) {
+    x.cuts = true;
 
     return run_fsx(argc, argv);
 }

@@ -9,6 +9,7 @@
 package fs
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"strings"
@@ -97,7 +98,7 @@ func getFsxCommand(c *harness.Ctx) string {
 		return c.Tool("fsx.exe") + " fsx-flushed"
 	}
 
-	return c.Tool("fsx.exe") + " fsx"
+	return c.Tool("fsx.exe") + " " + cmp.Or(os.Getenv("FSX_CMD"), "fsx")
 }
 
 // RunSmallFsx runs fsx on files of a few KiB in a folder: how those are stored (in the metadata, compressed,

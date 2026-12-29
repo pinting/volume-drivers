@@ -55,9 +55,17 @@ func (g *Guest) Winluks(args string, o WinluksOpts) (int, string, error) {
 
 	code := -1
 
-	if found := rcLine.FindStringSubmatch(r.Stdout); found != nil {
+	found := rcLine.FindStringSubmatch(r.Stdout)
+
+	if found != nil {
 		code, _ = strconv.Atoi(found[1])
 	}
 
-	return code, rcLine.ReplaceAllString(r.Stdout, ""), nil
+	out := rcLine.ReplaceAllString(r.Stdout, "")
+
+	if found == nil && strings.TrimSpace(r.Stderr) != "" { // (it didn't start: PowerShell knows why)
+		out += "\n" + r.Stderr
+	}
+
+	return code, out, nil
 }

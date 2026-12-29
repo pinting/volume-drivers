@@ -39,8 +39,13 @@ type armedCrash struct {
 // in 1..1000), so it lands inside a write burst rather than in the quiet moment after a
 // flush; if no write comes within 5 seconds it happens then.
 func (s *Server) Crash(seed uint64, p float64) CrashResult {
+	return s.CrashWithin(1000, seed, p)
+}
+
+// CrashWithin is Crash with k in 1..most, for a short burst of writes.
+func (s *Server) CrashWithin(most int, seed uint64, p float64) CrashResult {
 	r := rand.New(rand.NewPCG(seed^0x5eed, 0))
-	k := 1 + r.IntN(1000)
+	k := 1 + r.IntN(most)
 	cut := &armedCrash{
 		seed: seed,
 		p:    p,

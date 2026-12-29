@@ -35,6 +35,10 @@
 //                                      the same handle (WinBtrfs' test reparse5); "SYMWRITE ..."
 //   rpointers <file>                   FSCTL_GET_RETRIEVAL_POINTERS at once and two runs at a time: the same runs, in
 //                                      order, up to the end of the file; "RPOINTERS runs=N"
+//   changing <file>                    writes a buffer without the cache that another thread changes meanwhile, and reads
+//                                      the file; "CHANGING write_errors=N unreadable=N"
+//   unaligned <file>                   writes and reads without the cache, with buffers that begin in the middle of a
+//                                      page; "UNALIGNED failed=N wrong=N"
 //   reread <file> <times>              reads the file without the cache again and again: the driver's nonpaged memory
 //                                      must not grow; "REREAD allocations=N to N"
 //   inode <file> <octal mode> <uid> <gid>  sets what Linux knows of a file and Windows doesn't
@@ -122,6 +126,8 @@ static const command commands[] = {
     { L"samehash", 2, run_samehash },
     { L"commits", 2, run_commits },
     { L"nearfull", 3, run_nearfull },
+    { L"changing", 1, run_changing },
+    { L"unaligned", 1, run_unaligned },
 };
 
 int wmain(int argc, wchar_t** argv) {

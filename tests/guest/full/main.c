@@ -170,9 +170,16 @@ static void check_totals(const totals* t, uint64_t empty) {
     if (t->freed <= t->full)
         fail("deleting half of the files freed nothing");
 
-    // (some for the metadata)
-    if (empty - t->freed > t->kept + t->kept / 16 + (16 << 20))
-        fail("%llu MB are taken by files of %llu MB", MIB(empty - t->freed), MIB(t->kept));
+    // Some is for the metadata. What was overwritten or deleted just now is free after the next commit.
+    uint64_t allowed = t->kept + t->kept / 16 + (16 << 20), taken = empty - t->freed;
+
+    for (int i = 0; i < 30 && taken > allowed; i++) {
+        Sleep(1000);
+        taken = empty - get_free_space();
+    }
+
+    if (taken > allowed)
+        fail("%llu MB are taken by files of %llu MB", MIB(taken), MIB(t->kept));
 }
 
 static void do_round(int round, int rounds, uint64_t empty) {

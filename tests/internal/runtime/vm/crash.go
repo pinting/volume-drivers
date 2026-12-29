@@ -50,7 +50,8 @@ func (m *Machine) AnalyzeCrash() (string, error) {
 		return "", err
 	}
 
-	return m.Guest.AnalyzeDump()
+	// (some crashes are about a thread, which is their first parameter, and not the one that ran then)
+	return m.Guest.AnalyzeDump("!thread @$bug_param1 1f", "dt nt!_ETHREAD @$bug_param1 Cid StartAddress Win32StartAddress ExitStatus IrpList")
 }
 
 // CrashDump crashes Windows with an NMI and returns the analysis of its dump, for a hang or a leak that shows only

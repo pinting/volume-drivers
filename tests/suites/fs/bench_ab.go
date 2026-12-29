@@ -5,6 +5,7 @@ package fs
 
 import (
 	"maps"
+	"os"
 	"slices"
 	"strconv"
 	"time"
@@ -64,6 +65,10 @@ func testBenchAB(c *harness.Ctx) {
 		for metric, value := range runBench(c, letter+":", 1) {
 			into[metric] = append(into[metric], value)
 		}
+	}
+
+	if profile := os.Getenv("P2_PROF"); profile != "" {
+		defer sample(c, profile)()
 	}
 
 	for round := range harness.GetEnvInt("AB_ROUNDS", 6) {

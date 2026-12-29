@@ -36,6 +36,7 @@ double run_direct(const wchar_t* path, const direct_load* load, uint64_t seed);
 void check_stamps(const wchar_t* path);
 
 // buffered.c
+extern double buffered_parts[2];
 double write_buffered(const wchar_t* path);
 double read_buffered(const wchar_t* path);
 

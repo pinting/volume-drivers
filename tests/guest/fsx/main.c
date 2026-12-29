@@ -64,6 +64,7 @@ typedef struct {
 static const command commands[] = {
     { L"fsx", 5, run_fsx },
     { L"fsx-flushed", 5, run_fsx_flushed },
+    { L"fsx-cuts", 5, run_fsx_cuts },
     { L"journal", 4, run_journal },
     { L"through", 4, run_through },
     { L"fill", 2, run_fill },

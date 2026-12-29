@@ -537,14 +537,23 @@ static void go_on_with_snapshots(void) {
         delete_snapshot(taken - 3);
 }
 
-// Snapshots that are kept hold all the old data: past 70 % used the volume would fill up before the time is up (seen:
+// Snapshots hold all the old data: past 70 % used the volume would fill up before the time is up (seen on a fast computer:
 // ERROR_DISK_FULL), and that isn't what's tested here.
 static bool is_filling_up(void) {
     wchar_t root[4] = { subvolume[0], L':', L'\\', 0 };
     ULARGE_INTEGER available, total;
 
-    return is_chosen('k') && GetDiskFreeSpaceExW(root, &available, &total, NULL) &&
-        available.QuadPart < total.QuadPart / 10 * 3;
+    return GetDiskFreeSpaceExW(root, &available, &total, NULL) && available.QuadPart < total.QuadPart / 10 * 3;
+}
+
+static void delete_oldest_snapshot(void) {
+    for (int k = 0; k < taken; k++) {
+        if (snapshots[k].state == SNAPSHOT_CHECKED) {
+            delete_snapshot(k);
+
+            return;
+        }
+    }
 }
 
 static void prepare_writers(uint64_t seed) {
@@ -608,10 +617,14 @@ int run_stress(int argc, wchar_t** argv) {
     while (!stopped && GetTickCount64() < start + duration && taken < SNAPSHOTS) {
         Sleep(1500 + draw_below(&pauses, 1500));
 
-        if (is_filling_up())
-            continue;
+        if (is_filling_up()) {
+            if (is_chosen('k'))
+                continue;
 
-        if (is_chosen('s'))
+            delete_oldest_snapshot();
+        }
+
+        if (is_chosen('s') && !stopped)
             go_on_with_snapshots();
 
         if (!stopped && !balanced && is_chosen('b') && GetTickCount64() >= start + duration / 2) {

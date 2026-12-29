@@ -80,6 +80,21 @@ foreach ($i in Get-ChildItem -Force '{{l}}:\' | Where-Object Name -notin 'kept',
 }
 Get-ChildItem -Force -Name '{{l}}:\' | Where-Object { $_ -notin 'kept', 'System Volume Information', '$RECYCLE.BIN' }`
 
+// lockVolume asks for the volume as an administrator, and prints the error (0: it can be locked).
+const lockVolume = `
+Add-Type -Namespace W -Name L -MemberDefinition '
+[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string name, uint access, int share, IntPtr sa, int disposition, int flags, IntPtr template);
+[DllImport("kernel32.dll", SetLastError = true)] public static extern bool DeviceIoControl(Microsoft.Win32.SafeHandles.SafeFileHandle h, uint code, IntPtr i, int il, IntPtr o, int ol, out int n, IntPtr ov);'
+foreach ($try in 1..20) {
+    $n = 0; $e = 0
+    $h = [W.L]::CreateFileW('\\.\{{l}}:', [uint32]0xc0000000L, 7, 0, 3, 0, 0)
+    if ($h.IsInvalid -or -not [W.L]::DeviceIoControl($h, 0x90018, 0, 0, 0, 0, [ref]$n, 0)) { $e = [Runtime.InteropServices.Marshal]::GetLastWin32Error() }
+    $h.Close()
+    if ($e -eq 0) { break }
+    Start-Sleep 1
+}
+$e`
+
 func testAnyRequest(c *harness.Ctx) {
 	user := c.CreateStandardUser()
 	v := c.NewVolume(harness.VolumeSpec{ID: "f45", Size: 512 * MiB, NVMe: canUseNVMe(c)})
@@ -108,12 +123,21 @@ func testAnyRequest(c *harness.Ctx) {
 		code, out := c.Run(fmt.Sprintf("%s colon %s", c.Tool("anyreq.exe"), v.Path("any")), time.Minute)
 
 		c.Expect(code == 0, "F45: %s", out)
+
+		// (what the driver still has in memory, it finds without the name)
+		code, out = c.Run(fmt.Sprintf("fsutil volume dismount %s: 2>&1 | Out-String", v.Letter), 2*time.Minute)
+		c.Expect(code == 0, "F45: dismounting the volume with such a name on it: %s", out)
 	}
 
 	letter["anyreq"] = c.Tool("anyreq.exe")
 	left := c.RunPS(harness.RenderPS(deleteUsers, letter), 5*time.Minute).Stdout
 
 	c.Expect(strings.TrimSpace(left) == "", "F45: the user's files can't be deleted: %s", left)
+
+	if c.FS.Name() == "ntfs" {
+		c.Logf("F45: locking the volume afterwards: error %s", strings.TrimSpace(c.RunPS(harness.RenderPS(lockVolume, letter), 2*time.Minute).Stdout))
+	}
+
 	checkNoOrphans(c, v)
 	checkSettled(c, v)
 }

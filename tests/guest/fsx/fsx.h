@@ -31,6 +31,7 @@ void enable_privilege(const wchar_t* name);
 // the commands (main.c says what they do); argv begins with a command's first argument
 int run_fsx(int argc, wchar_t** argv);
 int run_fsx_flushed(int argc, wchar_t** argv);
+int run_fsx_cuts(int argc, wchar_t** argv);
 int run_journal(int argc, wchar_t** argv);
 int run_through(int argc, wchar_t** argv);
 int run_fill(int argc, wchar_t** argv);
