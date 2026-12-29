@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Writes to existing files and forces each write to the disk (tests B36 and B38). Every write that
+// Writes to existing files and forces each write to the disk (tests B36, B38 and F46). Every write that
 // has been acknowledged must survive a power cut.
 //
 //   forced prepare DIR SEED          creates the files
