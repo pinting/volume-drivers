@@ -24,7 +24,7 @@ func init() {
 		Run:   testBench,
 		Bench: true,
 		Title: "benchmark (fsbench.exe, median of BENCH_RUNS=3): 384 MiB file unbuffered seq/random and buffered I/O, " +
-			"2,000 small files create/enumerate/stat/read/rename/delete on a 960 MiB NVMe disk (BENCH_USB=1: USB); NTFS on " +
+			"2,000 small files create/enumerate/stat/read/rename/delete on an NVMe disk (BENCH_USB=1: USB); NTFS on " +
 			"a plain disk also with BitLocker (XtsAes256); results in <work>/bench_<fs>_<enc>[_usb].json",
 	})
 }

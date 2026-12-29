@@ -29,14 +29,15 @@ func init() {
 		},
 		Bench: true,
 		Title: "benchmark against plain NTFS in the same VM state: fsbench alternating between this volume and plain NTFS " +
-			"on an identical 960 MiB NVMe disk (AB_ROUNDS=6 rounds, order swapped every round); medians and ratios in " +
+			"on an identical NVMe disk (AB_ROUNDS=6 rounds, order swapped every round); medians and ratios in " +
 			"<work>/bench_ab_<fs>_<enc>.json",
 	})
 }
 
 // benchDisk is the size of the disks for benchmarks, which are completely in memory. One of the
-// benchmarks overwrites a file of 384 MiB.
-const benchDisk = 960 * MiB
+// benchmarks writes a file of 1 GiB, and another overwrites one of 384 MiB, for which Btrfs needs
+// the space twice. If the disk is nearly full, it has to commit in between.
+var benchDisk = int64(harness.GetEnvInt("BENCH_MIB", 3072)) * MiB
 
 // slowest is the speed relative to plain NTFS below which testBenchAB assumes that something is
 // broken.

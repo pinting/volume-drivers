@@ -12,6 +12,12 @@
 #include <string.h>
 
 #define LARGE_SIZE (384ull << 20)
+
+// Windows makes writers wait once there are about 384 MiB of dirty pages in the test VM. The first size is well below
+// that, and the second one is well above it.
+#define BUFFERED_SIZE (256ull << 20)
+#define BUFFERED_HUGE_SIZE (1024ull << 20)
+
 #define LARGE_BLOCK (1u << 20) // for sequential I/O
 #define SMALL_COUNT 2000
 #define SMALL_SIZE 4096u
@@ -36,8 +42,8 @@ double run_direct(const wchar_t* path, const direct_load* load, uint64_t seed);
 void check_stamps(const wchar_t* path);
 
 // buffered.c
-extern double buffered_parts[2];
-double write_buffered(const wchar_t* path);
+extern double buffered_parts[3];
+double write_buffered(const wchar_t* path, uint64_t size);
 double read_buffered(const wchar_t* path);
 
 // small.c: each of these returns the number of operations

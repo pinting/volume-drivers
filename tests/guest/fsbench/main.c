@@ -7,7 +7,7 @@
 //
 // - Large file (384 MiB), unbuffered: sequential 1 MiB writes and reads at QD8, and random 4 KiB
 //   reads and writes at QD1 and QD32, using overlapped I/O with a completion port.
-// - Large file, buffered: sequential 1 MiB writes with FlushFileBuffers at the end, and reads.
+// - Buffered: sequential 1 MiB writes with FlushFileBuffers at the end (256 MiB and 1 GiB), and reads.
 // - Small files (2,000 of 4 KiB in one directory): create + write + close, enumerate
 //   (FindFirstFile), stat (GetFileAttributesEx), unbuffered open + read + close, rename, delete.
 //
@@ -23,14 +23,15 @@
 #define SMALL_BLOCK 4096u // for random I/O
 #define MAX_RUNS 9
 #define LIST_PASSES 5
+#define HUGE_RUNS 4
 
 enum {
     SEQ_WRITE, SEQ_READ, RANDOM_READ, RANDOM_READ_QUEUED, RANDOM_WRITE, RANDOM_WRITE_QUEUED, BUFFERED_WRITE,
-    BUFFERED_READ, SMALL_CREATE, SMALL_LIST, SMALL_QUERY, SMALL_READ, SMALL_RENAME, SMALL_DELETE, METRICS
+    BUFFERED_WRITE_HUGE, BUFFERED_READ, SMALL_CREATE, SMALL_LIST, SMALL_QUERY, SMALL_READ, SMALL_RENAME, SMALL_DELETE, METRICS
 };
 
 static const char* const names[METRICS] = {
-    "seq_w_direct", "seq_r_direct", "rr1_iops", "rr32_iops", "rw1_iops", "rw32_iops", "buf_seq_w", "buf_seq_r",
+    "seq_w_direct", "seq_r_direct", "rr1_iops", "rr32_iops", "rw1_iops", "rw32_iops", "buf_seq_w", "buf_huge_w", "buf_seq_r",
     "sm_create", "sm_enum", "sm_stat", "sm_read", "sm_rename", "sm_del",
 };
 
@@ -90,10 +91,15 @@ static double measure_direct(const wchar_t* path, direct_load load, uint64_t see
     return (load.random ? (double)load.requests : (double)(LARGE_SIZE >> 20)) / seconds;
 }
 
+static void show_buffered(void) {
+    printf("buffered: created in %.1f ms, written in %.0f ms, flushed in %.0f ms\n", buffered_parts[0] * 1000, buffered_parts[1] * 1000,
+           buffered_parts[2] * 1000);
+}
+
 static void measure_large(const wchar_t* path, int run, double* rates) {
     const uint64_t blocks = LARGE_SIZE / LARGE_BLOCK, reads = 0xDEADBEEF87654321ull + run;
     const uint64_t writes = 0xCAFEBABE12345678ull + run;
-    const double mib = LARGE_SIZE >> 20;
+    double seconds = 0;
 
     DeleteFileW(path);
     create_large(path);
@@ -108,8 +114,19 @@ static void measure_large(const wchar_t* path, int run, double* rates) {
     check_stamps(path);
     delete_large(path);
 
-    rates[BUFFERED_WRITE] = mib / write_buffered(path);
-    rates[BUFFERED_READ] = mib / read_buffered(path);
+    // Windows writes dirty pages once a second, so let the runs begin at different times in between
+    for (int i = 0; i < HUGE_RUNS; i++) {
+        Sleep(1000 + i * 1000 / HUGE_RUNS);
+        seconds += write_buffered(path, BUFFERED_HUGE_SIZE);
+        show_buffered();
+        delete_large(path);
+    }
+
+    rates[BUFFERED_WRITE_HUGE] = HUGE_RUNS * (double)(BUFFERED_HUGE_SIZE >> 20) / seconds;
+
+    rates[BUFFERED_WRITE] = (double)(BUFFERED_SIZE >> 20) / write_buffered(path, BUFFERED_SIZE);
+    show_buffered();
+    rates[BUFFERED_READ] = (double)(BUFFERED_SIZE >> 20) / read_buffered(path);
 
     delete_large(path);
 }
@@ -158,8 +175,8 @@ static int run_phase(const wchar_t* dir, const wchar_t* phase) {
         swprintf(path, MAX_PATH, L"%ls_large.bin", dir);
 
         for (int i = 0; i < 5; i++) {
-            write_buffered(path);
-            printf("buffered: written in %.0f ms, flushed in %.0f ms\n", buffered_parts[0] * 1000, buffered_parts[1] * 1000);
+            write_buffered(path, BUFFERED_SIZE);
+            show_buffered();
         }
 
         count = 5;
