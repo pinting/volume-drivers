@@ -167,6 +167,35 @@ static void read_one_by_one(struct e4_inode* folder, const char* path, size_t ex
     }
 }
 
+static int fail_at(void* context, const char* name, unsigned length, uint32_t ino, unsigned type, uint64_t next) {
+    int* left = context;
+
+    (void)name;
+    (void)length;
+    (void)ino;
+    (void)type;
+    (void)next;
+
+    return (*left)-- > 0 ? 0 : E4_ERR_NOMEM;
+}
+
+// Checks that if the callback fails at one of the first entries, the caller gets to know about it. The
+// driver would otherwise take this for the end of the directory.
+static void check_failures(struct e4_inode* folder, const char* path, size_t count) {
+    for (size_t at = 0; at < count && at < 4; at++) {
+        int left = (int)at, err = e4_readdir(folder, 0, fail_at, &left);
+
+        if (left < 0 && err != E4_ERR_NOMEM)
+            fail("%s: readdir with an error at entry %zu: %s", path, at, e4_strerror(err));
+
+        left = (int)at;
+        err = e4_dir_scan(folder, fail_at, &left);
+
+        if (left < 0 && err != E4_ERR_NOMEM)
+            fail("%s: scan with an error at entry %zu: %s", path, at, e4_strerror(err));
+    }
+}
+
 static void read_folder(struct e4_inode* folder, const char* path, listing* all) {
     listing single = { 0 };
     int err;
@@ -179,6 +208,7 @@ static void read_folder(struct e4_inode* folder, const char* path, listing* all)
         fail("%s: readdir: %s", path, e4_strerror(err));
 
     read_one_by_one(folder, path, all->count, &single);
+    check_failures(folder, path, all->count);
     e4_iunlock(folder);
 
     if (all->count)
