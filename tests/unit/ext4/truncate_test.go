@@ -103,6 +103,31 @@ func TestBlockMapZeros(t *testing.T) {
 	}
 }
 
+// TestLastBlockOfMap writes around the end of what a block map can hold. With blocks of 8 KiB or
+// more the pointers would reach further than block numbers of 32 bits, so there the limit is
+// 2^32 - 1 blocks. The block after that must be refused, without leaving anything behind.
+func TestLastBlockOfMap(t *testing.T) {
+	walker := buildWalker(t)
+
+	for _, blockSize := range []int64{1024, 4096, 16384, 65536} {
+		t.Run(strconv.FormatInt(blockSize, 10), func(t *testing.T) {
+			img := createImage(t, "128M", "-t", "ext3", "-b", strconv.FormatInt(blockSize, 10))
+			per := blockSize / 4
+			blocks := min(12+per+per*per+per*per*per, 1<<32-1)
+
+			for _, op := range []string{"write f %d 1000 5", "falloc f %d 1000 0", "trunc f %d"} {
+				out := runEntries(t, walker, img, "create f 644", "try "+fmt.Sprintf(op, blocks*blockSize+1), "try unlink f")
+
+				if !strings.Contains(out, "FBIG") && !strings.Contains(out, "file too big") {
+					t.Errorf("%s one block too far:\n%s", op, out)
+				}
+
+				checkImage(t, img, op)
+			}
+		})
+	}
+}
+
 // TestEmptyPointerBlocks tests a full volume where a block map gets a block for its pointers, which
 // can use the reserved space, but then there isn't one for the data. The pointer block has to be
 // freed again, either immediately or, if it was left behind, along with the file. As it doesn't
