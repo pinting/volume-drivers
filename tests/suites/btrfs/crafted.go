@@ -26,7 +26,7 @@ func init() {
 	})
 }
 
-// the trees, and the types of items
+// IDs of trees and types of items
 const (
 	rootTree   = 1
 	extentTree = 2
@@ -41,11 +41,12 @@ const (
 	rootItem   = 0x84
 )
 
-// craftedDisk is a disk whose metadata is changed before each mount, and goes back to what it was.
+// craftedDisk is a disk for which the metadata is modified before each mount and restored
+// afterwards.
 type craftedDisk struct {
 	*goodDisk
 	rng    *rand.Rand
-	plain  []byte // the file system as it was
+	plain  []byte // the original filesystem
 	blocks []*treeBlock
 }
 
@@ -78,7 +79,8 @@ func testCraftedMetadata(c *harness.Ctx) {
 	v.Done()
 }
 
-// everyKindScript makes a snapshot, a compressed file, a stream, a hole, a hard link and a symlink.
+// everyKindScript creates a snapshot, a compressed file, a stream, a hole, a hard link and a
+// symlink.
 const everyKindScript = `
 $r = '{{l}}:\'
 & C:\opt\bin\btrfs.exe subvolume create "${r}sub" | Out-Null
@@ -94,7 +96,7 @@ New-Item -ItemType Directory "${r}c" | Out-Null
 fsutil file createnew "${r}prealloc" 3000000 | Out-Null
 {{flush}}`
 
-// writeMetadata puts metadata into the file system, encrypted if that is.
+// writeMetadata writes metadata to the filesystem, encrypting it if necessary.
 func (d *craftedDisk) writeMetadata(off int64, b []byte) {
 	if d.v.Container != nil {
 		d.c.Must(d.v.Container.EncryptRegion(off, b), "writing to the disk")
@@ -105,7 +107,7 @@ func (d *craftedDisk) writeMetadata(off int64, b []byte) {
 	d.c.Must(image.WriteAt(d.v.Image, d.offset+off, b), "writing to the disk")
 }
 
-// putBlock signs a block and writes all of its copies.
+// putBlock calculates the checksum of a block and writes all of its copies.
 func (d *craftedDisk) putBlock(t *treeBlock, b []byte) {
 	signBlock(b)
 
@@ -114,7 +116,8 @@ func (d *craftedDisk) putBlock(t *treeBlock, b []byte) {
 	}
 }
 
-// checkFailingMounts: a volume whose mount fails late is tried again and again: that must cost no memory.
+// checkFailingMounts checks that a mount that fails at a late stage doesn't leak memory, as Windows
+// keeps trying again.
 func (d *craftedDisk) checkFailingMounts() {
 	d.restore()
 

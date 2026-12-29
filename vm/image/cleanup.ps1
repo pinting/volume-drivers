@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # Copyright (C) 2026 Dénes Tornyi
 #
-# Runs after trim.ps1 and a restart: throws away what the removed parts, Setup and the logs left on C:.
+# Runs after trim.ps1 and a restart. Deletes what's left on C: from the removed parts, Setup and the logs.
 $ErrorActionPreference = 'Continue'
 $ProgressPreference = 'SilentlyContinue'
 Dism.exe /Online /Cleanup-Image /StartComponentCleanup /ResetBase /Quiet

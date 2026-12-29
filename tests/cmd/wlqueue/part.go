@@ -14,14 +14,16 @@ import (
 	"time"
 )
 
-// stoppedByHost is wltest's exit code when the host is short of memory.
+// stoppedByHost is the exit code of wltest if the host doesn't have enough memory.
 const stoppedByHost = 3
 
-// unableToRun is its exit code when it couldn't even begin, as with a /ram that it may not write to: so it would be with
-// every other part, and a round in which nothing ran would look like one in which everything failed.
+// unableToRun is the exit code of wltest if it couldn't start at all, for instance because it's not
+// allowed to write to /ram. The same would happen for all other parts, and it would look like
+// everything had failed even though nothing was run.
 const unableToRun = 4
 
-// runPart runs a part's tests that haven't passed yet. That some fail is no error.
+// runPart runs those tests of a part that haven't passed yet. It doesn't return an error if some of
+// them fail.
 func (q queue) runPart(p part, stop <-chan os.Signal) error {
 	version := q.readVersion(p)
 
@@ -82,7 +84,7 @@ func (q queue) runPart(p part, stop <-chan os.Signal) error {
 	return nil
 }
 
-// wait returns when the tests have ended: whether they had to, and how they did.
+// wait waits for the tests to finish. It returns whether they had to be stopped, and their result.
 func wait(cmd *exec.Cmd, stop <-chan os.Signal) (bool, error) {
 	ended := make(chan error, 1)
 
@@ -98,7 +100,8 @@ func wait(cmd *exec.Cmd, stop <-chan os.Signal) (bool, error) {
 	}
 }
 
-// prepareLog has a part start a new log if its drivers have changed: a log of other ones says nothing about these.
+// prepareLog starts a new log for a part if its drivers have changed, as the results in the old one
+// no longer apply.
 func (q queue) prepareLog(p part, version string) error {
 	file := q.path(p.name + ".version")
 	old, err := os.ReadFile(file)
@@ -112,7 +115,7 @@ func (q queue) prepareLog(p part, version string) error {
 	return os.WriteFile(file, []byte(version), 0o644)
 }
 
-// retire moves a part's log out of the way (its results still count for the hours).
+// retire moves a part's log out of the way. Its results still count towards the hours.
 func (q queue) retire(p part) error {
 	_ = os.Remove(q.path(p.name + ".ok"))
 	_ = os.Remove(q.path(p.name + ".seed"))
@@ -131,8 +134,9 @@ func (q queue) retire(p part) error {
 	return err
 }
 
-// getSeed returns what the random choices of a part's tests come from: the day its log was begun, so that every round
-// makes others, and one that is stopped and continued doesn't.
+// getSeed returns the seed for the random choices in a part's tests. This is the day on which its
+// log was started, so it's different for each round, but doesn't change if a round is stopped and
+// continued.
 func (q queue) getSeed(p part) string {
 	file := q.path(p.name + ".seed")
 
@@ -146,15 +150,16 @@ func (q queue) getSeed(p part) string {
 	return seed
 }
 
-// hasPassed says whether a part passed with the drivers as they are now.
+// hasPassed returns whether a part has passed with the current version of the drivers.
 func (q queue) hasPassed(p part) bool {
 	version, err := os.ReadFile(q.path(p.name + ".ok"))
 
 	return err == nil && string(version) == q.readVersion(p)
 }
 
-// readVersion names the drivers a part tests: the last commits of their source. What Explorer and the command line use
-// to control WinBtrfs is no part of its driver: B17, B25 and E20 are enough for a change there.
+// readVersion returns the version of the drivers tested by a part, i.e. the last commits to their
+// source. This doesn't include the parts of WinBtrfs used by Explorer and the command line for
+// controlling the driver. If these change, B17, B25 and E20 are enough.
 func (q queue) readVersion(p part) string {
 	var versions []string
 

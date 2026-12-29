@@ -1,23 +1,22 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Drives WinExt4's core on an image, for the host tests (tests/unit/ext4):
-//
-//   e4walk [OPTIONS] IMAGE walk           a manifest of every file, sorted by path
-//   e4walk [OPTIONS] IMAGE fuzz           walk and read everything, ignoring errors
-//   e4walk [OPTIONS] IMAGE lookup PATH    inode number and type, or ENOENT
-//   e4walk [OPTIONS] IMAGE cat PATH       the file's contents
-//   e4walk [OPTIONS] IMAGE statfs         volume information
-//   e4walk -w [OPTIONS] IMAGE run SCRIPT|-    changes from a script (see script.c)
+// Runs WinExt4's core on an image, for the tests on the host (tests/unit/ext4):
+//   e4walk [OPTIONS] IMAGE walk           print a manifest of all files, sorted by path
+//   e4walk [OPTIONS] IMAGE fuzz           read all directories and files, ignoring errors
+//   e4walk [OPTIONS] IMAGE lookup PATH    print the inode number and type, or ENOENT
+//   e4walk [OPTIONS] IMAGE cat PATH       print the contents of a file
+//   e4walk [OPTIONS] IMAGE statfs         print information about the volume
+//   e4walk -w [OPTIONS] IMAGE run SCRIPT|-    make changes using a script (see script.c)
 //   e4walk -w [OPTIONS] IMAGE stress THREADS SECONDS SEED [shutdown]    (see stress.c)
-//
-// Options: -w mounts it for writing, -s SECTOR sets the sector size, -v prints more, -q nothing.
-//
-// Lines of the manifest, with tabs between: path, type (f d l c b p s ?), permissions (octal), uid, gid, inode, size,
-// crc32c of the contents (symbolic links: ->target; devices: major,minor), extended attributes (name=size:crc32c;...),
-// mtime (seconds.nanoseconds), links.
-//
-// Exit codes: 0 fine, 1 errors (walk: any error), 2 usage, 3 mount failed.
+// Options: -w mounts the image read-write, -s SECTOR sets the sector size, -v prints more, -q
+// prints nothing.
+// The fields of a line in the manifest are separated by tabs: path, type (f d l c b p s ?),
+// permissions (octal), uid, gid, inode, size, crc32c of the contents (->target for symlinks,
+// major,minor for devices), extended attributes (name=size:crc32c;...), mtime
+// (seconds.nanoseconds), links.
+// Exit codes: 0 success, 1 errors (for walk this means any error), 2 wrong usage, 3 mounting
+// failed.
 
 #define _GNU_SOURCE
 #include <fcntl.h>

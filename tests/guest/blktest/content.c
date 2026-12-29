@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// What the units hold, and the model of the device: the generation of each unit.
+// The contents of the units, and the model of the device, which consists of the generation of each
+// unit.
 
 #include "blktest.h"
 
@@ -22,7 +23,7 @@ void set_generation(const extent* sectors, uint32_t generation) {
         generations[unit] = generation;
 }
 
-// (splitmix64; the host computes the same: tests/internal/common/pattern)
+// This uses splitmix64. The host does the same in tests/internal/common/pattern.
 static void fill_unit(uint64_t unit, uint64_t generation, uint64_t* out) {
     uint64_t base = seed * 0x9E3779B97F4A7C15ULL + unit * 0xD1B54A32D192ED03ULL + generation * 0x94D049BB133111EBULL;
 
@@ -66,8 +67,8 @@ static void report_unit(const uint8_t* data, uint64_t unit, uint32_t newest, con
          generations[unit]);
 }
 
-// Compares units with the model; trimmed units are skipped. newest: the generation up to which others are looked for in
-// a wrong one.
+// Compares units with the model, except for those that have been trimmed. If one is wrong, this
+// checks whether it matches another generation up to newest.
 void check_units(const uint8_t* data, uint64_t first, uint64_t count, uint32_t newest, const char* when) {
     int reported = 0;
 

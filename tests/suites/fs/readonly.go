@@ -84,7 +84,8 @@ func checkReadOnlyMounts(c *harness.Ctx, v *harness.Volume, sums image.Tree) {
 	}
 }
 
-// checkTrim deletes a large file with TRIM refused, then allowed, and looks at what reaches the disk.
+// checkTrim deletes a large file, first with TRIM disabled and then with it enabled, and checks
+// what reaches the disk.
 func checkTrim(c *harness.Ctx, v *harness.Volume, sums image.Tree) {
 	for _, allow := range []bool{false, true} {
 		diskNum := c.Attach("f9", v.Image, harness.DiskOpts{NVMe: true})
@@ -115,15 +116,16 @@ func checkTrim(c *harness.Ctx, v *harness.Volume, sums image.Tree) {
 		if !allow {
 			c.Expect(trims == 0, "passed %d TRIM requests down while discards disallowed", trims)
 			c.Expect(unmaps == 0 && zeros <= 0, "TRIM reached disk while discards disallowed")
-		} else if c.FS.Caps().Trim { // (others don't TRIM what is deleted)
+		} else if c.FS.Caps().Trim { // the others don't do a TRIM for deleted files
 			c.Expect(trims > 0, "discards allowed but 0 TRIM requests passed down")
 			c.Expect(zeros >= 64*MiB/4096/2, "deleted file blocks were not discarded (%d more zero blocks)", zeros)
 		}
 	}
 }
 
-// deleteAndCount writes 64 MiB, deletes them and waits for the TRIM: how many unmaps reached the disk, how many
-// blocks were zero before the delete, and how many requests WinLUKS passed down.
+// deleteAndCount writes 64 MiB, deletes them and waits for the TRIM. It returns how many unmaps
+// have reached the disk, how many blocks were zero before the deletion, and how many requests
+// WinLUKS has passed on.
 func deleteAndCount(c *harness.Ctx, v *harness.Volume, allow bool) (unmaps, zerosBefore int64, trims int) {
 	before, err := c.VM.ReadBlockStats("f9")
 
@@ -152,7 +154,7 @@ $f.Close()
 
 		return trims > 0
 	}) {
-		time.Sleep(10 * time.Second) // for the rest of them
+		time.Sleep(10 * time.Second) // wait for any others
 
 		trims = luks.ParseTrimCount(c.ReadStatus())
 	}

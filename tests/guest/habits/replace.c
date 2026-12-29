@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Files that are replaced, overwritten or deleted.
+// Checks for replacing, overwriting and deleting files.
 
 #include "habits.h"
 
 #define NT_LINKS 46
 #define NT_LINK_IDS 62
 
-// A program's open file isn't replaced under it, unless it allowed that (FILE_SHARE_DELETE)
+// A file that a program has open can't be replaced, unless it has allowed this (FILE_SHARE_DELETE).
 void check_replace_an_open_file(void) {
     HANDLE h, user;
 
@@ -52,7 +52,7 @@ void check_replace_an_open_file(void) {
         report("the new file isn't there");
 }
 
-// What rm -r, git and package managers use for read-only files.
+// This is how rm -r, git and package managers delete read-only files.
 void check_delete_read_only(void) {
     DWORD flags = DISPOSE_DELETE | DISPOSE_POSIX | DISPOSE_IGNORE_READONLY;
     HANDLE h;
@@ -74,7 +74,8 @@ void check_delete_read_only(void) {
         report("it is still there");
 }
 
-// A file can become a hidden one when it is overwritten; a hidden one isn't overwritten by accident.
+// Overwriting a file can make it hidden, but you can't accidentally overwrite one that's already
+// hidden.
 void check_overwrite_hidden(void) {
     HANDLE h;
 
@@ -95,7 +96,8 @@ void check_overwrite_hidden(void) {
     }
 }
 
-// Windows sets these two itself: from a caller they mean nothing, and a plain file must stay readable.
+// Windows sets these two attributes itself, so callers can't. The file has to stay a normal one
+// that's readable.
 void check_attributes_of_others(void) {
     FILE_BASIC_INFO b = { .FileAttributes = FILE_ATTRIBUTE_ARCHIVE | FILE_ATTRIBUTE_REPARSE_POINT |
                           FILE_ATTRIBUTE_SPARSE_FILE };
@@ -119,7 +121,8 @@ void check_attributes_of_others(void) {
         report("its data is gone");
 }
 
-// What a file held before someone emptied it doesn't come back when it grows, also not from the cache.
+// After a file has been truncated and extended again, its old contents mustn't reappear, including
+// from the cache.
 void check_emptied_while_open(void) {
     HANDLE h = open_file(L"emptied", GENERIC_READ | GENERIC_WRITE, SHARE_ALL, CREATE_ALWAYS, 0), other;
     OVERLAPPED at = { .Offset = 60 * 4096 };
@@ -146,7 +149,7 @@ typedef struct {
     const wchar_t* name;
 } name_request;
 
-// names: how many the file had; the second one stays.
+// names is the number of names that the file had, of which the second one remains.
 static void check_new_name(const name_request* request, int names) {
     HANDLE h = open_file(L"deleted", GENERIC_READ | GENERIC_WRITE | DELETE, SHARE_ALL, OPEN_EXISTING, 0);
     IO_STATUS_BLOCK iosb;
@@ -156,13 +159,13 @@ static void check_new_name(const name_request* request, int names) {
     if (!DeleteFileW(get_path(L"deleted")))
         report("deleting it: error %lu", GetLastError());
 
-    // (the answer may be anything)
+    // it doesn't matter whether this succeeds
     NtQueryInformationFile(h, &iosb, out, sizeof(out), NT_LINKS);
     NtQueryInformationFile(h, &iosb, out, sizeof(out), NT_LINK_IDS);
 
     status = set_name(h, request->class, request->name, false);
 
-    // with a name left it's still a file, so it can have one more
+    // it still has a name, so it can be given another one
     if (request->class == NT_LINK && names == 2) {
         if (status < 0)
             report("%s of a deleted file with another name: %08lx", request->what, status);
@@ -178,7 +181,7 @@ static void check_new_name(const name_request* request, int names) {
         report("the file is still there after %s", request->what);
 }
 
-// A handle to a file that somebody else has deleted: nothing gives it a name again.
+// A file that somebody else has deleted can't get a name again, whatever you do with your handle.
 void check_deleted_file(void) {
     static const name_request requests[] = {
         { "rename in its folder", NT_RENAME, L"came back" },
@@ -199,7 +202,7 @@ void check_deleted_file(void) {
         if (!CreateHardLinkW(get_path(L"its other name"), get_path(L"deleted"), NULL)) {
             DeleteFileW(get_path(L"deleted"));
 
-            return; // there are no links here
+            return; // there are no hard links here
         }
 
         check_new_name(&requests[i], 2);
@@ -211,7 +214,7 @@ void check_deleted_file(void) {
     }
 }
 
-// A file is there until its last handle is closed, whichever of its names that is by.
+// A file exists until its last handle is closed, whichever of its names this was opened with.
 void check_deleted_by_both_names(void) {
     HANDLE one, two;
 
@@ -220,7 +223,7 @@ void check_deleted_by_both_names(void) {
     if (!CreateHardLinkW(get_path(L"two names"), get_path(L"one name"), NULL)) {
         DeleteFileW(get_path(L"one name"));
 
-        return; // there are no links here
+        return; // there are no hard links here
     }
 
     one = open_file(L"one name", GENERIC_READ | GENERIC_WRITE, SHARE_ALL, OPEN_EXISTING, 0);
@@ -283,16 +286,17 @@ static bool make_two_names(void) {
     return CreateHardLinkW(get_path(L"two names"), get_path(L"one name"), NULL);
 }
 
-// It's a name that is deleted, not the file: the others can be opened meanwhile, and be deleted, too.
+// Deleting only applies to a name rather than the file. The other names can still be opened, and
+// deleted as well.
 void check_one_name_deleted(void) {
     for (way how = DELETE_THE_OLD_WAY; how <= DELETE_AT_ONCE; how++) {
         HANDLE one, two;
         FILE_STANDARD_INFO info = { 0 };
 
         if (!make_two_names())
-            return; // there are no links here
+            return; // there are no hard links here
 
-        // One goes while the other is open.
+        // Delete one name while the other is open.
         two = open_file(L"two names", GENERIC_READ, SHARE_ALL, OPEN_EXISTING, 0);
         one = open_to_delete(L"one name", how);
 
@@ -317,7 +321,7 @@ void check_one_name_deleted(void) {
         if (exists(L"one name") || !has_content(L"two names", "still here"))
             report("%s: deleting one name left %d and %d", ways[how], exists(L"one name"), exists(L"two names"));
 
-        // Both go, each by a handle of its own.
+        // Delete both, each with its own handle.
         for (way other = DELETE_THE_OLD_WAY; other <= DELETE_AT_ONCE; other++) {
             if (!make_two_names())
                 return;
@@ -338,14 +342,14 @@ void check_one_name_deleted(void) {
     DeleteFileW(get_path(L"two names"));
 }
 
-// Who has a file open to delete it by one name doesn't take what was written from its other name, if the first one is
-// somebody else's by then.
+// Somebody has a file open for deleting one of its names, and by then this name belongs to another
+// file. Data written using the file's other name mustn't get lost.
 void check_replaced_before_deleted(void) {
     for (way how = DELETE_THE_OLD_WAY; how <= DELETE_AT_ONCE; how++) {
         HANDLE h, usurper;
 
         if (!make_two_names())
-            return; // there are no links here
+            return; // there are no hard links here
 
         make_file(L"usurper", "another");
 
@@ -394,7 +398,8 @@ static HANDLE open_by_id(const wchar_t* name) {
     return by_id;
 }
 
-// The file's only name is deleted by one handle, while another is open that doesn't have the name.
+// Deletes the only name of the file using one handle, while there's another one which was opened in
+// a different way.
 void check_only_name_deleted(void) {
     enum { BY_ID, BY_A_NAME_THAT_IS_GONE, BY_THE_NAME, KINDS };
     static const char* const kinds[] = { "by its ID", "by a name that's gone", "by the name" };
@@ -406,7 +411,7 @@ void check_only_name_deleted(void) {
             DWORD error;
 
             if (!make_two_names())
-                return; // there are no links here
+                return; // there are no hard links here
 
             other = kind == BY_ID ? open_by_id(L"one name")
                                   : open_file(kind == BY_THE_NAME ? L"one name" : L"two names", GENERIC_READ, SHARE_ALL,
@@ -420,7 +425,8 @@ void check_only_name_deleted(void) {
             error = h == INVALID_HANDLE_VALUE ? GetLastError() : 0;
             GetFileInformationByHandleEx(other, FileStandardInfo, &info, sizeof(info));
 
-            // a name is there as long as a handle by it is, and the file's last one as long as one by its ID
+            // A name exists for as long as there are handles that were opened with it. For the
+            // file's last name, this also includes handles opened by ID.
             if (error != (kind != BY_A_NAME_THAT_IS_GONE && how != DELETE_AT_ONCE ? ERROR_ACCESS_DENIED : ERROR_FILE_NOT_FOUND))
                 report("open %s, deleted %s: opening the name: error %lu", kinds[kind], ways[how], error);
 
@@ -439,7 +445,8 @@ void check_only_name_deleted(void) {
     }
 }
 
-// A link that replaces a name of the same file changes nothing, also when the name the file was opened by is gone.
+// Replacing a name with a link to the same file doesn't change anything, even if the file was
+// opened with a name that's now gone.
 void check_link_over_its_own_name(void) {
     for (int gone = 0; gone < 2; gone++) {
         BY_HANDLE_FILE_INFORMATION info = { 0 };
@@ -451,7 +458,7 @@ void check_link_over_its_own_name(void) {
         if (!CreateHardLinkW(get_path(L"replaced"), get_path(L"opened by"), NULL)) {
             DeleteFileW(get_path(L"opened by"));
 
-            return; // there are no links here
+            return; // there are no hard links here
         }
 
         h = open_file(L"opened by", GENERIC_READ | DELETE, SHARE_ALL, OPEN_EXISTING, 0);
@@ -477,7 +484,8 @@ void check_link_over_its_own_name(void) {
     }
 }
 
-// Who has a file open and lets nobody write to it keeps its contents, also from those who empty it as they open it.
+// If you've opened a file without allowing others to write to it, they can't truncate it either by
+// opening it.
 void check_emptied_against_the_sharing(void) {
     static const DWORD how[] = { CREATE_ALWAYS, TRUNCATE_EXISTING };
     HANDLE user, h;
@@ -501,7 +509,8 @@ void check_emptied_against_the_sharing(void) {
 
     CloseHandle(user);
 
-    // whoever has emptied it counts with the access that they asked for: others may write then
+    // if you've opened the file by truncating it, only the access that you asked for counts, so
+    // others can write to it
     user = open_file(L"being read", GENERIC_READ, SHARE_ALL, CREATE_ALWAYS, 0);
     h = CreateFileW(get_path(L"being read"), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
 
@@ -513,8 +522,8 @@ void check_emptied_against_the_sharing(void) {
     CloseHandle(user);
 }
 
-// Until its last handle is closed a deleted file has its name. Programs that make a new one try again on "access denied",
-// but not if they're told that the file exists.
+// A deleted file keeps its name until its last handle is closed. If creating a new file fails with
+// "access denied" programs try again, but they don't if they're told that the file exists.
 void check_new_file_named_as_a_deleted_one(void) {
     FILE_DISPOSITION_INFO gone = { .DeleteFile = TRUE };
     HANDLE user, h;
@@ -547,7 +556,8 @@ static NTSTATUS dispose(HANDLE h, ULONG flags) {
     return NtSetInformationFile(h, &iosb, &flags, sizeof(flags), NT_DISPOSITION_EX);
 }
 
-// A deletion can be taken back until the handle is closed. After that the others are told that the file is gone.
+// You can undo a deletion until you close the handle. After that, others are told that the file has
+// been deleted.
 void check_deletion_taken_back(void) {
     HANDLE other, h;
     NTSTATUS status;
@@ -585,7 +595,7 @@ void check_deletion_taken_back(void) {
         report("a new file of its name was deleted with it");
 }
 
-// Programs tell by the error whether a folder is in the way.
+// Programs rely on the error to tell whether there's a directory with this name.
 void check_new_file_named_as_a_folder(void) {
     HANDLE h;
 
@@ -602,7 +612,8 @@ void check_new_file_named_as_a_folder(void) {
     RemoveDirectoryW(get_path(L"a folder"));
 }
 
-// It can't be kept when its file is deleted, but whoever tries isn't told.
+// A file's stream can't be kept if the file gets deleted, but trying to do so doesn't return an
+// error.
 void check_stream_of_a_file_that_goes(void) {
     HANDLE file, stream;
     NTSTATUS status;

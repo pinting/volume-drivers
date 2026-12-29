@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// The handles that other programs hold on files of a volume.
+// Counts the handles that other programs have for files on a volume.
 
 #include "fsx.h"
 
@@ -70,7 +70,7 @@ static handle_list* list_handles(void) {
     }
 }
 
-// Finds a file handle of our own in the list: that tells which object type index means "File".
+// Finds the object type index for files, by looking for a file handle of our own in the list.
 static USHORT find_file_type(const handle_list* list, HANDLE own) {
     for (ULONG_PTR i = 0; i < list->NumberOfHandles; i++) {
         const handle_entry* entry = &list->Handles[i];
@@ -93,8 +93,8 @@ static DWORD WINAPI ask_for_path(void* p) {
     return 0;
 }
 
-// GetFinalPathNameByHandle can block on some handles (synchronous pipes): it's asked in a thread. One that is stuck
-// stays so, with its query and its handle.
+// GetFinalPathNameByHandle can block for some handles, such as synchronous pipes, so we call it on
+// another thread. If this gets stuck we abandon it, along with its request and handle.
 static bool is_on_volume(HANDLE h, const wchar_t* prefix, DWORD process) {
     path_query* q = calloc(1, sizeof(*q));
     HANDLE thread;
@@ -169,7 +169,7 @@ int run_handles(int argc, wchar_t** argv) {
         count += count_handles(list, processes[i], file_type, prefix);
 
     printf("HANDLES %u\n", count);
-    TerminateProcess(GetCurrentProcess(), 0); // (it doesn't wait for a stuck thread)
+    TerminateProcess(GetCurrentProcess(), 0); // don't wait for threads that are stuck
 
     return 0;
 }

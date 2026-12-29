@@ -16,12 +16,13 @@ import (
 
 var chkdskCodeRE = regexp.MustCompile(`CHKDSK_RC=(\d+)`)
 
-// Format formats letter: with the active file system.
+// Format formats a volume with the current filesystem.
 func (c *Ctx) Format(letter, label string) {
 	c.Must(enc.FormatVolume(c.Guest, letter, c.FS, label), "formatting %s:", letter)
 }
 
-// Chkdsk has chkdsk look for errors on letter: without fixing any. There's none for file systems of our own drivers.
+// Chkdsk runs chkdsk on a volume without fixing any errors. There's no chkdsk for our own drivers'
+// filesystems.
 func (c *Ctx) Chkdsk(letter string) (bool, string) {
 	if c.FS != nil && c.FS.Caps().HostOnly {
 		return true, "chkdsk does not support " + c.FS.Windows()
@@ -47,14 +48,14 @@ func (c *Ctx) Chkdsk(letter string) (bool, string) {
 	return tolerated, out
 }
 
-// ExpectChkdsk asserts that read-only chkdsk finds no problems on letter:.
+// ExpectChkdsk fails the test if chkdsk finds any problems on a volume.
 func (c *Ctx) ExpectChkdsk(letter string) {
 	ok, out := c.Chkdsk(letter)
 
 	c.Expect(ok, "chkdsk %s: reported problems:\n%s", letter, report.Tail(out, 3000))
 }
 
-// HostCheckFS verifies a plaintext file system image on the host with FS.Check.
+// HostCheckFS checks a plaintext filesystem image on the host using FS.Check.
 func (c *Ctx) HostCheckFS(img, what string) {
 	ok, out, err := c.FS.Check(img)
 
@@ -62,7 +63,7 @@ func (c *Ctx) HostCheckFS(img, what string) {
 	c.Expect(ok, "%s: host %s check reported problems:\n%s", what, c.FS.Windows(), report.Tail(out, 2000))
 }
 
-// HostReadFS reads all files from a plaintext file system image on the host.
+// HostReadFS reads all files from a plaintext filesystem image on the host.
 func (c *Ctx) HostReadFS(img string) image.Tree {
 	t, err := c.FS.ReadFiles(img, c.Work)
 
@@ -71,7 +72,7 @@ func (c *Ctx) HostReadFS(img string) image.Tree {
 	return t
 }
 
-// removeProgress leaves out what chkdsk prints over and over while it works.
+// removeProgress removes the progress messages that chkdsk prints repeatedly.
 func removeProgress(out string) string {
 	var lines []string
 

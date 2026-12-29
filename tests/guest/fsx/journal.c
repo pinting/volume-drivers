@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Durable operations and a log of them, for power cuts.
+// Does durable operations and logs them, for tests that cut the power.
 
 #include "fsx.h"
 
-// The schedule must match journalSchedule() in tests/internal/common/pattern.
+// The schedule has to match journalSchedule() in tests/internal/common/pattern.
 #define NEW_FILE_STREAM(k) (1000000ULL + (k))
 #define SIZE_STREAM(k) (2000000ULL + (k))
 #define OVERWRITE_STREAM(k) (3000000ULL + (k))
@@ -14,12 +14,12 @@
 typedef struct {
     const wchar_t* dir;
     uint64_t seed;
-    bool through; // write-through handles instead of FlushFileBuffers
+    bool through; // use write-through handles rather than FlushFileBuffers
     HANDLE log;
     uint8_t* buf;
 } journal;
 
-// Some are as small as most files are, which may be stored within the metadata.
+// Some files are small, as most files are, and can be stored in the metadata.
 static uint64_t choose_size(const journal* j, uint64_t k) {
     uint64_t max = k % 7 == 0 ? 3u << 20 : k % 7 % 3 == 2 ? 5000 : 200u << 10;
 
@@ -39,7 +39,7 @@ static void acknowledge(const journal* j, const char* op, uint64_t k) {
         die("ack");
 }
 
-// Opens file k; INVALID_HANDLE_VALUE if that fails.
+// Opens file k. Returns INVALID_HANDLE_VALUE on failure.
 static HANDLE open_numbered(const journal* j, uint64_t k, DWORD access, DWORD disposition, wchar_t* path) {
     swprintf(path, MAX_PATH, L"%ls\\f%06llu.bin", j->dir, (unsigned long long)k);
 
@@ -88,7 +88,7 @@ static void overwrite_file(const journal* j, uint64_t k) {
     wchar_t path[MAX_PATH];
     HANDLE h = open_numbered(j, older, GENERIC_WRITE, OPEN_EXISTING, path);
 
-    // deleted or cut off meanwhile: still a valid no-op as far as the schedule goes
+    // the file has been deleted or truncated since, in which case the schedule does nothing
     if (h == INVALID_HANDLE_VALUE)
         return;
 
@@ -146,7 +146,7 @@ static void delete_file(const journal* j, uint64_t k) {
     if (h == INVALID_HANDLE_VALUE)
         die("open for delete");
 
-    // (DeleteFile's own handle isn't a write-through one)
+    // the handle that DeleteFile uses isn't write-through
     if (j->through && !SetFileInformationByHandle(h, FileDispositionInfo, &disposition, sizeof(disposition)))
         die("delete");
 

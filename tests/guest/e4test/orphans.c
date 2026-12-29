@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Files that are deleted while they are open (test E9).
+// Tests deleting files while they're open (test E9).
 
 #include "e4test.h"
 
-// A file with two handles: one to delete it by, one that goes on.
+// A file with two handles, of which one is for deleting it and the other stays open.
 typedef struct {
     HANDLE deleter, other;
     uint8_t* content;
@@ -29,7 +29,7 @@ static void close_held(held_file* f) {
     free(f->content);
 }
 
-// The name goes at once.
+// Deletes the file so that the name disappears immediately.
 static void delete_as_posix(HANDLE h) {
     ULONG flags = 0x01 | 0x02; // FILE_DISPOSITION_DELETE and _POSIX_SEMANTICS
     IO_STATUS_BLOCK iosb;
@@ -40,7 +40,7 @@ static void delete_as_posix(HANDLE h) {
     CloseHandle(h);
 }
 
-// Until its last handle is closed the file can't be opened, but it's there.
+// Checks that the file still exists but can't be opened until its last handle is closed.
 static void check_delete_on_close(const wchar_t* path) {
     FILE_DISPOSITION_INFO disposition = { .DeleteFile = TRUE };
     held_file f = hold_file(path, 1 << 20, 333);
@@ -53,7 +53,8 @@ static void check_delete_on_close(const wchar_t* path) {
 
     h = CreateFileW(path, GENERIC_READ, SHARE_ALL, NULL, OPEN_EXISTING, 0, NULL);
 
-    if (h != INVALID_HANDLE_VALUE || GetLastError() != ERROR_ACCESS_DENIED) // (of STATUS_DELETE_PENDING)
+    // this is what STATUS_DELETE_PENDING gets converted to
+    if (h != INVALID_HANDLE_VALUE || GetLastError() != ERROR_ACCESS_DENIED)
         fail("opening a delete-pending file: win32=%lu", h == INVALID_HANDLE_VALUE ? GetLastError() : 0);
 
     expect_at(f.other, 0, f.content, f.size, "doc.bin while its deletion is pending");
@@ -63,7 +64,8 @@ static void check_delete_on_close(const wchar_t* path) {
         fail("doc.bin still exists");
 }
 
-// The name can be used again at once, and the handle that is left has the old file.
+// Checks that the name can be reused immediately, and that the remaining handle still refers to the
+// old file.
 static void check_posix_delete(const wchar_t* path) {
     held_file f = hold_file(path, 1 << 20, 333);
 

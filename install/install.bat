@@ -2,7 +2,7 @@
 rem SPDX-License-Identifier: LGPL-2.1-or-later
 rem Copyright (C) 2026 Denes Tornyi
 rem
-rem Runs the install.bat of the drivers in the folders next to this script.
+rem Runs the install.bat of each driver in the directories next to this script.
 setlocal EnableExtensions DisableDelayedExpansion
 
 set "SELF_BAT=%~f0"
@@ -76,7 +76,7 @@ if errorlevel 1 (
 
 call :install
 set "RC=%errorlevel%"
-rem the window that UAC opened closes at the end
+rem the window opened by UAC closes when we exit
 if defined ELEVATED pause
 exit /b %RC%
 
@@ -88,7 +88,7 @@ set "PARAMS=HKLM\SYSTEM\CurrentControlSet\Services\winext4\Parameters"
 set "SERVICE=HKLM\SYSTEM\CurrentControlSet\Services\btrfs"
 set "WINLUKS=HKLM\SYSTEM\CurrentControlSet\Services\winluks\Parameters"
 
-rem what Enter means: what is set already
+rem use the current settings as the defaults
 set "DEFAULT_UID=0"
 set /a "DEFAULT_FILE_MODE=0644, DEFAULT_DIR_MODE=0755"
 set "DEFAULT_REMOVABLE=0"
@@ -142,7 +142,7 @@ exit /b
 call "%SRC_DIR%btrfs\install.bat" --uid %LINUX_UID% --file-mode %FILE_MODE% --dir-mode %DIR_MODE% %REMOVABLE_FLAG% --sid %USER_SID%
 exit /b
 
-rem Asks for LINUX_UID; %1 is what Enter means.
+rem Asks for LINUX_UID. %1 is the default.
 :ask_uid
 if not defined LINUX_UID (
     echo Files created on %~2 will belong to a Linux user, with permissions as on Linux.
@@ -157,7 +157,7 @@ if errorlevel 1 (
 )
 exit /b 0
 
-rem Asks for %1, the permissions of new %3, in octal as chmod takes them; %2 is what Enter means.
+rem Asks for %1, the permissions of new %3 in octal as for chmod. %2 is the default.
 :ask_mode
 set /a "MODE=((%~2>>6)&7)*100+((%~2>>3)&7)*10+(%~2&7)"
 set "MODE=00%MODE%"
@@ -174,7 +174,7 @@ if errorlevel 1 (
 )
 exit /b 0
 
-rem Sets ALLOW_REMOVABLE to 1 or 0; %1 is what Enter means.
+rem Sets ALLOW_REMOVABLE to 1 or 0. %1 is the default.
 :ask_removable
 if defined ALLOW_REMOVABLE exit /b 0
 set "ALLOW_REMOVABLE=%~1"
@@ -187,7 +187,7 @@ set ANSWER | findstr /I /R /X /C:"ANSWER=y" /C:"ANSWER=yes" >nul && set "ALLOW_R
 set ANSWER | findstr /I /R /X /C:"ANSWER=n" /C:"ANSWER=no" >nul && set "ALLOW_REMOVABLE=0"
 exit /b 0
 
-rem Sets %1 to the number %3 of the registry key %2, if there is one.
+rem Sets %1 to the number in value %3 of the registry key %2, if it exists.
 :reg_dword
 for /f "tokens=3" %%V in ('reg query "%~2" /v "%~3" 2^>nul ^| findstr /C:"REG_DWORD"') do set /a "%~1=%%V"
 exit /b 0

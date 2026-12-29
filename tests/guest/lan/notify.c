@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Change notifications through the share.
+// Checks change notifications through the share.
 
 #include "lan.h"
 
-// Makes a file on one side, and returns after how many milliseconds the other one was told.
+// Creates a file on one side, and returns the time in ms until the other side was notified.
 static ULONGLONG wait_for_new_file(int watched, int round) {
     wchar_t path[MAX_PATH];
     HANDLE watch = FindFirstChangeNotificationW(dirs[watched], TRUE, FILE_NOTIFY_CHANGE_FILE_NAME), h;
@@ -45,7 +45,7 @@ static ULONGLONG wait_for_new_file(int watched, int round) {
 int run_notify(void) {
     ULONGLONG latest = 0;
 
-    // watched through the share, changed locally, and the other way round
+    // watch the share while making changes locally, and the other way round
     for (int i = 0; i < 20; i++) {
         ULONGLONG waited = wait_for_new_file(!(i & 1), i);
 

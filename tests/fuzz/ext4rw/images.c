@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// The seed images, and the damage done to them.
+// Loading and damaging the seed images.
 
 #include <dirent.h>
 #include <stdio.h>
@@ -15,7 +15,7 @@
 typedef struct {
     uint8_t* data;
     size_t size;
-    uint32_t* words; // offsets of the words of its metadata
+    uint32_t* words; // offsets of the words in its metadata
     unsigned word_count;
 } seed_image;
 
@@ -34,7 +34,8 @@ static uint32_t read_word(const uint8_t* p) {
     return word;
 }
 
-// Finds what isn't zero, or is next to it, but not the long runs of 0xFF of the bitmaps.
+// Finds the words that aren't zero or are next to one that isn't. This leaves out the long runs of
+// 0xFF in bitmaps.
 static void find_words(seed_image* image) {
     image->words = malloc(image->size + 16);
 
@@ -112,7 +113,8 @@ size_t copy_image(unsigned number, uint8_t* out) {
     return image->size;
 }
 
-// Damages up to 4 bytes. The input: where (2 bytes), how (1), a value (4).
+// Changes up to 4 bytes. The input contains the location (2 bytes), the type of change (1 byte) and
+// a value (4 bytes).
 void patch_image(unsigned number, uint8_t* out, const uint8_t* input) {
     static const uint32_t odd[] = {
         0, 1, 0xFFFFFFFF, 0x7FFFFFFF, 0x80000000, 0xFFFF, 0x8000, 0x7FFF, 0xFF, 0x80, 2, 8, 11, 0x10000, 1024, 4096,
@@ -122,7 +124,7 @@ void patch_image(unsigned number, uint8_t* out, const uint8_t* input) {
     uint32_t value = read_word(input + 3), offset;
     unsigned size = 1u << (how & 3);
 
-    // the superblock gets an eighth of the patches, the first descriptors a sixteenth
+    // one in 8 patches goes to the superblock, and one in 16 to the first group descriptors
     if (where < 0x2000)
         offset = 1024 + where % 1024;
     else if (where < 0x3000)
@@ -133,7 +135,7 @@ void patch_image(unsigned number, uint8_t* out, const uint8_t* input) {
     if (how & 4)
         value = odd[value % COUNT(odd)];
 
-    // a word from somewhere else
+    // copy a word from somewhere else
     if (size == 8) {
         size = 4;
         value = read_word(out + image->words[value % image->word_count]);

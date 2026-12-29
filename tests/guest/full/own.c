@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// The file that has its space before the disk gets full.
+// The file that gets allocated before the disk is full.
 
 #include "full.h"
 
@@ -27,7 +27,7 @@ void create_own(void) {
         fail("a file that has its space: error %lu", GetLastError());
 }
 
-// Writes one page in so many, others in each round.
+// Writes some of the pages, with different ones in each round.
 void write_own(uint8_t* buf, int round, int rounds) {
     for (int i = 2 * round + 1; i < PAGES && !failed; i += 2 * rounds) {
         OVERLAPPED at = { .Offset = i * ALIGN };

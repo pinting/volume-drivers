@@ -14,8 +14,9 @@ const (
 	mbrExtendedLBA = 0x0F
 )
 
-// CreateMBRDisk makes an MBR disk image: partitions from 1 MiB on, each 1 MiB aligned, their
-// LBAs in units of sector bytes; returns the partitions' byte offsets.
+// CreateMBRDisk creates a disk image with an MBR. The partitions start at 1 MiB and are aligned to
+// 1 MiB, and the LBAs are in units of sector bytes. It returns the offsets of the partitions in
+// bytes.
 func CreateMBRDisk(path string, parts []Part, size int64, sector int) ([]int64, error) {
 	if err := CreateSparse(path, size); err != nil {
 		return nil, err
@@ -40,9 +41,9 @@ func CreateMBRDisk(path string, parts []Part, size int64, sector int) ([]int64, 
 	return offsets, WriteAt(path, 0, mbr)
 }
 
-// CreateLogicalDisk makes an MBR disk image whose partitions are logical partitions in an
-// extended partition (the first primary entry), each preceded by its EBR one
-// MiB before it; returns the partitions' byte offsets. Windows numbers them from 1.
+// CreateLogicalDisk creates a disk image with an MBR, whose first primary entry is an extended
+// partition containing logical ones. Each of these has its EBR 1 MiB before it. It returns the
+// offsets of the partitions in bytes. Windows numbers these from 1.
 func CreateLogicalDisk(path string, parts []Part, size int64, sector int) ([]int64, error) {
 	if err := CreateSparse(path, size); err != nil {
 		return nil, err
@@ -77,7 +78,8 @@ func CreateLogicalDisk(path string, parts []Part, size int64, sector int) ([]int
 	return offsets, WriteAt(path, 0, mbr)
 }
 
-// FindMBRPartition returns the byte offset and length of MBR partition n (1-based) of a disk image.
+// FindMBRPartition returns the offset and length in bytes of an MBR partition, with n starting from
+// 1.
 func FindMBRPartition(path string, n, sector int) (int64, int64, error) {
 	mbr, err := ReadAt(path, 0, 512)
 
@@ -99,8 +101,8 @@ func FindMBRPartition(path string, n, sector int) (int64, int64, error) {
 	return int64(lba) * int64(sector), int64(count) * int64(sector), nil
 }
 
-// writeEBR writes the table before logical partition i: the partition, relative to the table, and the next one with
-// its table, relative to the extended partition.
+// writeEBR writes the table before logical partition i. It has two entries: the partition itself,
+// relative to the table, and the table of the next one, relative to the extended partition.
 func writeEBR(path string, parts []Part, offsets []int64, i int, extended, sector int64) error {
 	table := createTable()
 	at := offsets[i] - MiB
@@ -123,7 +125,7 @@ func createMBR() []byte {
 	return mbr
 }
 
-// createTable returns an MBR or EBR without partitions.
+// createTable returns an MBR or EBR without any partitions.
 func createTable() []byte {
 	table := make([]byte, 512)
 	table[510], table[511] = 0x55, 0xaa
@@ -131,11 +133,11 @@ func createTable() []byte {
 	return table
 }
 
-// putEntry fills in entry i of a partition table: count sectors from lba on.
+// putEntry sets entry i of a partition table to count sectors starting at lba.
 func putEntry(table []byte, i int, typ byte, lba, count int64) {
 	entry := table[446+16*i:]
 
-	copy(entry[1:4], []byte{0xfe, 0xff, 0xff}) // (the CHS addresses: none)
+	copy(entry[1:4], []byte{0xfe, 0xff, 0xff}) // there are no CHS addresses
 
 	entry[4] = typ
 

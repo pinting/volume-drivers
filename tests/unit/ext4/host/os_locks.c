@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// The core's locks. They aren't recursive (e4_os.h): a thread that takes one again, or releases one it doesn't hold,
-// stops the program with a message at once.
+// Locks for the core. These aren't recursive, see e4_os.h. If a thread acquires a lock that it
+// already holds, or releases one that it doesn't hold, the program prints a message and exits
+// immediately.
 
 #include <pthread.h>
 #include <stdio.h>
@@ -11,13 +12,14 @@
 #include "e4.h"
 #include "os_host.h"
 
-// (a pthread rwlock answers a recursive acquisition with EDEADLK, after which the unlocks corrupt it)
+// pthread's rwlock returns EDEADLK for a recursive acquisition, and the unlocks after this would
+// corrupt it
 struct e4_lock {
     pthread_mutex_t mutex;
     pthread_cond_t changed;
-    pthread_t owner; // while it is held exclusively
+    pthread_t owner; // only valid while it's held exclusively
     bool exclusive;
-    unsigned shared; // holders
+    unsigned shared; // number of shared holders
 };
 
 struct e4_mutex {

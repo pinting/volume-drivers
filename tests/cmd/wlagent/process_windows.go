@@ -10,19 +10,19 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// process is a process with everything it started.
+// process is a process along with all of its children.
 type process struct {
 	pid    int
 	handle windows.Handle
 	job    windows.Handle
 	who    *account
-	stdin  *os.File // nil if it has none; so are the others
+	stdin  *os.File // these are nil if not connected
 	stdout *os.File
 	stderr *os.File
 }
 
-// start starts a command line as who, which the process owns from then on. piped: with its standard
-// input and output connected to it.
+// start runs a command as the given user, whose account then belongs to the process. If piped is
+// set, we get connected to its standard input and output.
 func start(who *account, command string, env []string, desktop, piped bool) (*process, error) {
 	p := &process{who: who}
 
@@ -100,7 +100,8 @@ func (p *process) create(command string, env []string, desktop, piped bool) erro
 	return nil
 }
 
-// connect makes the pipes of the standard input and output. It returns the process' ends, also with an error.
+// connect creates pipes for standard input and output. It returns the handles for the process, even
+// if there's an error.
 func (p *process) connect(info *windows.StartupInfoEx, attrs *windows.ProcThreadAttributeListContainer) ([]*os.File, error) {
 	var theirs []*os.File
 	var handles []windows.Handle
@@ -131,7 +132,8 @@ func (p *process) connect(info *windows.StartupInfoEx, attrs *windows.ProcThread
 	info.StdInput, info.StdOutput, info.StdErr = handles[0], handles[1], handles[2]
 	info.Flags |= windows.STARTF_USESTDHANDLES
 
-	// (only these: another process that is started at the same moment mustn't get them)
+	// only inherit these, as otherwise another process that's being started at the same time might get
+	// them too
 	return theirs, attrs.Update(windows.PROC_THREAD_ATTRIBUTE_HANDLE_LIST, unsafe.Pointer(&handles[0]),
 		uintptr(len(handles))*unsafe.Sizeof(handles[0]))
 }
@@ -167,7 +169,8 @@ func (p *process) feed(input []byte) {
 	p.stdin.Close()
 }
 
-// wait waits until the process has ended. It returns whether it has, and only then the exit code.
+// wait waits for the process to end, and returns whether it has. The exit code is only valid in
+// that case.
 func (p *process) wait(milliseconds uint32) (bool, int) {
 	event, err := windows.WaitForSingleObject(p.handle, milliseconds)
 
@@ -181,12 +184,12 @@ func (p *process) wait(milliseconds uint32) (bool, int) {
 	return true, int(int32(code))
 }
 
-// kill ends the process and all that it started.
+// kill ends the process and all of its children.
 func (p *process) kill() {
 	_ = windows.TerminateJobObject(p.job, 1)
 }
 
-// close lets go of the process; it goes on if it hasn't ended.
+// close closes our handles. If the process hasn't ended yet it carries on.
 func (p *process) close() {
 	closeAll([]*os.File{p.stdin, p.stdout, p.stderr})
 

@@ -26,7 +26,8 @@ const manyLinks = 220
 
 var longLinkName = strings.Repeat("a long name ", 9)
 
-// (all of this is one commit: the files that follow have higher inode numbers than the one with the links)
+// all of this is done in a single commit, so the files created afterwards have higher inode numbers
+// than the one with the links
 const makeLinksScript = `
 $ErrorActionPreference = 'Stop'
 Add-Type -Namespace W -Name K -MemberDefinition @'
@@ -39,7 +40,8 @@ for ($i = 0; $i -lt {{n}}; $i++) {
 mkdir {{l}}:\after | Out-Null
 foreach ($i in 0..99) { [IO.File]::WriteAllText("{{l}}:\after\f$i.txt", "file $i") }`
 
-// deleteLinksScript deletes most of them again, in no order, with other files made in the same commit.
+// deleteLinksScript deletes most of the links again in a random order, while creating other files
+// in the same commit.
 const deleteLinksScript = `
 $ErrorActionPreference = 'Stop'
 for ($i = 0; $i -lt {{n}}; $i++) {

@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-// treeBlock is a block of metadata, and where its copies are in the file system.
+// treeBlock is a metadata block, along with the location of its copies in the filesystem.
 type treeBlock struct {
 	data   []byte
 	places []int64
@@ -28,7 +28,8 @@ func (t *treeBlock) getGeneration() uint64 {
 	return binary.LittleEndian.Uint64(t.data[80:])
 }
 
-// findTreeBlocks finds the metadata that is in use (more or less: also what the last commits have left).
+// findTreeBlocks finds the metadata blocks that are in use. This can include some left over from
+// the last commits.
 func findTreeBlocks(fs []byte) []*treeBlock {
 	var blocks []*treeBlock
 
@@ -55,7 +56,8 @@ func findTreeBlocks(fs []byte) []*treeBlock {
 	return blocks
 }
 
-// poke changes a few bytes of p, as a number of 1, 2, 4 or 8 bytes, and says how.
+// poke changes a few bytes of p, treating them as a number of 1, 2, 4 or 8 bytes, and returns a
+// description.
 func poke(rng *rand.Rand, p []byte) string {
 	for {
 		n := min(1<<rng.IntN(4), len(p))
@@ -78,7 +80,7 @@ func pokeNumber(rng *rand.Rand, p []byte) {
 	number := binary.LittleEndian.Uint64(padded[:])
 
 	switch rng.IntN(6) {
-	case 0: // 0
+	case 0: // set it to 0
 	case 1:
 		number = ^uint64(0)
 	case 2:
@@ -99,7 +101,7 @@ func pokeNumber(rng *rand.Rand, p []byte) {
 	copy(p, padded[:])
 }
 
-// spoilBlock makes one thing of a block wrong, and says what.
+// spoilBlock changes one thing in a block to something invalid, and returns a description.
 func spoilBlock(rng *rand.Rand, block []byte) string {
 	owner, level := binary.LittleEndian.Uint64(block[88:]), block[100]
 	count := int(binary.LittleEndian.Uint32(block[96:]))
@@ -128,7 +130,7 @@ func spoilItem(rng *rand.Rand, block, item []byte) string {
 		return what + "itself " + poke(rng, item)
 	}
 
-	// (the first bytes of an item hold most of what matters)
+	// most of what matters is in the first bytes of an item
 	data := block[headerSize+offset:][:size]
 
 	if rng.IntN(2) == 0 {
@@ -138,8 +140,8 @@ func spoilItem(rng *rand.Rand, block, item []byte) string {
 	return what + "data " + poke(rng, data)
 }
 
-// groupByTree returns the blocks by their tree, without those that no tree refers to any more (they would teach
-// nothing).
+// groupByTree returns the blocks for each tree. It leaves out trees that aren't referred to any
+// more, as testing these would be pointless.
 func (d *craftedDisk) groupByTree() map[uint64][]*treeBlock {
 	newest := map[uint64]uint64{}
 
@@ -176,8 +178,8 @@ Remove-Item "${r}dir3" -Recurse -Force -ErrorAction SilentlyContinue
 & C:\opt\bin\btrfs.exe subvolume delete "${r}snap" 2>&1 | Out-Null
 try { {{flush}} } catch { }`
 
-// checkSpoiledBlocks makes something wrong in up to three blocks, of any trees, or in the superblock, and uses the
-// volume.
+// checkSpoiledBlocks corrupts up to three blocks from any trees, or the superblock, and then uses
+// the volume.
 func (d *craftedDisk) checkSpoiledBlocks() {
 	const rounds = 40
 
@@ -214,7 +216,8 @@ func (d *craftedDisk) checkSpoiledBlocks() {
 	d.c.Expect(readable > 0, "B30: none of the damaged volumes could be read")
 }
 
-// spoilBlocks spoils up to three blocks and says what of them. It chooses the tree first, as most blocks are of a few.
+// spoilBlocks corrupts up to three blocks and returns a description. It chooses the tree first, as
+// most of the blocks belong to just a few trees.
 func (d *craftedDisk) spoilBlocks(trees map[uint64][]*treeBlock) string {
 	owners := slices.Sorted(maps.Keys(trees))
 
@@ -232,8 +235,8 @@ func (d *craftedDisk) spoilBlocks(trees map[uint64][]*treeBlock) string {
 	return strings.Join(what, "; ")
 }
 
-// spoilSuperblock makes one thing of the superblock wrong, of what follows its checksum, UUID and address, or of the
-// system chunks in it, and says what.
+// spoilSuperblock corrupts one thing in the superblock, either in the fields after the checksum,
+// UUID and address or in the system chunks, and returns a description.
 func (d *craftedDisk) spoilSuperblock(chunks bool) string {
 	sb := bytes.Clone(d.plain[superblockAt:][:4096])
 	part := sb[0x48:0xc8]
@@ -259,7 +262,8 @@ Get-ChildItem {{l}}:\ -Recurse -Force -ErrorAction SilentlyContinue |
 [IO.File]::WriteAllBytes('{{l}}:\new.bin', (New-Object byte[] 300000))
 {{flush}}`
 
-// checkUnlistedTrees: one of the trees that every volume has isn't listed: its ROOT_ITEM is an item of an unknown type.
+// checkUnlistedTrees removes one of the trees that every volume has from the list, by changing its
+// ROOT_ITEM to an unknown type.
 func (d *craftedDisk) checkUnlistedTrees() {
 	for _, tree := range []uint64{extentTree, devTree, fsTree, csumTree} {
 		d.editItems(rootTree, func(key, _ []byte) bool {

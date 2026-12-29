@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Small files in use while a big one is written to a slow disk.
+// Uses small files while a large one is being written to a slow disk.
 
 #include "shared.h"
 
 #define MIB (1u << 20)
-#define NUMBERS 1000 // in a small file
-#define KEPT 100u // small files that stay
+#define NUMBERS 1000 // per small file
+#define KEPT 100u // number of small files that don't get deleted
 
 enum { CREATE, REWRITE, RENAME, LIST, REMOVE, FLUSH, ACTION_COUNT };
 
@@ -31,7 +31,7 @@ static double get_seconds(void) {
     return (double)count.QuadPart / (double)frequency.QuadPart;
 }
 
-// Counts an action that began at a time, and returns the time now.
+// Records the time of an action that started at since, and returns the current time.
 static double count_time(int action, double since) {
     timing* t = &timings[action];
     double now = get_seconds();
@@ -101,7 +101,7 @@ static void list_folder(void) {
     FindClose(h);
 }
 
-// Does everything once, and times it.
+// Does each action once and measures the time.
 static void use_small_file(uint32_t i) {
     wchar_t new_path[MAX_PATH], path[MAX_PATH];
     double now = get_seconds();
@@ -142,7 +142,7 @@ static void use_small_file(uint32_t i) {
     }
 }
 
-// Exit code: how many files there were.
+// The exit code is the number of files.
 static DWORD WINAPI use_small_files(void* unused) {
     uint32_t i;
 

@@ -11,20 +11,21 @@ import (
 	"slices"
 )
 
-// The disk's two layers: the image file is what the medium holds, pending what only its cache does.
+// The simulated disk consists of the image file, which is what's on the medium, and pending, which
+// is only in the disk's cache.
 
-// keepError keeps the first error of the image file (the host's: its work directory is full, say),
-// for Err. The guest gets it as an I/O error; without that, a write that never reached the image
-// would look like one that the drivers under test lost.
+// keepError records the first error for the image file, to be returned by Err. This is a problem on
+// the host, for instance that the work directory is full. The guest gets it as an I/O error. If we
+// didn't record it, a write that never reached the image would look as if the drivers had lost it.
 func (s *Server) keepError(err error) error {
-	if err != nil && s.err == nil && s.file != nil { // (nil: stopped)
+	if err != nil && s.err == nil && s.file != nil { // nil after it has been stopped
 		s.err = fmt.Errorf("the host can't store %s: %w", s.path, err)
 	}
 
 	return err
 }
 
-// readMedium reads what the medium holds (zeros past the image's end).
+// readMedium reads from the medium, with zeroes beyond the end of the image.
 func (s *Server) readMedium(off, n int64) ([]byte, error) {
 	b := make([]byte, n)
 
@@ -95,7 +96,8 @@ func (s *Server) write(off int64, data []byte, fua bool) error {
 	return s.storeOldest()
 }
 
-// createVersion returns the buffer for a new version of an atom. If only a part of it is written the rest is as it was.
+// createVersion returns the buffer for a new version of an atom. If only part of it gets written,
+// the rest is the same as before.
 func (s *Server) createVersion(atom int64, whole bool) ([]byte, error) {
 	if whole {
 		return make([]byte, s.atom), nil
@@ -108,7 +110,7 @@ func (s *Server) createVersion(atom int64, whole bool) ([]byte, error) {
 	return s.readMedium(atom*s.atom, s.atom)
 }
 
-// keep puts a version into the cache or, with FUA, on the medium.
+// keep adds a version to the cache, or writes it to the medium if FUA is set.
 func (s *Server) keep(atom int64, version []byte, fua bool) error {
 	if fua {
 		if err := s.store(atom, version); err != nil {
@@ -130,14 +132,14 @@ func (s *Server) keep(atom int64, version []byte, fua bool) error {
 	return nil
 }
 
-// forget drops an atom from the cache.
+// forget removes an atom from the cache.
 func (s *Server) forget(atom int64) {
 	s.held -= int64(len(s.pending[atom])) * s.atom
 
 	delete(s.pending, atom)
 }
 
-// storeOldest stores the atoms that have waited longest while the cache holds more than it can.
+// storeOldest writes the oldest atoms to the medium until the cache is no longer over its limit.
 func (s *Server) storeOldest() error {
 	for s.held > maxCache && len(s.order) > 0 {
 		atom := s.order[0]
@@ -158,9 +160,9 @@ func (s *Server) storeOldest() error {
 	return nil
 }
 
-// flush makes everything pending durable. No fsync: the image file's content *is* the
-// durable state of the simulated disk (host crashes aren't simulated), and an fsync on a busy
-// host can block every guest request for many seconds.
+// flush writes everything in the cache to the medium. We don't call fsync, as the contents of the
+// image file are the permanent state of the simulated disk. We're not simulating crashes of the
+// host, and on a busy one an fsync can block every request from the guest for many seconds.
 func (s *Server) flush() error {
 	for _, a := range slices.Sorted(maps.Keys(s.pending)) {
 		if err := s.store(a, newest(s.pending[a])); err != nil {

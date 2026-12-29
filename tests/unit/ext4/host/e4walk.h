@@ -25,16 +25,16 @@ typedef struct {
     entry* entries;
     size_t count;
     size_t capacity;
-    uint64_t next; // the cookie to go on from
-    size_t limit; // of entries in one call (0: none)
-    size_t added; // in this call
+    uint64_t next; // cookie for the next call
+    size_t limit; // maximum number of entries per call, or 0 for no limit
+    size_t added; // number of entries added by this call
 } listing;
 
 // e4walk.c
 extern struct e4_fs* fs;
 extern bool fuzzing;
 
-void fail(const char* format, ...); // counts it, and prints it unless it is fuzzing
+void fail(const char* format, ...); // increases the error count, and prints the message unless we're fuzzing
 
 // paths.c
 char get_type(uint16_t mode);
@@ -50,7 +50,7 @@ void describe_contents(struct e4_inode* inode, uint64_t size, char* out);
 void describe_attributes(struct e4_inode* inode, const char* path, char* out, size_t size);
 
 // walk.c
-void walk(void); // all files, compared in every way there is to read them
+void walk(void); // checks all files, comparing all possible ways of reading them
 void print_manifest(void);
 void free_manifest(void);
 

@@ -25,20 +25,21 @@ import (
 	"volume-drivers.test/internal/runtime/qmp"
 )
 
-// AgentAddress is where the guest's agent answers on the host.
+// AgentAddress is the address of the guest's agent on the host.
 var AgentAddress = fmt.Sprintf("127.0.0.1:%d", agent.Port)
 
-// screenAddress is where VNC shows the guest's screen: display 0 (hardware.args).
+// screenAddress is the address for viewing the guest's screen using VNC, which is display 0 in
+// hardware.args.
 const screenAddress = "127.0.0.1:5900"
 
-// qemu is one QEMU process. It never restarts Windows: when the guest resets or powers off, QEMU pauses, and the
-// next boot gets a new process (firmware and devices are sometimes stuck after a warm reset, and a new
-// process gives the host the guest's memory back).
+// qemu is a QEMU process. It never restarts Windows. If the guest resets or powers off, QEMU
+// pauses, and the next boot uses a new process. The firmware and devices sometimes get stuck after
+// a warm reset, and this also returns the guest's memory to the host.
 type qemu struct {
-	dir string // where its sockets and logs are
+	dir string // directory for its sockets and logs
 	mon *qmp.Conn
-	// up ends when the guest does: when Windows crashes, resets or powers off, or QEMU ends or can't go on.
-	// Its cause says which
+	// up is a context that ends when Windows crashes, resets or powers off, or when QEMU exits or
+	// can't continue. Its cause is the reason.
 	up   context.Context
 	down context.CancelCauseFunc
 
@@ -46,20 +47,21 @@ type qemu struct {
 	state state
 }
 
-// state is what is known from QEMU's events.
+// state is what we know from QEMU's events.
 type state struct {
-	crash      string   // the bugcheck Windows reported
-	parameters []uint64 // of the bugcheck
-	ended      string   // why the guest has stopped for good: "guest-reset", "guest-shutdown", ...
-	fault      string   // a failure of the host's (no space for the guest's disk)
+	crash      string   // bugcheck reported by Windows
+	parameters []uint64 // parameters of the bugcheck
+	ended      string   // why the guest has stopped permanently: "guest-reset", "guest-shutdown", ...
+	fault      string   // a problem on the host, i.e. no space for the guest's disk
 }
 
-// getQEMU returns the program: WLTEST_QEMU can name a patched one (tests/thirdparty/qemu-usb-storage.patch).
+// getQEMU returns the path of QEMU. WLTEST_QEMU can be set to a patched one
+// (tests/thirdparty/qemu-usb-storage.patch).
 func getQEMU() string {
 	return cmp.Or(os.Getenv("WLTEST_QEMU"), "qemu-system-x86_64")
 }
 
-// startQEMU starts a process whose files are in dir.
+// startQEMU starts a process that uses the files in dir.
 func startQEMU(dir string, h hardware) (*qemu, error) {
 	if pid, ok := findQEMU(dir); ok {
 		return nil, fmt.Errorf("QEMU runs already (process %d)", pid)
@@ -77,7 +79,7 @@ func startQEMU(dir string, h hardware) (*qemu, error) {
 		return nil, err
 	}
 
-	// (it returns as soon as the sockets are there)
+	// this returns once the sockets have been created
 	out, err := exec.Command(getQEMU(), h.args(dir)...).CombinedOutput()
 
 	if err != nil {
@@ -87,7 +89,8 @@ func startQEMU(dir string, h hardware) (*qemu, error) {
 	return connectQEMU(dir)
 }
 
-// waitPortsFree waits until QEMU can listen on its ports. The last QEMU's sockets may outlive its process for a moment.
+// waitPortsFree waits until QEMU can use its ports. The sockets of the last QEMU can exist for a
+// moment longer than the process.
 func waitPortsFree() error {
 	for _, address := range []string{AgentAddress, screenAddress} {
 		if err := waitPortFree(address); err != nil {
@@ -122,8 +125,9 @@ func waitPortFree(address string) error {
 	return nil
 }
 
-// countOutOfMemoryKills returns how many processes the host's kernel has killed for want of memory since it started (0 if
-// it doesn't say). A QEMU that is killed leaves no last words.
+// countOutOfMemoryKills returns how many processes the host's kernel has killed because of low
+// memory since it was booted, or 0 if it doesn't say. If this happens to QEMU it doesn't get to log
+// anything.
 func countOutOfMemoryKills() int {
 	counters, _ := os.ReadFile("/proc/vmstat")
 
@@ -138,7 +142,7 @@ func countOutOfMemoryKills() int {
 	return 0
 }
 
-// readLastWords returns the end of QEMU's log, where its errors go (-D).
+// readLastWords returns the end of QEMU's log, which contains its errors (-D).
 func readLastWords(dir string) string {
 	log, err := os.ReadFile(filepath.Join(dir, "qemu.log"))
 
@@ -149,7 +153,8 @@ func readLastWords(dir string) string {
 	return report.Tail(string(log), 2000)
 }
 
-// createFirmwareVars makes the firmware's memory, unless Windows has started with it already.
+// createFirmwareVars creates the firmware's variables, unless Windows has already been started with
+// them.
 func createFirmwareVars(path string) error {
 	if _, err := os.Stat(path); err == nil {
 		return nil
@@ -164,7 +169,7 @@ func createFirmwareVars(path string) error {
 	return os.WriteFile(path, data, 0o644)
 }
 
-// connectQEMU takes over the QEMU that runs in dir.
+// connectQEMU connects to the QEMU running in dir.
 func connectQEMU(dir string) (*qemu, error) {
 	q, err := dialQEMU(dir, "qmp.sock")
 
@@ -188,7 +193,7 @@ func connectQEMU(dir string) (*qemu, error) {
 		q.down(fmt.Errorf("QEMU has ended (processes that the host killed for want of memory meanwhile: %d): %s", killed, readLastWords(dir)))
 	}()
 
-	if status := q.status(); status == "shutdown" || status == "io-error" { // (it happened before)
+	if status := q.status(); status == "shutdown" || status == "io-error" { // this happened before we connected
 		q.down(fmt.Errorf("QEMU's state is %q", status))
 	}
 
@@ -260,7 +265,7 @@ func (q *qemu) handleDiskError(e qmp.Event) {
 	}
 
 	if json.Unmarshal(e.Data, &data) != nil || !data.NoSpace && data.Action != "stop" {
-		return // (the guest gets the error)
+		return // the guest gets the error
 	}
 
 	fault := fmt.Sprintf("QEMU can't write to a disk image (%s%s): %s", data.Device, data.Node, data.Reason)
@@ -283,7 +288,8 @@ func (q *qemu) readState() state {
 	return q.state
 }
 
-// status is QEMU's run state ("running", "shutdown", "suspended", ...; "?" if it doesn't answer).
+// status returns the state according to QEMU, i.e. "running", "shutdown", "suspended" etc., or "?"
+// if it doesn't respond.
 func (q *qemu) status() string {
 	var st struct {
 		Status string `json:"status"`
@@ -296,7 +302,7 @@ func (q *qemu) status() string {
 	return st.Status
 }
 
-// waitStatus waits for one of the run states; returns the last one seen.
+// waitStatus waits for one of these states. It returns the last one seen.
 func (q *qemu) waitStatus(timeout time.Duration, want ...string) string {
 	st := "?"
 
@@ -309,13 +315,14 @@ func (q *qemu) waitStatus(timeout time.Duration, want ...string) string {
 	return st
 }
 
-// quit ends the process after it has written what it still holds of the guest's disk's image: a power cut for
-// the guest, unless that is off. If QEMU has to be killed for it, the image can't be trusted any more.
+// quit ends the process after it has written what it still has in memory for the guest's disk. For
+// the guest this is a power cut, unless it's already off. If we have to kill QEMU, the image can't
+// be used any more.
 func (q *qemu) quit() error {
 	pid := readPID(q.dir)
 
 	_, _ = q.mon.Cmd("stop", nil)
-	_, _ = q.mon.Cmd("quit", nil) // (it may close the socket before it replies)
+	_, _ = q.mon.Cmd("quit", nil) // it might close the socket before replying
 	ended := waitQEMUGone(q.dir, pid, time.Minute)
 
 	q.mon.Close()
@@ -329,7 +336,7 @@ func (q *qemu) quit() error {
 	return errors.Join(errors.New("QEMU didn't quit: it had to be killed\n"+q.describeThreads(pid)), killProcess(q.dir, pid))
 }
 
-// kill ends the process at once. The guest's disk is lost with it.
+// kill ends the process immediately. This also loses the guest's disk.
 func (q *qemu) kill() error {
 	if q.mon != nil {
 		q.mon.Close()
@@ -338,8 +345,9 @@ func (q *qemu) kill() error {
 	return killQEMU(q.dir)
 }
 
-// describeThreads describes what a hung QEMU waits for, without ptrace (Yama forbids attaching a debugger): each
-// thread's state and what it sleeps in.
+// describeThreads describes what a hung QEMU is waiting for, i.e. the state of each thread and the
+// kernel function that it's sleeping in. This doesn't use ptrace, as Yama doesn't allow us to
+// attach a debugger.
 func (q *qemu) describeThreads(pid int) string {
 	var b strings.Builder
 	tasks, _ := filepath.Glob(fmt.Sprintf("/proc/%d/task/*", pid))

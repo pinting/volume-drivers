@@ -41,10 +41,12 @@ func init() {
 	})
 }
 
-// testWriteThrough: a copy of the disk without its cache's content, taken right after a change, is what a
-// power cut would have left. Each is mounted later: the change has to be there, and whole.
+// testWriteThrough copies the disk without the contents of its cache right after a change, which is
+// what would be left after a power cut. Each copy is mounted later, and has to contain the complete
+// change.
 func testWriteThrough(c *harness.Ctx) {
-	// (a cached disk isn't one for quick removal: nothing is committed soon after a change of its own accord)
+	// disks with a cache don't have the quick removal policy, so changes don't get committed soon
+	// afterwards by themselves
 	v := c.NewVolume(harness.VolumeSpec{ID: "f33", Size: 256 * MiB, Cached: true})
 
 	changeThrough(c, v, "prepare")
@@ -58,7 +60,7 @@ func testWriteThrough(c *harness.Ctx) {
 
 	v.Eject()
 
-	v.Cache = nil // from here on the disk is the image file
+	v.Cache = nil // from now on use the image file directly
 	var lost []string
 
 	for i, change := range changes {
@@ -74,7 +76,7 @@ func testWriteThrough(c *harness.Ctx) {
 			lost = append(lost, change+" "+states[change])
 		}
 
-		// what was made before it may have been lost, but not damaged; what came after can't be there
+		// Earlier changes can have been lost but not damaged, and later ones can't be there.
 		for j, other := range changes {
 			state := states[other]
 
@@ -116,7 +118,7 @@ func runThrough(c *harness.Ctx, v *harness.Volume, verb string) string {
 func testFlush(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "f4", Size: 128 * MiB, Cached: true, FUA: true})
 
-	time.Sleep(3 * time.Second) // (for what mounting still writes)
+	time.Sleep(3 * time.Second) // mounting might still be writing something
 
 	checkFlushedFile(c, v)
 	checkWrittenThrough(c, v)
@@ -125,7 +127,7 @@ func testFlush(c *harness.Ctx) {
 	v.LastCheck()
 }
 
-// checkFlushedFile: FlushFileBuffers must propagate a cache flush down to the disk.
+// checkFlushedFile checks that FlushFileBuffers flushes the disk's cache.
 func checkFlushedFile(c *harness.Ctx, v *harness.Volume) {
 	before := v.Cache.Stats()
 
@@ -143,7 +145,8 @@ $f.Close()
 	c.Logf("file flush: flushes %d -> %d, pending atoms %d", before.Flushes, after.Flushes, after.PendingAtoms)
 }
 
-// checkWrittenThrough: FILE_FLAG_WRITE_THROUGH must reach the disk as FUA or with a flush.
+// checkWrittenThrough checks that writes with FILE_FLAG_WRITE_THROUGH reach the disk using FUA or a
+// flush.
 func checkWrittenThrough(c *harness.Ctx, v *harness.Volume) {
 	before := v.Cache.Stats()
 	out := c.MustRunPS(harness.RenderPS(`
@@ -166,8 +169,8 @@ $f.Close()
 		"write-through reached disk neither as FUA nor flush: %+v -> %+v", before, after)
 }
 
-// checkDismount: a clean unmount must flush the disk. It needs something to flush: a write-through may have left
-// nothing.
+// checkDismount checks that dismounting normally flushes the disk. This writes something first, as
+// after a write-through there might not be anything left to flush.
 func checkDismount(c *harness.Ctx, v *harness.Volume) {
 	before := v.Cache.Stats()
 
@@ -193,10 +196,11 @@ func checkDismount(c *harness.Ctx, v *harness.Volume) {
 func testPowerCut(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "f5", Size: 4 * GiB, Cached: true})
 	seed := c.Seed + 4242
-	// at once: a file that's written through while another thread's commit is under way has to wait for that commit
+	// Run these at the same time. If a file is written with write-through during the commit of another
+	// thread, this has to wait for the commit.
 	journals := []*Journal{StartJournal(c, v, "journal", "j", seed), StartJournal(c, v, "through", "t", seed+1)}
 
-	time.Sleep(20 * time.Second) // (each of these seconds can write over 100 MB)
+	time.Sleep(20 * time.Second) // these can write over 100 MB per second
 
 	for _, j := range journals {
 		j.ExpectRunning()

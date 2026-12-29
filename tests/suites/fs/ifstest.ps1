@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # Copyright (C) 2026 Dénes Tornyi
 
-# F14: runs Microsoft's IFS test kit until it ends, prints nothing for too long, or its time is up.
+# F14: runs Microsoft's IFS test kit until it has finished, hasn't printed anything for too long, or has run
+# out of time.
 $ErrorActionPreference = 'Continue'
 $log = '{{dir}}\{{tag}}.log'
 
@@ -14,7 +15,7 @@ $arguments = @('{{letter}}:') + ('{{args}}' -split ' ') + @('/n', $log) + $exclu
 $process = Start-Process '{{dir}}\ifstest.exe' $arguments -WorkingDirectory '{{dir}}' -PassThru -WindowStyle Hidden `
     -RedirectStandardOutput '{{dir}}\{{tag}}.out' -RedirectStandardError '{{dir}}\{{tag}}.err'
 
-$null = $process.Handle # (without this there is no exit code later)
+$null = $process.Handle # without this we don't get the exit code later
 $deadline = (Get-Date).AddMilliseconds({{ms}})
 $size = -1
 

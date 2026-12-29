@@ -16,8 +16,8 @@ import (
 	"volume-drivers.test/internal/common/image"
 )
 
-// LUKS2 header surgery: rewrite the JSON metadata of a container (with a valid checksum),
-// to make headers cryptsetup itself wouldn't write.
+// These functions modify LUKS2 headers and update their checksums, so that we can create headers
+// that cryptsetup itself wouldn't write.
 
 func readHeader(path string, off int64) ([]byte, error) {
 	start, err := image.ReadAt(path, off, 16)
@@ -41,8 +41,8 @@ func writeHeader(path string, off int64, header []byte) error {
 	return image.WriteAt(path, off, header)
 }
 
-// ReadHeaderSize is the size of a LUKS2 binary header plus its JSON area (the secondary header
-// follows the primary at this offset).
+// ReadHeaderSize returns the size of the LUKS2 binary header plus its JSON area, which is also the
+// offset of the secondary header.
 func ReadHeaderSize(path string) (int64, error) {
 	b, err := image.ReadAt(path, 0, 16)
 
@@ -53,22 +53,24 @@ func ReadHeaderSize(path string) (int64, error) {
 	return int64(binary.BigEndian.Uint64(b[8:16])), nil
 }
 
-// RewriteJSON applies edit to the JSON metadata of both LUKS2 headers and bumps their
-// sequence numbers.
+// RewriteJSON calls edit for the JSON metadata of both LUKS2 headers, and increases their sequence
+// numbers.
 func RewriteJSON(path string, edit func(md map[string]any)) error {
 	return Rewrite(path, Rewriting{Edit: edit})
 }
 
-// Rewriting says how Rewrite changes LUKS2 headers.
+// Rewriting describes how Rewrite should change LUKS2 headers.
 type Rewriting struct {
-	Edit      func(md map[string]any) // changes the metadata
-	Raw       []byte                  // or: the JSON area's new text, verbatim (may be invalid JSON)
-	Secondary bool                    // only the secondary header (an interrupted update)
-	SeqBump   uint64                  // added to the sequence number (default 1)
-	Label     *string                 // a new label in the binary header
+	Edit func(md map[string]any) // modifies the metadata
+	// alternatively, the new contents of the JSON area, which don't have to be valid JSON
+	Raw       []byte
+	Secondary bool    // only change the secondary header, like an interrupted update
+	SeqBump   uint64  // increase the sequence number by this (default 1)
+	Label     *string // new label for the binary header
 }
 
-// Rewrite rewrites the JSON area (and maybe the label) of LUKS2 headers, with valid checksums.
+// Rewrite rewrites the JSON area of LUKS2 headers, and optionally the label, with correct
+// checksums.
 func Rewrite(path string, r Rewriting) error {
 	size, err := ReadHeaderSize(path)
 
@@ -161,7 +163,7 @@ func Wipe(path string, off, length int64) error {
 	return image.WriteAt(path, off, make([]byte, length))
 }
 
-// GetObject is a JSON object inside the metadata (for edits).
+// GetObject returns a JSON object in the metadata, for making changes to it.
 func GetObject(metadata map[string]any, path ...string) map[string]any {
 	object := metadata
 

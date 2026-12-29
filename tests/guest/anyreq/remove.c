@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Deletes a folder that has names which Windows can't open. WinBtrfs lets a program make them if it says so, as files from
-// Linux have them ("a:b"). An administrator still has the files' IDs.
+// Deletes a directory containing names that Windows can't open. WinBtrfs lets programs create these
+// if they ask for it, for names such as "a:b" that are valid on Linux. Administrators can still
+// open such files by ID.
 
 #include "anyreq.h"
 
 #define DELETE_ANYHOW 0x13 // FILE_DISPOSITION_FLAG_DELETE | _POSIX_SEMANTICS | _IGNORE_READONLY_ATTRIBUTE
 #define DISPOSITION_EX ((FILE_INFO_BY_HANDLE_CLASS)21)
 #define OPEN_ANYHOW (FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-#define CREATE_SUBVOL CTL_CODE(FILE_DEVICE_UNKNOWN, 0x82a, METHOD_IN_DIRECT, FILE_ANY_ACCESS) // FSCTL_BTRFS_CREATE_SUBVOL
+// FSCTL_BTRFS_CREATE_SUBVOL
+#define CREATE_SUBVOL CTL_CODE(FILE_DEVICE_UNKNOWN, 0x82a, METHOD_IN_DIRECT, FILE_ANY_ACCESS)
 #define RIGHTS (DELETE | FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | SYNCHRONIZE)
 
 static void use_privilege(const wchar_t* name) {
@@ -68,7 +70,7 @@ static bool empty_folder(HANDLE h) {
     return ok;
 }
 
-// Deletes what is open, and closes it.
+// Deletes an open file or directory, and closes the handle.
 static bool remove_open(HANDLE h, const wchar_t* name) {
     FILE_ATTRIBUTE_TAG_INFO tag = { 0 };
     DWORD flags = DELETE_ANYHOW;
@@ -107,7 +109,7 @@ bool remove_folder(const wchar_t* path) {
     return remove_open(h, path);
 }
 
-// Makes a subvolume with a colon in its name.
+// Creates a subvolume with a colon in its name.
 bool make_unopenable(const wchar_t* folder) {
     struct { BOOL readonly, posix; USHORT length; wchar_t name[3]; } request = { .posix = TRUE, .length = 6, .name = { L'a', L':', L'b' } };
     HANDLE h = CreateFileW(folder, FILE_ADD_SUBDIRECTORY | FILE_TRAVERSE, SHARE_ALL, NULL, OPEN_EXISTING, OPEN_ANYHOW, NULL);

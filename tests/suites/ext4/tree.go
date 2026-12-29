@@ -16,7 +16,7 @@ import (
 	"volume-drivers.test/internal/targets/fs/ext4img"
 )
 
-// readHostTree reads a file system with the driver's code on the host.
+// readHostTree reads a filesystem using the driver's code on the host.
 func readHostTree(c *harness.Ctx, img string, sector int) ext4img.Tree {
 	result, err := hostexec.Must(nil, findWalker(c), "-s", strconv.Itoa(max(sector, 512)), img, "walk")
 
@@ -89,7 +89,7 @@ func compareEntries(want, got *ext4img.Entry) []string {
 		add("inode %d != %d", got.Ino, want.Ino)
 	}
 
-	// (Windows is told that links have no size, as they have none on NTFS)
+	// Windows gets a size of 0 for links, as on NTFS
 	if want.Typ != 'd' && want.Typ != 'l' && got.Size != want.Size {
 		add("size %d != %d", got.Size, want.Size)
 	}
@@ -106,7 +106,7 @@ func compareEntries(want, got *ext4img.Entry) []string {
 		add("EAs %s != %s", report.Head(got.Xattrs, 200), report.Head(want.Xattrs, 200))
 	}
 
-	// Windows cannot represent timestamps before 1601; WinExt4 clamps those.
+	// Windows can't represent timestamps before 1601, so WinExt4 clamps these.
 	if ticks := countTicks(want); ticks >= -116444736000000000 && countTicks(got) != ticks {
 		add("mtime %d.%09d != %d.%09d", got.Mtime, got.Nsec, want.Mtime, want.Nsec)
 	}
@@ -114,7 +114,7 @@ func compareEntries(want, got *ext4img.Entry) []string {
 	return items
 }
 
-// countTicks returns when an entry was changed in Windows' units of 100 ns, since 1970.
+// countTicks returns when an entry was changed, in Windows' units of 100 ns but since 1970.
 func countTicks(entry *ext4img.Entry) int64 {
 	return entry.Mtime*10000000 + entry.Nsec/100
 }

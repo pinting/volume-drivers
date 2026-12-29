@@ -26,7 +26,7 @@ func init() {
 	})
 }
 
-// cutSuperblocks cuts the superblocks' places out of ranges of the disk.
+// cutSuperblocks removes the locations of the superblocks from these ranges.
 func cutSuperblocks(ranges []nbdcache.Range) []nbdcache.Range {
 	var rest []nbdcache.Range
 
@@ -44,8 +44,9 @@ func cutSuperblocks(ranges []nbdcache.Range) []nbdcache.Range {
 	return rest
 }
 
-// failSectors makes sectors unreadable until they are written to, in half of the rows of 64 KiB, some on as many of the
-// disks as may fail. It returns how many.
+// failSectors makes sectors unreadable until they're written again. This affects half of the 64 KiB
+// rows, with some of them having bad sectors on as many disks as are allowed to fail. It returns
+// the number of sectors.
 func (a *array) failSectors(rng *rand.Rand, faulty int) int64 {
 	const (
 		row        = 64 << 10
@@ -79,7 +80,7 @@ func (a *array) failSectors(rng *rand.Rand, faulty int) int64 {
 	return sectors
 }
 
-// getStripeSize returns how much of a chunk each of its disks has.
+// getStripeSize returns the size of a chunk on each of its disks.
 func (a *array) getStripeSize(chunk btrfsfs.Chunk) int64 {
 	stripes := len(chunk.Stripes)
 
@@ -119,7 +120,7 @@ func testBadSectors(c *harness.Ctx) {
 	}
 }
 
-// sectorTest is B29 with one profile.
+// sectorTest is B29 for one profile.
 type sectorTest struct {
 	*array
 	raid    raid
@@ -128,7 +129,7 @@ type sectorTest struct {
 	changes uint64
 }
 
-// addFiles adds files, two of which take the place of old ones; with and without checksums.
+// addFiles adds files with and without checksums, two of which replace old ones.
 func (b *sectorTest) addFiles() {
 	seed, n := b.c.Seed, b.changes
 	files := image.Files{
@@ -147,7 +148,8 @@ func (b *sectorTest) addFiles() {
 	maps.Copy(b.want, files.Hash().AddPrefix("nocow"))
 }
 
-// checkRound has sectors go bad, uses the file system in one way or another, scrubs it and then has whole disks fail.
+// checkRound makes sectors go bad, uses the filesystem in one of several ways, scrubs it, and then
+// makes whole disks fail.
 func (b *sectorTest) checkRound(what string) {
 	when := "bad sectors, " + what
 
@@ -188,8 +190,8 @@ func (b *sectorTest) checkRound(what string) {
 	b.checkFiles(b.want, when+", all disks working again")
 }
 
-// checkDisksFailing: after the scrub every disk can fail, though the others still have their bad sectors where nothing
-// is stored.
+// checkDisksFailing checks that any disk can fail after the scrub. The others still have bad
+// sectors in places where nothing is stored.
 func (b *sectorTest) checkDisksFailing(when string) {
 	for i := range b.disks {
 		b.failDisks(i, b.raid.faulty)

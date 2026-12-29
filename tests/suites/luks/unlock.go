@@ -21,7 +21,7 @@ func init() {
 		ID:     "L2",
 		Name:   "unlock",
 		Run:    testUnlock,
-		Memory: 6144, // for Argon2id at 4 GiB, LUKS2's maximum
+		Memory: 6144, // needed for Argon2id with 4 GiB, the maximum for LUKS2
 		Title: "unlocking: passphrases, key slots (Argon2id up to 4 GiB, Argon2i, PBKDF2), key files, unicode; unsupported and " +
 			"damaged headers, the secondary header, detached headers (and on the wrong device), PARTUUID=",
 	})
@@ -32,15 +32,15 @@ const (
 	unicodePassphrase = "pässwörd ünïcødé 日本語 🔑"
 )
 
-// kdfSlots are key slots with the KDFs and costs people use.
+// kdfSlots are key slots with KDFs and costs that are used in practice.
 var kdfSlots = []struct {
 	slot int
 	what string
-	args string // luksAddKey's
+	args string // for luksAddKey
 }{
 	{
 		slot: 3,
-		what: "argon2id 1 GiB x4", // (cryptsetup's default)
+		what: "argon2id 1 GiB x4", // default for cryptsetup
 		args: "--pbkdf argon2id --pbkdf-memory 1048576 --pbkdf-parallel 4 --pbkdf-force-iterations 4",
 	},
 	{
@@ -55,7 +55,7 @@ var kdfSlots = []struct {
 	},
 	{
 		slot: 6,
-		what: "argon2id 4 GiB x4", // (the format's maximum memory)
+		what: "argon2id 4 GiB x4", // maximum memory allowed by the format
 		args: "--pbkdf argon2id --pbkdf-memory 4194304 --pbkdf-parallel 4 --pbkdf-force-iterations 4",
 	},
 }
@@ -77,8 +77,8 @@ func testUnlock(c *harness.Ctx) {
 	checkUsage(c)
 }
 
-// createManyKeys makes a container with a passphrase, a part of a key file, a unicode passphrase and the kdfSlots; the
-// key file and a backup of its header (l2_header.img) are put into the guest.
+// createManyKeys creates a container with a passphrase, part of a key file, a Unicode passphrase,
+// and kdfSlots. It copies the key file and a backup of the header (l2_header.img) to the guest.
 func createManyKeys(c *harness.Ctx, seed uint64) *luks.Container {
 	container := c.CreatePatternContainer("l2_base", luks.Default(), unlockPayload, seed)
 	keyFile := c.Path("l2_keyfile.bin")
@@ -111,13 +111,13 @@ func addPassphrase(c *harness.Ctx, container *luks.Container, added string, args
 	c.Must(container.AddKey(file, args...), "adding the passphrase %q", added)
 }
 
-// checkKeySlots tries every key, and wrong ones.
+// checkKeySlots tries all of the keys, as well as wrong ones.
 func checkKeySlots(c *harness.Ctx, device string) {
 	for _, try := range []struct {
 		why        string
 		passphrase string
 		args       string
-		slot       int // that opens; -1: none
+		slot       int // slot that should be used, or -1 if it shouldn't open
 	}{
 		{why: "wrong passphrase", passphrase: "wrong passphrase", slot: -1},
 		{why: "right passphrase", passphrase: passphrase, slot: 0},
@@ -164,7 +164,7 @@ func tryKey(c *harness.Ctx, device, why string, tried *string, args string, slot
 	c.Expect(strings.Contains(out, fmt.Sprintf("key slot %d", slot)), "%s: not slot %d opened it:\n%s", why, slot, out)
 }
 
-// checkPartUUID uses the GPT partition's own GUID, stable when disk numbers change.
+// checkPartUUID uses the GUID of the GPT partition, which stays the same if disk numbers change.
 func checkPartUUID(c *harness.Ctx, disk int, seed uint64) {
 	out := c.MustRunPS(fmt.Sprintf("(Get-Partition -DiskNumber %d -PartitionNumber 1).Guid", disk), 2*time.Minute)
 	guid := strings.Trim(getLastLine(out), "{}")

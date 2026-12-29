@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// The mounted ext4 volumes.
+// Lists the mounted ext4 volumes.
 
 #include "e4diag.h"
 
@@ -14,7 +14,7 @@ static STORAGE_DEVICE_NUMBER query_number(const wchar_t* volume) {
 
     wcscpy(device, volume);
 
-    // the volume's device, not its root folder
+    // open the volume device rather than its root directory
     if (length && device[length - 1] == L'\\')
         device[length - 1] = 0;
 

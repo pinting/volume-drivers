@@ -1,12 +1,12 @@
-# the Windows installation image (make setup ISO=...)
+# Windows installation image (make setup ISO=...)
 *.iso
-# the VM's disks, firmware variables, TPM state, logs and sockets
+# disks, firmware variables, TPM state, logs and sockets of the VM
 /vm/*
 !/vm/image/
-# build outputs and test work directories
+# output of builds and work directories of the tests
 /build/
-# the drivers with their installers (make build, make dist)
+# drivers with their installers (make build, make dist)
 /dist/
 /*.zip
-# where the images of this computer go (.env.template)
+# location of the images on this computer (.env.template)
 /.env

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Package luks holds the tests of the LUKS layer: the decrypted block device itself, used
-// raw (no file system on it). Data is written and checked with blktest's deterministic
-// pattern and verified on the host by cryptsetup's own decryption.
+// Package luks contains the tests for the LUKS layer, i.e. the decrypted block device itself
+// without a filesystem. blktest writes and checks its patterns, and the results are checked on the
+// host after decrypting them with cryptsetup.
 package luks
 
 import (
@@ -23,7 +23,7 @@ const (
 	passphrase = harness.Passphrase
 )
 
-// register registers a pure LUKS raw-block test (no file system: fs=none, enc=luks).
+// register registers a test for LUKS without a filesystem (fs=none, enc=luks).
 func register(test harness.Test) {
 	test.RawBlock = true
 	test.OnlyEnc = "luks"
@@ -31,15 +31,15 @@ func register(test harness.Test) {
 	harness.Register(test)
 }
 
-// openVolume is a container that is open without a drive letter, to use its block device.
+// openVolume is a container that was opened without a drive letter, for using its block device.
 type openVolume struct {
-	disk   int    // the number of the disk it's on
-	number int    // the volume's
-	device string // its path in the guest
-	output string // of winluks open
+	disk   int    // disk number
+	number int    // volume number
+	device string // path in the guest
+	output string // output of winluks open
 }
 
-// openWhole plugs a container in as a whole disk and opens it.
+// openWhole attaches a container as a whole disk and opens it.
 func openWhole(c *harness.Ctx, id string, container *luks.Container, opts harness.DiskOpts, args string) openVolume {
 	disk := c.Attach(id, container.Path, opts)
 	volume := openDevice(c, fmt.Sprintf("disk%d", disk), args)
@@ -62,7 +62,8 @@ func (v openVolume) close(c *harness.Ctx) {
 	c.Close(strconv.Itoa(v.number))
 }
 
-// getSector is the sector size of a volume on a disk: the larger of the two.
+// getSector returns the sector size of a volume, which is the larger of the container's and the
+// disk's.
 func getSector(container *luks.Container, diskSector int) int {
 	return max(container.Sector, diskSector)
 }

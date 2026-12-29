@@ -15,42 +15,45 @@ import (
 // DefaultWorkDir is the default directory for test disks, logs and results.
 const DefaultWorkDir = "/tmp/volume-drivers"
 
-// DefaultMemory is the VM's memory, in MiB, for tests that don't ask for more.
+// DefaultMemory is the VM's memory in MiB, unless a test asks for more.
 const DefaultMemory = 4096
 
-// Env holds state shared across all test instances in a run.
+// Env contains the state shared by all tests of a run.
 type Env struct {
-	Root string      // repository root
-	Work string      // scratch images, logs, results
-	VM   *vm.Machine // Windows test VM controller
-	Seed uint64      // base deterministic seed
+	Root string      // root of the repository
+	Work string      // directory for images, logs and results
+	VM   *vm.Machine // the Windows test VM
+	Seed uint64      // seed for the whole run
 
-	// OneWindows has all tests run in the same Windows, one after the other, as on a computer that stays on for days,
-	// until one fails or changes it. Else each gets a new one, so that nothing depends on what ran before.
+	// OneWindows means that all tests run in the same Windows, one after another, as on a computer
+	// that stays on for days. It's only replaced if a test fails or makes changes to it. Otherwise
+	// each test gets a new one, so that nothing depends on the previous tests.
 	OneWindows bool
 
-	// Profile is the kind of Windows that the tests run on; one that needs the desktop gets it all the same.
+	// Profile is the type of Windows that the tests run on. Tests that need the desktop get it in any
+	// case.
 	Profile Profile
 
-	Stopped error // why the host can't go on with the tests
+	Stopped error // the reason why the host can't carry on with the tests
 
-	cache   map[string]any // per-run cached values (e.g. differential baselines, built tools)
-	current Profile        // what the VM is now
-	dirty   string         // why the next test needs a new Windows ("": it doesn't)
-	swapped int64          // the host's swap space in use when the run began
+	cache   map[string]any // values that are only computed once per run, such as baselines and tools
+	current Profile        // current state of the VM
+	dirty   string         // the reason why the next test needs a new Windows, or "" if it doesn't
+	swapped int64          // the host's swap usage at the start of the run
 
 	interrupted atomic.Bool
 }
 
-// Interrupt ends the VM before the process exits. The test that runs fails by that, which says nothing about it: it gets
-// no result.
+// Interrupt stops the VM before the process exits. The current test fails because of this, so it
+// doesn't get a result.
 func (e *Env) Interrupt() error {
 	e.interrupted.Store(true)
 
 	return e.VM.Kill()
 }
 
-// NewEnv initializes a run's state and its scratch directory (work, ram: "" means the default), and takes the VM.
+// NewEnv sets up the state and the directories for a run, and takes ownership of the VM. If work or
+// ram are empty the defaults are used.
 func NewEnv(root, work, ram string, seed uint64) (*Env, error) {
 	if work == "" {
 		work = DefaultWorkDir
@@ -64,7 +67,8 @@ func NewEnv(root, work, ram string, seed uint64) (*Env, error) {
 		cache: map[string]any{},
 	}
 
-	// The lock comes first: what is removed then may be the disks of a run that is going on.
+	// Take the lock first, as otherwise we could be deleting the disks of a run that's still in
+	// progress.
 	if err := e.VM.Lock(); err != nil {
 		return nil, err
 	}
@@ -88,7 +92,7 @@ func NewEnv(root, work, ram string, seed uint64) (*Env, error) {
 	return e, nil
 }
 
-// clearDirectories removes what an earlier run left.
+// clearDirectories deletes the files of the previous run.
 func (e *Env) clearDirectories() error {
 	shared := []string{e.SharedPath(""), e.SharedRAMPath("")}
 

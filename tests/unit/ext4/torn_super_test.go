@@ -10,17 +10,17 @@ import (
 	"testing"
 )
 
-// where fields of the first superblock are
+// offsets of fields in the first superblock
 const (
 	superStart    = 1024
-	superFree     = superStart + 0x0C // free blocks
+	superFree     = superStart + 0x0C // number of free blocks
 	superUUID     = superStart + 0x68
 	superHashSeed = superStart + 0xEC
-	superSeed     = superStart + 0x270 // of the checksums
+	superSeed     = superStart + 0x270 // seed for checksums
 	superChecksum = superStart + 0x3FC
 )
 
-// tornVolume is a volume with a journal to recover.
+// tornVolume is a volume with a journal that needs recovery.
 type tornVolume struct {
 	name      string
 	blockSize string
@@ -28,19 +28,20 @@ type tornVolume struct {
 	backups   []int // offsets of the backup superblocks
 }
 
-// tornCase is what is wrong with the superblock.
+// tornCase describes what's wrong with the superblock.
 type tornCase struct {
 	name    string
-	damage  []int // offsets of bytes that are inverted
-	backups bool  // the backups' checksums too
+	damage  []int // offsets of the bytes to invert
+	backups bool  // also corrupt the checksums of the backups
 	refused bool
-	moved   bool // (the names in folders are looked for in other places, so the files differ)
+	moved   bool // names in directories are looked for in the wrong places, so the files are different
 }
 
-// TestTornSuper mounts a volume whose superblock a power cut has left half written: the counters of one version with
-// the checksum of another. If a backup (or, without one, the first group's descriptor) vouches for the fields that
-// never change, it's mounted, its journal recovered and the superblock written anew. Else it's refused with a reason,
-// and nothing is written.
+// TestTornSuper mounts a volume whose superblock was half written during a power cut, i.e. it has
+// the counters of one version and the checksum of another. If a backup confirms the fields that
+// never change, or the descriptor of the first group if there is no backup, the volume has to be
+// mounted, with its journal recovered and the superblock rewritten. Otherwise it has to be refused
+// with a reason, without writing anything.
 func TestTornSuper(t *testing.T) {
 	t.Parallel()
 
@@ -84,7 +85,7 @@ func (v tornVolume) check(t *testing.T, walker string) {
 		{name: "counters", damage: []int{superFree}},
 		{name: "checksum", damage: []int{superChecksum}},
 		{name: "uuid and seed", damage: []int{superUUID, superSeed}, refused: true},
-		// (a descriptor knows nothing of the hash seed)
+		// the hash seed isn't covered by the descriptor
 		{name: "hash seed", damage: []int{superHashSeed}, refused: hasBackups, moved: true},
 		{name: "backups", damage: []int{superFree}, backups: true, refused: hasBackups},
 	} {
@@ -148,7 +149,7 @@ func (tc tornCase) check(t *testing.T, walker string, torn []byte, want string) 
 	checkImage(t, img, "the read-write mount")
 }
 
-// checkRefusedTorn: a read-write mount is refused as well, and writes nothing.
+// checkRefusedTorn checks that a read-write mount is also refused and doesn't write anything.
 func checkRefusedTorn(t *testing.T, walker, img string, torn []byte) {
 	t.Helper()
 

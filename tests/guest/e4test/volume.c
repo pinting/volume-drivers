@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// The volume as a whole.
+// Commands for the volume itself.
 
 #include "e4test.h"
 
@@ -40,7 +40,7 @@ static HANDLE open_volume(const wchar_t* letter) {
     return open_file(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, OPEN_EXISTING, 0);
 }
 
-// Others may have files open for a moment: it's tried for ten seconds.
+// Other programs might have files open briefly, so this keeps trying for ten seconds.
 static bool lock_volume(HANDLE volume) {
     DWORD ret;
 
@@ -82,10 +82,10 @@ int run_offline(int argc, wchar_t** argv) {
     wchar_t command_line[256];
     DWORD exit_code;
 
-    lock_volume(volume); // (without the lock it's dismounted too)
+    lock_volume(volume); // dismounting works without the lock as well
     dismount(volume);
 
-    // the volume's handle stays open meanwhile, so that nothing mounts it again
+    // Keep the volume's handle open during this, so that it doesn't get mounted again.
     swprintf(command_line, 256, L"powershell.exe -NoProfile -Command \"Set-Disk -Number %d -IsOffline $true\"",
              _wtoi(argv[1]));
 
@@ -117,7 +117,7 @@ int run_rawwrite(int argc, wchar_t** argv) {
 
     Sleep(2000);
     write_at(volume, 0, buf, size, "write to the volume");
-    Sleep(3000); // (a commit's time)
+    Sleep(3000); // enough time for a commit
     read_at(volume, 0, got, size, "read from the volume");
 
     if (memcmp(buf, got, size))

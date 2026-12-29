@@ -23,13 +23,13 @@ func init() {
 	})
 }
 
-// diskLayout is a way to put file systems on a disk.
+// diskLayout is an arrangement of filesystems on a disk.
 type diskLayout struct {
 	name   string
 	opts   harness.DiskOpts
 	build  func(disk string) error
-	want   map[int]ext4img.Tree // by partition
-	replug bool                 // look at it again after a replug
+	want   map[int]ext4img.Tree // by partition number
+	replug bool                 // unplug the disk and check it again
 }
 
 func testAutomount(c *harness.Ctx) {
@@ -132,7 +132,7 @@ func checkLayout(c *harness.Ctx, id string, layout diskLayout) {
 	if layout.replug {
 		pullDisk(c, id)
 
-		// MountMgr should remember assigned drive letters via the ext4 volume UUID.
+		// MountMgr should remember the assigned drive letters, using the ext4 volume's UUID.
 		again := attachLayout(c, id, disk, layout, " after replug")
 
 		c.Expect(maps.Equal(again, letters), "%s: remounted at %v, expected %v", layout.name, again, letters)
@@ -143,7 +143,8 @@ func checkLayout(c *harness.Ctx, id string, layout diskLayout) {
 	c.DoneWith(disk)
 }
 
-// attachLayout attaches the disk, checks its volumes, and returns their letters by partition.
+// attachLayout attaches the disk, checks its volumes, and returns their drive letters by partition
+// number.
 func attachLayout(c *harness.Ctx, id, disk string, layout diskLayout, when string) map[int]string {
 	volumes := waitVolumes(c, c.Attach(id, disk, layout.opts), len(layout.want), layout.name+when)
 	letters := map[int]string{}

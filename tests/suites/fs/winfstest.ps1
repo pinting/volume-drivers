@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # Copyright (C) 2026 Dénes Tornyi
 
-# F15: runs winfstest's scripts, and prints "TAP SCRIPT NUMBER OK|FAIL..." for each check and "FILE SCRIPT EXITCODE".
+# F15: runs winfstest's scripts. Prints "TAP SCRIPT NUMBER OK|FAIL..." for each check and "FILE SCRIPT
+# EXITCODE" for each script.
 $ErrorActionPreference = 'Continue'
 $work = '{{letter}}:\wft'
 $root = '{{dir}}\winfstest\t'

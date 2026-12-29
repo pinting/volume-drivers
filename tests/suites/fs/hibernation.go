@@ -35,7 +35,8 @@ var (
 	driveRE    = regexp.MustCompile(`drive:\s+(\S)`)
 )
 
-// volumeStates maps drive letters to volume states in "winluks status".
+// volumeStates returns the state of each volume by drive letter from the output of "winluks
+// status".
 func volumeStates(st string) map[string]string {
 	res := map[string]string{}
 	state := ""
@@ -56,21 +57,22 @@ func volumeStates(st string) map[string]string {
 	return res
 }
 
-// hibernator puts Windows to sleep in every way, with a container on an internal disk and one on a USB disk.
+// hibernator tests all ways of putting Windows to sleep, with one container on an internal disk and
+// one on a USB disk.
 type hibernator struct {
 	c       *harness.Ctx
 	volumes []*harness.Volume
-	keys    map[string][]byte // the volumes' keys, by disk
-	tree    image.Tree        // what is copied to the volumes before each transition
-	want    image.Tree        // what the volumes have to hold by now
-	dump    string            // the guest's memory
+	keys    map[string][]byte // volume key for each disk
+	tree    image.Tree        // copied to the volumes before each transition
+	want    image.Tree        // what should be on the volumes at this point
+	dump    string            // dump of the guest's memory
 }
 
 func testHibernation(c *harness.Ctx) {
 	hasSleep := c.RequireHibernation()
 
 	if !hasSleep {
-		// Windows' Basic Display Adapter (the VM's only display driver) disables S3
+		// The VM only has Windows' Basic Display Adapter, which disables S3.
 		c.Logf("S3 isn't available in this VM (Windows: disabled by the display driver); testing hibernation only")
 	}
 
@@ -92,7 +94,7 @@ func testHibernation(c *harness.Ctx) {
 	}
 }
 
-// newHibernator makes an internal (NVMe) and a USB disk, both formatted by Windows.
+// newHibernator creates an internal (NVMe) and a USB disk, both of which are formatted by Windows.
 func newHibernator(c *harness.Ctx) *hibernator {
 	h := &hibernator{
 		c:    c,
@@ -142,7 +144,7 @@ func listNames(m map[string][]luks.KeyFind) []string {
 	return slices.Sorted(maps.Keys(m))
 }
 
-// mountAll opens the volumes, which takes hibernation off.
+// mountAll opens the volumes after disabling hibernation.
 func (h *hibernator) mountAll() {
 	h.c.SetHibernation(false)
 
@@ -151,8 +153,9 @@ func (h *hibernator) mountAll() {
 	}
 }
 
-// startWriters writes files just before a transition (nobody flushes them) and starts an
-// fsx run on each volume while it happens: the closing has to flush the one and cut off the other.
+// startWriters writes files just before a transition without flushing them, and starts fsx on each
+// volume, which keeps running during the transition. Closing the volumes has to flush the files and
+// make fsx fail.
 func (h *hibernator) startWriters(tag string) []int {
 	c := h.c
 	text := "written just before " + tag
@@ -181,7 +184,8 @@ func (h *hibernator) startWriters(tag string) []int {
 	return pids
 }
 
-// checkOff runs at the power-off: no key in memory, the file systems complete and clean on the disks.
+// checkOff returns a function that's called when the VM powers off. It checks that there are no
+// keys in memory, and that the filesystems on the disks are complete and clean.
 func (h *hibernator) checkOff(when string) func() error {
 	return func() (err error) {
 		defer func() {
@@ -221,8 +225,9 @@ func (h *hibernator) reopen() {
 	}
 }
 
-// checkRefusals: hibernation on, with fast startup (Windows' default) and without it: opens are refused,
-// by the CLI before it asks for the passphrase, and by the driver itself.
+// checkRefusals checks that volumes can't be opened while hibernation is enabled, both with fast
+// startup (Windows' default) and without it. winluks.exe should refuse this before asking for the
+// passphrase, and so should the driver itself.
 func (h *hibernator) checkRefusals() {
 	c := h.c
 
@@ -259,7 +264,8 @@ func (h *hibernator) checkRefusals() {
 		"the volume key of the refused open is still in memory: %v\n%s", listNames(found), strings.Join(context, "\n"))
 }
 
-// checkControl: hibernation off: opens work; positive control: the search finds the keys of open volumes.
+// checkControl checks that volumes can be opened while hibernation is disabled. It also checks that
+// our search finds the keys of open volumes, as otherwise it would prove nothing.
 func (h *hibernator) checkControl() {
 	c := h.c
 
@@ -273,7 +279,8 @@ func (h *hibernator) checkControl() {
 	c.Logf("volume keys found in memory while open: %v", listNames(found))
 }
 
-// checkResumed checks Windows after a hibernation that began with the volumes open and pids at work on them.
+// checkResumed checks Windows after a hibernation that was started with the volumes open and the
+// processes in pids using them.
 func (h *hibernator) checkResumed(when, tBoot string, pids []int) {
 	c := h.c
 
@@ -295,7 +302,7 @@ func (h *hibernator) checkResumed(when, tBoot string, pids []int) {
 	}
 }
 
-// checkHibernation: hibernation (S4) under load, switched on while the volumes are open.
+// checkHibernation tests hibernation (S4) under load, after enabling it while the volumes are open.
 func (h *hibernator) checkHibernation() {
 	c := h.c
 
@@ -311,8 +318,9 @@ func (h *hibernator) checkHibernation() {
 	c.Logf("S4: volumes closed before the hibernation file was written, data complete, Windows resumed, reopened intact")
 }
 
-// checkHybridShutdown: hibernation and fast startup switched on while volumes are open: "shut down" is a
-// hybrid shutdown (a hibernation of the kernel) and must close them the same way.
+// checkHybridShutdown enables hibernation and fast startup while volumes are open. Shutting down is
+// then a hybrid shutdown, which hibernates the kernel, and has to close the volumes in the same
+// way.
 func (h *hibernator) checkHybridShutdown() {
 	c := h.c
 
@@ -324,8 +332,9 @@ func (h *hibernator) checkHybridShutdown() {
 
 	c.Expect(err == nil, "%v", err)
 
-	// Kernel-Boot event 27: boot type 0 cold boot, 1 hybrid boot (fast startup). Windows decides
-	// at boot whether it resumes the kernel; the closing was checked at the power-off above.
+	// Kernel-Boot event 27 contains the boot type, which is 0 for a cold boot and 1 for a hybrid boot
+	// (fast startup). Windows only decides whether to resume the kernel when booting. We've already
+	// checked at the power-off that the volumes were closed.
 	out := c.RunPS("$e = Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Microsoft-Windows-Kernel-Boot'; Id=27} "+
 		"-MaxEvents 1; \"BOOTTYPE=$($e.Properties[0].Value)\"", 0).Stdout
 
@@ -355,9 +364,9 @@ func (h *hibernator) checkHybridShutdown() {
 	c.Logf("hybrid shutdown: volumes closed first, data complete, reopened intact")
 }
 
-// checkShutdown is the negative control: with hibernation off nothing can reach a hibernation file,
-// so the driver leaves the volumes open over power transitions, and their keys are in memory at the
-// power-off. That the search finds nothing after a hibernation is the closing's doing.
+// checkShutdown does the opposite. With hibernation disabled nothing can get written to a
+// hibernation file, so the driver leaves the volumes open and their keys are still in memory at the
+// power-off. This proves that they're missing after a hibernation because the volumes were closed.
 func (h *hibernator) checkShutdown() {
 	c := h.c
 
@@ -387,8 +396,8 @@ func (h *hibernator) checkShutdown() {
 	c.Logf("ordinary shutdown with open volumes: flushed, reopened intact")
 }
 
-// checkSleep: sleep (S3), where the machine offers it: with hibernation on the volumes close (hybrid sleep
-// writes the hibernation file); with it off they stay open.
+// checkSleep tests sleep (S3) if the machine supports it. With hibernation enabled the volumes get
+// closed, as hybrid sleep writes the hibernation file. Otherwise they stay open.
 func (h *hibernator) checkSleep() {
 	c := h.c
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Opens files, streams, folders, the volume and control devices.
+// Opens files, streams, directories, the volume and control devices.
 
 #include "anyreq.h"
 
@@ -14,7 +14,7 @@ const wchar_t* choose_name(worker* w) {
     return names[below(w, ARRAYSIZE(names))];
 }
 
-// Chooses a path in the directory, and returns what it is.
+// Chooses a path in the directory and returns its type.
 static target choose_inside(worker* w) {
     const wchar_t* name = choose_name(w);
 
@@ -76,7 +76,7 @@ HANDLE open_any(worker* w, target* what) {
     if (dice == 0)
         swprintf(w->path, MAX_PATH, L"\\??\\%.2ls", dir); // the volume
     else if (dice == 1) {
-        swprintf(w->path, MAX_PATH, L"\\??\\%.3ls", dir); // its root
+        swprintf(w->path, MAX_PATH, L"\\??\\%.3ls", dir); // its root directory
 
         *what = A_FOLDER;
     } else if (dice == 2 && device_count > 0)

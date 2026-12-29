@@ -25,12 +25,12 @@ func init() {
 }
 
 const (
-	tailStart = 2 * mib // where the last block of tail.bin starts
-	tailSize  = 1000    // and how much it has: an append to it reads it first
+	tailStart = 2 * mib // offset of the last block of tail.bin
+	tailSize  = 1000    // size of the last block, which has to be read before appending to it
 )
 
-// appendScript appends to a file. (Typed: New-Object takes 'None' for useAsync = true, and such a stream sets the new
-// size before it writes.)
+// appendScript appends to a file. The arguments need types, as otherwise New-Object converts 'None'
+// to useAsync = true, and then the stream sets the new size before writing.
 const appendScript = `
 $f = [IO.FileStream]::new('{{path}}', [IO.FileMode]::Open, [IO.FileAccess]::Write, [IO.FileShare]::ReadWrite, 1,
     [IO.FileOptions]::{{options}})
@@ -57,7 +57,7 @@ func testFailedAppend(c *harness.Ctx) {
 	v.Eject()
 
 	at := findFSOffset(c, v) + findTail(c, v, files["tail.bin"][tailStart:])
-	good, err := image.ReadAt(v.Image, at, 4096) // as it is on the disk, perhaps encrypted
+	good, err := image.ReadAt(v.Image, at, 4096) // contents of the disk, which might be encrypted
 
 	c.Must(err, "reading the block")
 	c.Must(image.WriteAt(v.Image, at, pattern.Bytes(c.Seed, 2802, 4096)), "damaging the block")
@@ -76,7 +76,7 @@ func testFailedAppend(c *harness.Ctx) {
 	v.Done()
 }
 
-// findTail finds the file's last block in the file system.
+// findTail returns the offset of the file's last block in the filesystem.
 func findTail(c *harness.Ctx, v *harness.Volume, tail []byte) int64 {
 	const piece = 16 * mib
 
@@ -99,7 +99,7 @@ func findTail(c *harness.Ctx, v *harness.Volume, tail []byte) int64 {
 	return 0
 }
 
-// checkAppends: each append fails with a data error, and the file keeps its size.
+// checkAppends checks that each append fails with a data error and that the file keeps its size.
 func checkAppends(c *harness.Ctx, v *harness.Volume) {
 	want := fmt.Sprintf("LENGTH %d", tailStart+tailSize)
 

@@ -20,10 +20,10 @@ var (
 	unloadUserProfile = userenv.NewProc("UnloadUserProfile")
 )
 
-// account is a user a process runs as.
+// account is a user that processes can run as.
 type account struct {
 	token   windows.Token
-	profile windows.Handle // the user's part of the registry, if this loaded it
+	profile windows.Handle // the user's registry hive, if we loaded it
 }
 
 // profileInfo is PROFILEINFOW.
@@ -38,7 +38,8 @@ type profileInfo struct {
 	profile     windows.Handle
 }
 
-// logOn returns user's full rights, an administrator's elevated ones, without a desktop.
+// logOn returns a token with all of user's rights but without a desktop. For administrators this is
+// the elevated one.
 func logOn(user, pass string) (*account, error) {
 	name, err := windows.UTF16PtrFromString(user)
 
@@ -69,7 +70,7 @@ func logOn(user, pass string) (*account, error) {
 func createToken(user *uint16, pass string) (windows.Token, error) {
 	const (
 		interactive = 2
-		batch       = 4 // only administrators may; it gives them the elevated token
+		batch       = 4 // only allowed for administrators, for whom this returns the elevated token
 	)
 
 	password, err := windows.UTF16PtrFromString(pass)
@@ -95,7 +96,7 @@ func createToken(user *uint16, pass string) (windows.Token, error) {
 	return 0, err
 }
 
-// getDesktopUser returns the elevated rights of the user who is logged on at the console, in that session.
+// getDesktopUser returns an elevated token for the user logged on at the console, in their session.
 func getDesktopUser() (*account, error) {
 	var token windows.Token
 
@@ -105,7 +106,7 @@ func getDesktopUser() (*account, error) {
 
 	elevated, err := token.GetLinkedToken()
 
-	if err != nil { // (the token isn't a restricted one)
+	if err != nil { // this wasn't a restricted token
 		return &account{token: token}, nil
 	}
 
@@ -122,7 +123,7 @@ func (a *account) close() {
 	a.token.Close()
 }
 
-// createEnv returns the user's environment as it is now, with more on top.
+// createEnv returns the user's current environment, with the values in more added to it.
 func (a *account) createEnv(more map[string]string) ([]string, error) {
 	env, err := a.token.Environ(false)
 

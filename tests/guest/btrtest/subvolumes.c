@@ -72,7 +72,8 @@ int run_snapvolume(int argc, wchar_t** argv) {
 
     swprintf(path, 8, L"\\\\.\\%lc:", letter[0]);
 
-    // (opened for its attributes only, the file system wouldn't be asked, and it wouldn't be its handle)
+    // If we only asked for access to attributes, the open wouldn't reach the filesystem, and the
+    // handle wouldn't belong to it.
     volume = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
 
     if (volume == INVALID_HANDLE_VALUE)

@@ -7,7 +7,7 @@ import (
 	"slices"
 )
 
-// Range is a part of the disk: the bytes from Start up to End.
+// Range is a part of the disk, from Start up to but not including End.
 type Range struct {
 	Start int64
 	End   int64
@@ -21,8 +21,8 @@ func (s *Server) PowerOn() {
 	s.off = false
 }
 
-// RefuseWrites has every write (and TRIM) fail from now on, or work again; reads and flushes go on:
-// a disk that can't store anything any more.
+// RefuseWrites makes all writes and TRIMs fail, or work again. Reads and flushes keep working. This
+// is a disk that can no longer store anything.
 func (s *Server) RefuseWrites(on bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -30,8 +30,9 @@ func (s *Server) RefuseWrites(on bool) {
 	s.refuse = on
 }
 
-// FailReads has every read of these parts of the disk fail from now on (of no part: all reads work again). What is
-// written there can be read again, as on a disk that puts another sector in a bad one's place.
+// FailReads makes all reads of these parts of the disk fail, or makes them work again if there are
+// none. If a part gets written it can be read again, as on a disk that replaces a bad sector with
+// another one.
 func (s *Server) FailReads(bad ...Range) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -40,7 +41,8 @@ func (s *Server) FailReads(bad ...Range) {
 	s.healed = map[int64]bool{}
 }
 
-// FailReadsForGood is FailReads for a disk that can't be helped: what is written there can't be read either.
+// FailReadsForGood does the same as FailReads, but writing to a part doesn't make it readable
+// again.
 func (s *Server) FailReadsForGood(bad ...Range) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -49,8 +51,8 @@ func (s *Server) FailReadsForGood(bad ...Range) {
 	s.healed = nil
 }
 
-// FailWrites has every write that touches one of these parts of the disk fail from now on, and change nothing (of no
-// part: all writes work again).
+// FailWrites makes all writes to these parts of the disk fail without changing anything, or makes
+// them work again if there are none.
 func (s *Server) FailWrites(bad ...Range) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -58,7 +60,7 @@ func (s *Server) FailWrites(bad ...Range) {
 	s.badWrites = bad
 }
 
-// isUnreadable tells whether a read hits one of the bad parts (see FailReads).
+// isUnreadable returns whether a read includes one of the bad parts, see FailReads.
 func (s *Server) isUnreadable(off, n int64) bool {
 	for _, r := range s.badReads {
 		for a := max(off, r.Start) / s.atom; a*s.atom < min(off+n, r.End); a++ {
@@ -75,7 +77,7 @@ func (s *Server) isUnwritable(off, n int64) bool {
 	return slices.ContainsFunc(s.badWrites, func(r Range) bool { return off < r.End && off+n > r.Start })
 }
 
-// findFault is the error a request gets before the disk's contents matter, or 0.
+// findFault returns the error for a request that fails regardless of the disk's contents, or 0.
 func (s *Server) findFault(r request) uint32 {
 	switch {
 	case s.off:
@@ -92,7 +94,7 @@ func (s *Server) findFault(r request) uint32 {
 		}
 
 		return eInval
-	// (QEMU makes an aborted command of eIO, which Windows tries again for 30 seconds)
+	// QEMU turns eIO into an aborted command, which Windows repeats for 30 seconds
 	case (r.typ == cmdWrite || r.typ == cmdWriteZeroes) && s.isUnwritable(r.off, r.n):
 		s.stats.FailedWrites++
 

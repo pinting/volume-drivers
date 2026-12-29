@@ -27,11 +27,11 @@ func init() {
 
 var ownResultRE = regexp.MustCompile(`^(.*), (PASS|FAIL)(?: \((.*)\))?$`)
 
-// RunWinBtrfsTests runs a test (or "all") of WinBtrfs' own test program, which works on any file system, in a
-// directory of the guest's. It returns the results by "group: test" (with a number, for tests of the same
-// name): "" for a pass.
+// RunWinBtrfsTests runs one of WinBtrfs' own tests (or "all") in a directory in the guest. The test
+// program works with any filesystem. This returns the results by "group: test", with a number added
+// if there are several with the same name. The result is "" if the test has passed.
 func RunWinBtrfsTests(c *harness.Ctx, test, dir string) map[string]string {
-	c.Push(filepath.Join(c.Root, "btrfs", "build", "Release", "tools", "test.exe")) // (run make build)
+	c.Push(filepath.Join(c.Root, "btrfs", "build", "Release", "tools", "test.exe")) // created by make build
 
 	rc, out := c.Run(fmt.Sprintf(`cmd /c "%s %s %s 2>&1"`, c.Tool("test.exe"), test, dir), 40*time.Minute)
 
@@ -68,34 +68,37 @@ func RunWinBtrfsTests(c *harness.Ctx, test, dir string) map[string]string {
 	return res
 }
 
-// describeProgramCrash returns what Windows has noted of the last program that crashed: the module and the place in it.
+// describeProgramCrash returns what Windows has logged for the last program that crashed, i.e. the
+// module and the offset in it.
 func describeProgramCrash(c *harness.Ctx) string {
 	return c.RunPS("Get-WinEvent -MaxEvents 1 -FilterHashtable @{LogName='Application'; ProviderName='Application Error'} "+
 		"| ForEach-Object { $_.TimeCreated; $_.Message }", time.Minute).Stdout
 }
 
-// noOplocksOnDirs: our drivers grant none on directories, as Windows before 8. (Without one, SMB's clients
-// don't cache a directory's listing for longer than some seconds.) The program skips what follows such a check.
+// noOplocksOnDirs is for our own drivers, which don't grant oplocks on directories, like Windows
+// before version 8. The only consequence is that SMB clients don't cache directory listings for
+// more than a few seconds. If one of these checks fails the program skips the ones after it.
 var noOplocksOnDirs = map[string]string{
 	"oplock_r: Get read oplock #12":        "FAIL STATUS_INVALID_PARAMETER",
 	"oplock_rh: Get read-handle oplock #7": "FAIL STATUS_INVALID_PARAMETER",
 }
 
-// notOnExFAT: what Windows' exFAT doesn't do, on a plain disk as well, in every kind's tests: hard links, zeroing a
-// range and FILE_RESERVE_OPFILTER.
+// notOnExFAT lists what Windows' exFAT doesn't support, including on a plain disk, for all types of
+// tests: hard links, zeroing a range and FILE_RESERVE_OPFILTER.
 var notOnExFAT = map[string]string{
 	"Create hardlink": "FAIL STATUS_INVALID_DEVICE_REQUEST",
 	"Set zero data":   "FAIL STATUS_INVALID_DEVICE_REQUEST",
 	"Try to open second handle with FILE_RESERVE_OPFILTER": "FAIL Status was STATUS_SUCCESS, expected STATUS_OPLOCK_NOT_GRANTED",
 }
 
-// notZeroedOnExFAT: the checks after zeroing a range: nothing was written, so no oplock had to be broken.
+// notZeroedOnExFAT lists the checks after zeroing a range. As this wrote nothing, there was no need
+// to break an oplock.
 var notZeroedOnExFAT = map[string]string{
 	"oplock_ii: Check oplock broken #10": "FAIL Oplock is not broken",
 	"oplock_r: Check oplock broken #9":   "FAIL Oplock is not broken",
 }
 
-// isKnown tells whether a failed test's result is one that the file system is known for.
+// isKnown returns whether this is a known failure for the filesystem.
 func isKnown(c *harness.Ctx, test, result string) bool {
 	if c.FS.Name() == "exfat" {
 		_, name, _ := strings.Cut(test, ": ")
@@ -108,9 +111,10 @@ func isKnown(c *harness.Ctx, test, result string) bool {
 	return c.FS.Name() != "ntfs" && noOplocksOnDirs[test] == result
 }
 
-// oplockRuns: how often a kind's tests are run until each has passed once. The program answers a break in a
-// thread of its own and doesn't wait for it before it asks for the next oplock, which is then refused: up to 4 times
-// in a row on NTFS, 6 on Btrfs.
+// oplockRuns is the maximum number of times that the tests of a type are run until each of them has
+// passed once. The program acknowledges a break in a separate thread, and doesn't wait for this
+// before requesting the next oplock, which is then refused. This has happened up to 4 times in a
+// row on NTFS and 6 times on Btrfs.
 const oplockRuns = 25
 
 func testOplocks(c *harness.Ctx) {
@@ -142,14 +146,14 @@ func testOplocks(c *harness.Ctx) {
 	v.Finish()
 }
 
-// runOplocks returns what failed in every run of a kind's tests, and how many tests there are.
+// runOplocks returns the tests that have failed in every run, and the total number of tests.
 func runOplocks(c *harness.Ctx, root, kind string) (map[string]string, int) {
 	var failed map[string]string
 
 	total := 0
 
 	for i := range oplockRuns {
-		dir := fmt.Sprintf(`%s\%s%d`, root, kind, i) // (the program's own directory is named after the second)
+		dir := fmt.Sprintf(`%s\%s%d`, root, kind, i) // the program names its own directory after the current second
 
 		c.MustRunPS(fmt.Sprintf("New-Item -ItemType Directory -Force '%s' | Out-Null", dir), time.Minute)
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// The attributes of files (hidden, system, ...), and what Windows is told that they take.
+// Checks for file attributes (hidden, system, ...) and for the reported allocation sizes.
 
 #include "habits.h"
 
@@ -17,7 +17,7 @@
 #define NOT_INDEXED FILE_ATTRIBUTE_NOT_CONTENT_INDEXED
 #define PINNED 0x00080000
 
-// The attributes by name, by handle and in a listing must be the same.
+// The attributes have to be the same by name, by handle and in a directory listing.
 static void expect_flags(const wchar_t* name, DWORD want, const char* when) {
     DWORD by_name = GetFileAttributesW(get_path(name));
     WIN32_FIND_DATAW listed = { 0 };
@@ -70,7 +70,7 @@ void check_attributes_kept(void) {
 
     give_flags(L"flagged", NORMAL);
     expect_flags(L"flagged", FOLDER, "after all were taken away");
-    make_file(L"flagged\\inside", "x"); // a "read-only" folder isn't one
+    make_file(L"flagged\\inside", "x"); // setting "read-only" on a directory doesn't make it read-only
     give_flags(L"flagged", READONLY);
     make_file(L"flagged\\inside too", "x");
     DeleteFileW(get_path(L"flagged\\inside"));
@@ -91,13 +91,13 @@ static void make_with(const wchar_t* name, DWORD disposition, DWORD flags) {
     CloseHandle(h);
 }
 
-// What CreateFile is given: to a new file and to one that's overwritten.
+// Attributes passed to CreateFile, both for a new file and for one being overwritten.
 void check_attributes_from_the_start(void) {
     IO_STATUS_BLOCK iosb;
     FILE_BASIC_INFO own = { .FileAttributes = HIDDEN };
     HANDLE h;
 
-    // (whether it's indexed isn't for its maker to say)
+    // the caller can't decide whether it gets indexed
     make_with(L"begun", CREATE_NEW, HIDDEN | NOT_INDEXED);
     expect_flags(L"begun", HIDDEN | ARCHIVE, "a new file");
     make_with(L"begun", CREATE_ALWAYS, HIDDEN | SYSTEM);
@@ -108,7 +108,8 @@ void check_attributes_from_the_start(void) {
     expect_flags(L"begun", OFFLINE | TEMPORARY | ARCHIVE, "a new file");
     DeleteFileW(get_path(L"begun"));
 
-    // what a folder says about the index goes for what is made in it, the rest doesn't
+    // New files inherit whether they're indexed from their directory, but none of the other
+    // attributes.
     CreateDirectoryW(get_path(L"apart"), NULL);
     give_flags(L"apart", HIDDEN | NOT_INDEXED | READONLY);
     make_with(L"apart\\file", CREATE_NEW, 0);
@@ -123,14 +124,14 @@ void check_attributes_from_the_start(void) {
     make_with(L"plain", CREATE_NEW, NORMAL);
     expect_flags(L"plain", ARCHIVE, "a new file");
 
-    // what is written to is to be archived again
+    // writing to a file sets the archive attribute
     give_flags(L"plain", HIDDEN);
     h = open_file(L"plain", GENERIC_WRITE, SHARE_ALL, OPEN_EXISTING, 0);
     write_at(h, 0, "x", 1);
     CloseHandle(h);
     expect_flags(L"plain", HIDDEN | ARCHIVE, "written to");
 
-    // unless the program itself has given it others
+    // unless the program has set the attributes itself
     h = open_file(L"plain", GENERIC_WRITE, SHARE_ALL, OPEN_EXISTING, 0);
     write_at(h, 0, "x", 1);
     SetFileInformationByHandle(h, FileBasicInfo, &own, sizeof(own));
@@ -138,7 +139,7 @@ void check_attributes_from_the_start(void) {
     expect_flags(L"plain", HIDDEN, "written to and changed");
     DeleteFileW(get_path(L"plain"));
 
-    // (0 leaves them as they are)
+    // 0 means to leave them unchanged
     make_with(L"plain", CREATE_NEW, SYSTEM);
     own.FileAttributes = 0;
     h = open_file(L"plain", FILE_WRITE_ATTRIBUTES, SHARE_ALL, OPEN_EXISTING, 0);
@@ -151,10 +152,11 @@ void check_attributes_from_the_start(void) {
     DeleteFileW(get_path(L"plain"));
 }
 
-// Linux hides names with a dot in front, and WinExt4 shows them so: but whoever wants to see one can.
+// Linux hides files whose names start with a dot, and WinExt4 reports them as hidden, but it has to
+// be possible to turn this off.
 void check_names_with_a_dot(void) {
     make_file(L".dotted", "x");
-    make_file(L".dotted", "y"); // (it isn't hidden in a way that keeps others from overwriting it)
+    make_file(L".dotted", "y"); // this type of hidden doesn't prevent others from overwriting it
 
     give_flags(L".dotted", ARCHIVE);
     expect_flags(L".dotted", ARCHIVE, "shown");
@@ -187,7 +189,7 @@ static void expect_sizes(HANDLE h, sizes want, const char* what) {
                got.compressed, want.size, want.space, want.compressed);
 }
 
-// The space a file takes: Explorer shows it as its size on the disk.
+// The allocation size of a file, which Explorer shows as its size on disk.
 void check_sizes_told(void) {
     HANDLE h = open_file(L"large", GENERIC_READ | GENERIC_WRITE, SHARE_ALL, CREATE_ALWAYS, 0);
     FILE_ALLOCATION_INFO space = { .AllocationSize.QuadPart = 10 * MB };

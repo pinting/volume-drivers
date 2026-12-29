@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// libFuzzer target: WinBtrfsFork's checks of metadata. They mustn't read outside of a damaged block, and what they let
-// pass must be safe to walk the way the driver does.
+// A libFuzzer target for the checks that WinBtrfsFork does on metadata. These must never read
+// beyond the end of a damaged block. If a block passes, it has to be safe to use it in the same way
+// as the driver does.
 
 #include <stdlib.h>
 #include <string.h>
@@ -10,14 +11,14 @@
 #include "checkitem.h"
 
 #define NODE_SIZE 0x4000
-#define DATA_SIZE (NODE_SIZE - sizeof(struct btrfs_header)) // what items' offsets count from
+#define DATA_SIZE (NODE_SIZE - sizeof(struct btrfs_header)) // the offsets of items are relative to this
 
 static const check_params params = { NODE_SIZE, 0x1000, 4 };
 static volatile uint64_t sink;
 
 size_t LLVMFuzzerMutate(uint8_t* data, size_t size, size_t max);
 
-// Reads all of it, for the address sanitizer.
+// Reads all of the data, so that the address sanitizer can check it.
 static void touch(const void* data, size_t size) {
     const uint8_t* bytes = data;
 
@@ -52,7 +53,8 @@ static void use_chunk(const struct btrfs_chunk* chunk) {
     sink += chunk->length / chunk->stripe_len;
 }
 
-// What the driver does with a file's extents after this check: the inline data is copied, and buffers are made.
+// Does the same as the driver with a file's extents after the check, i.e. copies inline data and
+// allocates buffers.
 static void use_extent(uint64_t offset, const uint8_t* data, uint32_t size) {
     const struct btrfs_file_extent_item* extent = (const struct btrfs_file_extent_item*)data;
     uint64_t end = 0;
@@ -93,7 +95,8 @@ static void use_item(const struct btrfs_key* key, const uint8_t* data, uint32_t 
     }
 }
 
-// Mostly changes an item's own data: a change anywhere in a block seldom gets past the keys and offsets.
+// Mostly changes the data of an item, as changing a random part of a block hardly ever gets past
+// the checks for keys and offsets.
 size_t LLVMFuzzerCustomMutator(uint8_t* data, size_t size, size_t max, unsigned seed) {
     struct btrfs_header* header = (struct btrfs_header*)data;
     struct btrfs_item* item;
@@ -112,7 +115,7 @@ size_t LLVMFuzzerCustomMutator(uint8_t* data, size_t size, size_t max, unsigned 
 }
 
 static void check_block(const uint8_t* data, size_t size) {
-    uint8_t* block = calloc(1, NODE_SIZE); // (of its exact size, for the address sanitizer)
+    uint8_t* block = calloc(1, NODE_SIZE); // allocate the exact size for the address sanitizer
     const struct btrfs_header* header = (const struct btrfs_header*)block;
     const struct btrfs_item* items = (const struct btrfs_item*)(header + 1);
     uint32_t wrong_item;

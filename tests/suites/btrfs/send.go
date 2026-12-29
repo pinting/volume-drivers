@@ -30,7 +30,8 @@ func init() {
 //go:embed send.ps1
 var sendScript string
 
-// sentStream is a snapshot that is sent; from are the parent ("-": none) and the subvolumes to clone from.
+// sentStream is a snapshot to be sent. from contains the parent ("-" for none) and the subvolumes
+// to clone from.
 type sentStream struct {
 	of   string
 	from string
@@ -47,12 +48,12 @@ var sentStreams = []sentStream{
 	{of: "s3b", from: "- s1"},
 }
 
-// sendTest is the volume whose subvolume "work" is changed, snapshotted and sent.
+// sendTest is a volume with a subvolume "work" that gets changed, snapshotted and sent.
 type sendTest struct {
 	c      *harness.Ctx
 	v      *harness.Volume
 	random *treeChanges
-	want   map[string]*btrfsfs.Subvolume // the snapshots, as Linux's tools find them
+	want   map[string]*btrfsfs.Subvolume // snapshots as read by Linux's tools
 }
 
 func testSend(c *harness.Ctx) {
@@ -75,7 +76,7 @@ func newSendTest(c *harness.Ctx) *sendTest {
 		"rand.bin":              pattern.Bytes(c.Seed, 7900, randomBytes),
 		"other/file":            []byte("outside"),
 		"work/linux/text.txt":   text,
-		"work/linux/small.txt":  text[:3000], // (compressed, inside the tree)
+		"work/linux/small.txt":  text[:3000], // compressed and stored inline
 		"work/linux/large.bin":  pattern.Bytes(c.Seed, 7901, 3*mib+17),
 		"work/deep/a/b/c.txt":   []byte("deep"),
 		"work/one/file":         []byte("in one"),
@@ -97,12 +98,12 @@ func (s *sendTest) runScript(script string) {
 	s.c.MustRunPS(renderPS(sendScript, s.v.Letter, "tool", s.c.Tool("btrtest.exe"))+script, 20*time.Minute)
 }
 
-// snapshot makes a read-only snapshot of a subvolume.
+// snapshot creates a read-only snapshot of a subvolume.
 func (s *sendTest) snapshot(of, name string) {
 	runTool(s.c, "snapshot", fmt.Sprintf(`%s %s:\ %s ro`, s.v.Path(of), s.v.Letter, name))
 }
 
-// (the functions are in send.ps1)
+// these functions are in send.ps1
 const firstChanges = `
 NewFolder 'rnd'
 NewFolder 'empty'
@@ -169,26 +170,28 @@ SetSize 'big.bin' 0
 PutData 'clone.bin' 600001 200000 4
 `
 
-// makeSnapshots changes the subvolume in every way, and makes a snapshot after each step.
+// makeSnapshots makes all sorts of changes to the subvolume, and creates a snapshot after each
+// step.
 func (s *sendTest) makeSnapshots() {
 	s.runScript(firstChanges + s.random.generate(200))
 	s.snapshot("work", "s1")
 	s.runScript(secondChanges + s.random.generate(200))
 	s.snapshot("work", "s2")
-	s.runScript(`PutData 'deep\a\b\c.txt' 4 10 0`) // (nothing else, not even the root directory)
+	s.runScript(`PutData 'deep\a\b\c.txt' 4 10 0`) // don't change anything else, not even the root directory
 	s.snapshot("work", "s3")
 	s.runScript(lastChanges + s.random.generate(200))
 	s.snapshot("work", "s4")
 
-	// the same once more, to be sent in other ways: names and subvolumes are received once each
+	// Create another one for sending in different ways, as each name and subvolume only gets received
+	// once.
 	s.snapshot("s1", "s1b")
 	s.snapshot("s3", "s3b")
 	s.snapshot("s4", "s4b")
 	s.snapshot("s4", "s4c")
 }
 
-// checkStoppedSends sends a snapshot that is deleted afterwards, on a busy computer, and stops half way, and dismounts
-// the volume under a send.
+// checkStoppedSends sends a snapshot that's deleted afterwards while the computer is busy, stops
+// sending halfway, and dismounts the volume while it's sending.
 func (s *sendTest) checkStoppedSends() {
 	s.snapshot("work", "spare")
 	s.c.Logf("B17: %s", runTool(s.c, "sendbusy", s.v.Path("spare")))
@@ -199,7 +202,7 @@ func (s *sendTest) checkStoppedSends() {
 [void](mkdir {{l}}:\streams, {{l}}:\churn)`, s.v.Letter), 5*time.Minute)
 }
 
-// sendAll sends the streams into files on the volume, which is written to meanwhile.
+// sendAll sends the streams to files on the volume while it's being written to.
 func (s *sendTest) sendAll() {
 	for i, stream := range sentStreams {
 		args := []string{s.v.Path(fmt.Sprintf(`streams\%d`, i)), s.v.Path("churn"), s.v.Path(stream.of)}

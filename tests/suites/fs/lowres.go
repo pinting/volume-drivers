@@ -34,7 +34,8 @@ func init() {
 var (
 	lowresFailRE = regexp.MustCompile(`(?m)^(XFAIL|WFAIL|WRITEFAIL): (.*)$`)
 	lowresGoneRE = regexp.MustCompile(`WFAIL: .*(Could not find|cannot find)`)
-	// the write's last attempt found the volume read-only, after a first that failed for want of memory
+	// the last attempt to write found that the volume had become read-only, after an earlier one had
+	// failed because of a lack of memory
 	lowresReadOnlyRE = regexp.MustCompile(`(?s)WRITEFAIL: [^\n]*write protected.*\(first: [^\n]*Insufficient system resources`)
 )
 
@@ -43,14 +44,15 @@ var lowresRoundScript string
 
 var lowresHashRE = regexp.MustCompile(`(?m)^(X|W|WRITTEN)=([0-9a-f]{64})`)
 
-// lowresRounds go on in one container: each reads what the one before has written.
+// lowresRounds are several rounds using the same container, each of which reads what the previous
+// one has written.
 type lowresRounds struct {
 	*lowresContainer
-	hashX   string // of x.bin, which is there from the start ("": the host's tools can't write files)
-	flushed string // w.bin's hash, as the last round that got it onto the disk wrote it
+	hashX   string // hash of x.bin, which exists from the start, or "" if the host's tools can't write files
+	flushed string // hash of w.bin from the last round that managed to flush it
 
 	opened   int
-	forced   int // closed with a file open
+	forced   int // number of times it was closed with an open file
 	verified int
 }
 
@@ -116,7 +118,8 @@ func (r *lowresRounds) run(round int) {
 	}
 }
 
-// useFiles reads and writes files; it returns their hashes by name (none for what failed), and all it printed.
+// useFiles reads and writes files. It returns their hashes by name, leaving out any that failed,
+// and the output.
 func (r *lowresRounds) useFiles(seed int) (map[string]string, string) {
 	script := harness.RenderPS(lowresRoundScript, map[string]string{"l": r.letter, "i": strconv.Itoa(seed)})
 	out := r.c.RunPS(script, 5*time.Minute).Stdout
@@ -129,7 +132,7 @@ func (r *lowresRounds) useFiles(seed int) (map[string]string, string) {
 	return hashes, out
 }
 
-// check compares what a round read with what must be there.
+// check compares what a round has read with what should be there.
 func (r *lowresRounds) check(when string, hashes map[string]string, out string) {
 	r.c.Expect(hashes["X"] == "" || hashes["X"] == r.hashX, "x.bin corrupted under low resources (%s)\n%s", when, out)
 
@@ -145,8 +148,8 @@ func (r *lowresRounds) check(when string, hashes map[string]string, out string) 
 	}
 }
 
-// holdFile opens a file for the next close, which has to do without it: it returns the process, or 0 if every try
-// failed under low resources, as anything may.
+// holdFile opens a file, so that the next close has to deal with this. It returns the PID, or 0 if
+// all attempts have failed because of the simulation, which is allowed.
 func (r *lowresRounds) holdFile() int {
 	holder := 0
 	_ = wait.Tries(3, 0, func() error {
@@ -173,8 +176,9 @@ func (r *lowresRounds) checkEnd() {
 
 	written := hashes["WRITTEN"] != ""
 
-	// WinBtrfs, like Linux's btrfs, goes read-only when a commit fails (here: for want of memory, and a
-	// commit allocates a lot) and stays so until it's mounted again: by design. Allowed when the log shows it so.
+	// WinBtrfs becomes read-only if a commit fails, like Btrfs on Linux, and stays like this until
+	// it's mounted again. This is intentional. Here it happens because of a lack of memory, as a
+	// commit allocates a lot of it. Allow this if it's what the log shows.
 	if !written && r.c.FS.Name() == "btrfs" && lowresReadOnlyRE.MatchString(out) {
 		r.c.Logf("at the end: WinBtrfs went read-only after a commit failed for want of memory (by design)")
 

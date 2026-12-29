@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Pages written here and there, then flushed, as databases and virtual machines do.
+// Writes to pages in different places and then flushes, as databases and virtual machines do.
 
 #include "shared.h"
 
 #define PAGE 4096u
-#define PAGES 1200u // the most a file has
+#define PAGES 1200u // maximum number of pages in a file
 #define FILES 3u
 
-// A database changes its first pages most, a few at a time; a virtual machine's disk is written all over. (WinBtrfs
-// stopped writing after some thousands of commits of the first kind, in a file of about 300 pages.)
+// A database mostly changes its first pages, a few at a time, while a virtual machine writes to all
+// of its disk. With the former, WinBtrfs stopped writing after several thousand commits, in a file
+// of about 300 pages.
 typedef struct {
     uint32_t pages, at_once;
     bool front;
@@ -22,7 +23,7 @@ typedef struct {
     uint32_t number;
     HANDLE h;
     uint32_t count;
-    uint32_t versions[PAGES]; // 0: never written, so zeros
+    uint32_t versions[PAGES]; // 0 if it's never been written, i.e. it should be zeroes
 } file;
 
 static file files[FILES];
@@ -52,7 +53,7 @@ static void make_page(uint64_t* page, const file* f, uint32_t n) {
         page[i] = version ? mix((uint64_t)version << 32 | n << 8 | f->number) + i : 0;
 }
 
-// Makes the file shorter, as after VACUUM.
+// Truncates the file, as happens after VACUUM.
 static void shorten(file* f) {
     f->count = below(f->count);
 

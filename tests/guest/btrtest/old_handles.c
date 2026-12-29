@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Handles and names from before something changed (test B27).
+// Tests handles and names from before a change (test B27).
 
 #include "btrtest.h"
 
@@ -23,12 +23,13 @@ static void set_read_only(const wchar_t* path, bool on) {
         die("changing whether a subvolume is read-only");
 }
 
-// Once the outer subvolume can be written to again, the one in it can be renamed and deleted.
+// Once the outer subvolume is writable again, it has to be possible to rename and delete the inner
+// one.
 static void change_inner(const wchar_t* outer, const wchar_t* inner) {
     wchar_t file[32], renamed[24];
     NTSTATUS status;
 
-    swprintf(file, 32, L"%ls\\file", inner); // it isn't read-only itself
+    swprintf(file, 32, L"%ls\\file", inner); // the inner one isn't read-only itself
     put_text(file, "in the inner one");
     expect(text_is(file, "in the inner one"), "a file in the inner subvolume", 0);
     set_read_only(outer, false);
@@ -42,7 +43,8 @@ static void change_inner(const wchar_t* outer, const wchar_t* inner) {
            (NTSTATUS)GetLastError());
 }
 
-// In a read-only subvolume neither the attributes of files nor names change, also by handles from before.
+// Checks that in a read-only subvolume you can't change attributes or names, even with a handle
+// from before.
 static void check_read_only(const wchar_t* root) {
     wchar_t outer[16], inner[24], file[32];
     NTSTATUS status;
@@ -86,7 +88,8 @@ static void check_read_only(const wchar_t* root) {
         set_read_only(outer, false);
 }
 
-// Flags of an inode that nobody knows, or that need more than the flag (0x100000000: fs-verity), aren't taken.
+// Checks that we refuse inode flags that are unknown, or for which setting the flag isn't enough
+// (0x100000000 is fs-verity).
 static void check_flags(const wchar_t* root) {
     const uint64_t unknown = 0x100100000;
     btrfs_set_inode_info change = { 0 };
@@ -110,7 +113,7 @@ static void check_flags(const wchar_t* root) {
     CloseHandle(h);
 }
 
-// Makes a stream of the data of a file with two names, one of them open.
+// Turns the data of a file with two names into a stream, with one of the names open.
 static NTSTATUS check_two_names(const wchar_t* root) {
     wchar_t file[32], other[32];
     const char* data = "";

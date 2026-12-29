@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// The device's I/O, memory, time and messages. E4_FAIL_READ_AFTER=n fails the reads after n of them.
+// Implements I/O, memory allocation, time and messages for the core. E4_FAIL_READ_AFTER=n makes all
+// reads fail after the first n.
 
 #define _GNU_SOURCE
 #include <stdarg.h>
@@ -26,7 +27,7 @@ uint32_t e4h_fail_seed;
 #ifdef __SANITIZE_ADDRESS__
 void __sanitizer_print_stack_trace(void);
 
-// Shows where each injected failure hits.
+// Prints where each simulated failure has happened.
 static void trace_failure(void) {
     if (!getenv("E4_NOMEM_TRACE"))
         return;
@@ -101,7 +102,7 @@ static void read_memory(const struct e4h_dev* device, uint64_t offset, uint8_t* 
     memset(data + there, 0, size - there);
 }
 
-// (behind the image's end come zeros, as in a sparse file)
+// beyond the end of the image we return zeroes, like for a sparse file
 static int read_image(const struct e4h_dev* device, uint64_t offset, uint8_t* data, size_t size) {
     size_t done = 0;
 
@@ -175,9 +176,9 @@ int e4_os_write(void* dev, uint64_t offset, const void* data, size_t size, unsig
     return e4h_cache_write(device, offset, data, size, flags & E4_IO_DURABLE);
 }
 
-// A TRIM writes a poison pattern through the simulated disk (with its volatile cache and power cuts): a cluster
-// discarded while still in use then shows up as damage in the comparisons and e2fsck runs of the tests.
-// E4_HOST_DISCARD=0: a device without TRIM.
+// A TRIM writes a poison pattern through the simulated disk, including its volatile cache and power
+// cuts. If a cluster is discarded while still in use, this shows up as damage when comparing trees
+// or running e2fsck. E4_HOST_DISCARD=0 simulates a device without TRIM.
 int e4_os_discard(void* dev, const uint64_t* ranges, unsigned count) {
     const char* setting = getenv("E4_HOST_DISCARD");
     uint8_t* poison;

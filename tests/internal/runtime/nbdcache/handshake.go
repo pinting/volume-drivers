@@ -9,7 +9,7 @@ import (
 	"net"
 )
 
-// option is what a client asks for before the disk's I/O starts.
+// option is an option sent by the client before it starts doing I/O.
 type option struct {
 	id     uint32
 	length uint32
@@ -27,12 +27,12 @@ func readOption(conn net.Conn) (option, error) {
 	}
 
 	o := option{id: be.Uint32(header[8:]), length: be.Uint32(header[12:])}
-	_, err = io.CopyN(io.Discard, conn, int64(o.length)) // (the name of the export: there is one only)
+	_, err = io.CopyN(io.Discard, conn, int64(o.length)) // skip the name of the export, as there's only one
 
 	return o, err
 }
 
-// reply answers an option.
+// reply sends the reply to an option.
 func (o option) reply(conn net.Conn, typ uint32, data []byte) error {
 	reply := be.AppendUint64(nil, optReplyMagic)
 	reply = be.AppendUint32(reply, o.id)
@@ -43,7 +43,7 @@ func (o option) reply(conn net.Conn, typ uint32, data []byte) error {
 	return err
 }
 
-// handshake greets a client and answers its options, until it wants to start with the disk's I/O.
+// handshake greets a client and replies to its options, until it wants to start doing I/O.
 func (s *Server) handshake(conn net.Conn) error {
 	hello := be.AppendUint64(nil, nbdMagic)
 	hello = be.AppendUint64(hello, ihaveopt)
@@ -78,12 +78,12 @@ func (s *Server) handshake(conn net.Conn) error {
 	}
 }
 
-// describeExport returns the disk's size and what it can do.
+// describeExport returns the disk's size and what it supports.
 func (s *Server) describeExport() []byte {
 	return be.AppendUint16(be.AppendUint64(nil, uint64(s.size)), transmissionFlags)
 }
 
-// sendExport is how old clients start: there is no reply to the option, only the export.
+// sendExport is for old clients. These don't get a reply to the option, only the export.
 func (s *Server) sendExport(conn net.Conn, noZeroes bool) error {
 	export := s.describeExport()
 
@@ -120,7 +120,7 @@ func (s *Server) sendInfo(conn net.Conn, o option) error {
 	export := append(be.AppendUint16(nil, infoExport), s.describeExport()...)
 	blocks := be.AppendUint16(nil, infoBlockSize)
 
-	for _, size := range []uint32{1, 4096, 32 << 20} { // the smallest, the best, the biggest
+	for _, size := range []uint32{1, 4096, 32 << 20} { // minimum, preferred and maximum block size
 		blocks = be.AppendUint32(blocks, size)
 	}
 

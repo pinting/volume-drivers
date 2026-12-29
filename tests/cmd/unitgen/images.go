@@ -15,17 +15,18 @@ import (
 	"volume-drivers.test/internal/targets/luks"
 )
 
-// LUKS images for luks_user_test, made with the real cryptsetup (luksFormat, luksAddKey and
-// luksDump work on plain files, no device mapper needed), plus edge cases made by editing
-// cryptsetup's headers. Each "ok" image also gets a known plaintext, encrypted into the
-// start of its payload with Go's AES, so the test checks the whole path from passphrase to
-// plaintext.
+// This creates the LUKS images for luks_user_test. Most are made with cryptsetup, as luksFormat,
+// luksAddKey and luksDump work on normal files and don't need the device mapper. For the edge cases
+// we modify the headers that it wrote. The payload of each image that should open starts with a
+// known plaintext, which was encrypted using Go's AES. This way the test covers everything from the
+// passphrase to the plaintext.
 //
-// A manifest line is key=value pairs separated by spaces (binary values in hex).
+// Each line of the manifest consists of key=value pairs separated by spaces, with binary values in
+// hex.
 
-const plainSize = 256 * 1024 // of what the payloads begin with
+const plainSize = 256 * 1024 // size of the plaintext at the start of the payload
 
-// cryptsetup's arguments for the two versions, with KDFs that take no time.
+// Arguments for cryptsetup for both versions, with KDFs that take next to no time.
 const (
 	fastPBKDF2 = " --pbkdf-force-iterations 1000"
 	fastArgon  = " --pbkdf-memory 32768 --pbkdf-force-iterations 4 --pbkdf-parallel 2"
@@ -44,7 +45,7 @@ var (
 	secondPassphrase = []byte("second")
 	thirdPassphrase  = []byte("third")
 
-	segment = []string{"segments", "0"} // where LUKS2's metadata describes the payload
+	segment = []string{"segments", "0"} // the part of the LUKS2 metadata that describes the payload
 )
 
 func createImages(dir string) (err error) {
@@ -68,7 +69,7 @@ func createImages(dir string) (err error) {
 	s.addTweak()
 	s.addDamagedHeaders()
 
-	check(image.CreateSparse(s.path("zero.img"), 1<<20)) // not LUKS at all
+	check(image.CreateSparse(s.path("zero.img"), 1<<20)) // this isn't LUKS at all
 
 	s.addCase("zero.img", "format", mainPassphrase, nil)
 
@@ -81,7 +82,7 @@ func createImages(dir string) (err error) {
 	return nil
 }
 
-// addLUKS2Formats makes a LUKS2 image with each KDF, cipher and sector size.
+// addLUKS2Formats adds a LUKS2 image for each KDF, cipher and sector size.
 func (s *imageSet) addLUKS2Formats() {
 	for _, format := range []struct {
 		name string
@@ -120,7 +121,7 @@ func (s *imageSet) addLUKS1Formats() {
 	s.addCase(name, "nokey", []byte("wrong"), nil)
 }
 
-// addKeySlots: the other passphrases open too, wrong ones don't.
+// addKeySlots checks that the other passphrases work as well, and that wrong ones don't.
 func (s *imageSet) addKeySlots() {
 	const name = "l2_multikey.img"
 	_, key := s.addGood(name, luks2Argon2, goodOptions{
@@ -139,7 +140,8 @@ func (s *imageSet) addKeySlots() {
 	s.addCase(name, "nokey", []byte{}, nil)
 }
 
-// addPriorities: slots of priority 0 ("ignore") are skipped unless chosen; those of priority 2 go first.
+// addPriorities checks that slots with priority 0 ("ignore") are only used if selected, and that
+// those with priority 2 are tried first.
 func (s *imageSet) addPriorities() {
 	const name = "l2_priority.img"
 	path := s.formatImage(name, mainPassphrase, luks2)
@@ -160,7 +162,7 @@ func (s *imageSet) addPriorities() {
 	s.addCase(name, "ok", secondPassphrase, caseValues{formatKey(key), "slot_used=1", "version=2"})
 }
 
-// addUnknownToken: tokens of unknown types (systemd-tpm2) are ignored.
+// addUnknownToken checks that tokens of unknown types (systemd-tpm2) are ignored.
 func (s *imageSet) addUnknownToken() {
 	const token = `{"type":"systemd-tpm2","keyslots":["0"],"tpm2-blob":"AAAA","tpm2-pcrs":[7],` +
 		`"tpm2-policy-hash":"00","tpm2_pcrlock":false,"x":1.5e3}`
@@ -170,10 +172,10 @@ func (s *imageSet) addUnknownToken() {
 	runCryptsetup([]byte(token), "token import", path)
 }
 
-// addUnsupported makes images with ciphers and features that WinLUKS lacks. (The host kernel may lack serpent and
-// twofish, too: these are AES headers edited.)
+// addUnsupported adds images with ciphers and features that WinLUKS doesn't support. The host's
+// kernel might not support serpent and twofish either, so these are modified AES headers.
 func (s *imageSet) addUnsupported() {
-	twofish, ripemd := make([]byte, 32), make([]byte, 32) // (as in the header)
+	twofish, ripemd := make([]byte, 32), make([]byte, 32) // as in the header
 
 	copy(twofish, "twofish")
 	copy(ripemd, "ripemd160")
@@ -207,7 +209,7 @@ func splitSegment(metadata map[string]any) {
 	luks.GetObject(metadata, "segments")["1"] = second
 }
 
-// addBadMetadata makes headers with a valid checksum that say what can't be.
+// addBadMetadata adds headers with a valid checksum but impossible contents.
 func (s *imageSet) addBadMetadata() {
 	unaligned := luks.Rewriting{Edit: func(metadata map[string]any) {
 		data := luks.GetObject(metadata, segment...)
@@ -229,7 +231,7 @@ func (s *imageSet) addBadMetadata() {
 	}
 }
 
-// addTweak: it is honoured (in 512-byte units, also with 4K sectors).
+// addTweak checks that the tweak is used. It's in units of 512 bytes, even with 4K sectors.
 func (s *imageSet) addTweak() {
 	const name = "l2_iv_tweak.img"
 	path := s.formatImage(name, mainPassphrase, luks2+" --sector-size 4096")
@@ -243,9 +245,10 @@ func (s *imageSet) addTweak() {
 	s.addCase(name, "ok", mainPassphrase, append(caseValues{formatKey(key)}, content.getValues()...))
 }
 
-// addDamagedHeaders: LUKS2 has its header twice, and the newer of the good ones counts.
+// addDamagedHeaders tests the two copies of the LUKS2 header, of which the newest valid one should
+// be used.
 func (s *imageSet) addDamagedHeaders() {
-	// (damaged there, a header's checksum fails)
+	// damage at these offsets makes the header's checksum fail
 	const (
 		primaryJSON   = 4096 + 10
 		secondaryJSON = 16384 + 4096 + 10
@@ -271,7 +274,7 @@ func (s *imageSet) addDamagedHeaders() {
 
 	s.addCase(both, "format", mainPassphrase, nil)
 
-	// a newer secondary is what an interrupted update leaves
+	// an interrupted update leaves a newer secondary header
 	label := "new"
 	path, _ = s.addGood("l2_newer_secondary.img", luks2+" --label old", goodOptions{values: caseValues{"label=new"}})
 

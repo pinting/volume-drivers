@@ -12,13 +12,13 @@ import (
 	"volume-drivers.test/internal/targets/fs/ext4img"
 )
 
-// adjustments are what the source tree of a profile cannot say of its image.
+// adjustments contains the differences between a profile's image and its source tree.
 var adjustments = map[string]func(t *testing.T, img string, want ext4img.Tree){
 	"timestamps-devices": func(t *testing.T, img string, want ext4img.Tree) {
-		want["a.txt"].Mtime, want["a.txt"].Nsec = 1<<31, 1                             // epoch bits 01, nsec 1
+		want["a.txt"].Mtime, want["a.txt"].Nsec = 1<<31, 1                             // epoch bits are 01, 1 ns
 		want["tiny"].Mtime, want["tiny"].Nsec = -1, 0                                  // 1969
-		want["empty"].Mtime, want["empty"].Nsec = 0x7fffffff+3<<32, 999999999          // 2446, max nsec
-		want["null"] = &ext4img.Entry{Typ: 'c', Content: "1,3", Xattrs: "-", Nsec: -1} // perms etc. from debugfs
+		want["empty"].Mtime, want["empty"].Nsec = 0x7fffffff+3<<32, 999999999          // 2446, maximum number of nanoseconds
+		want["null"] = &ext4img.Entry{Typ: 'c', Content: "1,3", Xattrs: "-", Nsec: -1} // permissions etc. are from debugfs
 		want["sda"] = &ext4img.Entry{Typ: 'b', Content: "8,0", Xattrs: "-", Nsec: -1}
 		want["bigdev"] = &ext4img.Entry{Typ: 'c', Content: "300,1000", Xattrs: "-", Nsec: -1}
 	},
@@ -33,14 +33,14 @@ var checks = map[string]func(t *testing.T, walker, img string){
 	"journal-replay":  checkJournalReplay,
 }
 
-// checkNotData reads fast symlinks, FIFOs and devices as file data: the core must refuse
-// (their i_block holds a target or a device number, not a block map) without reporting
-// corruption.
+// checkNotData tries to read fast symlinks, FIFOs and devices as if they were normal files. Their
+// i_block contains a target or device number rather than a block map, so the core has to refuse
+// this without reporting corruption.
 func checkNotData(t *testing.T, walker, img string) {
 	for _, p := range []string{"/short", "/fifo"} {
 		out, err := exec.Command(walker, img, "cat", p).CombinedOutput()
 
-		if err == nil && p == "/short" { // a FIFO has no data: size 0 reads nothing
+		if err == nil && p == "/short" { // a FIFO has a size of 0, so reading returns nothing
 			t.Errorf("reading %s as data succeeded: %q", p, out)
 		}
 
@@ -77,15 +77,15 @@ func checkCasefold(t *testing.T, walker, img string) {
 		}
 	}
 
-	// outside the casefolded directory lookups stay exact
+	// Lookups outside of the casefolded directory are still case-sensitive.
 	if got := strings.TrimSpace(runCommand(t, walker, img, "lookup", "/A.TXT")); got != "ENOENT" {
 		t.Errorf("lookup /A.TXT outside the casefolded directory: %s", got)
 	}
 }
 
-// checkJournalReplay logs a transaction with debugfs that replaces a.txt's data block
-// and the block of a.txt's inode (so its size changes); the core must replay it into
-// memory (read-only) and show the new contents; e2fsck's replay must agree.
+// checkJournalReplay uses debugfs to add a transaction to the journal. This replaces the data block
+// of a.txt and the block with its inode, which changes the size. The core has to replay it in
+// memory (read-only) and return the new contents, and e2fsck's replay has to have the same result.
 func checkJournalReplay(t *testing.T, walker, img string) {
 	if err := ext4img.MakeJournalDirty(img); err != nil {
 		t.Fatal(err)
@@ -93,7 +93,7 @@ func checkJournalReplay(t *testing.T, walker, img string) {
 
 	got := runCommand(t, walker, img, "cat", "/a.txt")
 
-	if got != "JJJJJJ" { // a.txt is 6 bytes
+	if got != "JJJJJJ" { // the size of a.txt is 6 bytes
 		t.Errorf("a.txt after replay into memory: %q", got)
 	}
 
@@ -106,7 +106,7 @@ func checkJournalReplay(t *testing.T, walker, img string) {
 		t.Errorf("e2fsck's replay gives %q", got)
 	}
 
-	// the image wasn't written: still needs recovery
+	// Nothing has been written to the image, so it should still need recovery.
 	if !strings.Contains(runCommand(t, "dumpe2fs", "-h", img), "needs_recovery") {
 		t.Error("the read-only mount wrote the image")
 	}

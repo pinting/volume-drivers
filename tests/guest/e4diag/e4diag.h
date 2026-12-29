@@ -29,7 +29,8 @@ int list_volumes(void);
 int walk(const wchar_t* root);
 
 // names.c
-size_t convert_name(const wchar_t* name, size_t length, char* out); // out: 4 bytes for each character and a 0
+// out has to have room for 4 bytes per character plus a null
+size_t convert_name(const wchar_t* name, size_t length, char* out);
 void read_link_target(HANDLE h, char* out, size_t size);
 
 // contents.c

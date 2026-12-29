@@ -9,7 +9,8 @@ import (
 	"strings"
 )
 
-// chkdskCommon are the lines tolerated in a read-only chkdsk of a healthy volume (any file system).
+// chkdskCommon matches the lines printed by a read-only chkdsk for a healthy volume, for any
+// filesystem.
 var chkdskCommon = []*regexp.Regexp{
 	regexp.MustCompile(`^The type of the file system is \w+\.$`),
 	regexp.MustCompile(`^Volume label is `),
@@ -19,7 +20,7 @@ var chkdskCommon = []*regexp.Regexp{
 	regexp.MustCompile(`^CHKDSK_RC=3$`),
 }
 
-// IsNormalChkdskLine reports whether line matches either a common chkdsk line or one of extra.
+// IsNormalChkdskLine returns whether a line is matched by either chkdskCommon or extra.
 func IsNormalChkdskLine(line string, extra []*regexp.Regexp) bool {
 	line = strings.TrimSpace(line)
 

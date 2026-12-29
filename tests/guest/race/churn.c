@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Threads that open, create, empty, replace and delete one name, each as it likes.
+// Threads that randomly open, create, truncate, replace and delete the same name.
 
 #include "race.h"
 
@@ -11,7 +11,7 @@ typedef enum { OPEN_IT, EMPTY_IT, REPLACE_IT, DELETE_IT, ACTION_COUNT } action;
 
 static const char* const action_names[] = { "opened or created", "created or emptied", "replaced", "deleted" };
 
-static volatile LONG outcomes[ACTION_COUNT][ERRORS]; // how often there was which error
+static volatile LONG outcomes[ACTION_COUNT][ERRORS]; // how often each error was returned
 static wchar_t path[MAX_PATH];
 
 static DWORD write_file(const wchar_t* name, DWORD disposition) {
@@ -29,7 +29,7 @@ static DWORD write_file(const wchar_t* name, DWORD disposition) {
     return error;
 }
 
-// Does it, and returns the error. own: the name of the thread's own file.
+// Performs an action and returns the error. own is the name of the thread's own file.
 static DWORD act(action what, const wchar_t* own) {
     DWORD error;
 
@@ -72,7 +72,7 @@ static DWORD WINAPI run_churn(void* number) {
     return 0;
 }
 
-// Only a file about to be deleted may refuse anybody.
+// The only errors allowed are those for a file that's about to be deleted.
 static bool is_allowed(action what, DWORD error) {
     if (what == DELETE_IT && error == ERROR_FILE_NOT_FOUND)
         return true;

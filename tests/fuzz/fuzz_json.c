@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// libFuzzer target: libluks' JSON parser on arbitrary bytes, then every accessor the header parser uses, on every node
-// of whatever it accepted.
+// A libFuzzer target for the JSON parser in libluks. If it accepts the input, we call all of the
+// accessors used by the header parser on every node.
 
 #include "luks_user.h"
 

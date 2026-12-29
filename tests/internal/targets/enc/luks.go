@@ -40,8 +40,8 @@ func (LUKS) IsEncrypted() bool {
 	return true
 }
 
-// AllowRemovable sets whether WinLUKS opens containers on USB and removable disks, as
-// "winluks install" with or without --allow-removable does.
+// AllowRemovable sets whether WinLUKS opens containers on USB and removable disks, in the same way
+// as "winluks install" with or without --allow-removable.
 func AllowRemovable(g *vm.Guest, allow bool) error {
 	value := 0
 
@@ -57,7 +57,7 @@ Set-ItemProperty $k AllowRemovable %d -Type DWord`, value), time.Minute)
 }
 
 func (LUKS) CheckInstalled(g *vm.Guest) error {
-	// (opening its device starts the driver, which tests its ciphers first)
+	// opening the control device starts the driver, which begins by testing its ciphers
 	code, out, err := g.Winluks("status", vm.WinluksOpts{Timeout: 2 * time.Minute})
 
 	if err != nil || code != 0 {
@@ -145,7 +145,8 @@ func (LUKS) Mount(g *vm.Guest, target MountTarget) (*MountResult, error) {
 	return &MountResult{VolumeNumber: number, Output: out}, nil
 }
 
-// initializeVolume formats a new volume that WinLUKS just opened; one made on the host must be there.
+// initializeVolume formats a new volume that was just opened by WinLUKS. If this was done on the
+// host, it checks that the filesystem is there.
 func initializeVolume(g *vm.Guest, target MountTarget, openOutput string) error {
 	if !target.HostMade {
 		return FormatVolume(g, target.Letter, target.FS, target.Label)
@@ -167,14 +168,14 @@ func initializeVolume(g *vm.Guest, target MountTarget, openOutput string) error 
 }
 
 func (LUKS) Unmount(g *vm.Guest, target MountTarget) error {
-	const inUse = 4 // winluks.exe's exit code
+	const inUse = 4 // exit code of winluks.exe
 
 	command := "close " + target.Letter + ":"
 	code, out, err := g.Winluks(command, vm.WinluksOpts{})
 
 	if err == nil && code == inUse {
-		// Defender or the indexer may still hold files they opened when the volume came (seen: all
-		// files of a damaged Btrfs volume); a user would try again a little later.
+		// Defender or the indexer might still have files open from when the volume appeared (we've seen
+		// this for all files of a damaged Btrfs volume). A user would try again a bit later.
 		logHandles(g, target.Letter)
 
 		start := time.Now()
@@ -194,7 +195,7 @@ func (LUKS) Unmount(g *vm.Guest, target MountTarget) error {
 		return err
 	}
 
-	// the driver log says why (e.g. what FSCTL_LOCK_VOLUME returned)
+	// the driver's log gives the reason, e.g. the status of FSCTL_LOCK_VOLUME
 	_, log, _ := g.Winluks("log", vm.WinluksOpts{Timeout: time.Minute})
 
 	return fmt.Errorf("winluks %s failed (rc=%d):\n%s\nWinLUKS driver log, last lines:\n%s", command, code, out, report.Tail(log, 800))

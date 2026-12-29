@@ -13,9 +13,9 @@ import (
 	"testing"
 )
 
-// The expected values come from the suite's earlier Python implementation, which was
-// checked against the guest tools (blktest, fsx) in VM runs: the host's model must
-// produce exactly what the tools write.
+// The expected values are from the previous version of the suite in Python, which had been compared
+// with the guest tools (blktest and fsx) in the VM. The model on the host has to match exactly what
+// these write.
 
 func sum(b []byte) string {
 	h := sha256.Sum256(b)
@@ -87,7 +87,7 @@ func TestJournal(t *testing.T) {
 	}
 }
 
-// journalLog is the ack log of the first n operations, and the files they leave.
+// journalLog returns the log for the first n operations, and the resulting files.
 func journalLog(seed uint64, n int) (log string, files map[string]string, next journalOp) {
 	var acks []journalOp
 
@@ -109,7 +109,8 @@ func journalLog(seed uint64, n int) (log string, files map[string]string, next j
 	}
 }
 
-// After a cut at any place: what was acknowledged must be there, and only what was under way may be anything else.
+// TestJournalCheck checks power cuts at any point. Everything in the log has to be there, and only
+// the operation in progress can have a different result.
 func TestJournalCheck(t *testing.T) {
 	const seed = 7
 
@@ -122,7 +123,7 @@ func TestJournalCheck(t *testing.T) {
 
 			change(got)
 
-			problems, acks, err := CheckJournal(seed, log+"F 9", got, split) // (a line that was cut off)
+			problems, acks, err := CheckJournal(seed, log+"F 9", got, split) // add an incomplete line
 
 			if err != nil || acks != n || len(problems) != wrong {
 				t.Errorf("%d operations, then %c: %s: %d acknowledged, %v, %v", n, next.op, what, acks, err, problems)

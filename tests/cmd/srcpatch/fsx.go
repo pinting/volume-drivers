@@ -3,8 +3,9 @@
 
 package main
 
-// fsxChanges: MinGW-w64 has getopt_long and its own name for _crt_signal_t; UCRT's internal errno
-// mapping isn't exported (only error messages use it).
+// fsxChanges are needed because MinGW-w64 already has getopt_long, and uses a different name for
+// _crt_signal_t. UCRT doesn't export its internal errno mapping, which is only used for error
+// messages.
 var fsxChanges = [][2]string{
 	{
 		"(_crt_signal_t)func",

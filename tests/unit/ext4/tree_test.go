@@ -15,10 +15,10 @@ import (
 	"volume-drivers.test/internal/targets/fs/ext4img"
 )
 
-// maxProblems is how many differences are told of each comparison.
+// maxProblems is the maximum number of differences to report for a comparison.
 const maxProblems = 30
 
-// problems collects what is wrong, to be told in one order.
+// problems collects errors, so that they can be reported in a fixed order.
 type problems []string
 
 func (p *problems) add(format string, args ...any) {
@@ -38,7 +38,7 @@ func (p problems) report(t *testing.T) {
 	}
 }
 
-// readSourceTree reads the source tree as the core should see it.
+// readSourceTree returns the source tree as the core should see it.
 func readSourceTree(t *testing.T, root string) ext4img.Tree {
 	t.Helper()
 
@@ -83,7 +83,7 @@ func readSourceEntry(path string, stat *syscall.Stat_t) (*ext4img.Entry, error) 
 		entry.Content, err = ext4img.ComputeFileCRC(path)
 	case syscall.S_IFDIR:
 		entry.Typ = 'd'
-		entry.Size = -1 // directory sizes differ
+		entry.Size = -1 // the sizes of directories are different
 	case syscall.S_IFLNK:
 		entry.Typ = 'l'
 		entry.Content, err = os.Readlink(path)
@@ -100,7 +100,8 @@ func readSourceEntry(path string, stat *syscall.Stat_t) (*ext4img.Entry, error) 
 	return entry, err
 }
 
-// compareSource compares what the core sees in an image with the source tree it was made of.
+// compareSource compares what the core sees in an image with the source tree from which it was
+// created.
 func compareSource(t *testing.T, want, got ext4img.Tree) {
 	t.Helper()
 
@@ -156,7 +157,8 @@ func compareSourceEntry(found *problems, path string, want, got *ext4img.Entry) 
 	}
 }
 
-// compareHardLinks: paths that share an inode in the source share one in the image.
+// compareHardLinks checks that paths which are the same inode in the source tree are also the same
+// one in the image.
 func compareHardLinks(found *problems, want, got ext4img.Tree) {
 	links := map[uint64][]string{}
 
@@ -175,7 +177,7 @@ func compareHardLinks(found *problems, want, got ext4img.Tree) {
 	}
 }
 
-// walkImage returns what the core sees in an image.
+// walkImage returns an image's contents as seen by the core.
 func walkImage(t *testing.T, walker string, sector int, img string) ext4img.Tree {
 	t.Helper()
 
@@ -200,7 +202,7 @@ func walkImage(t *testing.T, walker string, sector int, img string) ext4img.Tree
 	return tree
 }
 
-// compareTrees compares what the core saw of one volume in two ways.
+// compareTrees compares two ways of reading the same volume using the core.
 func compareTrees(t *testing.T, what string, a, b ext4img.Tree, ignoreDirSize bool) {
 	t.Helper()
 
@@ -216,7 +218,8 @@ func compareTrees(t *testing.T, what string, a, b ext4img.Tree, ignoreDirSize bo
 		first, second := *entry, *b[path]
 
 		if first.Typ == 'd' && ignoreDirSize {
-			first.Size, second.Size = 0, 0 // e2fsck -y indexes unindexed multi-block directories (pass 3A)
+			// e2fsck -y adds an index to directories with several blocks that don't have one (pass 3A)
+			first.Size, second.Size = 0, 0
 		}
 
 		if first != second {
@@ -233,7 +236,8 @@ func compareTrees(t *testing.T, what string, a, b ext4img.Tree, ignoreDirSize bo
 	found.report(t)
 }
 
-// checkTree checks the walk against the model (paths it knows) and the original image (the rest).
+// checkTree compares the paths known to the model with the model, and all others with the original
+// image.
 func checkTree(t *testing.T, got, original ext4img.Tree, want map[string]*ext4img.Entry) {
 	t.Helper()
 
@@ -242,7 +246,7 @@ func checkTree(t *testing.T, got, original ext4img.Tree, want map[string]*ext4im
 	for path, entry := range want {
 		if got[path] == nil {
 			found.add("%s: missing", path)
-		} else if entry != nil && !matchesModel(entry, got[path]) { // (nil: a directory of the original image)
+		} else if entry != nil && !matchesModel(entry, got[path]) { // nil means that it's a directory in the original image
 			found.add("%s:\n got  %s\n want %s", path, describeEntry(got[path]), describeEntry(entry))
 		}
 	}
@@ -268,8 +272,8 @@ func checkTree(t *testing.T, got, original ext4img.Tree, want map[string]*ext4im
 	found.report(t)
 }
 
-// matchesModel says whether an entry is what the model wants of it: no size of a directory (-1), nor a time that it
-// doesn't know (0).
+// matchesModel returns whether an entry is as expected by the model. This ignores the size of
+// directories (-1) and times that the model doesn't know (0).
 func matchesModel(want, got *ext4img.Entry) bool {
 	normal := *got
 	normal.Ino = want.Ino

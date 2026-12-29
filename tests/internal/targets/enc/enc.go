@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Package enc defines the pluggable encryption / block layer under a test volume.
+// Package enc defines the interface for the encryption layer below a test volume.
 //
-// Every file system test runs against an enc.Layer without knowing whether the volume sits
-// on a plain disk ("none") or an encryption driver ("luks", or a future driver). Pure
-// encryption tests run against an enc.Layer with no file system (fs = none).
+// The filesystem tests use an enc.Layer without having to know whether the volume is on a plain
+// disk ("none") or encrypted ("luks", or perhaps another driver in the future). Tests for
+// encryption itself use an enc.Layer without a filesystem (fs = none).
 //
-// Adding a new encryption driver means implementing Layer and registering it; every file
-// system test then works on top of it unchanged.
+// To add another encryption driver, implement Layer and register it. All filesystem tests then work
+// with it unchanged.
 package enc
 
 import (
@@ -20,99 +20,99 @@ import (
 	"volume-drivers.test/internal/common/registry"
 )
 
-// DefaultPassphrase is the standard passphrase used by integration test containers.
+// DefaultPassphrase is the passphrase used for the tests' containers.
 const DefaultPassphrase = "correct horse battery 7"
 
-// DiskRequest describes a host-side disk image to prepare for a volume.
+// DiskRequest describes a disk image to create on the host for a volume.
 type DiskRequest struct {
 	WorkDir    string
-	Name       string        // base filename prefix (e.g. "F1_f1a")
-	Size       int64         // file system / payload size in bytes
-	DiskSector int           // disk logical sector size
+	Name       string        // prefix for the filename, e.g. "F1_f1a"
+	Size       int64         // size of the filesystem or payload in bytes
+	DiskSector int           // logical sector size of the disk
 	Label      string        // volume label
-	HostMade   bool          // create the file system on the host via FS.Mkfs
-	HostFiles  image.Files   // files to populate during host-side Mkfs
-	FS         fs.FileSystem // nil for raw block disks
-	LUKSFormat luks.Format   // encryption format options (used by LUKS layer)
+	HostMade   bool          // create the filesystem on the host using FS.Mkfs
+	HostFiles  image.Files   // files to add when formatting on the host
+	FS         fs.FileSystem // nil for raw block devices
+	LUKSFormat luks.Format   // format of the container (only for the LUKS layer)
 }
 
-// PreparedDisk holds the host-side disk image created by Layer.PrepareDisk.
+// PreparedDisk is a disk image created by Layer.PrepareDisk.
 type PreparedDisk struct {
-	Image      string          // host path to the disk image attached to QEMU
+	Image      string          // path of the disk image on the host
 	DiskSector int             // logical sector size
-	Container  *luks.Container // non-nil for LUKS-backed disks
-	HeaderHash string          // SHA-256 of protected metadata region (e.g. LUKS header)
+	Container  *luks.Container // nil if it doesn't use LUKS
+	HeaderHash string          // SHA-256 of the metadata that mustn't change (e.g. the LUKS header)
 }
 
-// MountTarget identifies an attached guest disk and desired drive letter.
+// MountTarget specifies a disk in the guest and the drive letter to use.
 type MountTarget struct {
 	DiskNumber int
 	Letter     string
 	Label      string
 	HostMade   bool
-	Initialize bool // first-time partition/format for Windows-formatted disks
+	Initialize bool // partition and format the disk if this is to be done by Windows
 	FS         fs.FileSystem
 }
 
-// MountResult reports details from mounting a volume in the guest.
+// MountResult is the result of mounting a volume in the guest.
 type MountResult struct {
-	VolumeNumber int    // driver-assigned volume index (e.g. WinLUKS volume number)
-	Output       string // CLI output for diagnostics / FS recognition checks
+	VolumeNumber int    // number assigned by the driver, e.g. the WinLUKS volume number
+	Output       string // output of the command, for diagnostics and for checking which filesystem was recognized
 }
 
-// Left is what Cleanup found.
+// Left is what Cleanup has found.
 type Left struct {
-	Log      string // the driver's
+	Log      string // the driver's log
 	Problems []string
-	// Known is a problem of Windows' own that isn't one of the driver's in the tests that expect it: those under the
-	// low-resources simulation, and those with KeepsNTFS.
-	// Windows has to start anew after it.
+	// Known is a problem in Windows itself. It doesn't count as one of the driver's in tests that
+	// expect it, i.e. those that simulate low resources and those with KeepsNTFS. Windows has to be
+	// restarted after it.
 	Known string
 }
 
-// Layer is a pluggable block / encryption layer under a test volume.
+// Layer is an encryption layer below a test volume.
 type Layer interface {
-	Name() string       // canonical name: "none", "luks"
-	DriverName() string // kernel driver name for Driver Verifier ("" for "none")
+	Name() string       // "none" or "luks"
+	DriverName() string // name of the kernel driver for Driver Verifier, or "" for "none"
 	IsEncrypted() bool  // false for "none", true for encryption drivers
 
-	// CheckInstalled checks that the encryption driver works in the test VM.
+	// CheckInstalled checks that the encryption driver is working in the VM.
 	CheckInstalled(g *vm.Guest) error
-	// Cleanup closes any open encrypted volumes, checks that the idle driver unloads,
-	// and scans its diagnostic log for errors.
+	// Cleanup closes any encrypted volumes that are open, checks that the driver can be unloaded, and
+	// looks for errors in its log.
 	Cleanup(g *vm.Guest) Left
 
-	// PrepareDisk builds the host-side disk image (plain or encrypted).
+	// PrepareDisk creates the disk image on the host, encrypted if necessary.
 	PrepareDisk(req DiskRequest) (*PreparedDisk, error)
-	// Mount makes the volume available at target.Letter inside the guest.
+	// Mount mounts the volume in the guest at target.Letter.
 	Mount(g *vm.Guest, target MountTarget) (*MountResult, error)
-	// Unmount cleanly flushes and dismounts the volume from the guest.
+	// Unmount flushes and dismounts the volume in the guest normally.
 	Unmount(g *vm.Guest, target MountTarget) error
 
-	// ExtractFS copies/decrypts the plaintext file system image to outPath on the host.
-	// move frees the data in the disk's image as it goes: only the encryption's header is left there.
+	// ExtractFS copies the filesystem to outPath on the host, decrypting it if necessary. If move is
+	// set this frees the data in the disk image at the same time, leaving only the encryption header.
 	ExtractFS(disk *PreparedDisk, outPath string, move bool) error
-	// ReadFSRegion reads n plaintext bytes at offset off of the file system on the host.
+	// ReadFSRegion reads n bytes of plaintext at off of the filesystem on the host.
 	ReadFSRegion(disk *PreparedDisk, off, n int64) ([]byte, error)
-	// ReadFSSize returns the file system's usable byte size.
+	// ReadFSSize returns the size of the filesystem in bytes.
 	ReadFSSize(disk *PreparedDisk) (int64, error)
-	// CheckIntegrity verifies layer metadata (e.g. LUKS header) was not modified.
+	// CheckIntegrity checks that the metadata of the layer (e.g. the LUKS header) hasn't been changed.
 	CheckIntegrity(disk *PreparedDisk) error
 }
 
 var layers = registry.New[Layer]("encryption layer")
 
-// Lookup finds an encryption layer by name (case-insensitive).
+// Lookup returns the encryption layer with this name, ignoring case.
 func Lookup(name string) (Layer, error) {
 	return layers.Lookup(name)
 }
 
-// ListNames returns the names of all encryption layers in sorted order.
+// ListNames returns the names of all encryption layers in alphabetical order.
 func ListNames() []string {
 	return layers.ListNames()
 }
 
-// List returns all encryption layers in the order of their names.
+// List returns all encryption layers sorted by name.
 func List() []Layer {
 	return layers.List()
 }

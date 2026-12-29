@@ -16,8 +16,8 @@
 
 #define SHARE_ALL (FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
 
-// common.c: what fails ends the program, with a line that begins with FAIL
-extern void (*on_failure)(void); // called before that, if it's set
+// common.c: any failure prints a line starting with FAIL and ends the program
+extern void (*on_failure)(void); // if set, this gets called first
 void die(const char* what);
 void make_bytes(uint64_t seed, uint64_t stream, uint8_t* out, size_t len);
 uint64_t make_number(uint64_t seed, uint64_t stream);
@@ -28,7 +28,7 @@ void set_size(HANDLE h, uint64_t size, const char* what);
 uint64_t get_size(HANDLE h);
 void enable_privilege(const wchar_t* name);
 
-// the commands (main.c says what they do); argv begins with a command's first argument
+// The commands, which are described in main.c. argv[0] is the first argument of the command.
 int run_fsx(int argc, wchar_t** argv);
 int run_fsx_flushed(int argc, wchar_t** argv);
 int run_fsx_cuts(int argc, wchar_t** argv);

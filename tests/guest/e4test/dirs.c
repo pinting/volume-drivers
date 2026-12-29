@@ -4,7 +4,7 @@
 #include "e4test.h"
 
 static wchar_t base[512];
-static wchar_t pad[161]; // what makes the names long, or nothing
+static wchar_t pad[161]; // appended to the names to make them long, or empty
 
 static int count_entries(const wchar_t* dir) {
     wchar_t pat[1024];
@@ -34,7 +34,7 @@ static int count_entries(const wchar_t* dir) {
     return n;
 }
 
-// The path of file i, as it was created or after it was renamed.
+// Returns the path of file i, either the original one or the one after renaming.
 static const wchar_t* make_name(int i, bool renamed) {
     static wchar_t names[2][PATH_SIZE];
     wchar_t* path = names[renamed];
@@ -65,7 +65,7 @@ static void create_files(int count) {
     }
 }
 
-// Every second file goes, and every third of the others gets another name.
+// Deletes every other file, and renames every third of the remaining ones.
 static void churn(int count, int* deleted, int* renamed) {
     for (int i = 0; i < count; i++) {
         if (i % 2 == 0) {
@@ -82,7 +82,7 @@ static void churn(int count, int* deleted, int* renamed) {
     }
 }
 
-// Looks some of the files that were kept (the odd ones) up.
+// Looks up some of the files that were kept, i.e. the odd ones.
 static void look_up(int count) {
     int step = count > 200 ? (count / 100 + 1) & ~1 : 2;
 
@@ -102,7 +102,7 @@ static void expect_not_empty(const wchar_t* dir) {
         fail("non-empty rmdir error %lu (want %lu)", GetLastError(), (unsigned long)ERROR_DIR_NOT_EMPTY);
 }
 
-// A directory can be removed once it is empty, and not before.
+// Checks that a directory can only be removed when it's empty.
 static void check_removal(void) {
     wchar_t sub[PATH_SIZE], file[PATH_SIZE];
 

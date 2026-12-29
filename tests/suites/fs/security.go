@@ -51,7 +51,8 @@ Set-Content '{{l}}:\private\secret.txt' 'classified-4711'
 
 	out = runAsUser(fmt.Sprintf(`Get-Content %s:\private\secret.txt -ErrorAction SilentlyContinue; 'DONE'`, letter))
 
-	// the content, not "secret": an error message naming the file's path contains that word
+	// look for the contents rather than for "secret", as this is part of the file's path and so could
+	// be in an error message
 	c.Expect(!strings.Contains(out, "classified-4711"),
 		"standard user read ACL-denied file: %s", report.Tail(out, 1000))
 
@@ -61,7 +62,7 @@ Set-Content '{{l}}:\private\secret.txt' 'classified-4711'
 
 	out = c.TryOpen(user, `\\.\`+letter+":", "Read")
 
-	// (on Windows' own NTFS, with no driver of ours in between, the test machine lets the user do it)
+	// on this machine Windows allows the user to do this on its own NTFS, without any of our drivers
 	if c.Enc.Name() == "none" && c.FS.Name() == "ntfs" {
 		c.Logf("F8: a standard user opens Windows' own volume raw: %s", strings.TrimSpace(out))
 	} else {

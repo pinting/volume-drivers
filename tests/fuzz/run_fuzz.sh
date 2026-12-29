@@ -2,20 +2,21 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # Copyright (C) 2026 Dénes Tornyi
 
-# Fuzzes what the drivers read from untrusted disks, with libFuzzer (ASan and UBSan):
+# Fuzzes the code that reads untrusted disks, using libFuzzer with ASan and UBSan:
 #
 #   fuzz_json      libluks: the JSON parser and its accessors
-#   fuzz_header    libluks: luks_read_header on a device made of the input
-#   fuzz_unlock    libluks: luks_read_header and luks_unlock (costs capped) on a device made of the input
-#   fuzz_ext4      WinExt4's core: mount (journal replay included) and walk a device made of the input
-#   fuzz_ext4rw    WinExt4's core: operations on a damaged file system, mounted read-write
-#   fuzz_btrfs     WinBtrfsFork's checks of metadata: a damaged tree block or superblock
+#   fuzz_header    libluks: luks_read_header with the input as the device
+#   fuzz_unlock    libluks: luks_read_header and luks_unlock (with limited costs) with the input as the device
+#   fuzz_ext4      WinExt4's core: mounts the input, including journal replay, and reads everything
+#   fuzz_ext4rw    WinExt4's core: operations on a corrupted filesystem that's mounted read-write
+#   fuzz_btrfs     WinBtrfsFork's checks of metadata: corrupted tree blocks and superblocks
 #
 # usage: run_fuzz.sh [SECONDS] [IMAGES]
 #
-# SECONDS is for each target (default 60). IMAGES is the folder of the unit tests' images (default: unitgen makes them).
-# Corpora grow in $FUZZ_OUT/corpus_* across runs, crashes land in $FUZZ_OUT/crashes. Needs clang with libFuzzer (Ubuntu:
-# clang libclang-rt-dev), go, cryptsetup, e2fsprogs.
+# SECONDS is the time for each target (default 60). IMAGES is the directory with the images for the unit
+# tests, which are created by unitgen if it's not given. The corpora in $FUZZ_OUT/corpus_* are kept and
+# extended by each run, and crashes are saved to $FUZZ_OUT/crashes. This needs clang with libFuzzer (on
+# Ubuntu: clang libclang-rt-dev), go, cryptsetup and e2fsprogs.
 
 set -euo pipefail
 
@@ -48,7 +49,8 @@ build_luks() {
     clang "${flags[@]}" "${includes[@]}" -o "$bin/fuzz_unlock" "$here/fuzz_header.c" "${sources[@]}" -pthread
 }
 
-# Makes a copy of WinExt4's core that doesn't check checksums: damage has to get past them.
+# Creates a copy of WinExt4's core that doesn't verify checksums, as otherwise corrupted data would never get
+# past them.
 copy_core() {
     local copy="$1" count
 
@@ -103,7 +105,7 @@ find_images() {
     fi
 }
 
-# Prints the size of an image's header: LUKS1's header and key slot table, or both LUKS2 headers.
+# Prints the size of an image's header, i.e. LUKS1's header with its key slot table, or both LUKS2 headers.
 get_header_size() {
     local magic size
 
@@ -126,9 +128,9 @@ make_luks_seeds() {
         name="$(basename "$image" .img)"
         size=$(get_header_size "$image")
 
-        head -c 1048576 "$image" > "$seeds/unlock/$name" # header and key slots (even length: signed again)
+        head -c 1048576 "$image" > "$seeds/unlock/$name" # header and key slots; an even length means that the checksums get updated
         head -c "$size" "$image" > "$seeds/header/$name"
-        head -c $((size - 1)) "$image" > "$seeds/header/$name.raw" # odd length: checksums as they are
+        head -c $((size - 1)) "$image" > "$seeds/header/$name.raw" # an odd length means that the checksums are left as they are
 
         if ((size > 4096)); then
             head -c $((size / 2)) "$image" | tail -c +4097 | tr -d '\000' > "$seeds/json/$name.json"
@@ -136,14 +138,15 @@ make_luks_seeds() {
     done
 }
 
-# make_ext4_image NAME OPTIONS: a small file system whose metadata fits in its first MiB; the rest is cut off.
+# make_ext4_image NAME OPTIONS: creates a small filesystem whose metadata fits into the first MiB, and cuts
+# off the rest.
 make_ext4_image() {
     local image="$seeds/ext4/$1.img"
     local common=(-q -F -b 1024 -N 128 -d "$source")
 
     truncate -s 4M "$image"
 
-    # (not all of them can have a journal)
+    # not all of them can have a journal
     # shellcheck disable=SC2086
     mkfs.ext4 "${common[@]}" -J size=1 $2 "$image" 2> /dev/null || mkfs.ext4 "${common[@]}" $2 "$image" > /dev/null
     e2fsck -fyD "$image" > /dev/null 2>&1 || true
@@ -166,10 +169,11 @@ make_ext4_seeds() {
         number=$((number + 1))
     done
 
-    # a superblock that a power cut has left half written: with backups in the first MiB to go by, and with one group
+    # Superblocks that were half written during a power cut, one with backups in the first MiB and one on a
+    # volume with a single group.
     for size in 256 512 8192; do
         make_ext4_image "torn$size" "-g $size -O metadata_csum,^resize_inode"
-        # (the number of free blocks)
+        # number of free blocks
         printf '\377\377' | dd of="$seeds/ext4/torn$size.img" bs=1 seek=$((1024 + 12)) conv=notrunc status=none
     done
 
@@ -185,7 +189,7 @@ make_seeds() {
     make_luks_seeds
     make_ext4_seeds
 
-    # tree blocks that the unit test has picked
+    # tree blocks chosen by the unit test
     cp "$images/../btrfs/seeds/"* "$seeds/btrfs/" 2> /dev/null ||
         echo "(no seeds for fuzz_btrfs: run tests/unit/run_host_tests.sh first)"
 }
@@ -195,7 +199,7 @@ fuzz() {
     local options=(-max_len=1048576)
 
     if [[ $target == btrfs ]]; then
-        options=(-max_len=16384 -len_control=0) # (one tree block)
+        options=(-max_len=16384 -len_control=0) # one tree block
     fi
 
     echo "== fuzz_$target: $seconds s =="
@@ -222,7 +226,7 @@ find_images
 make_seeds
 
 export E4_SEEDS="$out/ext4rw_images"
-export ASAN_OPTIONS="quarantine_size_mb=64${ASAN_OPTIONS:+:$ASAN_OPTIONS}" # less memory: others need it too
+export ASAN_OPTIONS="quarantine_size_mb=64${ASAN_OPTIONS:+:$ASAN_OPTIONS}" # use less memory, as others need it too
 failed=0
 
 for target in "${targets[@]}"; do

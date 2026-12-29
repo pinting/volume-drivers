@@ -17,8 +17,9 @@ func init() {
 	})
 }
 
-// testSameHash has the host count the references after each step. WinBtrfs found them by their hash alone: it counted
-// one for another, and when that one was to go, the commit failed and the volume was read-only.
+// testSameHash counts the references on the host after each step. WinBtrfs used to find these by
+// their hash alone, and so could mistake one for another. When that one was removed the commit
+// failed and the volume became read-only.
 func testSameHash(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "b31", Size: 400 * mib})
 

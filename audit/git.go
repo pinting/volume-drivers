@@ -6,8 +6,8 @@ import (
 	"strings"
 )
 
-// ResolveGitCommit returns the full HEAD Git commit hash for the repository
-// containing dir, or "unknown" if dir is not inside a Git repository.
+// ResolveGitCommit returns the full commit hash of HEAD for the repository containing dir, or
+// "unknown" if it's not in a Git repository.
 func ResolveGitCommit(dir string) string {
 	cmd := exec.Command("git", "-C", dir, "rev-parse", "HEAD")
 	var out bytes.Buffer

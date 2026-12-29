@@ -40,7 +40,7 @@ func checkDeepDirectory(c *harness.Ctx) {
 	part := makePartition(c, "e4_3lvl", "", 256, "-b", "1024", "-O", "large_dir,dir_index", "-N", "60000")
 	d := attachDisk(c, "e4b", "E4 3-level", part, harness.DiskOpts{NVMe: true})
 
-	d.runTool("DIRS_OK", `dirs {{l}}:\deep 45000 long`, 20*time.Minute) // (38000 are enough for the third level)
+	d.runTool("DIRS_OK", `dirs {{l}}:\deep 45000 long`, 20*time.Minute) // 38000 are enough for a third level
 	d.dismount()
 
 	img := d.extract()

@@ -17,8 +17,9 @@ import (
 	"volume-drivers.test/internal/targets/fs"
 )
 
-// settle finds out what the test, however it ended, did to Windows and cleans up. It returns what is wrong: a
-// crash with the debugger's analysis, a hang, what the drivers left behind.
+// settle finds out what state the test has left Windows in and cleans up, whether it passed or not.
+// It returns the problems, i.e. a crash with the debugger's analysis, a hang, or anything that the
+// drivers have left behind.
 func (c *Ctx) settle() []string {
 	if err := c.VM.Responds(time.Minute); err != nil {
 		c.spoil("Windows went down")
@@ -35,12 +36,13 @@ func (c *Ctx) settle() []string {
 	return problems
 }
 
-// examineDeadWindows gets what the debugger can say about a Windows that has crashed or hangs. In the guest there's
-// nothing to clean up any more, but the test's own cleanup may also concern the host.
+// examineDeadWindows gets the debugger's information about a Windows that has crashed or hangs.
+// There's nothing left to clean up in the guest, but the test's own cleanup might also concern the
+// host.
 func (c *Ctx) examineDeadWindows() []string {
 	var problems []string
 
-	crashed := len(c.VM.TakeCrashes()) > 0 // (it tells of each crash once)
+	crashed := len(c.VM.TakeCrashes()) > 0 // each crash is only returned once
 
 	if !crashed && c.VM.Up() == nil {
 		problems = append(problems, c.VM.Diagnose("hang"))
@@ -65,14 +67,14 @@ func (c *Ctx) analyzeDeadWindows(crashed bool) (string, error) {
 	switch {
 	case crashed:
 		return c.VM.AnalyzeCrash()
-	case c.VM.Up() == nil: // (it hangs)
+	case c.VM.Up() == nil: // it hangs
 		return c.VM.CrashDump("!locks", "!stacks 2")
 	default:
 		return "", errors.New("no crash to look at")
 	}
 }
 
-// cleanup unplugs the test's disks and has every driver checked for what it left behind.
+// cleanup unplugs the test's disks and checks whether any of the drivers has left something behind.
 func (c *Ctx) cleanup() []string {
 	problems := c.runDeferred()
 
@@ -98,7 +100,8 @@ func (c *Ctx) cleanUpDrivers() []string {
 			continue
 		}
 
-		// Windows keeps its own RAW mounts after mounts that failed for want of memory, and some NTFS volumes.
+		// Windows keeps its own RAW mounts if a mount has failed because of a lack of memory, and also
+		// some NTFS volumes.
 		if !c.Test.LowResources && !(c.Test.KeepsNTFS && c.FS.Name() == "ntfs") {
 			problems = append(problems, left.Known)
 		} else {
@@ -121,7 +124,8 @@ func (c *Ctx) cleanUpDrivers() []string {
 	return problems
 }
 
-// saveLog writes a file named after the test next to the run's results, where it outlives the test's directory.
+// saveLog writes a file named after the test next to the results of the run, where it doesn't get
+// deleted along with the test's directory.
 func (c *Ctx) saveLog(kind, text string) {
 	path := filepath.Join(c.Env.Work, kind+"_"+filepath.Base(c.Work)+".txt")
 
@@ -130,7 +134,7 @@ func (c *Ctx) saveLog(kind, text string) {
 	}
 }
 
-// runDeferred runs the functions the test registered with Defer, last one first.
+// runDeferred calls the functions registered with Defer, with the last one first.
 func (c *Ctx) runDeferred() []string {
 	var problems []string
 
@@ -145,7 +149,8 @@ func (c *Ctx) runDeferred() []string {
 	return problems
 }
 
-// runProtected runs a deferred function and returns what it failed with, so that the others run all the same.
+// runProtected calls a deferred function. If it fails this returns the error, so that the others
+// still get called.
 func runProtected(fn func()) (problem string) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -158,7 +163,8 @@ func runProtected(fn func()) (problem string) {
 	return ""
 }
 
-// stopCaches ends the write-back disks, and says which of them failed on the host's side.
+// stopCaches stops the disks with a write-back cache, and returns those that had an error on the
+// host.
 func (c *Ctx) stopCaches() []string {
 	var problems []string
 

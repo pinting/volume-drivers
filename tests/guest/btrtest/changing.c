@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Buffers that a driver mustn't take for more than they are: some change while they are written, others aren't aligned.
+// Tests buffers that a driver shouldn't make assumptions about, i.e. ones that change while they're
+// being written, and unaligned ones.
 
 #include "btrtest.h"
 
@@ -46,7 +47,7 @@ static uint32_t count_unreadable(const wchar_t* path) {
     return bad;
 }
 
-// What a changing buffer leaves in the file is anybody's guess, but it can be read.
+// If the buffer changes, there's no telling what ends up in the file, but it has to be readable.
 int run_changing(int argc, wchar_t** argv) {
     HANDLE h, thread;
     uint32_t errors = 0;
@@ -77,7 +78,7 @@ int run_changing(int argc, wchar_t** argv) {
     return 0;
 }
 
-// Writes and reads without the cache, with buffers that begin in the middle of a page.
+// Does uncached reads and writes using buffers that start in the middle of a page.
 int run_unaligned(int argc, wchar_t** argv) {
     static const uint32_t shifts[] = { 0, 512, 1024, 2048, 3584 };
     const uint32_t size = 768 * 1024;

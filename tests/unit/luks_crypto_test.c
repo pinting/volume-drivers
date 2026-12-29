@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Known-answer and differential tests for the driver's AES (luks/src/common/luks_crypto.c), run by run_host_tests.sh.
-// The source file is included, so that its static functions and what it knows of the CPU can be tested.
+// Tests the driver's implementation of AES (luks/src/common/luks_crypto.c) using known answers, and
+// compares the different versions. This is run by run_host_tests.sh. It includes the source file,
+// so that it can use its static functions and variables, such as the CPU's features.
 
 #include "luks_crypto.c"
 
@@ -26,7 +27,7 @@ typedef struct {
     size_t size;
 } vector;
 
-// In GF(2^8).
+// Multiplies in GF(2^8).
 static uint8_t multiply(uint8_t a, uint8_t b) {
     uint8_t product = 0;
 
@@ -44,7 +45,7 @@ static uint8_t rotate(uint8_t value, int bits) {
     return (uint8_t)(value << bits | value >> (8 - bits));
 }
 
-// The S-box as FIPS 197 defines it.
+// Calculates the S-box as defined in FIPS 197.
 static uint8_t substitute(uint8_t value) {
     uint8_t inverse = 0;
 
@@ -120,7 +121,7 @@ static void test_fips197(bool hardware) {
     }
 }
 
-// The hardware's results against the software's, for 1 to 9 blocks.
+// Compares the hardware versions with the software one, for 1 to 9 blocks.
 static void test_many_blocks(void) {
     uint8_t key[32], round_keys[LUKS_AES_RK_BYTES], inverse_keys[LUKS_AES_RK_BYTES];
     uint8_t plain[BLOCK * BLOCKS], software[BLOCK * BLOCKS], hardware[BLOCK * BLOCKS], back[BLOCK * BLOCKS];
@@ -228,7 +229,8 @@ static void check_vector(const vector* v) {
     luks_crypto_wipe(&context);
 }
 
-// A line: MODE SECTOR_SIZE IV KEY PLAIN ENCRYPTED. Returns whether it was one.
+// Parses and checks a line in the form MODE SECTOR_SIZE IV KEY PLAIN ENCRYPTED. Returns false if it
+// isn't one.
 static bool check_line(const char* line) {
     size_t length = strlen(line) + 1;
     char* key = malloc(length);

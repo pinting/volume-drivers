@@ -21,8 +21,9 @@ type server struct {
 	boot    string
 	version string
 
-	mu        sync.Mutex
-	processes map[int]*process // started with /spawn; their handles keep Windows from giving the PIDs to others
+	mu sync.Mutex
+	// Processes started with /spawn. As we have handles for these, Windows doesn't reuse their PIDs.
+	processes map[int]*process
 	spare     *spare
 }
 
@@ -101,7 +102,8 @@ func (s *server) addProcess(p *process) {
 	s.processes[p.pid] = p
 }
 
-// findProcess returns the process that a request is about, or nil and has answered.
+// findProcess returns the process that a request refers to. If there's no such process it sends a
+// reply and returns nil.
 func (s *server) findProcess(w http.ResponseWriter, req *http.Request) *process {
 	pid, _ := strconv.Atoi(req.URL.Query().Get("pid"))
 
@@ -146,7 +148,7 @@ func replyProcess(w http.ResponseWriter, p *process, milliseconds uint32) {
 	reply(w, agent.Process{PID: p.pid, Running: !ended, Code: code})
 }
 
-// launch starts what a request asks for.
+// launch starts a process as described by a request.
 func (s *server) launch(r agent.Run, piped bool) (*process, error) {
 	if r.Script != "" {
 		return s.launchScript(r, piped)

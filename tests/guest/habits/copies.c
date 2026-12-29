@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Copies and clones of files.
+// Checks for copying and cloning files.
 
 #include "habits.h"
 
-// A copy holds what the file holds, also what only the cache knows of (Windows clones blocks where it can)
+// A copy has the same contents as the file, including what's only in the cache. Windows clones
+// blocks if it can.
 void check_copy_of_a_file_being_written(void) {
     DWORD flags = 0;
     wchar_t root[MAX_PATH];

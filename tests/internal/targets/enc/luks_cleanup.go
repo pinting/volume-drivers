@@ -11,11 +11,11 @@ import (
 	"volume-drivers.test/internal/runtime/vm"
 )
 
-// imageLoaded prints LOADED if winluks.sys is still mapped in the kernel 20 s after the
-// driver stopped, else the seconds it took to go (UNLOADED <s>). The image outlives
-// STOPPED until the last reference to its deleted device objects goes: a few seconds after
-// an NTFS volume closes (lazy closes of the file system's stream files); after WinExt4
-// mounts, not before the next boot (still there after minutes).
+// imageLoaded prints LOADED if winluks.sys is still loaded 20 s after the driver was stopped, or
+// otherwise the time that it took (UNLOADED <s>). The image stays after STOPPED until the last
+// reference to the deleted device objects is gone. After closing an NTFS volume this takes a few
+// seconds, as the filesystem's stream files get closed lazily. After mounting with WinExt4 it
+// stayed until the next boot, and was still there after several minutes.
 const imageLoaded = `
 Add-Type -TypeDefinition @"
 using System; using System.Text; using System.Runtime.InteropServices;
@@ -73,10 +73,11 @@ func (LUKS) Cleanup(g *vm.Guest) Left {
 	return left
 }
 
-// analyzeHolders crashes Windows: a dump may tell who holds the device: a volume of the filter manager's, or a thread
-// that's still in a driver. (There's nothing left to do in this Windows anyway.)
+// analyzeHolders crashes Windows, as a dump might show who is holding the device. This could be a
+// volume of the filter manager, or a thread that's still in a driver. There's nothing else left to
+// do in this Windows anyway.
 func analyzeHolders(g *vm.Guest) string {
-	// (the end is what's kept: the most telling comes last)
+	// only the end is kept, so put the most useful output last
 	analysis, err := g.CrashDump("!stacks 2 btrfs", "!stacks 2 winext4", "!stacks 2 winluks", "!fltkd.volumes",
 		`!drvobj \Driver\winluks 1`)
 
@@ -87,7 +88,7 @@ func analyzeHolders(g *vm.Guest) string {
 	return report.Tail(analysis, 12000)
 }
 
-// waitStopped waits until the driver has stopped, and prints its state.
+// waitStopped waits until the driver has stopped and prints its state.
 const waitStopped = `
 for ($i = 0; $i -lt 60; $i++) {
     $state = (sc.exe query winluks | Select-String STATE)
@@ -97,8 +98,8 @@ for ($i = 0; $i -lt 60; $i++) {
 "DRIVER_STATE: $state"
 `
 
-// unload has the idle driver stop. It returns why the driver doesn't, or why its image stays; or else a known problem
-// of Windows' (see rawOnlyLinger, ntfsLinger).
+// unload stops the driver, which has no open volumes. It returns why the driver can't be stopped or
+// unloaded, or a known problem of Windows, see rawOnlyLinger and ntfsLinger.
 func unload(g *vm.Guest) (string, string) {
 	state := stopDriver(g)
 
@@ -121,10 +122,10 @@ func unload(g *vm.Guest) (string, string) {
 		return "", ""
 	}
 
-	// STOPPED, yet the image stays: DriverUnload ran, but a deleted volume device object is still
-	// referenced, and until it goes no new instance can load ("can't open the driver", error 2).
-	// That's a reference leak (WinExt4 once kept the one the I/O manager takes for each mount),
-	// unless only RAW volumes hold it.
+	// If the state is STOPPED but the image is still loaded, DriverUnload has been called but there's
+	// still a reference to the device object of a deleted volume. Until this is gone the driver can't
+	// be loaded again ("can't open the driver", error 2). This is a leaked reference, unless it's only
+	// held by RAW volumes. WinExt4 used to leak the one that the I/O manager takes for each mount.
 	if raw := listVolumes(g, "RAW"); raw != "" {
 		return "", rawOnlyLinger + ": " + raw
 	}
@@ -139,7 +140,7 @@ func stopDriver(g *vm.Guest) string {
 		return state
 	}
 
-	// Cached standby pages of a closed volume may still hold its device object.
+	// Pages of a closed volume in the standby list can still hold its device object.
 	g.PurgeStandbyList()
 
 	state = g.ReadOutput(waitStopped, 2*time.Minute)
@@ -151,8 +152,9 @@ func stopDriver(g *vm.Guest) string {
 	return state
 }
 
-// listHolders shows who still has the driver: open handles to its devices, and the volumes the filter manager still
-// has (it once kept a reference to the disk device of a dismounted volume).
+// listHolders lists what might still be holding the driver: open handles for its devices, and the
+// volumes of the filter manager, which once kept a reference to the disk device of a dismounted
+// volume.
 func listHolders(g *vm.Guest) string {
 	holders := g.ReadOutput(vm.Handles+` -a WinLUKS 2>&1 | Select-Object -First 20
 '--- fltmc volumes'; fltmc volumes 2>&1 | Select-Object -First 30`, 3*time.Minute)
@@ -160,24 +162,26 @@ func listHolders(g *vm.Guest) string {
 	return report.Tail(holders, 3000)
 }
 
-// rawOnlyLinger starts the problem reported when WinLUKS's image stays loaded and the filter
-// manager volumes left on WinLUKS's devices are all RAW ones. Under Driver Verifier's
-// low-resources simulation that is Windows' doing: a file system's mount that fails for want
-// of memory makes Windows mount RAW, and RAW's teardown can leave the filter manager's volume,
-// which holds the device (seen in kernel dumps: FLT_FSTYPE_RAW, a stream left, RAW's own
-// device gone). It passes in low-resources tests only.
+// rawOnlyLinger is the start of the message if WinLUKS stays loaded, and all volumes that the
+// filter manager still has on WinLUKS' devices are RAW ones. While Driver Verifier simulates low
+// resources this is caused by Windows. If mounting a filesystem fails because of a lack of memory
+// Windows mounts RAW instead. When this gets dismounted the filter manager's volume can be left
+// behind, which holds the device. In kernel dumps this was FLT_FSTYPE_RAW with one stream left, and
+// RAW's own device was gone. We only accept this in tests for low resources.
 const rawOnlyLinger = "WinLUKS's image stays loaded, held only by RAW volumes Windows mounted on its devices"
 
-// ntfsLinger starts the problem reported when WinLUKS can't unload and Windows has nothing but closed NTFS volumes on
-// its devices. NTFS keeps some volumes for good whose disk was pulled out while files were read, on a plain USB disk as
-// well (4 of 13 there, 3 of 13 inside LUKS). After a close it does so at times when many files and folders were deleted
-// just before (kernel dumps: the streams of the deleted folders and of $LogFile are left); on a plain disk those
-// volumes went within 30 s. It sends nothing to WinLUKS then, whatever that answers, and refuses
-// FSCTL_INVALIDATE_VOLUMES.
+// ntfsLinger is the start of the message if WinLUKS can't be unloaded, and all volumes that Windows
+// still has on its devices are closed NTFS ones. If a disk gets pulled out while files are being
+// read, NTFS sometimes keeps the volume forever. This also happens on a plain USB disk (4 out of 13
+// times, compared to 3 out of 13 with LUKS). It sometimes does so after a normal close if many
+// files and directories were deleted just before. Kernel dumps show that the streams of the deleted
+// directories and $LogFile are left. On a plain disk these volumes were gone after 30 s. In this
+// state NTFS doesn't send anything to WinLUKS, so it doesn't matter how it would respond, and it
+// refuses FSCTL_INVALIDATE_VOLUMES.
 const ntfsLinger = "WinLUKS can't unload, held only by NTFS volumes that Windows keeps after the close"
 
-// listVolumes lists the filter manager's volumes on WinLUKS devices if there are some and all of them have that file
-// system; else "".
+// listVolumes returns the filter manager's volumes on WinLUKS devices if there are any and all of
+// them have this filesystem. Otherwise it returns "".
 func listVolumes(g *vm.Guest, system string) string {
 	var volumes []string
 
@@ -190,7 +194,7 @@ func listVolumes(g *vm.Guest, system string) string {
 
 		fields := strings.Fields(volume)
 
-		if len(fields) < 2 || !strings.EqualFold(fields[1], system) { // fltmc says "Raw"
+		if len(fields) < 2 || !strings.EqualFold(fields[1], system) { // fltmc prints "Raw"
 			return ""
 		}
 

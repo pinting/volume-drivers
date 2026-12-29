@@ -14,7 +14,7 @@ import (
 	"volume-drivers.test/internal/runtime/vm"
 )
 
-// HashFile computes the HashFile-256 hex digest of a file inside the guest.
+// HashFile returns the SHA-256 of a file in the guest in hex.
 func (c *Ctx) HashFile(path string) string {
 	h, err := c.Guest.HashFile(path)
 
@@ -23,12 +23,12 @@ func (c *Ctx) HashFile(path string) string {
 	return h
 }
 
-// ReadText reads a text file from the guest (empty string if missing).
+// ReadText returns the contents of a text file in the guest, or "" if it doesn't exist.
 func (c *Ctx) ReadText(path string) string {
 	return c.Guest.ReadText(path)
 }
 
-// WaitText waits until a guest text file contains want, and returns what is in it.
+// WaitText waits until a text file in the guest contains want, and returns its contents.
 func (c *Ctx) WaitText(path, want string, timeout time.Duration) string {
 	var text string
 	ok := wait.Until(timeout, 100*time.Millisecond, func() bool {
@@ -42,16 +42,16 @@ func (c *Ctx) WaitText(path, want string, timeout time.Duration) string {
 	return text
 }
 
-// Remove deletes a file in the guest, if it's there.
+// Remove deletes a file in the guest if it exists.
 func (c *Ctx) Remove(path string) {
 	c.RunPS("Remove-Item -Force -LiteralPath "+vm.Quote(path)+" -ErrorAction SilentlyContinue", time.Minute)
 }
 
-// TreeGuest is the guest staging directory for PushTree.
+// TreeGuest is the directory in the guest used by PushTree.
 const TreeGuest = `C:\wltree`
 
-// PushTree generates the deterministic test tree on the host, pushes it to TreeGuest,
-// and returns its expected SHA-256 manifest.
+// PushTree creates the test tree on the host, copies it to TreeGuest, and returns the expected
+// hashes.
 func (c *Ctx) PushTree() image.Tree {
 	t, err := image.CreateTree(c.Path("tree"), c.Seed)
 
@@ -61,14 +61,14 @@ func (c *Ctx) PushTree() image.Tree {
 	return t
 }
 
-// CopyTree copies TreeGuest into letter:\sub using robocopy.
+// CopyTree copies TreeGuest to letter:\sub using robocopy.
 func (c *Ctx) CopyTree(letter, sub string) {
 	rc, out := c.Run(fmt.Sprintf(`robocopy %s %s:\%s /E /R:0 /W:0 /NFL /NDL /NJH /NP`, TreeGuest, letter, sub), 30*time.Minute)
 
 	c.Expect(rc >= 0 && rc < 8, "robocopy to %s: failed (%d):\n%s", letter, rc, report.Tail(out, 2000))
 }
 
-// HashGuestTree hashes all files under root in the guest.
+// HashGuestTree returns the hashes of all files below root in the guest.
 func (c *Ctx) HashGuestTree(root string) image.Tree {
 	t, err := c.Guest.HashTree(root)
 

@@ -55,8 +55,8 @@ func testFormats(c *harness.Ctx) {
 	checkTwoVolumes(c)
 }
 
-// checkTwoVolumes formats two partitions of exactly 64 MB, where the second superblock would begin, as format_two.ps1
-// says.
+// checkTwoVolumes uses format_two.ps1 to format two partitions of exactly 64 MB, which is where the
+// second superblock would start.
 func checkTwoVolumes(c *harness.Ctx) {
 	img := c.Path("b2two.img")
 
@@ -85,15 +85,15 @@ func checkTwoVolumes(c *harness.Ctx) {
 		"B2: two volumes have the same UUIDs: %v, %v", first, second)
 }
 
-// formatted is what a superblock says of how the file system was made.
+// formatted contains the values from the superblock that depend on how the filesystem was created.
 type formatted struct {
 	label      string
 	sectorSize uint32
 	nodeSize   uint32
 }
 
-// checkFormatted checks a new file system in a partition of 64 MB. It returns the UUIDs of the file system and its
-// device.
+// checkFormatted checks a new filesystem in a partition of 64 MB. It returns the UUIDs of the
+// filesystem and its device.
 func checkFormatted(c *harness.Ctx, disk, offset string, want formatted) [2]string {
 	at, err := strconv.ParseInt(offset, 10, 64)
 

@@ -18,16 +18,18 @@ import (
 	"volume-drivers.test/internal/targets/fs/ext4img"
 )
 
-// Power cuts: a random script runs on a journalled image until a random write, where the
-// host device (os_host.c) cuts the power and keeps a random subset of the writes still in
-// its simulated volatile cache. Then:
-//   - the core's read-only mount (journal replayed in memory) and its read-write mount
-//     (journal replayed, orphans finished) must show the same tree, and e2fsck -fn must
-//     find nothing after the read-write mount;
-//   - e2fsck's own replay of a copy must give the same tree: Linux reads our journal;
-//   - the metadata (names, types, modes, owners, links, sizes, symlinks, devices) must
-//     be the model's after some operation between the last explicit commit and the one
-//     the cut interrupted: transactions are atomic and nothing committed is lost.
+// These tests simulate power cuts. A random script is run on an image with a journal until a random
+// write. At that point the host's device (os_host.c) cuts the power, keeping a random subset of the
+// writes that are still in its simulated volatile cache. After this we check that:
+// - The core sees the same tree with a read-only mount (replaying the journal in memory) and a
+//   read-write mount (replaying the journal and removing orphans), and e2fsck -fn finds no errors
+//   after the read-write mount.
+// - The tree is also the same after e2fsck has replayed the journal in a copy, i.e. Linux can read
+//   our journal.
+// - The metadata (names, types, modes, owners, links, sizes, symlinks, devices) is that of the
+//   model after one of the operations between the last explicit commit and the one interrupted by
+//   the power cut. This means that transactions are atomic, and that nothing gets lost after it's
+//   been committed.
 
 var writesRE = regexp.MustCompile(`(?m)^writes (\d+)$`)
 
@@ -56,15 +58,16 @@ func TestCrash(t *testing.T) {
 	}
 }
 
-// crashTest is an image, which each round copies, and the model of what is on it.
+// crashTest contains an image, which is copied for each round, and the model of what's on it.
 type crashTest struct {
 	walker, work, base string
-	original           ext4img.Tree // what was there before the model's files
+	original           ext4img.Tree // contents before adding the model's files
 	model              *model
 	seed               int64
 }
 
-// runFillBatch runs a first batch without a cut, which fills the tree; its tries settle the model.
+// runFillBatch runs the first batch without a power cut, in order to fill the tree. The results of
+// its try lines are applied to the model.
 func (c *crashTest) runFillBatch(t *testing.T) {
 	c.model.root.children["w"] = newFolder(0755)
 	sc := []string{"mkdir w 755"}
@@ -79,12 +82,13 @@ func (c *crashTest) runFillBatch(t *testing.T) {
 	checkImage(t, c.base, "the fill batch")
 }
 
-// crashScript is a random script, and what the metadata may be after each of its entries (snaps[0]: before the first).
+// crashScript is a random script along with what the metadata can be after each of its entries.
+// snaps[0] is for before the first one.
 type crashScript struct {
 	entries []string
 	snaps   []map[string]string
-	// after some entries an operation of several is half done: the state is that of the entry before or after, but
-	// for the names in this text
+	// Some operations consist of several entries and are half done after one of them. In this case the
+	// state is that of the entry before or after, except for the names in this text.
 	loose map[int]string
 }
 
@@ -124,8 +128,9 @@ func newCrashScript(m *model) *crashScript {
 	return s
 }
 
-// findBounds returns the entries between which the metadata must be, if the core had finished all up to line lastLine:
-// the last explicit commit, the last one that was done, and the one that the cut interrupted.
+// findBounds returns the entries between which the state of the metadata has to be, if the last
+// line completed by the core was lastLine. These are the last explicit commit, the last entry
+// completed, and the one interrupted by the power cut.
 func (s *crashScript) findBounds(lastLine int) (int, int, int) {
 	lineOf := countLines(s.entries)
 	committed, done := 0, 0
@@ -145,8 +150,8 @@ func (s *crashScript) findBounds(lastLine int) (int, int, int) {
 	return committed, done, min(done+1, len(s.entries))
 }
 
-// compareClosest compares got with what the metadata may be after entries first to last: nil if it's one of those, else
-// what differs from the closest.
+// compareClosest compares got with the metadata after each of the entries from first to last. It
+// returns nil if there's a match, or otherwise the differences from the closest one.
 func (s *crashScript) compareClosest(got map[string]string, first, last int) []string {
 	var closest []string
 
@@ -165,7 +170,7 @@ func (s *crashScript) compareClosest(got map[string]string, first, last int) []s
 	return closest
 }
 
-// compareWith compares got with what the metadata is after an entry.
+// compareWith compares got with the metadata after an entry.
 func (s *crashScript) compareWith(got map[string]string, entry int) []string {
 	differences := compareMeta(s.snaps[entry], got)
 	text, isLoose := s.loose[entry]
@@ -182,7 +187,8 @@ func (s *crashScript) compareWith(got map[string]string, entry int) []string {
 	})
 }
 
-// countWrites runs a script on a copy of the image without a cut, and returns how many writes that took.
+// countWrites runs a script on a copy of the image without a power cut, and returns the number of
+// writes.
 func (c *crashTest) countWrites(t *testing.T, round int, script, img string) int {
 	t.Helper()
 	copyFile(t, c.base, img)
@@ -199,14 +205,14 @@ func (c *crashTest) countWrites(t *testing.T, round int, script, img string) int
 	return writes
 }
 
-// cutPower runs a script on a copy of the image with a power cut at a random write. It returns the last line that was
-// done, and where the cut was.
+// cutPower runs a script on a copy of the image with a power cut at a random write. It returns the
+// last line that was completed, and where the power was cut.
 func (c *crashTest) cutPower(t *testing.T, round int, script, img string) (int, string) {
 	t.Helper()
 
 	total := c.countWrites(t, round, script, img)
-	// (the cut comes instead of the write after this one: there has to be one. The commits that
-	// the time brings make the number of writes differ a little from run to run.)
+	// The power is cut instead of the write after this one, so there has to be another write. The
+	// number of writes varies slightly between runs, because some commits are caused by a timer.
 	cut := 1 + rand.New(rand.NewSource(c.seed+int64(round))).Intn(max(1, total-5))
 
 	copyFile(t, c.base, img)
@@ -233,7 +239,8 @@ func (c *crashTest) cutPower(t *testing.T, round int, script, img string) (int, 
 	return lastLine, fmt.Sprintf("write %d of %d", cut, total)
 }
 
-// checkReplays has the core and e2fsck replay the journal of an image, and returns the tree, which must be the same.
+// checkReplays has both the core and e2fsck replay the journal in an image. It returns the
+// resulting tree, which has to be the same for both.
 func (c *crashTest) checkReplays(t *testing.T, img, what string) ext4img.Tree {
 	t.Helper()
 
@@ -274,7 +281,8 @@ func (c *crashTest) checkReplays(t *testing.T, img, what string) ext4img.Tree {
 	return written
 }
 
-// isTornForGood: a volume of one group has no backup of the superblock: if the cut tore it, only the core can go on.
+// isTornForGood returns whether only the core can recover this volume, because the power cut has
+// left it with a half-written superblock, and it only has one group and so no backup.
 func isTornForGood(img string) bool {
 	info, _ := exec.Command("dumpe2fs", img).CombinedOutput()
 
@@ -282,15 +290,16 @@ func isTornForGood(img string) bool {
 		!strings.Contains(string(info), "Backup superblock")
 }
 
-// leavesValues says whether e2fsck has met a fault of its own (1.47.2; the same with an image that only e2fsprogs has
-// touched): it deletes an orphan, but not the inodes with the values of its xattrs. It finds these a moment later, moves
+// leavesValues returns whether we've hit a bug in e2fsck, which is in version 1.47.2 and also
+// happens with images that were only ever used by e2fsprogs. When it deletes an orphan it doesn't
+// delete the inodes containing the values of its xattrs. It then finds these a moment later, moves
 // them to lost+found and gets the quota wrong.
 func leavesValues(repairs string) bool {
 	return strings.Contains(repairs, "Clearing orphaned inode") && strings.Contains(repairs, "has EA_INODE flag set")
 }
 
-// repairImage runs e2fsck, which may find something to repair (exit code 1), and has to repair all of it. It returns
-// what e2fsck says.
+// repairImage runs e2fsck, which is allowed to find errors as long as it can correct all of them
+// (exit code 1). It returns the output.
 func repairImage(t *testing.T, img, what string) string {
 	t.Helper()
 
@@ -336,7 +345,8 @@ func (c *crashTest) checkRound(t *testing.T, round int) {
 	}
 }
 
-// describeModelled returns the metadata of what the model knows: all but the original files.
+// describeModelled returns the metadata of everything known to the model, i.e. all except for the
+// original files.
 func (c *crashTest) describeModelled(tree ext4img.Tree) map[string]string {
 	metadata := map[string]string{}
 

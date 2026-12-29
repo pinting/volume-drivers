@@ -16,17 +16,17 @@ import (
 	"volume-drivers.test/internal/targets/fs/ext4img"
 )
 
-// Volume describes a mounted volume reported by WinExt4's e4diag tool.
+// Volume is a mounted volume as printed by WinExt4's tool e4diag.
 type Volume struct {
 	GUID   string   // \\?\Volume{...}\
 	Disk   int      // backing disk number (-1 if unknown)
-	Part   int      // partition number (0 for whole-disk volume)
-	Paths  []string // assigned drive letters (X:\) and mount points
+	Part   int      // partition number, or 0 if the volume is the whole disk
+	Paths  []string // drive letters (X:\) and mount points
 	Serial string
 	Label  string
 }
 
-// Letter returns the volume's first drive letter ("" if none).
+// Letter returns the volume's first drive letter, or "" if it hasn't got one.
 func (v Volume) Letter() string {
 	for _, path := range v.Paths {
 		if len(path) == 3 && path[1] == ':' {
@@ -39,7 +39,7 @@ func (v Volume) Letter() string {
 
 var volumeLine = regexp.MustCompile(`^VOL (\S+) disk=(-?\d+) part=(-?\d+) paths=(\S*) serial=(\S+) label=(.*)$`)
 
-// ListVolumes lists all volumes currently mounted by WinExt4.
+// ListVolumes returns all volumes mounted by WinExt4.
 func ListVolumes(g *vm.Guest) ([]Volume, error) {
 	r, err := g.RunPS(g.ToolDir+`\e4diag.exe volumes`, time.Minute)
 
@@ -72,12 +72,13 @@ func ListVolumes(g *vm.Guest) ([]Volume, error) {
 	return volumes, nil
 }
 
-// WaitVolume polls until WinExt4 mounts a volume on (disk, part).
+// WaitVolume waits until WinExt4 has mounted this partition.
 func WaitVolume(g *vm.Guest, disk, part int, timeout time.Duration) (Volume, bool) {
 	return waitFor(g, timeout, func(volume Volume) bool { return volume.Disk == disk && volume.Part == part })
 }
 
-// WaitLetter polls until a volume that WinExt4 mounted on disk has a drive letter; returns it, or "".
+// WaitLetter waits until a volume mounted by WinExt4 on this disk has a drive letter. It returns
+// this, or "" if it takes too long.
 func WaitLetter(g *vm.Guest, disk int, timeout time.Duration) string {
 	volume, _ := waitFor(g, timeout, func(volume Volume) bool { return volume.Disk == disk && volume.Letter() != "" })
 
@@ -88,7 +89,7 @@ func waitFor(g *vm.Guest, timeout time.Duration, isWanted func(Volume) bool) (Vo
 	var found []Volume
 
 	wait.Until(timeout, time.Second, func() bool {
-		volumes, _ := ListVolumes(g) // (it may work the next time)
+		volumes, _ := ListVolumes(g) // ignore errors, as it might work the next time
 		found = slices.DeleteFunc(volumes, func(volume Volume) bool { return !isWanted(volume) })
 
 		return len(found) > 0
@@ -101,7 +102,7 @@ func waitFor(g *vm.Guest, timeout time.Duration, isWanted func(Volume) bool) (Vo
 	return found[0], true
 }
 
-// ReadLog reads and drains WinExt4's in-kernel diagnostic log buffer.
+// ReadLog returns WinExt4's log from kernel memory, and clears it.
 func ReadLog(g *vm.Guest) string {
 	r, err := g.RunPS(g.ToolDir+`\e4diag.exe log`, time.Minute)
 
@@ -112,7 +113,7 @@ func ReadLog(g *vm.Guest) string {
 	return r.Stdout
 }
 
-// ReadStats returns WinExt4's diagnostic counters, or nil if the driver is not loaded.
+// ReadStats returns WinExt4's counters for diagnostics, or nil if the driver isn't loaded.
 func ReadStats(g *vm.Guest) map[string]string {
 	code, out, err := g.Run(g.ToolDir+`\e4diag.exe stats`, time.Minute)
 
@@ -131,7 +132,8 @@ func ReadStats(g *vm.Guest) map[string]string {
 	return stats
 }
 
-// ReadGuestTree walks root in the guest via e4diag walk and parses the e4walk manifest.
+// ReadGuestTree runs e4diag walk on a directory in the guest, and parses the output, which has the
+// same format as that of e4walk.
 func ReadGuestTree(g *vm.Guest, root string) (ext4img.Tree, error) {
 	file := g.ToolDir + `\walk.txt`
 	command := fmt.Sprintf(`cmd /c "%s\e4diag.exe walk %s > %s 2> %[3]s.err"; Get-Content -Raw %[3]s.err`, g.ToolDir, root, file)

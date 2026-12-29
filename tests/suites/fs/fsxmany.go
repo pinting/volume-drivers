@@ -21,15 +21,16 @@ func init() {
 	})
 }
 
-// fsxRun is one run of fsx in the background.
+// fsxRun is an fsx running in the background.
 type fsxRun struct {
 	what   string
 	pid    int
-	output string // its file in the guest
+	output string // file in the guest
 }
 
-// testFsxParallel runs short fsx runs with a new seed each: F2 has one long one on an otherwise idle
-// machine, which says little about bugs that depend on when the lazy writer gets to a page.
+// testFsxParallel runs lots of short fsx runs with different seeds. F2 is a single long run while
+// nothing else is happening, which is unlikely to find bugs that depend on when the lazy writer
+// gets to a page.
 func testFsxParallel(c *harness.Ctx) {
 	c.PushTree()
 
@@ -88,7 +89,7 @@ func startFsx(c *harness.Ctx, v *harness.Volume, number int, seed uint64) fsxRun
 	output := c.Tool(name + ".txt")
 	operations, size := harness.GetEnvInt("FSX_OPS", 3000), harness.GetEnvInt("FSX_MB", 8)*MiB
 
-	if number == 2 { // (small files are stored in other ways: see RunSmallFsx)
+	if number == 2 { // small files are stored differently, see RunSmallFsx
 		operations, size = 20000, 12<<10
 	}
 

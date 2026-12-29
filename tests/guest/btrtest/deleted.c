@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// A subvolume deleted while its files are open or mapped (test B19).
+// Tests deleting a subvolume while its files are open or mapped (test B19).
 
 #include "btrtest.h"
 
@@ -10,13 +10,15 @@
     (FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY | FILE_READ_ATTRIBUTES |        \
      FILE_WRITE_ATTRIBUTES | SYNCHRONIZE)
 
-// Handles of a subvolume and a file in it, and a view of another file, that outlive them.
+// Handles for a subvolume and a file in it, and a view of another file, which we keep after they've
+// been deleted.
 typedef struct {
     HANDLE dir, file;
     uint8_t* view;
 } old_handles;
 
-// a file whose data has its place on the disk already, although nothing is committed
+// Creates a file whose data has already been allocated on disk, but which hasn't been committed
+// yet.
 static void make_file(const wchar_t* path, unsigned seed) {
     uint8_t* buf = VirtualAlloc(NULL, FILE_SIZE, MEM_COMMIT, PAGE_READWRITE);
     HANDLE h = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_FLAG_NO_BUFFERING, NULL);
@@ -56,8 +58,9 @@ static void expect_refused(NTSTATUS status, const char* what, const char* when) 
     }
 }
 
-// Whether these work is up to the driver; the volume has to survive them. (A view that can't be read any more raises
-// an exception here, but not in WriteProcessMemory.) Flushing the file commits.
+// It's up to the driver whether these work, but the volume mustn't get damaged. If the view can't
+// be read any more this raises an exception, but not with WriteProcessMemory. Flushing the file
+// does a commit.
 static void use_old_handles(const old_handles* old, bool flush) {
     static uint8_t data[3 * SECTOR + 5];
     LARGE_INTEGER at = { .QuadPart = 2 * 1000 * 1000 + 1 };
@@ -118,19 +121,21 @@ static uint8_t* map_file(const wchar_t* path) {
         die("mapping a file");
 
     CloseHandle(mapping);
-    CloseHandle(h); // (the view alone keeps the file)
+    CloseHandle(h); // the view is enough to keep the file open
 
     return view;
 }
 
-// Asks for sends and snapshots of a deleted subvolume. root and keep are the volume's and a read-only subvolume's.
+// Tries to send and snapshot a deleted subvolume. root and keep are handles for the volume and a
+// read-only subvolume.
 static void check_requests(HANDLE root, HANDLE keep, HANDLE gone, bool committed) {
     const char* when = committed ? "after the commit" : "before the commit";
     FILE_BASIC_INFO read_only = { .FileAttributes = FILE_ATTRIBUTE_READONLY };
     NTSTATUS received;
 
     if (!committed)
-        SetFileInformationByHandle(gone, FileBasicInfo, &read_only, sizeof(read_only)); // (only such a one can be sent)
+        // only read-only subvolumes can be sent
+        SetFileInformationByHandle(gone, FileBasicInfo, &read_only, sizeof(read_only));
 
     expect_refused(send_by_handle(gone, NULL, NULL), "sending a deleted subvolume", when);
     expect_refused(send_by_handle(keep, gone, NULL), "sending with a deleted parent", when);
@@ -138,7 +143,7 @@ static void check_requests(HANDLE root, HANDLE keep, HANDLE gone, bool committed
 
     received = received_by_handle(gone);
 
-    if (committed) // (before it, this may work: the subvolume is still there)
+    if (committed) // before the commit the subvolume still exists, so this might work
         expect_refused(received, "marking a deleted subvolume as received", when);
 
     expect_refused(snapshot_by_handle(root, gone, L"copy"), "a snapshot of a deleted subvolume", when);
@@ -166,7 +171,8 @@ static void check_deleted_folder(const wchar_t* letter, HANDLE keep, bool commit
     CloseHandle(folder);
 }
 
-// Makes a subvolume with a file that is open and one that is mapped, deletes all of it and goes on using it.
+// Creates a subvolume with an open file and a mapped one, deletes everything, and then carries on
+// using it.
 static void run_round(const wchar_t* letter, bool committed, bool requests, unsigned seed) {
     wchar_t subvolume[24], open[40], mapped[40], keep_path[24];
     wchar_t root_path[4] = { letter[0], L':', L'\\', 0 };
@@ -177,7 +183,7 @@ static void run_round(const wchar_t* letter, bool committed, bool requests, unsi
     swprintf(open, 40, L"%ls\\open.bin", subvolume);
     swprintf(mapped, 40, L"%ls\\mapped.bin", subvolume);
     swprintf(keep_path, 24, L"%lc:\\keep", letter[0]);
-    commit(letter); // (what follows is one transaction, unless the driver's own commit comes in between)
+    commit(letter); // the rest is all in one transaction, unless the driver does a commit of its own in between
     make_subvolume(root_path, L"gone");
     make_file(open, seed);
     make_file(mapped, seed + 1);
@@ -193,9 +199,9 @@ static void run_round(const wchar_t* letter, bool committed, bool requests, unsi
 
     posix_delete(open);
     posix_delete(mapped);
-    use_old_handles(&old, false); // deleted, with its subvolume still there
+    use_old_handles(&old, false); // the file is deleted, but its subvolume still exists
     posix_delete(subvolume);
-    use_old_handles(&old, false); // and without it
+    use_old_handles(&old, false); // now the subvolume is gone as well
 
     if (requests)
         check_requests(root, keep, old.dir, false);
@@ -244,14 +250,14 @@ int run_delsubvol(int argc, wchar_t** argv) {
 
     enable_manage_volume();
 
-    for (int i = -4; i < rounds * 4; i++) { // the first four for what is allocated once
+    for (int i = -4; i < rounds * 4; i++) { // the first four rounds are for anything that's only allocated once
         if (!i)
             before = free_space(letter);
 
         run_round(letter, i & 1, i & 2, (unsigned)(i + 5) * 2);
     }
 
-    // (a file that was mapped is let go of a little later)
+    // files that were mapped get closed a bit later
     for (int i = 0; i < 90; i++) {
         commit(letter);
 

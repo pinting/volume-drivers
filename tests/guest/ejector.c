@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// "Safely remove" for the tests.
+// Does "Safely remove" for the tests.
 //
-//   ejector <serial>
-//       Finds the disk whose device instance ID contains <serial>, walks up to the removable ancestor (the USB device)
-//       and asks PnP to eject it, as Explorer's "Eject" does.
-//       Prints EJECT_OK, or EJECT_VETOED <veto type> <veto name>, or EJECT_FAILED <cr>.
-//       After a veto by a volume: the processes that have files on it open (right afterwards).
-//       Exit code: 0 ejected, 1 vetoed, 2 other failure.
+//     ejector <serial>
+//         Finds the disk whose device instance ID contains <serial>, goes up to its removable ancestor (the USB device),
+//         and asks PnP to eject it, as "Eject" in Explorer does.
+//         Prints EJECT_OK, EJECT_VETOED <veto type> <veto name>, or EJECT_FAILED <cr>. If a volume has refused, it then
+//         prints the processes that have files open on it.
+//         Exit code: 0 if ejected, 1 if vetoed, 2 for other failures.
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -29,7 +29,7 @@ typedef struct {
     ULONG_PTR ids[256];
 } process_ids;
 
-// Returns the device instance IDs of the disks, one after another, or NULL.
+// Returns a list of the device instance IDs of all disks, or NULL.
 static wchar_t* list_disks(void) {
     wchar_t* list;
     ULONG length;
@@ -70,7 +70,7 @@ static DEVINST find_disk(const wchar_t* serial) {
     return 0;
 }
 
-// Returns the nearest removable ancestor (for USB storage: the USB device).
+// Returns the nearest ancestor that is removable, which for USB storage is the USB device.
 static DEVINST find_removable(DEVINST device) {
     for (int depth = 0; depth < 8; depth++) {
         ULONG status, problem;
@@ -118,7 +118,7 @@ static void print_process(DWORD id) {
     printf(" %lu=%ls", id, image);
 }
 
-// Prints the processes with files open on the volume with this device instance ID.
+// Prints the processes that have files open on the volume with this device instance ID.
 static void print_holders(wchar_t* id) {
     static process_ids processes;
     HANDLE h = open_volume(id);

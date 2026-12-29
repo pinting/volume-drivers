@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// What WinBtrfs tells and changes of single files.
+// Commands for getting and changing WinBtrfs' information about files.
 
 #include "btrtest.h"
 
@@ -13,7 +13,7 @@ void write_inode_info(HANDLE h, btrfs_set_inode_info* info) {
     check(ctl(h, FSCTL_BTRFS_SET_INODE_INFO, info, sizeof(*info), NULL, 0), "FSCTL_BTRFS_SET_INODE_INFO");
 }
 
-// The last cluster of a file counts as a whole.
+// A partial cluster at the end of the file counts as a whole one.
 NTSTATUS clone_range(HANDLE from, uint64_t from_offset, HANDLE to, uint64_t to_offset, uint64_t length) {
     struct { HANDLE file; LARGE_INTEGER from, to, count; } request; // DUPLICATE_EXTENTS_DATA
 
@@ -25,7 +25,8 @@ NTSTATUS clone_range(HANDLE from, uint64_t from_offset, HANDLE to, uint64_t to_o
     return ctl(to, FSCTL_DUPLICATE_EXTENTS_TO_FILE, &request, sizeof(request), NULL, 0);
 }
 
-// as DeleteFile does it: the name goes at once, although others have the file open
+// Deletes a file in the same way as DeleteFile. The name disappears immediately, even if others
+// have the file open.
 void posix_delete(const wchar_t* path) {
     DWORD flags = 0x13; // FILE_DISPOSITION_DELETE, _POSIX_SEMANTICS and _IGNORE_READONLY_ATTRIBUTE
     HANDLE h = open_path(path, DELETE | SYNCHRONIZE, OPEN_EXISTING);
@@ -278,7 +279,8 @@ int run_reread(int argc, wchar_t** argv) {
     if (h == INVALID_HANDLE_VALUE || !buf)
         die("opening the file");
 
-    for (int i = -1; i < times; i++) {      // once before the count, for what is made once
+    // an extra time before we start counting, for anything that's only allocated once
+    for (int i = -1; i < times; i++) {
         LARGE_INTEGER start = { .QuadPart = 0 };
         DWORD n;
 
@@ -359,8 +361,8 @@ static void check_by_id(const wchar_t* path, HANDLE dir, const FILE_ID_BOTH_DIR_
     CloseHandle(by_name);
 }
 
-// Files of each kind, opened by ID before anyone has opened them by name: the driver has to find out what they are. It
-// goes by that later on too, when they are opened by name or renamed.
+// Opens files of each type by ID before anybody has opened them by name. The driver has to find out
+// the type itself, and also uses this later when they're opened by name or renamed.
 int run_byid(int argc, wchar_t** argv) {
     static const wchar_t* const names[] = { L"file", L"dir", L"chr", L"blk", L"fifo", L"sock", L"sym" }; // types 1 to 7
     static uint64_t buf[1 << 13];

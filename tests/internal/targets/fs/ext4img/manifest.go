@@ -11,27 +11,28 @@ import (
 	"syscall"
 )
 
-// The manifest: path, type, perm, uid, gid, ino, size, content, xattrs, mtime, links.
+// The fields of a manifest are path, type, permissions, uid, gid, inode, size, content, xattrs,
+// mtime, links.
 
-// Entry is one manifest line.
+// Entry is a line in the manifest.
 type Entry struct {
 	Typ     byte // f d l c b p s
 	Perm    uint32
 	UID     uint32
 	GID     uint32
 	Size    int64
-	Content string // crc32c, or ->target, or major,minor
-	Xattrs  string // those of user.* that are extended attributes for Windows, too, sorted
+	Content string // CRC32C, "->" and the target, or major,minor
+	Xattrs  string // sorted, with only those in user.* that Windows sees as extended attributes
 	Mtime   int64
-	Nsec    int64 // -1: don't compare
+	Nsec    int64 // -1 if it shouldn't be compared
 	Ino     uint64
 	Links   uint32
 }
 
-// Tree is a manifest by path.
+// Tree maps paths to the entries of a manifest.
 type Tree map[string]*Entry
 
-// ParseManifest reads a manifest.
+// ParseManifest parses a manifest.
 func ParseManifest(text string) (Tree, error) {
 	tree := Tree{}
 
@@ -73,11 +74,12 @@ func parseEntry(fields []string) (*Entry, error) {
 	return entry, err
 }
 
-// windowsXattrs are where the driver keeps attributes, streams, reparse points and object IDs. It doesn't show them to
-// Windows as extended attributes.
+// windowsXattrs matches the xattrs used by the driver for attributes, streams, reparse points and
+// object IDs. Windows doesn't see these as extended attributes.
 var windowsXattrs = regexp.MustCompile(`^user\.(DOSATTRIB=|DosStream\.|SmbReparse=|WindowsObjectId=)`)
 
-// KeepUserXattrs keeps the user.* xattrs of a manifest's xattr field that Windows is shown.
+// KeepUserXattrs returns those of the xattrs in this field that are visible to Windows as extended
+// attributes.
 func KeepUserXattrs(field string) string {
 	xattrs := strings.Split(field, ";")
 
@@ -86,7 +88,8 @@ func KeepUserXattrs(field string) string {
 	}))
 }
 
-// ReadUserXattrs is a host file's user.* xattrs in the manifest's format.
+// ReadUserXattrs returns the user.* xattrs of a file on the host in the format used in the
+// manifest.
 func ReadUserXattrs(path string) string {
 	list := make([]byte, 64<<10)
 	n, err := syscall.Listxattr(path, list)

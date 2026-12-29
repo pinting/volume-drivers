@@ -34,7 +34,7 @@ var (
 	benchMetric = regexp.MustCompile(`(\w+)=([0-9.]+)`)
 )
 
-// runBench runs fsbench.exe on dir and returns its metrics.
+// runBench runs fsbench.exe on dir and returns the results.
 func runBench(c *harness.Ctx, dir string, runs int) map[string]float64 {
 	result := c.RunPS(fmt.Sprintf(`& '%s' '%s' %d 2>&1`, c.Tool("fsbench.exe"), dir, runs), 2*time.Hour)
 	line := benchResult.FindString(result.Stdout)
@@ -76,7 +76,8 @@ func writeResults(c *harness.Ctx, name string, results any) {
 func testBench(c *harness.Ctx) {
 	runs := harness.GetEnvInt("BENCH_RUNS", 3)
 	column := c.FS.Name() + "_" + c.Enc.Name()
-	// BENCH_USB=1: a USB disk instead (Windows' quick-removal policy, as external disks get)
+	// BENCH_USB=1 uses a USB disk instead, for which Windows has the quick removal policy, like for
+	// external disks.
 	nvme := os.Getenv("BENCH_USB") != "1"
 
 	if !nvme {
@@ -102,7 +103,7 @@ func testBench(c *harness.Ctx) {
 	benchBitLocker(c, runs)
 }
 
-// enableBitLocker encrypts all of the volume, not only the space in use.
+// enableBitLocker encrypts the whole volume rather than only the space in use.
 const enableBitLocker = `
 $ErrorActionPreference = 'Stop'
 $pw = ConvertTo-SecureString 'BenchPass123!' -AsPlainText -Force
@@ -117,7 +118,7 @@ if ($bv.VolumeStatus -ne 'FullyEncrypted') { throw "BitLocker: $($bv.VolumeStatu
 "BitLocker: $($bv.EncryptionMethod) $($bv.VolumeStatus)"
 `
 
-// benchBitLocker measures the same NTFS volume under BitLocker.
+// benchBitLocker does the same measurements for an NTFS volume with BitLocker.
 func benchBitLocker(c *harness.Ctx, runs int) {
 	v := c.NewVolume(harness.VolumeSpec{
 		ID:          "p1bl",

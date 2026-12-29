@@ -14,7 +14,7 @@ func yesNo(b bool) string {
 	return "no"
 }
 
-// PrintHeader prints engine settings, loaded projects, and active exception rules.
+// PrintHeader prints the settings, the projects and the exceptions.
 func PrintHeader(opt Options, targets, refs []*Project, exceptions []ExceptionRule, pairExceptions []PairException) {
 	fmt.Println("========================================================================")
 	fmt.Println("sim_c License & Copied-Code Audit")
@@ -66,7 +66,7 @@ func printProjectLine(p *Project) {
 		p.Name, p.LicStr, len(p.Files), shortHash(p.CommitHash), p.Root)
 }
 
-// PrintPercentSummaries outputs optional sim_c -p summaries when --percent is enabled.
+// PrintPercentSummaries prints the output of sim_c -p, if --percent was used.
 func PrintPercentSummaries(reports []PairReport) {
 	for _, rep := range reports {
 		if rep.PercentOut != "" {
@@ -75,8 +75,8 @@ func PrintPercentSummaries(reports []PairReport) {
 	}
 }
 
-// PrintPairwiseSummary prints per-pair match counts, skipped compatible pairs, and returns
-// the total number of conflict findings across all checked pairs.
+// PrintPairwiseSummary prints the number of matches for each pair and which pairs were skipped. It
+// returns the total number of matches with conflicting licenses.
 func PrintPairwiseSummary(reports []PairReport, skipped []SkippedPair) int {
 	fmt.Println("\n==================== Pairwise Summary ====================")
 	totalConflicts := 0
@@ -130,7 +130,7 @@ func countReportStats(matches []Match) (conflicts, upgrades, codeCnt, dataCnt in
 	return conflicts, upgrades, codeCnt, dataCnt
 }
 
-// PrintDetailedFindings prints each verified match grouped by project pair.
+// PrintDetailedFindings prints all verified matches for each pair of projects.
 func PrintDetailedFindings(opt Options, reports []PairReport) {
 	fmt.Println("\n==================== Detailed Findings ====================")
 	totalMatches := 0
@@ -194,7 +194,7 @@ func resolveFileDisplay(proj *Project, path string) (relPath, spdx string) {
 	return relPath, spdx
 }
 
-// PrintFooter prints the final summary line across all audited pairs.
+// PrintFooter prints a summary of all pairs.
 func PrintFooter(reports []PairReport, skipped []SkippedPair, totalConflicts int) {
 	totalMatches := 0
 	for _, rep := range reports {
@@ -204,7 +204,7 @@ func PrintFooter(reports []PairReport, skipped []SkippedPair, totalConflicts int
 		totalMatches, len(reports), len(skipped), totalConflicts)
 }
 
-// PrintCSVSummary prints the database synchronization summary for similarities.csv.
+// PrintCSVSummary prints how many rows were added to similarities.csv.
 func PrintCSVSummary(res CSVSyncResult) {
 	fmt.Println("\n==================== CSV Database ====================")
 	fmt.Printf("  Database:    %s\n", res.Path)

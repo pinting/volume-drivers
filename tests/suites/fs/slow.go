@@ -37,9 +37,10 @@ func testSlowDisk(c *harness.Ctx) {
 	c.Expect(strings.Contains(out, "SLOW_OK"), "F41: %s", out)
 
 	for _, m := range regexp.MustCompile(`(\w+): .* ([\d.]+) s the longest`).FindAllStringSubmatch(out, -1) {
-		// (Windows' cache keeps everybody waiting while one file fills it: 69 s here, on NTFS too if the disk isn't one
-		// for quick removal. Windows' own drivers do as they please. A request that QEMU's USB stick loses, about one
-		// in 20,000, is tried again by Windows after 21 s: event 153 in its log.)
+		// Windows' cache makes everyone wait while a single file is filling it. This took 69 s here, and
+		// also happens on NTFS unless the disk has the quick removal policy. Windows' own drivers have
+		// their own rules. If QEMU's USB stick loses a request, which is about one in 20,000, Windows
+		// repeats it after 21 s (event 153 in its log).
 		if t, _ := strconv.ParseFloat(m[2], 64); t > 45 && c.FS.Name() != "ntfs" && c.FS.Name() != "exfat" {
 			c.Fatalf("F41: %s took %s s", m[1], m[2])
 		}

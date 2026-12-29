@@ -18,7 +18,7 @@ import (
 	"volume-drivers.test/internal/runtime/vm"
 )
 
-// (a folder on the volume may have files already)
+// the directory might already exist on the volume
 const copyFilesScript = `
 foreach ($folder in {{folders}}) {
     robocopy {{from}} "{{l}}:\$folder" /E /IS /IT /IM /R:0 /W:0 /NFL /NDL /NJH /NP | Out-Null
@@ -28,7 +28,8 @@ Remove-Item -Recurse -Force {{from}}
 {{flush}}
 exit 0`
 
-// putFiles copies files into folders of a volume ("" is its root), over those that are there, and flushes it.
+// putFiles copies files to a directory on a volume ("" for the root), overwriting any that exist,
+// and flushes the volume.
 func putFiles(c *harness.Ctx, letter string, files image.Files, folders ...string) {
 	const inGuest = `C:\wlfiles`
 
@@ -42,7 +43,7 @@ func putFiles(c *harness.Ctx, letter string, files image.Files, folders ...strin
 	c.MustRunPS(renderPS(copyFilesScript, letter, "from", inGuest, "folders", quoteList(folders)), 5*time.Minute)
 }
 
-// quoteList makes a list of strings for PowerShell.
+// quoteList converts a list of strings to PowerShell syntax.
 func quoteList(list []string) string {
 	var quoted []string
 
@@ -68,7 +69,7 @@ foreach ($n in {{names}}) {
 
 var fileHashRE = regexp.MustCompile(`FILE (\d+) (\w+)`)
 
-// readHashes reads files in the guest: the hash of each, or "ERROR" if it can't be read.
+// readHashes returns the hash of each file as read in the guest, or "ERROR" if it can't be read.
 func readHashes(c *harness.Ctx, letter string, names image.Tree) map[string]string {
 	list := slices.Sorted(maps.Keys(names))
 	quoted := strings.ReplaceAll(quoteList(list), "/", `\`)
@@ -85,8 +86,8 @@ func readHashes(c *harness.Ctx, letter string, names image.Tree) map[string]stri
 	return hashes
 }
 
-// findDifferences returns the files of got that aren't as in want, in order; with orError, one that can't be read is
-// none.
+// findDifferences returns the files in got that are different from want, sorted by name. If orError
+// is set, files that can't be read don't count.
 func findDifferences(want image.Tree, got map[string]string, orError bool) []string {
 	var different []string
 
@@ -101,13 +102,13 @@ func findDifferences(want image.Tree, got map[string]string, orError bool) []str
 	return different
 }
 
-// showErrorScript shows what Windows says of a folder and of a file that can't be read.
+// showErrorScript prints Windows' errors for a directory and a file that can't be read.
 const showErrorScript = `
 Get-ChildItem {{l}}:\ -ErrorVariable e -ErrorAction SilentlyContinue | ForEach-Object Name
 "$e"
 try { [void][IO.File]::ReadAllBytes('{{l}}:\{{name}}') } catch { "$_" }`
 
-// checkFiles has the guest read all files of want right.
+// checkFiles checks that the guest reads the correct contents for all files in want.
 func checkFiles(c *harness.Ctx, letter string, want image.Tree, when string) {
 	bad := findDifferences(want, readHashes(c, letter, want), false)
 
@@ -123,7 +124,8 @@ func checkFiles(c *harness.Ctx, letter string, want image.Tree, when string) {
 		c.Test.ID, when, len(bad), len(want), report.Head(strings.Join(bad, "; "), 1200))
 }
 
-// checkHostFiles has Linux find the file system in img whole, with all files of want (and maybe others).
+// checkHostFiles checks that Linux finds no errors in the filesystem in img, and that it has all
+// files in want. There can be others as well.
 func checkHostFiles(c *harness.Ctx, img string, want image.Tree, when string) {
 	what := c.Test.ID + ", " + when
 
@@ -135,7 +137,8 @@ func checkHostFiles(c *harness.Ctx, img string, want image.Tree, when string) {
 		"%s: Linux finds %d of %d files wrong: %s", what, len(bad), len(want), report.Head(strings.Join(bad, "; "), 1200))
 }
 
-// verifyVolume checks the files in the guest, reopens the volume, checks them again, and then on the host.
+// verifyVolume checks the files in the guest, mounts the volume again, checks them again, and then
+// checks them on the host.
 func verifyVolume(c *harness.Ctx, v *harness.Volume, want image.Tree, what string) {
 	checkTree(c, v, want, what+", as written")
 	v.Remount()
@@ -144,7 +147,7 @@ func verifyVolume(c *harness.Ctx, v *harness.Volume, want image.Tree, what strin
 	v.LastVerify(want)
 }
 
-// checkTree checks that a volume has these files and no others.
+// checkTree checks that a volume has exactly these files.
 func checkTree(c *harness.Ctx, v *harness.Volume, want image.Tree, what string) {
 	differences := image.CompareTrees(want, c.HashGuestTree(v.Letter+`:\`))
 

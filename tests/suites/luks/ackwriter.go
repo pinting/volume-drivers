@@ -12,11 +12,12 @@ import (
 	"volume-drivers.test/internal/runtime/guesttools"
 )
 
-// ackWriter is a blktest that writes to a volume until its disk goes away, and logs each epoch it has flushed.
+// ackWriter is a blktest that writes to a volume until its disk is removed, and logs each epoch
+// that it has flushed.
 type ackWriter struct {
 	c        *harness.Ctx
 	pid      int
-	log      string // its files in the guest
+	log      string // path in the guest, as for the other files
 	output   string
 	schedule *pattern.Schedule
 }
@@ -51,14 +52,15 @@ func startAckWriter(c *harness.Ctx, id string, volume openVolume, seed uint64, p
 	return w
 }
 
-// runFor lets it write for a while, and checks that it still does afterwards.
+// runFor waits for a while, and checks that it's still running afterwards.
 func (w *ackWriter) runFor(duration time.Duration) {
 	time.Sleep(duration)
 
 	w.c.Expect(w.c.Guest.Alive(w.pid), "blktest stopped by itself:\n%s", report.Tail(w.c.ReadText(w.output), 1500))
 }
 
-// check checks that the decrypted payload holds every acknowledged epoch, and returns how many there were.
+// check checks that the decrypted payload contains all acknowledged epochs, and returns how many
+// there were.
 func (w *ackWriter) check(what, decrypted string) int {
 	acked := guesttools.ParseLastAck(w.c.ReadText(w.log))
 

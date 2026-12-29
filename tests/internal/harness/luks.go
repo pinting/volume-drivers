@@ -17,15 +17,14 @@ import (
 	"volume-drivers.test/internal/targets/luks"
 )
 
-// LUKS-specific convenience helpers on Ctx, used by pure LUKS tests and LUKS-specific
-// volume lifecycle tests.
+// Functions of Ctx for LUKS, used by the LUKS tests and those for the lifecycle of LUKS volumes.
 
 // CreateContainer creates a LUKS container with the default passphrase.
 func (c *Ctx) CreateContainer(name string, f luks.Format, payload int64, plain string) *luks.Container {
 	return c.CreateContainerWith(name, f, payload, plain, Passphrase)
 }
 
-// CreateContainerWith creates a LUKS container with a custom passphrase.
+// CreateContainerWith creates a LUKS container with a different passphrase.
 func (c *Ctx) CreateContainerWith(name string, f luks.Format, payload int64, plain, pass string) *luks.Container {
 	ct, err := luks.Create(name, c.Path(name+".luks"), []byte(pass), f, payload, plain)
 
@@ -34,7 +33,8 @@ func (c *Ctx) CreateContainerWith(name string, f luks.Format, payload int64, pla
 	return ct
 }
 
-// CreatePatternContainer creates a LUKS container whose payload contains blktest's gen-0 pattern.
+// CreatePatternContainer creates a LUKS container whose payload has blktest's units at generation
+// 0.
 func (c *Ctx) CreatePatternContainer(name string, f luks.Format, payload int64, seed uint64) *luks.Container {
 	plain := c.Path(name + "_plain.img")
 
@@ -45,7 +45,7 @@ func (c *Ctx) CreatePatternContainer(name string, f luks.Format, payload int64, 
 	return c.CreateContainer(name, f, payload, plain)
 }
 
-// CreateFSContainer creates a LUKS container holding a host-made file system.
+// CreateFSContainer creates a LUKS container with a filesystem created on the host.
 func (c *Ctx) CreateFSContainer(name string, f luks.Format, payload int64, fsys fs.FileSystem, files image.Files) *luks.Container {
 	plain := c.Path(name + "_plain.img")
 
@@ -56,19 +56,19 @@ func (c *Ctx) CreateFSContainer(name string, f luks.Format, payload int64, fsys 
 	return c.CreateContainer(name, f, payload, plain)
 }
 
-// ProtectHeader registers the container's LUKS header as a protected region.
+// ProtectHeader makes sure that the container's LUKS header doesn't get changed.
 func (c *Ctx) ProtectHeader(ct *luks.Container) {
 	c.Protect(ct.Name, ct.Path, 0, ct.DataOffset)
 }
 
-// RewriteHeader verifies the current header, mutates its LUKS2 JSON, and re-protects it.
+// RewriteHeader checks the current header, modifies its LUKS2 JSON, and protects the new version.
 func (c *Ctx) RewriteHeader(ct *luks.Container, edit func(md map[string]any)) {
 	c.checkProtected(ct.Path)
 	c.Must(luks.RewriteJSON(ct.Path, edit), "rewriting LUKS2 header of %s", ct.Name)
 	c.Protect(ct.Name+" (rewritten)", ct.Path, 0, ct.DataOffset)
 }
 
-// Decrypt decrypts a LUKS container payload to a scratch file on the host.
+// Decrypt decrypts the payload of a LUKS container to a file on the host.
 func (c *Ctx) Decrypt(ct *luks.Container) string {
 	out := c.Path(ct.Name + "_dec.img")
 
@@ -77,12 +77,12 @@ func (c *Ctx) Decrypt(ct *luks.Container) string {
 	return out
 }
 
-// Pass returns a pointer to a passphrase string for vm.WinluksOpts.
+// Pass returns a pointer to a passphrase, for vm.WinluksOpts.
 func Pass(s string) *string {
 	return &s
 }
 
-// Opened describes a container opened via winluks.exe.
+// Opened describes a container that was opened with winluks.exe.
 type Opened struct {
 	Volume int
 	Letter string
@@ -91,7 +91,7 @@ type Opened struct {
 
 var letterRE = regexp.MustCompile(` as ([A-Z]):`)
 
-// Winluks runs winluks.exe in the guest and returns its exit code and combined output.
+// Winluks runs winluks.exe in the guest, and returns its exit code and output.
 func (c *Ctx) Winluks(args string, o vm.WinluksOpts) (int, string) {
 	rc, out, err := c.Guest.Winluks(args, o)
 
@@ -100,7 +100,7 @@ func (c *Ctx) Winluks(args string, o vm.WinluksOpts) (int, string) {
 	return rc, out
 }
 
-// Open opens a LUKS container and asserts success.
+// Open opens a LUKS container, and fails the test if this doesn't work.
 func (c *Ctx) Open(dev, pass, args string) Opened {
 	rc, out := c.Winluks("open "+dev+" "+args, vm.WinluksOpts{Passphrase: &pass})
 
@@ -119,7 +119,7 @@ func (c *Ctx) Open(dev, pass, args string) Opened {
 	return o
 }
 
-// OpenExpecting runs winluks open expecting a specific non-zero exit code.
+// OpenExpecting runs "winluks open" and expects a specific error as the exit code.
 func (c *Ctx) OpenExpecting(dev, pass, args string, wantRC int) string {
 	got, out := c.Winluks("open "+dev+" "+args, vm.WinluksOpts{Passphrase: &pass})
 
@@ -128,17 +128,17 @@ func (c *Ctx) OpenExpecting(dev, pass, args string, wantRC int) string {
 	return out
 }
 
-// Close closes a WinLUKS volume cleanly.
+// Close closes a WinLUKS volume normally.
 func (c *Ctx) Close(target string) string {
 	return c.CloseExpecting(target, false, 0)
 }
 
-// ForceClose forcibly closes a WinLUKS volume even while files are open.
+// ForceClose closes a WinLUKS volume even if there are open files.
 func (c *Ctx) ForceClose(target string) string {
 	return c.CloseExpecting(target, true, 0)
 }
 
-// CloseExpecting runs winluks close expecting exit code wantRC.
+// CloseExpecting runs "winluks close" and expects a specific exit code.
 func (c *Ctx) CloseExpecting(target string, force bool, wantRC int) string {
 	args := "close " + target
 
@@ -153,26 +153,26 @@ func (c *Ctx) CloseExpecting(target string, force bool, wantRC int) string {
 	return out
 }
 
-// ReadStatus returns the output of `winluks status`.
+// ReadStatus returns the output of "winluks status".
 func (c *Ctx) ReadStatus() string {
 	_, out := c.Winluks("status", vm.WinluksOpts{Timeout: 2 * time.Minute})
 
 	return out
 }
 
-// NoneOpen reports whether no container is open, as "winluks status" shows it.
+// NoneOpen returns whether there are no open containers according to "winluks status".
 func (c *Ctx) NoneOpen() bool {
 	return strings.Contains(c.ReadStatus(), "no containers are open")
 }
 
-// WaitNoneOpen fails the test unless the driver has let go of every container within timeout.
+// WaitNoneOpen fails the test if the driver still has an open container after timeout.
 func (c *Ctx) WaitNoneOpen(timeout time.Duration, why string) {
 	if !wait.Until(timeout, time.Second, c.NoneOpen) {
 		c.ExpectNoneOpen(why)
 	}
 }
 
-// ExpectNoneOpen asserts that no WinLUKS containers are currently open.
+// ExpectNoneOpen fails the test if there are any open containers.
 func (c *Ctx) ExpectNoneOpen(why string) {
 	st := c.ReadStatus()
 

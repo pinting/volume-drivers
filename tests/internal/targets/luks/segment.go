@@ -11,14 +11,14 @@ import (
 	"volume-drivers.test/internal/common/hostexec"
 )
 
-// segment is where a container has its payload, and how it is encrypted.
+// segment describes where the payload of a container is, and how it's encrypted.
 type segment struct {
 	offset  int64
 	sector  int
 	ivTweak int64
 }
 
-// readSegment asks cryptsetup for the first segment.
+// readSegment gets the first segment from cryptsetup.
 func readSegment(path string) (segment, error) {
 	r, err := hostexec.Must(nil, "cryptsetup", "luksDump", "--dump-json-metadata", path)
 

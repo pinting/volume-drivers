@@ -49,12 +49,13 @@ func testSurpriseRemoval(c *harness.Ctx) {
 
 	c.Logf("surprise removal: %d acknowledged epochs intact", writer.check("the surprise removal", decrypted))
 
-	// plugged in again, it opens
+	// It should be possible to open the container again after attaching the disk.
 	openWhole(c, "l7", container, harness.DiskOpts{Removable: true}, "").close(c)
 }
 
-// checkVeto: a program with the raw volume open (no file system to refuse the lock) vetoes safe removal, and a close
-// without --force; the volume stays usable.
+// checkVeto checks that a program with an open handle for the raw volume prevents safe removal, and
+// also closing without --force, and that the volume stays usable. There's no filesystem in this
+// case that could refuse to lock the volume.
 func checkVeto(c *harness.Ctx, volume openVolume) {
 	holder := holdDevice(c, volume.device, "l7")
 	out := c.Eject("l7")

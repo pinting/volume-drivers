@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// TestNamesOfFiles looks for all the names of files, that are spread over many directories.
+// TestNamesOfFiles finds all names of files that have hard links in lots of different directories.
 func TestNamesOfFiles(t *testing.T) {
 	walker := buildWalker(t)
 
@@ -23,7 +23,7 @@ func TestNamesOfFiles(t *testing.T) {
 			lines := []string{"create f 644", "create other 644", "mkdir d 755", "names f / 1", "names f d 1", "names d / 1"}
 			dir := "d"
 
-			// a deep tree, with folders beside it
+			// a deep tree with other directories next to it
 			for i := range 40 {
 				lines = append(lines, fmt.Sprintf("mkdir %s/beside%d 755", dir, i), fmt.Sprintf("link f %s/beside%d/name", dir, i),
 					fmt.Sprintf("link f %s/second", dir))
@@ -31,7 +31,7 @@ func TestNamesOfFiles(t *testing.T) {
 				lines = append(lines, "mkdir "+dir+" 755")
 			}
 
-			// and a folder with an index
+			// a directory that has an index
 			for i := range 600 {
 				lines = append(lines, fmt.Sprintf("create %s/a_rather_long_name_of_a_file_%d 644", dir, i))
 			}

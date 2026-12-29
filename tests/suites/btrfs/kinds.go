@@ -21,7 +21,7 @@ func init() {
 	})
 }
 
-// (what older versions of mkfs.btrfs left out has a ^)
+// a ^ disables features that older versions of mkfs.btrfs didn't enable by default
 var kinds = []linuxProfile{
 	{name: "2013", options: []string{"-n", "4096", "-O", "^free-space-tree,^no-holes,^skinny-metadata,^extref"}},
 	{name: "2020", options: []string{"-O", "^free-space-tree,^no-holes"}},

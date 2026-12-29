@@ -20,7 +20,7 @@ func init() {
 		ID:    "S1",
 		Name:  "soak",
 		Run:   testSoak,
-		Bench: true, // long: runs only when --only names it
+		Bench: true, // this takes a long time, so it's only run if selected with --only
 		Title: "soak: SOAK_MINUTES=20 of daily use from four parallel jobs (robocopy of a 1,500-file tree, a 256 MiB " +
 			"file copied in and out, small-file churn, appends with write-through flushes), every copy verified by hash; " +
 			"chkdsk/fsck and the host reader at the end",
@@ -32,8 +32,8 @@ var soakScript string
 
 var soakResult = regexp.MustCompile(`SOAK (\w+) rounds=(\d+) errors=(\d+)`)
 
-// testSoak keeps a volume busy the way a working day does, for minutes rather than the seconds
-// of the other tests, with every job checking what it wrote.
+// testSoak keeps a volume busy like on a normal working day. It runs for minutes rather than
+// seconds, unlike the other tests, and each job checks what it has written.
 func testSoak(c *harness.Ctx) {
 	minutes := harness.GetEnvInt("SOAK_MINUTES", 20)
 	v := c.NewVolume(harness.VolumeSpec{ID: "s1", Size: 1536 * MiB, NVMe: true, Label: "SOAK"})

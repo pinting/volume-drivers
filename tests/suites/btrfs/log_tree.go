@@ -26,7 +26,8 @@ func init() {
 	})
 }
 
-// setLogRoot has the superblocks of a file system image point at a log tree (0: at none).
+// setLogRoot sets the address of the log tree in all superblocks of an image, with 0 meaning that
+// there isn't one.
 func setLogRoot(c *harness.Ctx, img string, off int64, root uint64) {
 	for _, at := range []int64{off + superblockAt, off + superblock2} {
 		superblock, err := image.ReadAt(img, at, 4096)
@@ -41,7 +42,7 @@ func setLogRoot(c *harness.Ctx, img string, off int64, root uint64) {
 
 const logTreeSize = 256 * mib
 
-// tryChangesScript says for each kind of change whether it is refused.
+// tryChangesScript prints for each type of change whether it's refused.
 const tryChangesScript = `
 $changes = { [IO.File]::WriteAllText('{{l}}:\new.txt', 'x') },
     { [IO.File]::Delete('{{l}}:\a.bin') },
@@ -63,15 +64,15 @@ func testLogTree(c *harness.Ctx) {
 	offsets, err := image.CreateGPTDisk(disk, []image.Part{source}, logTreeSize+4*mib)
 
 	c.Must(err, "making the disk")
-	setLogRoot(c, disk, offsets[0], 30<<20) // (nobody follows it)
+	setLogRoot(c, disk, offsets[0], 30<<20) // nobody is going to read it
 	checkWithLogTree(c, disk, files.Hash())
-	setLogRoot(c, disk, offsets[0], 0) // (as once Linux has replayed it)
+	setLogRoot(c, disk, offsets[0], 0) // as after Linux has replayed the log
 	checkWithoutLogTree(c, disk)
 	c.Must(image.CopyRegion(disk, offsets[0], part, 0, logTreeSize, false), "copying the file system")
 	c.HostCheckFS(part, "B23")
 }
 
-// checkWithLogTree: the files can be read, and nothing can be changed.
+// checkWithLogTree checks that files can be read but nothing can be changed.
 func checkWithLogTree(c *harness.Ctx, disk string, want image.Tree) {
 	before, err := image.HashFile(disk)
 

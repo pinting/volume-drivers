@@ -28,13 +28,14 @@ $s = 'x' * 2000
 for ($i = 0; $i -lt {{n}}; $i++) { [IO.File]::WriteAllText("$d\f$i", $s) }
 {{flush}}`
 
-// testNewChunk: a new chunk's entries in the free space tree come right after those of the chunk before, whose last one
-// was taken away. That chunk's own update repaired it, unless nothing in it had changed: here it's a data chunk, and
-// all files after it are so small that they are in the metadata.
+// testNewChunk checks a case where the entries of a new chunk in the free space tree come directly
+// after those of the previous one, whose last entry has been removed. This got repaired when the
+// previous chunk was updated, unless nothing in it had changed. Here this is a data chunk, and all
+// files created afterwards are small enough to be stored in the metadata.
 func testNewChunk(c *harness.Ctx) {
 	const (
 		rounds = 8
-		files  = 15000 // a round
+		files  = 15000 // per round
 	)
 
 	v := c.NewVolume(harness.VolumeSpec{ID: "b24", Size: 900 * mib, NVMe: true})
@@ -63,7 +64,7 @@ $f.Close()
 	v.Finish()
 }
 
-// listChunkKinds returns what the chunks are for, in the order of their addresses.
+// listChunkKinds returns the types of the chunks in order of address.
 func listChunkKinds(c *harness.Ctx, v *harness.Volume) []string {
 	img := v.ExtractImage()
 

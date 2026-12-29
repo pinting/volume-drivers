@@ -1,57 +1,47 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// File-level data integrity exerciser for the WinLUKS integration tests (runs in the Windows VM).
+// Checks the integrity of data in files, for the integration tests of WinLUKS. This runs in the
+// Windows VM.
 //
-//   fsx fsx <file> <seed> <ops> <maxsize> <model_out>
-//       Random operations on one file through a buffered, an unbuffered (FILE_FLAG_NO_BUFFERING)
-//       and a write-through handle, memory mappings, truncation/extension and FSCTL_SET_ZERO_DATA,
-//       checked against an in-memory model after every read. Writes the model to model_out at
-//       the end (on another volume) so the file can be compared again after a remount. A maxsize
-//       of a few KiB (8192 at least) is for how small files are stored, within their metadata say.
+//     fsx fsx <file> <seed> <ops> <maxsize> <model_out>
+//         Does random operations on a file, using buffered, unbuffered (FILE_FLAG_NO_BUFFERING) and write-through handles,
+//         memory mappings, truncation and extension, and FSCTL_SET_ZERO_DATA. Every read is compared with a model in
+//         memory. At the end the model is written to model_out (on another volume), so that the file can be compared again
+//         after remounting. A maxsize of a few KiB (at least 8192) is for testing how small files are stored, for instance
+//         within the metadata.
+//     fsx journal <dir> <acklog> <seed> <seconds>
+//         Does a predetermined sequence of durable operations: create+flush, overwrite in place+flush, truncate+flush,
+//         delete+directory flush, and atomic replacement by renaming. Once each one is durable, this appends "<op> <k>" to
+//         acklog, which is on another volume and uses write-through and flushing. After a power cut, JournalCheck() in
+//         tests/internal/common/pattern repeats the operations in the log, and checks that the volume contains exactly these.
+//     fsx through <dir> <acklog> <seed> <seconds>
+//         The same, but doesn't flush anything. Files are opened with FILE_FLAG_WRITE_THROUGH, and replaced using
+//         MOVEFILE_WRITE_THROUGH.
+//     fsx fsx-flushed ...
+//         The same as fsx, but flushes every write through a mapping. This is needed for NTFS, see random.c.
+//     fsx fill <dir> <seed>
+//         Writes 4 MiB files until the volume is full. Checks that the error is "disk full" and that all previous files are
+//         intact.
+//     fsx verifyfill <dir> <seed>
+//         Checks the files written by fill again, after remounting.
+//     fsx pagefile <path> <MiB>
+//         Tries to create a paging file (NtCreatePagingFile). Prints PAGEFILE_CREATED or PAGEFILE_REFUSED <NTSTATUS>, and
+//         returns 0 if it was refused.
+//     fsx append <file> <threads> <records> <cached|through|direct>
+//         Several threads append records to the file, each with its own handle, like programs that share a log. All records
+//         have to be complete, and those of each thread in order.
+//     fsx tail <file>
+//         Uses a mapped view to write beyond the end of a file, which stays in the memory of its last page. However the file
+//         gets extended after that, these bytes have to be zeroes. Prints TAIL_OK.
+//     fsx hog <MiB> <seconds>
+//         Allocates and touches this much memory, and keeps it.
+//     fsx handles <process.exe> <X:>
+//         Counts the handles that processes with this image name have for files on drive X:. Prints "HANDLES <n>" and the
+//         paths. This needs SeDebugPrivilege, i.e. an administrator.
 //
-//   fsx journal <dir> <acklog> <seed> <seconds>
-//       A deterministic sequence of durable operations (create+flush, in-place overwrite+flush,
-//       truncate+flush, delete+directory flush, atomic replace by rename): after each one has
-//       been made durable, "<op> <k>" is appended to acklog (write-through + flush, on another
-//       volume). After a power cut, JournalCheck() in tests/internal/common/pattern replays the acked operations
-//       and checks the volume holds exactly what was acknowledged.
-//
-//   fsx through <dir> <acklog> <seed> <seconds>
-//       The same, but nothing is flushed: the files are opened with FILE_FLAG_WRITE_THROUGH, and
-//       replaced with MOVEFILE_WRITE_THROUGH.
-//
-//   fsx fsx-flushed ...
-//       Like fsx, but every write through a mapping is flushed, for NTFS (see random.c).
-//
-//   fsx fill <dir> <seed>
-//       Writes 4 MiB files until the volume is full, then checks that the error was a clean
-//       "disk full" and that every file written before is intact.
-//
-//   fsx verifyfill <dir> <seed>
-//       Re-checks the files written by fill (after a remount).
-//
-//   fsx pagefile <path> <MiB>
-//       Tries to create a paging file there (NtCreatePagingFile). Prints PAGEFILE_CREATED or
-//       PAGEFILE_REFUSED <NTSTATUS>; exit 0 if refused.
-//
-//   fsx append <file> <threads> <records> <cached|through|direct>
-//       Threads that each append records to the file through a handle of their own, as programs
-//       do that share a log: every record has to be there, whole and in its thread's order.
-//
-//   fsx tail <file>
-//       Bytes written past the end of a file through a mapped view, which the last page keeps in
-//       memory: whatever way the file grows over them later, they read as zeros. Prints TAIL_OK.
-//
-//   fsx hog <MiB> <seconds>
-//       Commits and touches that much memory and holds it.
-//
-//   fsx handles <process.exe> <X:>
-//       Counts the file handles processes with that image name hold on files of drive X:.
-//       Prints "HANDLES <n>" and the paths. Needs SeDebugPrivilege (administrators).
-//
-// Exit code 0 means success; anything else is a failure, explained on stdout.
-// The content generator must stay in sync with Bytes() in tests/internal/common/pattern.
+// The exit code is 0 for success, and anything else is a failure which is described on stdout. The
+// generator for the contents has to be kept in sync with Bytes() in tests/internal/common/pattern.
 
 #include "fsx.h"
 

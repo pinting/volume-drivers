@@ -9,8 +9,8 @@ import (
 	"testing"
 )
 
-// FindKeys finds the pieces wherever they are, across the boundaries of what it reads at once
-// too, each once, at the offsets they have in the stream.
+// TestFindKeys checks that FindKeys finds every piece exactly once and at the correct offset in the
+// stream, including those that cross the boundaries of its reads.
 func TestFindKeys(t *testing.T) {
 	rng := rand.New(rand.NewPCG(1, 2))
 	data := make([]byte, 70<<20)

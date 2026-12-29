@@ -32,7 +32,7 @@ const (
 	btrfsUninstall = `C:\opt\bin\uninstall-winbtrfs.bat`
 )
 
-// btrfsStateScript prints what the installer leaves on the machine, one line per item.
+// btrfsStateScript prints everything that the installer leaves behind, with one line per item.
 const btrfsStateScript = `
 'service ' + [bool](Get-Service btrfs -ErrorAction SilentlyContinue)
 foreach ($f in 'drivers\btrfs.sys','shellbtrfs.dll','ubtrfs.dll','mkbtrfs.exe') { "file $f " + (Test-Path "$env:SystemRoot\System32\$f") }
@@ -45,7 +45,8 @@ foreach ($s in 'Root','TrustedPublisher') { "$s " + [bool](Get-ChildItem "Cert:\
 'shell ' + (Test-Path 'Registry::HKEY_CLASSES_ROOT\CLSID\{2690B74F-F353-422D-BB12-401581EEF8F1}')
 `
 
-// btrfsSettingsScript prints the uid, the gid, the permissions of new files and folders, and AllowRemovable.
+// btrfsSettingsScript prints the uid, the gid, the permissions of new files and directories, and
+// AllowRemovable.
 const btrfsSettingsScript = `
 $key = 'HKLM:\SYSTEM\CurrentControlSet\Services\btrfs'
 $p = Get-ItemProperty $key
@@ -93,16 +94,18 @@ func checkBtrfsSettings(c *harness.Ctx, when, want string) {
 		"E20 %s: uid, gid, permissions of new files and folders, and AllowRemovable are %q, expected %q", when, got, want)
 }
 
-// prepareWithoutBtrfs pushes the installer, and makes the machine one that never had WinBtrfs.
+// prepareWithoutBtrfs copies the installer to the guest, and removes everything that might be left
+// of WinBtrfs.
 func prepareWithoutBtrfs(c *harness.Ctx) {
 	c.Must(btrfsfs.PushInstaller(c.Guest, c.Root, `C:\inst\btrfs`), "pushing WinBtrfs")
 
-	if strings.Contains(c.MustRunPS(btrfsStateScript, 2*time.Minute), "service True") { // (from tests of Btrfs)
+	if strings.Contains(c.MustRunPS(btrfsStateScript, 2*time.Minute), "service True") { // left over from the Btrfs tests
 		mustRunInstaller(c, btrfsUninstall)
 		c.Must(c.VM.Reboot(), "rebooting")
 	}
 
-	// The PATH has to go with the last tool. What the harness and WinExt4 have there is put aside meanwhile.
+	// The PATH entry should be removed along with the last tool. So move away the ones from the
+	// harness and WinExt4 while testing this.
 	c.MustRunPS(`if (Test-Path C:\opt\bin) { Rename-Item C:\opt\bin bin.e20 }
 $p = [Environment]::GetEnvironmentVariable('Path', 'Machine') -split ';' | Where-Object { $_ -and $_.TrimEnd('\') -ne 'C:\opt\bin' }
 [Environment]::SetEnvironmentVariable('Path', ($p -join ';'), 'Machine')`, time.Minute)
@@ -113,7 +116,7 @@ $p = [Environment]::GetEnvironmentVariable('Path', 'Machine') -split ';' | Where
 func installBtrfs(c *harness.Ctx) {
 	const runOnce = `HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce`
 
-	// as uninstall.bat leaves it, if nobody has logged on after the restart
+	// this is the state after uninstall.bat if nobody has logged on since the restart
 	c.MustRunPS(`if (-not (Test-Path `+runOnce+`)) { New-Item `+runOnce+` | Out-Null }
 Set-ItemProperty `+runOnce+` WinBtrfs 'cmd /c rem'`, time.Minute)
 
@@ -145,7 +148,8 @@ func checkBtrfsInUse(c *harness.Ctx) {
 	c.Expect(status == "Running", "E20: WinBtrfs doesn't run: %s", status)
 }
 
-// useBtrfsVolume makes a volume with mkbtrfs.exe, checks whose its new files are, and returns the disk's image.
+// useBtrfsVolume creates a volume using mkbtrfs.exe, checks the owner of new files on it, and
+// returns the image of the disk.
 func useBtrfsVolume(c *harness.Ctx) string {
 	img := c.Path("e20.img")
 
@@ -164,7 +168,8 @@ func useBtrfsVolume(c *harness.Ctx) string {
 	return img
 }
 
-// checkBtrfsRemovable: a volume on a USB disk is mounted only if that was chosen when installing.
+// checkBtrfsRemovable checks that a volume on a USB disk is only mounted if this was enabled when
+// installing.
 func checkBtrfsRemovable(c *harness.Ctx, img string) {
 	c.Attach("e20u", img, harness.DiskOpts{})
 	c.Expect(!hasFileSystem(c, "Btrfs"),
@@ -181,7 +186,8 @@ func checkBtrfsRemovable(c *harness.Ctx, img string) {
 	c.Detach("e20u")
 }
 
-// checkBtrfsContainer: in a container it's WinLUKS that decides, also on an internal disk.
+// checkBtrfsContainer checks that for a volume in a container this is up to WinLUKS, including on
+// an internal disk.
 func checkBtrfsContainer(c *harness.Ctx) {
 	plain := c.Path("e20c_fs.img")
 

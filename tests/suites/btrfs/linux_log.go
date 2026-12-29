@@ -27,13 +27,13 @@ func init() {
 	})
 }
 
-// The images were made by Linux 7.3 (dd with conv=fsync, then the power off): over.img.gz has a log of writes in a.bin and
-// over its end, new.img.gz also one of a new file.
+// linuxLogs contains images created by Linux 7.3, by running dd with conv=fsync and then cutting the power. over.img.gz has
+// a log with writes to a.bin, both in the middle and past its end. In new.img.gz the log also has a new file.
 //
 //go:embed linux_log
 var linuxLogs embed.FS
 
-// overHash is a.bin as Linux had it when it crashed.
+// overHash is the hash of a.bin at the time that Linux crashed.
 const overHash = "4ced400598744ed9bdbef826d2622de0f5a0ef5b1797e99ca3fa4b3251a1feaf"
 
 const linuxLogSize = 128 * mib
@@ -77,7 +77,8 @@ func testLinuxLog(c *harness.Ctx) {
 	_ = os.Remove(disk)
 }
 
-// makeLinuxLogDisk puts an image on a disk with a GPT and returns the disk and where the file system starts on it.
+// makeLinuxLogDisk copies an image to a disk with a GPT. It returns the disk and the offset of the
+// filesystem on it.
 func makeLinuxLogDisk(c *harness.Ctx, name string) (string, int64) {
 	packed, err := linuxLogs.ReadFile("linux_log/" + name + ".img.gz")
 

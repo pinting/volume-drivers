@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # Copyright (C) 2026 Dénes Tornyi
 
-# F21 and F24: checks every file of the volume, makes 30 random changes, and checks again, while allocations fail at
-# random. lowresmeta.go says how the files check themselves. Prints "BAD ..." for wrong contents, "OPFAIL: ..." for
-# operations that failed (which is allowed) and "CHECKED (WHEN): COUNT".
+# F21 and F24: checks all files on the volume, makes 30 random changes, and checks them again, while random
+# allocations are failing. See lowresmeta.go for how files can be checked. Prints "BAD ..." for wrong
+# contents, "OPFAIL: ..." for operations that have failed (which is allowed), and "CHECKED (WHEN): COUNT".
 $ErrorActionPreference = 'Stop'
 
 Add-Type -TypeDefinition @'
@@ -26,7 +26,7 @@ public static class Content {
     static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr security, uint disposition,
         uint flags, IntPtr template);
 
-    // (.NET Framework's FileStream refuses "file:stream" paths)
+    // FileStream in .NET Framework doesn't accept "file:stream" paths
     static FileStream Open(string path, uint access, uint share, uint disposition, FileAccess kind) {
         SafeFileHandle file = CreateFileW(path, access, share, IntPtr.Zero, disposition, 0, IntPtr.Zero);
 
@@ -73,7 +73,7 @@ public static class Content {
         return bytes;
     }
 
-    // Returns the first offset whose byte is neither the pattern's nor 0, or -1.
+    // Returns the first offset for which the byte is neither 0 nor that of the pattern, or -1.
     public static long FindStrayByte(byte[] bytes, int salt) {
         for (long i = 0; i < bytes.LongLength; i++) {
             if (bytes[i] != 0 && bytes[i] != PatternByte(i, salt))
@@ -83,7 +83,7 @@ public static class Content {
         return -1;
     }
 
-    // Returns random bytes with their hash before them.
+    // Returns random bytes preceded by their hash.
     public static byte[] MakeHashed(Random random, int length) {
         byte[] body = new byte[length];
         byte[] bytes = new byte[HashSize + length];
@@ -115,19 +115,19 @@ $root = '{{l}}:\m'
 $sparse = {{sparse}}
 $streams = {{streams}}
 $random = New-Object Random {{seed}}
-$streamSalt = 1000 # (not from the name: renames and hard links change that, not the stream)
+$streamSalt = 1000 # this doesn't depend on the name, as a stream stays the same after a rename or for a hard link
 $isGone = 'ould not find|cannot find'
 
 function Write-Failure($what, $failure) { "OPFAIL: ${what}: $($failure.Exception.Message -replace '\s+', ' ')" }
 
-# Runs an operation that may fail, except for failures whose message matches $expected.
+# Runs an operation that's allowed to fail, and doesn't report failures with a message that matches $expected.
 function Invoke-Operation($what, [scriptblock]$body, $expected) {
     try { & $body } catch {
         if (-not $expected -or $_.Exception.Message -notmatch $expected) { Write-Failure $what $_ }
     }
 }
 
-# Reads are tried a few times: a read that fails is allowed, one that returns wrong data isn't.
+# Tries to read a file several times. Reads are allowed to fail, but not to return wrong data.
 function Read-File($path) {
     for ($attempt = 1; ; $attempt++) {
         try {
@@ -196,7 +196,8 @@ function Use-File($path, $mode, [scriptblock]$body) {
     try { & $body $file } finally { $file.Dispose() }
 }
 
-# A whole new .ok: written as a .tmp, flushed and renamed, in place of the old one if there is one.
+# Creates a complete .ok, by writing a .tmp, flushing it, and renaming it. If there's an old one this replaces
+# it.
 function New-Hashed($number) {
     $folder = Select-Folder
     $new = "$folder\o$number.tmp"
@@ -256,7 +257,7 @@ function Add-HardLink($number) {
     [void](New-Item -ItemType HardLink -Path "$folder\h$number.ok" -Value $path -ErrorAction Stop)
 }
 
-# Writes the pattern at a random place, which leaves a hole if that is past the end.
+# Writes the pattern at a random offset. If this is beyond the end it leaves a hole.
 function Write-Pattern($number) {
     $path = Select-File "t$number.bin"
 
@@ -294,7 +295,7 @@ function Clear-Range {
 
     if (-not $path -or -not $sparse) { return }
 
-    $ErrorActionPreference = 'Continue' # (or a line on stderr would be an exception)
+    $ErrorActionPreference = 'Continue' # otherwise a line on stderr would cause an exception
     $output = fsutil.exe sparse setflag $path 2>&1
 
     if ($LASTEXITCODE) { throw "setflag: $output" }
@@ -344,7 +345,7 @@ function Invoke-RandomChange {
         8 { Invoke-Operation 'stream' { Write-Stream } }
         9 { Invoke-Operation 'rmdir' { [IO.Directory]::Delete((Select-Folder)) } 'not empty|ould not find' }
         10 { Invoke-Operation 'attributes' { Set-RandomAttributes } }
-        11 { Invoke-Operation 'delete tmp' { Remove-One '*.tmp' } } # (left by rounds that failed)
+        11 { Invoke-Operation 'delete tmp' { Remove-One '*.tmp' } } # left behind by rounds that failed
     }
 }
 

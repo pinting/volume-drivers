@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Random operations on one file, checked against a model.
+// Does random operations on a file and compares it with a model.
 
 #include "fsx.h"
 #include "../rng.h"
@@ -13,7 +13,7 @@ static const char* const op_names[OP_COUNT] = {
     "write", "read", "dwrite", "dread", "wtwrite", "truncate", "mapwrite", "mapread", "flush", "reopen", "zero"
 };
 
-// (in the order of op_names)
+// in the same order as op_names
 typedef enum { WRITE, READ, DWRITE, DREAD, WTWRITE, TRUNCATE, MAPWRITE, MAPREAD, FLUSH, REOPEN, ZERO } op_kind;
 
 typedef struct {
@@ -46,7 +46,7 @@ static void dump_history(void) {
 
 static HANDLE hb, hd, hw; // buffered, unbuffered and write-through
 
-// after a mismatch: what a place holds when it's read once more, and what the disk has there
+// After a mismatch, prints what's there if we read it again, and what's on the disk.
 static void read_again(uint64_t off) {
     uint64_t sector = off & ~(uint64_t)(ALIGN - 1);
     uint8_t* page = VirtualAlloc(NULL, ALIGN, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
@@ -80,7 +80,7 @@ static void check(const uint8_t* model, const uint8_t* got, uint64_t off, size_t
         }
     }
 
-    OVERLAPPED asks = { .Offset = 0, .OffsetHigh = 0x70 }; // (a debug driver prints what it did, then)
+    OVERLAPPED asks = { .Offset = 0, .OffsetHigh = 0x70 }; // makes a debug build of the driver print what it did
     void* page = VirtualAlloc(NULL, ALIGN, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     DWORD none;
 
@@ -115,7 +115,7 @@ static void close_handles(void) {
     CloseHandle(hw);
 }
 
-// what fsx writes: random bytes, or some that a file system can compress
+// Generates the data to be written, which is either random or compressible.
 static void fill(uint64_t seed, uint64_t stream, uint8_t* out, size_t len, bool compressible) {
     make_bytes(seed, stream, out, len);
 
@@ -123,20 +123,20 @@ static void fill(uint64_t seed, uint64_t stream, uint8_t* out, size_t len, bool 
         out[k] = (uint8_t)(k % 64 ? 'a' + (stream & 15) : out[k]);
 }
 
-// the file as it should be, and what the operations share
+// The expected contents of the file, and state shared by the operations.
 static struct {
     uint64_t seed;
     rng_t rng;
     uint8_t* model;
     uint8_t* buf;
     uint64_t size, maxsize, maxwrite;
-    bool compressible; // what the next write writes
-    bool no_zeroing; // the file system doesn't know FSCTL_SET_ZERO_DATA
-    bool cuts; // mostly cached writes, cuts and growth, and reads of all the file
-    bool flushes_views; // after every write through a mapping, not only after some
+    bool compressible; // whether the next write uses compressible data
+    bool no_zeroing; // the filesystem doesn't support FSCTL_SET_ZERO_DATA
+    bool cuts; // mostly do cached writes, change the size, and read the whole file
+    bool flushes_views; // flush after every write through a mapping, rather than just some of them
 } x;
 
-// where an operation was, for the history
+// The range of an operation, for the history.
 typedef struct {
     uint64_t off, len;
 } span;
@@ -145,7 +145,7 @@ static uint64_t below(uint64_t n) {
     return rng_next(&x.rng) % n;
 }
 
-// gives buf what the model has at a place from now on
+// Generates new data for a range of the model, and copies it to buf.
 static void new_data(span at) {
     fill(x.seed, rng_next(&x.rng), x.buf, (size_t)at.len, x.compressible);
     memcpy(x.model + at.off, x.buf, (size_t)at.len);
@@ -159,7 +159,7 @@ static void write_op(HANDLE h, span at, const char* what) {
         x.size = at.off + at.len;
 }
 
-// reads through a handle, which must return as much as the file has there, and that
+// Reads using a handle, which has to return exactly what the file contains in this range.
 static void read_op(HANDLE h, span at, const char* what) {
     size_t want = (size_t)(at.off + at.len > x.size ? x.size - at.off : at.len);
     size_t got = read_at(h, at.off, x.buf, (size_t)at.len, what);
@@ -175,7 +175,7 @@ static void read_op(HANDLE h, span at, const char* what) {
     check(x.model, x.buf, at.off, got, what);
 }
 
-// reads or writes the file through a mapping of all of it
+// Reads or writes the file using a mapping of the whole file.
 static void mapped_op(span at, bool write) {
     HANDLE m = CreateFileMappingW(hb, NULL, write ? PAGE_READWRITE : PAGE_READONLY, 0, 0, NULL);
     uint8_t* v = m ? MapViewOfFile(m, write ? FILE_MAP_WRITE : FILE_MAP_READ, 0, 0, 0) : NULL;
@@ -219,7 +219,7 @@ static void zero_op(span at) {
         if (GetLastError() != ERROR_INVALID_FUNCTION)
             die("FSCTL_SET_ZERO_DATA");
 
-        // not implemented by this file system (exFAT, FAT): zero by writing
+        // exFAT and FAT don't implement this, so write zeroes instead
         printf("FSCTL_SET_ZERO_DATA not supported; zeroing by writes\n");
 
         x.no_zeroing = true;
@@ -229,7 +229,7 @@ static void zero_op(span at) {
         write_at(hb, at.off, x.model + at.off, (size_t)at.len, "zero write");
 }
 
-// a place that the file has, of at most max bytes
+// Chooses a range within the file of up to max bytes.
 static span inside(uint64_t max) {
     span at;
 
@@ -239,7 +239,7 @@ static span inside(uint64_t max) {
     return at;
 }
 
-// a place for a write, which may make the file bigger, in units of align bytes
+// Chooses a range for a write, in multiples of align. This can go beyond the end of the file.
 static span anywhere(uint64_t align) {
     span at;
 
@@ -249,7 +249,7 @@ static span anywhere(uint64_t align) {
     return at;
 }
 
-// Does an operation, and returns where that was.
+// Does an operation and returns its range.
 static span do_op(op_kind op, const wchar_t* path) {
     span at = { 0, 0 };
 
@@ -261,7 +261,7 @@ static span do_op(op_kind op, const wchar_t* path) {
             write_op(op == WRITE ? hb : hw, at, op_names[op]);
 
             break;
-        case DWRITE: // unbuffered: sector aligned
+        case DWRITE: // unbuffered, so has to be aligned to sectors
             at = anywhere(ALIGN);
 
             write_op(hd, at, op_names[op]);
@@ -388,7 +388,7 @@ int run_fsx(int argc, wchar_t** argv) {
         run_op(path);
     }
 
-    // all of it again, buffered and unbuffered (as far as its last sector goes)
+    // Read everything again, both buffered and unbuffered (up to the last whole sector).
     read_op(hb, (span){ 0, x.size }, "final buffered read");
     read_op(hd, (span){ 0, (x.size + ALIGN - 1) & ~(uint64_t)(ALIGN - 1) }, "final unbuffered read");
 
@@ -402,16 +402,17 @@ int run_fsx(int argc, wchar_t** argv) {
     return 0;
 }
 
-// For NTFS, which loses what was written through a mapping behind the last byte written otherwise (its "valid data"), if
-// the program hasn't flushed it: 18 of 33 seeds failed with files of 12 KiB, on a Windows without our drivers. With this
-// none did.
+// This is for NTFS. If a program writes through a mapping beyond the last byte that has been
+// written in another way (the "valid data length") and doesn't flush it, NTFS loses the data. This
+// made 18 out of 33 seeds fail for files of 12 KiB, on a Windows without our drivers, but none with
+// this option.
 int run_fsx_flushed(int argc, wchar_t** argv) {
     x.flushes_views = true;
 
     return run_fsx(argc, argv);
 }
 
-// What a file had behind its end mustn't be there again when it has grown.
+// Checks that anything beyond the end of a file doesn't reappear once the file has been extended.
 int run_fsx_cuts(int argc, wchar_t** argv) {
     x.cuts = true;
 

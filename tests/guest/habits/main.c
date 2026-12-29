@@ -1,20 +1,22 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// What programs take for granted of a file system, one small check each, for test F37: who may read a
-// new file, when a file's times change, what may be replaced, what a zeroed range reads as.
+// Small checks for things that programs assume about a filesystem, for test F37. For example, who
+// can read a new file, when the times of a file change, what can be replaced, and what a zeroed
+// range contains.
 //
-//   habits <directory> [acl] [streams] [sparse] [posix] [clock] [linknames] [cancel] [objectid] [dataname]
-//       [@text ...]
-//       The words name what the file system has. With @text only the checks run that have it in their names.
+//     habits <directory> [acl] [streams] [sparse] [posix] [clock] [linknames] [cancel] [objectid] [dataname]
+//         [@text ...]
+//         The words are the features supported by the filesystem. With @text this only runs the checks whose names contain
+//         the text.
 //
-// Prints "OK <check>" or "BAD <check>: <why>" for each, and HABITS_DONE at the end.
+// Prints "OK <check>" or "BAD <check>: <why>" for each check, and HABITS_DONE at the end.
 
 #include "habits.h"
 
 typedef struct {
     const char* name;
-    const wchar_t* needs; // what the file system must have
+    const wchar_t* needs; // features that the filesystem has to support
     void (*run)(void);
 } check;
 

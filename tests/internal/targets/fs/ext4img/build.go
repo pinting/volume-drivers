@@ -19,7 +19,7 @@ import (
 	"volume-drivers.test/internal/common/image"
 )
 
-// BuildImage makes the profile's image (img, a new file) from the source tree src.
+// BuildImage creates the image for a profile from the source tree in src. img is a new file.
 func BuildImage(p Profile, src, img string) error {
 	if err := image.CreateSparse(img, int64(p.SizeMB)<<20); err != nil {
 		return err
@@ -31,7 +31,7 @@ func BuildImage(p Profile, src, img string) error {
 		return err
 	}
 
-	// (e2fsck's exit code says that it corrected something; the last one tells whether all is well)
+	// ignore the exit code, as it only says that something was corrected; we run e2fsck again below
 	if p.Fix {
 		_ = exec.Command("e2fsck", "-fy", img).Run()
 	}
@@ -59,8 +59,8 @@ func BuildImage(p Profile, src, img string) error {
 
 var blockSizeRE = regexp.MustCompile(`(?m)^Block size: *(\d+)$`)
 
-// MakeJournalDirty logs a transaction with debugfs that replaces a.txt's data block with
-// "J"s, leaving the journal to be recovered (needs_recovery).
+// MakeJournalDirty uses debugfs to add a transaction to the journal that fills the data block of
+// a.txt with "J". It leaves the journal in need of recovery (needs_recovery).
 func MakeJournalDirty(img string) error {
 	stat, err := run("debugfs", "-R", "stat /a.txt", img)
 
@@ -127,8 +127,8 @@ func readBlockSize(img string) (int, error) {
 	return strconv.Atoi(found[1])
 }
 
-// BuildWalker builds e4walk (the core for the host, tests/unit/ext4/host) into out;
-// sanitize (may be empty) is what -fsanitize= takes.
+// BuildWalker builds e4walk to out, which is the driver's core compiled for the host
+// (tests/unit/ext4/host). sanitize is the value for -fsanitize=, or "".
 func BuildWalker(repo, out, sanitize string) error {
 	core := filepath.Join(repo, "ext4", "src", "core")
 	host := filepath.Join(repo, "tests", "unit", "ext4", "host")
@@ -158,7 +158,7 @@ func BuildWalker(repo, out, sanitize string) error {
 	return nil
 }
 
-// run runs a host program that must succeed; returns what it printed.
+// run runs a program on the host and returns its output, or an error if it fails.
 func run(argv ...string) (string, error) {
 	r, err := hostexec.Must(nil, argv...)
 

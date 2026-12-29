@@ -17,22 +17,24 @@ import (
 	"volume-drivers.test/internal/common/report"
 )
 
-// What the tests may take of the host's memory, which it shares with others. The test disks and Windows' changes go
-// there and not to the SSDs, which every written byte wears out.
+// How much of the host's memory the tests can use, as they share it with others. Test disks and
+// changes by Windows go here rather than to the SSDs, so as not to wear these out.
 const (
-	minMemory = 1500 << 20 // available
-	minWork   = 6 << 30    // free for test disks; what failed tests left behind goes for it
-	leastWork = 3 << 30    // without it, no test begins: others may have filled the place
-	minRAM    = 1 << 30    // free for the VM's layers
-	maxTop    = 3 << 30    // what Windows may have written to its disk before it gets a new one
+	minMemory = 1500 << 20 // available memory
+	minWork   = 6 << 30    // free space for test disks, for which we delete those of failed tests if necessary
+	leastWork = 3 << 30    // don't start a test with less than this, in case others have filled up the filesystem
+	minRAM    = 1 << 30    // free space for the layers of the VM
+	maxTop    = 3 << 30    // start a new Windows once it has written this much to its disk
 )
 
-// busyShare is how much of the host's processors may be in use before QEMU's USB disks lose requests.
+// busyShare is how much of the host's CPU time can be in use before QEMU's USB disks start losing
+// requests.
 const busyShare = 0.6
 
-// IsHostBusy watches the host's processors for a second. When other programs take them all, QEMU's USB disks lose a
-// request now and then, and Windows repeats it only after 22 seconds (event 153 of "disk"). NVMe disks don't, nor does
-// a QEMU with tests/thirdparty/qemu-usb-storage.patch.
+// IsHostBusy measures the host's CPU usage for one second. If other programs take up all of the
+// CPUs, QEMU's USB disks occasionally lose a request, and Windows only repeats it after 22 seconds
+// (event 153 from "disk"). This doesn't happen for NVMe disks, or if QEMU has
+// tests/thirdparty/qemu-usb-storage.patch.
 func (c *Ctx) IsHostBusy() bool {
 	idle, total := readProcessorTimes()
 
@@ -48,7 +50,7 @@ func (c *Ctx) IsHostBusy() bool {
 	return share > busyShare
 }
 
-// readProcessorTimes returns how long the processors were idle, and all of their time, in ticks.
+// readProcessorTimes returns the idle time and the total time of the CPUs in ticks.
 func readProcessorTimes() (int64, int64) {
 	var idle, total int64
 
@@ -58,11 +60,11 @@ func readProcessorTimes() (int64, int64) {
 	for i, field := range strings.Fields(line) {
 		n, _ := strconv.ParseInt(field, 10, 64)
 
-		if i == 4 || i == 5 { // idle, and waiting for a disk
+		if i == 4 || i == 5 { // idle and iowait
 			idle += n
 		}
 
-		if i > 0 && i < 9 { // (what follows is in the others already)
+		if i > 0 && i < 9 { // the rest is already included in these
 			total += n
 		}
 	}
@@ -70,7 +72,7 @@ func readProcessorTimes() (int64, int64) {
 	return idle, total
 }
 
-// readMemory returns the host's available memory and how much of its swap space on disks is in use.
+// readMemory returns the host's available memory and how much it has swapped out to disks.
 func readMemory() (int64, int64) {
 	return readAvailable(), readSwapped()
 }
@@ -87,7 +89,7 @@ func readAvailable() int64 {
 	return 0
 }
 
-// readSwapped leaves out zram, which is memory.
+// readSwapped leaves out zram, as this is in memory.
 func readSwapped() int64 {
 	var swapped int64
 
@@ -108,7 +110,7 @@ func parseKiB(text string) int64 {
 	return n << 10
 }
 
-// checkPlace refuses directories for test disks that are on an SSD.
+// checkPlace returns an error if the directory for test disks is on an SSD.
 func checkPlace(path string) error {
 	ok, what := image.IsInMemory(path)
 
@@ -121,7 +123,7 @@ func checkPlace(path string) error {
 	return nil
 }
 
-// checkHost says why the host has no room for another test.
+// checkHost returns an error if the host doesn't have enough room for another test.
 func (e *Env) checkHost() error {
 	available, swapped := readMemory()
 
@@ -154,7 +156,8 @@ func getFreeBytes(path string) int64 {
 	return int64(st.Bavail) * int64(st.Bsize)
 }
 
-// measureUsage returns the bytes allocated under path (sparse files count only what they hold).
+// measureUsage returns the number of bytes allocated below path. For sparse files this doesn't
+// include holes.
 func measureUsage(path string) int64 {
 	var total int64
 	_ = filepath.Walk(path, func(_ string, fi os.FileInfo, err error) error {
@@ -170,8 +173,8 @@ func measureUsage(path string) int64 {
 	return total
 }
 
-// pruneFailedWork removes the scratch directories kept from failed tests, oldest first,
-// while the work file system has less than minFree bytes free.
+// pruneFailedWork deletes the directories of failed tests, starting with the oldest, until the
+// filesystem has at least minFree bytes free.
 func (e *Env) pruneFailedWork(minFree int64) {
 	dirs, _ := os.ReadDir(filepath.Join(e.Work, "t"))
 
@@ -195,13 +198,14 @@ func (e *Env) pruneFailedWork(minFree int64) {
 	}
 }
 
-// usage is the most that a test took of the host.
+// usage is the most that a test has used on the host.
 type usage struct {
-	work int64 // on the test disks
-	top  int64 // of Windows' own disk
+	work int64 // for test disks
+	top  int64 // for Windows' own disk
 }
 
-// watchUsage samples what a test takes every few seconds until the returned function is called.
+// watchUsage measures the usage of a test every few seconds, until the function that it returns is
+// called.
 func (e *Env) watchUsage(dir string) func() usage {
 	stop, result := make(chan struct{}), make(chan usage)
 

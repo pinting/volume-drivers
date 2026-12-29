@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # Copyright (C) 2026 Dénes Tornyi
 
-# F29: what programs do all day, on the volume $V ("P:"). $Tools is the folder of the test tools. Each step prints "ok"
-# or "FAIL".
+# F29: does what programs do all day on the volume $V ("P:"). $Tools is the directory of the test tools.
+# Prints "ok" or "FAIL" for each step.
 $ErrorActionPreference = 'Stop'
 
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -25,9 +25,9 @@ function Assert-That($condition, $otherwise) {
     if (-not $condition) { throw $otherwise }
 }
 
-# Runs a program, which has to end with the exit code.
+# Runs a program, and throws an exception if the exit code isn't the expected one.
 function Invoke-Program($expected, $program) {
-    $ErrorActionPreference = 'Continue' # (or a line on stderr would be an exception)
+    $ErrorActionPreference = 'Continue' # otherwise a line on stderr would cause an exception
     $output = & $program @args 2>&1 | Out-String
 
     Assert-That ($LASTEXITCODE -eq $expected) "$program ${args}: exit code ${LASTEXITCODE}: $output"
@@ -43,7 +43,8 @@ function Wait-Until([scriptblock]$condition) {
     for ($i = 0; $i -lt 75 -and -not (& $condition); $i++) { Start-Sleep -Milliseconds 200 }
 }
 
-# Returns the time that a file on $V has after a program has set it: exFAT rounds it up to the next even second.
+# Returns the time that a file on $V should have after a program has set it. exFAT rounds this up to the next
+# even second.
 function Get-StoredTime([DateTime]$time) {
     if (([IO.DriveInfo]$V).DriveFormat -ne 'exFAT') { return $time }
 
@@ -52,7 +53,7 @@ function Get-StoredTime([DateTime]$time) {
     $time.AddTicks(($unit - $time.Ticks % $unit) % $unit)
 }
 
-# Returns every file's path, size, time of change and hash. $convert may change the times.
+# Returns the path, size, modification time and hash of each file. $convert can change the times.
 function Get-Tree($root, [scriptblock]$convert = { param($time) $time }) {
     $length = (Get-Item -LiteralPath $root).FullName.TrimEnd('\').Length
 
@@ -89,7 +90,7 @@ function Test-Robocopy {
     Invoke-Program 1 robocopy.exe $source "$V\copy" /E /COPY:DAT /DCOPY:DAT /R:0 /W:0 /MT:8 /NP
     Assert-Same $copied (Get-Tree "$V\copy") 'the copy'
 
-    # everything has the times and sizes it was given: there's nothing to do
+    # all files already have the correct times and sizes, so there's nothing to do
     Invoke-Program 0 robocopy.exe $source "$V\copy" /MIR /COPY:DAT /DCOPY:DAT /R:0 /W:0 /NP
 
     robocopy.exe "$V\copy" $back /MIR /COPY:DAT /R:0 /W:0 /NP
@@ -102,7 +103,7 @@ function Test-Tar {
     Invoke-Program 0 tar.exe -cf "$V\tree.tar" -C $source dir0 dir1 dir2
     Invoke-Program 0 tar.exe -xf "$V\tree.tar" -C "$V\untar"
 
-    # (tar keeps whole seconds)
+    # tar only stores whole seconds
     $extracted = Get-Tree $source { param($time) Get-StoredTime $time.AddTicks(-($time.Ticks % [TimeSpan]::TicksPerSecond)) }
 
     Assert-Same ($extracted | Where-Object { $_ -match '^\\dir[012]\\' }) (Get-Tree "$V\untar") 'the extracted tree'
@@ -115,7 +116,7 @@ function Test-Zip {
     Assert-Same (Remove-Times (Get-Tree "$V\copy\dir0")) (Remove-Times (Get-Tree "$V\unzip")) 'the unzipped files'
 }
 
-# How editors save: a new file, then ReplaceFile, with and without a backup.
+# Saves files like an editor does, by creating a new file followed by ReplaceFile, with and without a backup.
 function Test-Saving {
     $document = "$V\document.txt"
     $new = "$document.tmp"
@@ -158,8 +159,8 @@ function Test-Programs {
     Invoke-Program 0 "$V\fsx.exe" fsx "$V\fsx.bin" 7 500 1000000 "$V\fsx.model"
 }
 
-# A running program can't be deleted, overwritten or replaced. Another name of it may go (package managers link
-# programs), and it can be renamed away for a new version (as updaters do).
+# A program that's running can't be deleted, overwritten or replaced. It's possible to delete a hard link to
+# it, as package managers do, and to rename it to make room for a new version, as updaters do.
 function Test-RunningProgram {
     $program = "$V\cmd.exe"
     $other = "$V\other.exe"
@@ -256,7 +257,7 @@ function Test-RecycleBin {
     Assert-That (-not (Test-Path $file)) 'the file is still there'
 }
 
-# A build: many small files are made, listed, read and removed.
+# Creates, lists, reads and deletes lots of small files, like when building software.
 function Test-SmallFiles {
     $count = 6000
 

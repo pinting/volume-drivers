@@ -2,14 +2,14 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # Copyright (C) 2026 Dénes Tornyi
 
-# Downloads DiskIO, the I/O and data-verification engine of the Windows Hardware Lab Kit's "Disk Stress" and "Disk
-# Verification" jobs, with the libraries it needs, into build/hlk-storage. DiskIO comes from the HLK's "Device.Storage"
-# content; the WTT logging libraries it links from "TAEF Tools" (a large package: about 300 MB, downloaded once). The
-# files are Microsoft's and are not part of volume-drivers: they are fetched from Microsoft's download server, the
-# packages and the files taken from them checked against pinned hashes (HLK for Windows 11 24H2/25H2, October 2026
-# refresh, 10.1.26100.9818).
+# Downloads DiskIO and the libraries it needs to build/hlk-storage. This is the program that does the I/O and
+# verifies the data in the "Disk Stress" and "Disk Verification" jobs of the Windows Hardware Lab Kit. DiskIO
+# is in the "Device.Storage" package of the HLK. The WTT logging libraries are in "TAEF Tools", which is about
+# 300 MB and only gets downloaded once. These files belong to Microsoft and are not part of volume-drivers. We
+# download them from Microsoft's server, and check the packages and the extracted files against known hashes
+# (HLK for Windows 11 24H2/25H2, October 2026 refresh, 10.1.26100.9818).
 #
-# Needs curl and msitools (msiextract).
+# This needs curl and msitools (msiextract).
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
@@ -20,7 +20,7 @@ packages=$out/pkg
 unpacked=$out/x
 storage="HLK Device.Storage Content-x86_en-us.msi"
 taef="HLK TAEF Tools-x86_en-us.msi"
-shared=2278e61b5b39be0734a1502f61c9c5d9.cab # (the IFS kit has it too)
+shared=2278e61b5b39be0734a1502f61c9c5d9.cab # also used by the IFS kit
 
 declare -A package_hashes=(
     ["$storage"]=1b3751cd860fe87264e51260e19e882a2f90d201625b8736b7e70e18a795526e
@@ -30,7 +30,7 @@ declare -A package_hashes=(
     ["$taef"]=a09413b4d071ea8f684a30e0fc76414a0df2d68decffbde0af7c5770d3d66d77
 )
 
-# The amd64 builds, picked out of the packages by their hashes.
+# Finds the amd64 versions in the packages using their hashes.
 declare -A file_hashes=(
     [DiskIO.exe]=cdfc61c4c4b08987d76a19c5198992ae667923bd9b249fc61e36715ab2eaaf93
     [StorageDevices.dll]=6096c6f21670d86e5ba60d60907583f08b91f90474abc50028a31d08f98fa24b

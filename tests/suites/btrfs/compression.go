@@ -25,10 +25,12 @@ New-Item -ItemType Directory '{{l}}:\fsx' | Out-Null
 & C:\opt\bin\btrfs.exe property set '{{l}}:\fsx' compression zstd
 if ($LASTEXITCODE) { throw 'setting the property failed' }`
 
-// testCompression writes into free space that's all in 128 KiB pieces, without a chunk left to allocate: each part
-// needs one piece, not the whole write one run (flag). By the btrfs.compression property alone, the file is compressed,
-// although its first 128 KiB isn't compressible (prop). The retrieval pointers of a compressed file and of a fragmented
-// one hold together. Then fsx in a compressed folder.
+// testCompression fragments the free space into pieces of 128 KiB, without any room for another
+// chunk, and writes to it. This has to work, as each part of the write only needs one piece rather
+// than the whole write needing contiguous space (flag). A file with only the btrfs.compression
+// property has to be compressed, even though its first 128 KiB aren't compressible (prop). The
+// retrieval pointers of a compressed file and a fragmented one have to be consistent. Finally it
+// runs fsx in a compressed directory.
 func testCompression(c *harness.Ctx) {
 	for _, mode := range []string{"flag", "prop"} {
 		v := c.NewVolume(harness.VolumeSpec{ID: "b11" + mode[:1], Size: 512 * mib})

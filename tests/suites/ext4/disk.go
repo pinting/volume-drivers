@@ -14,17 +14,17 @@ import (
 	"volume-drivers.test/internal/targets/fs/ext4img"
 )
 
-// testDisk is a disk with an MBR and one ext4 partition, in the guest.
+// testDisk is a disk in the guest with an MBR and one ext4 partition.
 type testDisk struct {
 	c      *harness.Ctx
 	id     string
-	what   string // for messages
+	what   string // description for messages
 	path   string
-	number int    // of Windows'
-	letter string // of the volume
+	number int    // disk number in Windows
+	letter string // drive letter of the volume
 }
 
-// newDisk puts a partition on a disk, and removes the partition's own image.
+// newDisk creates a disk containing this partition, and deletes the partition's own image.
 func newDisk(c *harness.Ctx, id, what string, part partition) *testDisk {
 	d := &testDisk{
 		c:    c,
@@ -38,7 +38,7 @@ func newDisk(c *harness.Ctx, id, what string, part partition) *testDisk {
 	return d
 }
 
-// attachDisk is newDisk, attached.
+// attachDisk does the same as newDisk and then attaches the disk.
 func attachDisk(c *harness.Ctx, id, what string, part partition, opts harness.DiskOpts) *testDisk {
 	d := newDisk(c, id, what, part)
 
@@ -52,23 +52,23 @@ func (d *testDisk) attach(opts harness.DiskOpts) {
 	d.letter = waitVolumes(d.c, d.number, 1, d.what)[1].Letter()
 }
 
-// find looks for the disk and the volume again, after a restart.
+// find gets the disk number and drive letter again after a restart.
 func (d *testDisk) find(when string) {
 	d.number = d.c.DiskNumber(d.id)
 	d.letter = waitVolumes(d.c, d.number, 1, d.what+" "+when)[1].Letter()
 }
 
-// render puts the volume's letter into a script, for {{l}}.
+// render replaces {{l}} in a script with the volume's drive letter.
 func (d *testDisk) render(script string) string {
 	return harness.RenderPS(script, map[string]string{"l": d.letter})
 }
 
-// runPS runs a script, whatever comes out of it, and returns what it printed.
+// runPS runs a script and returns its output, even if it fails.
 func (d *testDisk) runPS(script string, timeout time.Duration) string {
 	return d.c.RunPS(d.render(script), timeout).Stdout
 }
 
-// mustRunPS runs a script that has to succeed, and returns what it printed.
+// mustRunPS runs a script and returns its output. The test fails if this isn't successful.
 func (d *testDisk) mustRunPS(script string, timeout time.Duration) string {
 	return d.c.MustRunPS(d.render(script), timeout)
 }
@@ -82,7 +82,7 @@ func (d *testDisk) readTree() ext4img.Tree {
 	return readGuestTree(d.c, d.letter)
 }
 
-// eject safely removes the disk, a USB one that nothing uses, and unplugs it.
+// eject safely removes the disk, which has to be a USB one that isn't in use, and unplugs it.
 func (d *testDisk) eject() {
 	ejectDisk(d.c, d.id)
 }
@@ -93,18 +93,18 @@ func (d *testDisk) dismount() {
 	d.c.Detach(d.id)
 }
 
-// pull unplugs the disk, as it is.
+// pull unplugs the disk without doing anything else first.
 func (d *testDisk) pull() {
 	pullDisk(d.c, d.id)
 }
 
-// extract copies the partition out of the unplugged disk.
+// extract copies the partition from the disk, which must not be attached.
 func (d *testDisk) extract() string {
 	return extractPartition(d.c, d.path, d.what)
 }
 
-// finish dismounts the volume and checks it on the host. If a tree is given, that is what Windows showed at the end,
-// and the host has to read the same.
+// finish dismounts the volume and checks it on the host. If shown is given it's what Windows saw at
+// the end, and the host has to see the same.
 func (d *testDisk) finish(shown ext4img.Tree) {
 	d.dismount()
 
@@ -119,13 +119,15 @@ func (d *testDisk) finish(shown ext4img.Tree) {
 	d.remove(img)
 }
 
-// finishClean checks the unplugged disk on the host: the volume must have been dismounted.
+// finishClean checks the disk on the host after it has been unplugged. The volume must have been
+// dismounted normally.
 func (d *testDisk) finishClean() {
 	checkDisk(d.c, d.path, d.what, true)
 	d.remove()
 }
 
-// remove deletes the disk and files made from it. A test that fails doesn't get here: they are kept.
+// remove deletes the disk and any files created from it. If a test fails we don't get here, so that
+// they're kept.
 func (d *testDisk) remove(images ...string) {
 	for _, path := range append(images, d.path) {
 		d.c.DoneWith(path)
@@ -167,7 +169,7 @@ func wrapGPT(c *harness.Ctx, id string, parts []partition) string {
 	return disk
 }
 
-// listParts are the partitions for an MBR (with a type) or a GPT.
+// listParts returns the partitions for an MBR (with this type) or a GPT.
 func listParts(mbrType byte, parts ...partition) []image.Part {
 	var list []image.Part
 

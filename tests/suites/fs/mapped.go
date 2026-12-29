@@ -27,7 +27,7 @@ func init() {
 		ID:   "F32",
 		Name: "pulled-while-read",
 		Run:  testPulledWhileRead,
-		// (it does so on a plain disk, too)
+		// this also happens on a plain disk
 		KeepsNTFS: true,
 		Title:     "a USB disk pulled out again and again while programs open and read its files: Windows goes on, and the files are all there",
 	})
@@ -52,16 +52,16 @@ func testMappedDeleted(c *harness.Ctx) {
 
 		switch {
 		case c.FS.Name() == "exfat" && code != "0":
-			continue // no POSIX semantics there: a mapped file can't be deleted
+			continue // there are no POSIX semantics on this filesystem, so a mapped file can't be deleted
 		case c.FS.Name() == "ntfs" && what == "replace":
-			view = "0" // NTFS shows zeros after a replacement
+			view = "0" // after a replacement NTFS shows zeroes
 		}
 
 		c.Expect(code == "0" && view == "0" && others == "0", "F31: %s", s[0])
 	}
 
-	// Windows keeps the pages of a file nobody uses any more; our file systems don't wait for it to need the memory
-	// (NTFS does)
+	// Windows keeps the pages of files that are no longer in use. Our filesystems release them without
+	// waiting for Windows to need the memory, unlike NTFS.
 	patience := 3 * time.Minute
 
 	if c.FS.Name() == "ntfs" {
@@ -85,9 +85,10 @@ func readFreeSpace(c *harness.Ctx, v *harness.Volume) int64 {
 	return n
 }
 
-// testPulledWhileRead: made after WinBtrfs froze Windows like this once. A volume's first cached read has the cache
-// manager ask for the volume's name, with the file's locks held, while the disk's removal waited for those and held
-// the lock that the name needed. The window is narrow: this test never hit it with that driver.
+// testPulledWhileRead tests for a deadlock that WinBtrfs once had. On the first cached read of a
+// volume the cache manager asks for the volume's name while holding the file's locks. The removal
+// of the disk was waiting for these, while holding the lock needed for the name. This is very
+// unlikely to happen, and this test never managed to reproduce it with that driver.
 func testPulledWhileRead(c *harness.Ctx) {
 	const files, rounds = 200, 12
 	rng := rand.New(rand.NewPCG(c.Seed, 32))

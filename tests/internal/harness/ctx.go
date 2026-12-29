@@ -19,19 +19,19 @@ import (
 // Passphrase is the default passphrase for test containers.
 const Passphrase = enc.DefaultPassphrase
 
-// Ctx is a single test instance's execution context. Helpers fail fast (like testing.T.Fatal)
-// so tests read linearly as steps and assertions.
+// Ctx is the context of a single test instance. If a helper fails it ends the test immediately,
+// like testing.T.Fatal, so that a test can be read as a sequence of steps and assertions.
 type Ctx struct {
 	*Env
 	Test  *Test
-	Enc   enc.Layer     // active encryption/block layer ("none", "luks", ...)
-	FS    fs.FileSystem // active file system (nil for RawBlock tests)
-	Guest *vm.Guest     // administrator guest session
-	Seed  uint64        // per-test deterministic seed
-	Work  string        // this instance's scratch directory (<run work>/t/<instance>), removed when it passes
+	Enc   enc.Layer     // encryption layer ("none", "luks", ...)
+	FS    fs.FileSystem // filesystem (nil for RawBlock tests)
+	Guest *vm.Guest     // session as an administrator
+	Seed  uint64        // seed for this test
+	Work  string        // directory for this instance (<run work>/t/<instance>), deleted if it passes
 
-	// ExpectDriverCorruption tells file system driver cleanup that corrupt-image errors
-	// in the kernel log are expected for this test (e.g. E11).
+	// ExpectDriverCorruption means that messages in the driver's log about a corrupted image are
+	// expected for this test, e.g. E11.
 	ExpectDriverCorruption bool
 
 	protected  []protectedRegion
@@ -40,7 +40,7 @@ type Ctx struct {
 	cleanupFns []func()
 }
 
-// Fatalf fails the current test immediately with a formatted message.
+// Fatalf fails the test immediately with a formatted message.
 func (c *Ctx) Fatalf(format string, args ...any) {
 	panic(failure{message: fmt.Sprintf(format, args...)})
 }
@@ -52,7 +52,7 @@ func (c *Ctx) Expect(cond bool, format string, args ...any) {
 	}
 }
 
-// Must aborts the test with ERROR if err is non-nil (harness/setup error).
+// Must ends the test with ERROR if err isn't nil, for problems with the harness or setup.
 func (c *Ctx) Must(err error, what string, args ...any) {
 	if err != nil {
 		panic(failure{message: fmt.Sprintf(what, args...) + ": " + err.Error(), isErr: true})
@@ -64,7 +64,8 @@ func (c *Ctx) Logf(format string, args ...any) {
 	report.Logf(format, args...)
 }
 
-// GetEnvInt returns an environment variable's number, or def (for the length of long tests).
+// GetEnvInt returns the value of an environment variable as a number, or def. This is used for the
+// duration of long tests.
 func GetEnvInt(name string, def int) int {
 	if n, err := strconv.Atoi(os.Getenv(name)); err == nil {
 		return n
@@ -73,23 +74,24 @@ func GetEnvInt(name string, def int) int {
 	return def
 }
 
-// Path returns a path inside the run's scratch directory.
+// Path returns a path in this instance's directory.
 func (c *Ctx) Path(name string) string {
 	return filepath.Join(c.Work, name)
 }
 
-// SharedPath returns a path in the run's shared scratch directory, for artifacts cached
-// across test instances (Cache); it outlives the per-test directories.
+// SharedPath returns a path in the directory shared by all tests of a run, for anything used with
+// Cache. It doesn't get deleted along with the directories of the tests.
 func (e *Env) SharedPath(name string) string {
 	return filepath.Join(e.Work, "shared", name)
 }
 
-// SharedRAMPath is SharedPath on a tmpfs, for the little that needs one (files with large xattrs).
+// SharedRAMPath is like SharedPath but on a tmpfs, for the few files that need this (those with
+// large xattrs).
 func (e *Env) SharedRAMPath(name string) string {
 	return filepath.Join(filepath.Dir(e.VM.Dir), "shared", name)
 }
 
-// NextLetter allocates the next unused test drive letter (P, Q, R, ...).
+// NextLetter returns the next unused drive letter (P, Q, R, ...).
 func (c *Ctx) NextLetter() string {
 	l := string(rune('P' + len(c.letters)))
 	c.letters = append(c.letters, l)
@@ -97,12 +99,14 @@ func (c *Ctx) NextLetter() string {
 	return l
 }
 
-// Defer registers a cleanup callback run in LIFO order when the test ends.
+// Defer registers a function to be called at the end of the test. The last one registered gets
+// called first.
 func (c *Ctx) Defer(fn func()) {
 	c.cleanupFns = append(c.cleanupFns, fn)
 }
 
-// Cache computes a value once per run and reuses it across test instances.
+// Cache returns the result of compute, which is only called once per run and shared by all test
+// instances.
 func (c *Ctx) Cache(key string, compute func() any) any {
 	if v, ok := c.cache[key]; ok {
 		return v

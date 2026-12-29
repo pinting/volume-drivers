@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// When the times of files change.
+// Checks for when the times of files change.
 
 #include "habits.h"
 
-// A write that doesn't change the size shows in the file's time at once, not when the cache is written.
+// If a write doesn't change the size, the file's time still changes immediately rather than when
+// the cache gets written.
 void check_time_of_a_write(void) {
     LONGLONG before;
     HANDLE h;
@@ -30,7 +31,7 @@ void check_time_of_a_write(void) {
         report("the write time is the same after the file was closed");
 }
 
-// And stays that of the write when the cache reaches the disk later.
+// After that it has to stay the same when the cache is written to disk later.
 void check_time_after_the_cache(void) {
     LONGLONG t, last, later;
     HANDLE h;
@@ -60,7 +61,8 @@ void check_time_after_the_cache(void) {
         report("the write time is %lld ms from the last write", (later - last) / 10000);
 }
 
-// An unpacker's or a copier's file keeps the time it was given, whoever's handle gave it.
+// If a program that extracts or copies files sets a time, the file keeps it, whichever handle was
+// used for this.
 void check_time_given_by_another_handle(void) {
     FILETIME given = { .dwLowDateTime = 0x12340000, .dwHighDateTime = 0x01D00000 };
     LONGLONG want = ((LONGLONG)given.dwHighDateTime << 32) | given.dwLowDateTime, got;
@@ -88,7 +90,7 @@ void check_time_given_by_another_handle(void) {
         report("the file's time is %lld s from the one it was given", (got - want) / SECOND);
 }
 
-// The same with both handles open at once, and the cache begun by a third.
+// The same with both handles open at the same time, and caching started by a third one.
 void check_time_given_while_open(void) {
     FILETIME given = { .dwLowDateTime = 0x12340000, .dwHighDateTime = 0x01D00000 };
     LONGLONG want = ((LONGLONG)given.dwHighDateTime << 32) | given.dwLowDateTime, got;
@@ -131,7 +133,8 @@ void check_time_given_while_open(void) {
                (got - want) / SECOND);
 }
 
-// A file that stays open long after its last write (a log) was written then, not when it was closed.
+// For a file that stays open long after its last write, such as a log, the time is that of the
+// write rather than when it was closed.
 void check_time_of_a_long_open_file(void) {
     LONGLONG last, got;
     HANDLE h;
@@ -154,7 +157,8 @@ void check_time_of_a_long_open_file(void) {
         report("the write time is %lld ms from the last write", (got - last) / 10000);
 }
 
-// What is done now isn't from the future, nor from before it was done, by the clock that programs read.
+// If something is done now, its time is neither in the future nor before it was done, according to
+// the clock used by programs.
 void check_times_by_the_clock(void) {
     static const char* const names[] = { "creation", "access", "write", "change" };
 
@@ -194,7 +198,7 @@ void check_times_by_the_clock(void) {
 }
 
 #define STREAM_FILES 60
-#define STREAM_SIZE 3000 // (ext4 has no room for more than a block)
+#define STREAM_SIZE 3000 // ext4 only has space for one block
 
 static void make_with_stream(const wchar_t* name, const wchar_t* stream, DWORD stream_size, LONGLONG write_time) {
     static const char data[STREAM_SIZE];
@@ -216,7 +220,8 @@ static void make_with_stream(const wchar_t* name, const wchar_t* stream, DWORD s
     CloseHandle(h);
 }
 
-// The cache writes streams out later, and tells the file system their sizes then. Neither is a change of the file.
+// The cache writes streams later on, and tells the filesystem their sizes at that point. Neither
+// counts as a change to the file.
 void check_time_after_a_stream(void) {
     LONGLONG then = get_time() - 1000 * SECOND;
     unsigned times = 0, sizes = 0;
@@ -237,12 +242,12 @@ void check_time_after_a_stream(void) {
         swprintf(name, 32, L"after%u", i);
         swprintf(stream, 32, L"after%u:stream", i);
 
-        times += get_write_time_of(name) / 10000 != (then + i) / 10000; // (in ms)
+        times += get_write_time_of(name) / 10000 != (then + i) / 10000; // compare in ms
         h = open_file(stream, GENERIC_READ, SHARE_ALL, OPEN_EXISTING, 0);
         sizes += !GetFileSizeEx(h, &size) || size.QuadPart != STREAM_SIZE - i;
 
         CloseHandle(h);
-        DeleteFileW(get_path(name)); // (the host wouldn't know what to compare the streams with)
+        DeleteFileW(get_path(name)); // the host wouldn't know what to compare the streams with
     }
 
     if (times || sizes)

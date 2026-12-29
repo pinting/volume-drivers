@@ -9,21 +9,21 @@ import (
 	"strings"
 )
 
-// Stripe is a chunk's part on one device, which holds the bytes from Start on.
+// Stripe is the part of a chunk on one device, beginning at offset Start.
 type Stripe struct {
 	Device int
-	Start  int64 // on the device
+	Start  int64 // offset on the device
 }
 
-// Chunk is one entry of the chunk tree.
+// Chunk is an entry in the chunk tree.
 type Chunk struct {
 	Logical int64
 	Length  int64
-	Kind    string // METADATA|DUP, say
+	Kind    string // e.g. METADATA|DUP
 	Stripes []Stripe
 }
 
-// ReadChunks reads the chunk tree of the file system on these devices, in the order of the chunks' addresses.
+// ReadChunks reads the chunk tree of the filesystem on these devices, in order of address.
 func ReadChunks(devices ...string) ([]Chunk, error) {
 	items, err := dumpItems("chunk", devices...)
 

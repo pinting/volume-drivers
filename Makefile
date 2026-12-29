@@ -1,22 +1,22 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # Copyright (C) 2026 Dénes Tornyi
 #
-#   make setup      Make the test VM's Windows from $(ISO): vm/windows11.qcow2 (FORCE=1 makes it anew)
+#   make setup      Create Windows for the test VM from $(ISO): vm/windows11.qcow2 (FORCE=1 replaces it)
 #
 #   make build      Build the drivers into dist/, the guest tools and the test runner
-#   make dist       Build, and zip dist/ and the source code (named after the commit)
+#   make dist       Build, and create ZIP files of dist/ and the source code (named after the commit)
 #
-#   make start      Build, and boot the VM with the drivers installed (build/wlvm works on it)
-#   make stop       End the VM; all that it wrote is gone
+#   make start      Build, and boot the VM with the drivers installed (use build/wlvm to control it)
+#   make stop       Stop the VM and discard everything it has written
 #
 #   make check      Run the host tests (FUZZ_SECONDS per fuzz target)
 #   make test       Run the integration tests in the VM (TEST_FLAGS)
-#   make test-loop  Run all of them in the background, round after round (tests/queue.txt)
+#   make test-loop  Run all of them repeatedly in the background (tests/queue.txt)
 #
-#   make clean      Remove build outputs and scratch test data
+#   make clean      Delete the output of builds and the tests' temporary files
 
-# Each recipe runs as one bash script. Recipes call make, not $(MAKE): make -n would run
-# a whole script that mentions $(MAKE).
+# Each recipe is run as a single bash script. They call make rather than $(MAKE), as otherwise
+# make -n would run the whole script.
 SHELL := bash
 .SHELLFLAGS := -euo pipefail -c
 .ONESHELL:
@@ -27,7 +27,7 @@ ISO ?= $(CURDIR)/windows.iso
 TEST_FLAGS ?=
 FUZZ_SECONDS ?= 20
 
-# where images and temporary files go: as in the environment, .env (see .env.template) or here
+# directories for images and temporary files, from the environment, .env (see .env.template) or here
 from_env = $(or $(shell sed -n 's/^$(1)=//p' .env 2>/dev/null),$(2))
 WLTEST_WORK ?= $(call from_env,WLTEST_WORK,/tmp/volume-drivers)
 WLTEST_RAM ?= $(call from_env,WLTEST_RAM,/tmp/volume-drivers)
@@ -50,7 +50,7 @@ build:
 	cmake -G Ninja -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc -DCMAKE_BUILD_TYPE=Release \
 		-S tests/guest -B build/guest >/dev/null
 	cmake --build build/guest
-	# the test driver of F20, signed like WinLUKS (the VM has test signing on)
+	# the test driver for F20, signed like WinLUKS (test signing is enabled in the VM)
 	osslsigncode sign -certs luks/build/test-signing.crt -key luks/build/test-signing.key -h sha256 \
 		-in build/guest/verifydisk.sys -out build/guest/verifydisk.signed >/dev/null
 	mv build/guest/verifydisk.signed build/guest/verifydisk.sys
@@ -61,7 +61,7 @@ dist: build
 	id=$$(git rev-parse --short HEAD)
 	[ -z "$$(git status --porcelain)" ] || id=$$id-dirty
 	(cd $(DIST) && cmake -E tar cf ../$$id.zip --format=zip *)
-	# the licences want the source code next to the drivers; GitHub's own archives lack the submodules
+	# the licences require us to provide the source code, and GitHub's own archives don't include the submodules
 	git ls-files --recurse-submodules > build/source.txt
 	cmake -E tar cf $$id-source.zip --format=zip --files-from=build/source.txt
 	ls -l $$id.zip $$id-source.zip
@@ -69,8 +69,8 @@ dist: build
 check:
 	mkdir -p $(WLTEST_WORK)/gotmp $(TMPDIR)
 	BIN_DIR=$(WLTEST_WORK)/bin/host_tests WORK=$(WLTEST_WORK)/host_tests bash tests/unit/run_host_tests.sh
-	# GOTMPDIR is for the test binaries alone: the tests' own temporary files, which t.TempDir
-	# puts there too if it is set, belong in TMPDIR
+	# GOTMPDIR is only for the test binaries. The tests' own temporary files should go to TMPDIR, but
+	# t.TempDir would also use GOTMPDIR if it's set
 	(cd tests && GOTMPDIR=$(WLTEST_WORK)/gotmp go test -exec "env -u GOTMPDIR" ./...)
 	FUZZ_BIN=$(WLTEST_WORK)/bin/fuzz FUZZ_OUT=$(WLTEST_WORK)/fuzz bash tests/fuzz/run_fuzz.sh $(FUZZ_SECONDS) $(WLTEST_WORK)/host_tests/images
 
@@ -98,7 +98,7 @@ stop:
 
 clean:
 	rm -rf build
-	# (only what is ours for sure: .env may name any directory)
+	# only delete what's definitely ours, as .env can contain any directory
 	for d in $(WLTEST_WORK) $(WLTEST_RAM); do
 		case $$d in */volume-drivers) rm -rf "$$d" ;; *) echo "$$d stays: it isn't called volume-drivers" ;; esac
 	done

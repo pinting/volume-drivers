@@ -27,14 +27,15 @@ func init() {
 	})
 }
 
-// leaf is a block at the lowest level of a tree: which items it has, and where it is on the disk.
+// leaf is a leaf of a tree, with its items and its location on the disk.
 type leaf struct {
 	disk  int64
-	items map[string]int // "257 EXTENT_DATA": 200
+	items map[string]int // e.g. "257 EXTENT_DATA": 200
 	total int
 }
 
-// readLeaves returns those of a tree, in their order, of a file system on one disk with one copy of everything.
+// readLeaves returns the leaves of a tree in order, for a filesystem on one disk with one copy of
+// everything.
 func (a *array) readLeaves(tree string) []*leaf {
 	fs := a.copyMedium(0)
 
@@ -65,7 +66,7 @@ func (a *array) readLeaves(tree string) []*leaf {
 	return leaves
 }
 
-// addItem counts an item, as "item 0 key (257 EXTENT_DATA 0) itemoff ..." shows it.
+// addItem counts an item, which is printed as "item 0 key (257 EXTENT_DATA 0) itemoff ...".
 func (l *leaf) addItem(line string) {
 	_, key, _ := strings.Cut(line, "(")
 	parts := strings.Fields(key)
@@ -76,7 +77,7 @@ func (l *leaf) addItem(line string) {
 	}
 }
 
-// findOnDisk returns where on the disk a logical address is.
+// findOnDisk converts a logical address to an offset on the disk.
 func findOnDisk(c *harness.Ctx, chunks []btrfsfs.Chunk, address int64) int64 {
 	i := slices.IndexFunc(chunks, func(chunk btrfsfs.Chunk) bool {
 		return chunk.Logical <= address && address < chunk.Logical+chunk.Length
@@ -91,7 +92,8 @@ func (a *array) failLeaf(l *leaf) {
 	a.disks[0].FailReads(nbdcache.Range{Start: l.disk, End: l.disk + nodeSize})
 }
 
-// findFullLeaf returns the leaf in the middle of those that have nothing but items of one file and one kind.
+// findFullLeaf returns the leaf in the middle of those that only contain items of one type for one
+// file.
 func findFullLeaf(c *harness.Ctx, all []*leaf, kind string) *leaf {
 	var full []*leaf
 
@@ -109,8 +111,8 @@ func findFullLeaf(c *harness.Ctx, all []*leaf, kind string) *leaf {
 }
 
 const (
-	leafBlocks = 1500 // of the file, each an extent of its own
-	leafNames  = 900  // files in the folder
+	leafBlocks = 1500 // number of blocks in the file, each of which is a separate extent
+	leafNames  = 900  // number of files in the directory
 )
 
 const makeLeavesScript = `
@@ -126,13 +128,14 @@ for ($i = 0; $i -lt {{names}}; $i++) {
     [IO.File]::WriteAllText(('{{l}}:\names\a file with a rather long name, number {0:d4}.txt' -f $i), "$i")
 }`
 
-// leafContents is what the file reads as (its hash) and how many files the folder has, or "ERROR".
+// leafContents contains the hash of the file and the number of files in the directory, or "ERROR"
+// if they can't be read.
 type leafContents struct {
 	hash  string
 	count string
 }
 
-// leafTest is a file system with a file in many extents and a folder of many files.
+// leafTest is a filesystem containing a file with many extents and a directory with many files.
 type leafTest struct {
 	*array
 	want leafContents
@@ -172,7 +175,7 @@ try {
 }
 try { "$([IO.Directory]::GetFiles('{{l}}:\names').Count)" } catch { 'ERROR' }`
 
-// readContents reads the file and lists the folder.
+// readContents reads the file and lists the directory.
 func (a *leafTest) readContents() leafContents {
 	out := a.c.RunPS(renderPS(readContentsScript, a.letter), 5*time.Minute).Stdout
 	lines := strings.Fields(out)
@@ -188,7 +191,7 @@ func (a *leafTest) checkAll(when string) {
 	a.c.Expect(got == a.want, "B22, %s: %+v, not %+v", when, got, a.want)
 }
 
-// checkMedium expects the disk to hold a whole file system, whatever has failed.
+// checkMedium checks that the filesystem on the disk is consistent regardless of what has failed.
 func (a *leafTest) checkMedium(when string) {
 	fs := a.copyMedium(0)
 
@@ -197,15 +200,16 @@ func (a *leafTest) checkMedium(when string) {
 	a.c.HostCheckFS(fs, "B22, "+when)
 }
 
-// checkWithoutLeaf makes a block of the file system's tree unreadable. What the file reads as and how many files the
-// folder has must be right or an error; want says which (no hash: either of them).
+// checkWithoutLeaf makes a block of the filesystem's tree unreadable. Reading the file and listing
+// the directory each have to either give the correct result or an error. want says which, with no
+// hash meaning either.
 func (a *leafTest) checkWithoutLeaf(what string, l *leaf, want leafContents) {
 	before := a.countFailedReads()
 
 	a.failLeaf(l)
 	a.remount()
 
-	// twice: what has failed once mustn't be there in part the second time
+	// Do this twice, as the first failure mustn't leave anything incomplete behind.
 	for i := range 2 {
 		got := a.readContents()
 		when := fmt.Sprintf("B22, %s, reading %d", what, i+1)
@@ -233,7 +237,8 @@ Remove-Item {{l}}:\after.txt
 	a.checkMedium(what)
 }
 
-// checkNoNewFile: which numbers are free isn't known without the end of the tree.
+// checkNoNewFile checks that no file can be created, as without the end of the tree we don't know
+// which inode numbers are free.
 func (a *leafTest) checkNoNewFile() {
 	script := `try { [IO.File]::WriteAllText('{{l}}:\new.txt', 'x'); 'written' } catch { 'refused' }`
 	out := strings.TrimSpace(a.c.RunPS(renderPS(script, a.letter), time.Minute).Stdout)
@@ -241,7 +246,7 @@ func (a *leafTest) checkNoNewFile() {
 	a.c.Expect(out == "refused", "B22: a file is made, though it isn't known which numbers are free: %s", out)
 }
 
-// checkBalances: nor may anything be moved whose users can't all be found.
+// checkBalances checks that nothing gets moved if we can't find everything that refers to it.
 func (a *leafTest) checkBalances() {
 	extents := a.readLeaves("2")
 
@@ -256,11 +261,12 @@ func (a *leafTest) checkBalances() {
 	a.checkAll("after a balance")
 }
 
-// checkBalanceWithout runs a balance that can't read a block of the list of extents, and must stop.
+// checkBalanceWithout runs a balance that can't read a block of the extent tree, which has to make
+// it stop.
 func (a *leafTest) checkBalanceWithout(l *leaf, what string) {
 	before := a.countFailedReads()
 
-	a.remount() // (it couldn't be mounted later: what's used of each chunk is in this tree, too)
+	a.remount() // do this now, as it can't be mounted without this tree, which also contains the usage of each chunk
 	a.failLeaf(l)
 
 	out, ok := tryTool(a.c, "balance", a.letter)

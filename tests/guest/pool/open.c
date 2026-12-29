@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Requests that open, create and delete files and folders.
+// Requests that open, create and delete files and directories.
 
 #include "pool.h"
 #include <wchar.h>
@@ -12,7 +12,8 @@ void open_close(int i) {
     close(open_rw(L"a"));
 }
 
-// Each try to open something on a volume that can't be mounted has Windows try to mount it again: test B30.
+// If a volume can't be mounted, Windows tries to mount it again each time you open something on it
+// (test B30).
 void open_root(int i) {
     wchar_t root[8];
 
@@ -112,7 +113,7 @@ void open_by_id(int i) {
 
         close(OpenFileById(v, &id, GENERIC_READ, SHARE_ALL, NULL, 0));
 
-        id.FileId.LowPart += 100000; // there's none
+        id.FileId.LowPart += 100000; // this doesn't exist
 
         close(OpenFileById(v, &id, GENERIC_READ, SHARE_ALL, NULL, 0));
     }

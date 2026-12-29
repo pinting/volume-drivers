@@ -28,15 +28,16 @@ func init() {
 	})
 }
 
-// knownOwnFailures lists WinBtrfs' own tests that fail on a plain disk here, each group with the reason: NTFS
-// behaviour WinBtrfs doesn't have, or what Windows' I/O manager does before WinBtrfs is asked. B3 fails on any
-// other failing test, and says which of these pass now (to be taken off the list). A line ending in "*" is a
-// prefix: any test it starts may fail (for a suite whose results change from run to run).
+// knownOwnFailures lists those of WinBtrfs' own tests that fail on a plain disk, with the reason for each group. This is
+// either NTFS behaviour that WinBtrfs doesn't have, or something that Windows' I/O manager does before calling WinBtrfs.
+// B3 fails if any other test does, and says which of these now pass, so that they can be removed from the list. If a line
+// ends in "*" it's a prefix, and any test starting with it is allowed to fail. This is for tests with varying results.
 //
 //go:embed own_tests_known_failures.txt
 var knownOwnFailures string
 
-// ownFailures are the tests on the list, and the prefixes of those that may or may not fail.
+// ownFailures contains the tests on the list, and the prefixes of those that can either pass or
+// fail.
 type ownFailures struct {
 	known    map[string]bool
 	prefixes []string
@@ -68,14 +69,16 @@ func (f ownFailures) varies(test string) bool {
 	return slices.ContainsFunc(f.prefixes, func(prefix string) bool { return strings.HasPrefix(test, prefix) })
 }
 
-// what btrfs check says is wrong with a tree (an inode's number differs from run to run)
+// the errors that btrfs check finds in a tree, without the inode number as this is different each
+// time
 var checkErrorRE = regexp.MustCompile(`errors? [0-9a-f]+, .*`)
 
-// checkInodeRE: an inode btrfs check finds wrong, as "root 5 inode 260 errors 8000, ..."
+// checkInodeRE matches an inode for which btrfs check has found an error, e.g. "root 5 inode 260
+// errors 8000, ..."
 var checkInodeRE = regexp.MustCompile(`root (\d+) inode (\d+) errors`)
 
-// findInodeNames gives the names of (up to 8 of) the inodes btrfs check complains about, from their
-// INODE_REF items, to say which of WinBtrfs' tests left them behind.
+// findInodeNames returns the names of up to 8 of the inodes that btrfs check complains about, taken
+// from their INODE_REF items. This shows which of WinBtrfs' tests they're from.
 func findInodeNames(img, out string) []string {
 	var names []string
 
@@ -116,10 +119,10 @@ func findInodeName(dump []string, inode string) string {
 	return name
 }
 
-// ownResults are how WinBtrfs' tests went on one volume.
+// ownResults contains the results of WinBtrfs' tests on a volume.
 type ownResults struct {
-	tests map[string]string // why each failed, "" if it passed
-	check string            // what btrfs check says of the volume afterwards
+	tests map[string]string // the reason for each failure, or "" if the test passed
+	check string            // output of btrfs check for the volume afterwards
 }
 
 func (r ownResults) countPassed() int {
@@ -165,8 +168,9 @@ func runOwnTests(c *harness.Ctx, id string, layer enc.Layer) ownResults {
 	return results
 }
 
-// checkAfterOwnTests returns what btrfs check finds wrong. The tests leave an inline extent behind that Linux finds too
-// large (a bug of WinBtrfs, on a plain disk as well): the volumes are compared, not required to be perfect.
+// checkAfterOwnTests returns the errors found by btrfs check. The tests leave behind an inline
+// extent that Linux considers too large, which is a bug in WinBtrfs that also happens on a plain
+// disk. So we compare the volumes rather than requiring that there are no errors.
 func checkAfterOwnTests(c *harness.Ctx, id string, v *harness.Volume) string {
 	img := v.ExtractImage()
 
@@ -188,7 +192,7 @@ func checkAfterOwnTests(c *harness.Ctx, id string, v *harness.Volume) string {
 	return errors
 }
 
-// checkPlain expects no failures but the known ones.
+// checkPlain checks that only the known tests have failed.
 func checkPlain(c *harness.Ctx, plain ownResults) {
 	list := parseKnownFailures()
 
@@ -216,7 +220,8 @@ func checkPlain(c *harness.Ctx, plain ownResults) {
 		plain.countPassed(), len(plain.tests), report.Head(strings.Join(unexpected, "\n"), 6000))
 }
 
-// checkEncrypted expects what passes on a plain disk to pass on an encrypted volume.
+// checkEncrypted checks that anything that passes on a plain disk also passes on an encrypted
+// volume.
 func checkEncrypted(c *harness.Ctx, plain ownResults) {
 	got := runOwnTests(c, "b3e", nil)
 
@@ -226,8 +231,8 @@ func checkEncrypted(c *harness.Ctx, plain ownResults) {
 	worse := findWorse(plain, got)
 
 	if len(worse) > 0 {
-		// some of them depend on timing (oplocks being broken, ChangeTime moving on): once more,
-		// and what fails both times is worse
+		// Some of these depend on timing, such as oplock breaks and changes to ChangeTime. So run them
+		// again, and only report those that fail both times.
 		c.Logf("B3: %d tests fail under %s that pass on a plain disk; running them all once more", len(worse),
 			c.Enc.Name())
 
@@ -250,7 +255,8 @@ func checkEncrypted(c *harness.Ctx, plain ownResults) {
 		len(lines), c.Enc.Name(), strings.Join(lines[:min(40, len(lines))], "\n"))
 }
 
-// findWorse returns the tests that pass on a plain disk and don't in got, and why, without those that vary.
+// findWorse returns the tests that pass on a plain disk but have failed in got, with the reasons.
+// It leaves out those with varying results.
 func findWorse(plain, got ownResults) map[string]string {
 	list := parseKnownFailures()
 	worse := map[string]string{}

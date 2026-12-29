@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Who may do what.
+// Checks for access rights.
 
 #include "habits.h"
 
@@ -57,12 +57,13 @@ static void set_acl(const wchar_t* name, const wchar_t* sddl) {
     LocalFree(sd);
 }
 
-// Lets everybody at a file or a folder of the checks again, so that the test can read and delete it.
+// Gives everybody access to one of our files or directories again, so that the test can read and
+// delete it.
 static void allow_everybody(const wchar_t* name) {
     set_acl(name, L"D:P(A;OICI;FA;;;WD)");
 }
 
-// A file made with an ACL has that one, not also what its folder hands down.
+// A file created with an ACL only gets that one, without inheriting anything from its directory.
 void check_acl_of_a_new_file(void) {
     static const wchar_t* const given[][2] = {
         { L"D:(A;;FA;;;BA)", L"D:(A;;FA;;;BA)" },
@@ -74,7 +75,7 @@ void check_acl_of_a_new_file(void) {
 
     PSECURITY_DESCRIPTOR sd;
 
-    // a folder that hands its entries down as folders do that Windows' tools made
+    // a directory whose entries get inherited in the way that Windows' own tools set them up
     create_with_acl(L"acl", L"D:P(A;OICI;FA;;;BA)", 0, true);
     ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:PAI(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;BU)",
                                                          SDDL_REVISION_1, &sd, NULL);
@@ -117,13 +118,13 @@ static void set_privilege(const wchar_t* name, bool on) {
     CloseHandle(token);
 }
 
-// Who may not delete a file may not replace it either.
+// If you're not allowed to delete a file, you can't replace it either.
 void check_replace_without_the_right(void) {
     HANDLE h;
 
     set_privilege(L"SeBackupPrivilege", false);
     set_privilege(L"SeRestorePrivilege", false);
-    // everybody may add files here, nobody may delete another's
+    // everybody can add files here, but nobody can delete those of others
     create_with_acl(L"drop", L"D:P(A;;0x1200af;;;WD)", 0, true);
 
     h = create_with_acl(L"drop\\theirs", L"D:P(A;;FR;;;WD)", GENERIC_READ, false);
@@ -155,7 +156,8 @@ static bool can_open(const wchar_t* name, DWORD access, DWORD flags) {
     return true;
 }
 
-// Who may delete what is in a folder needs no right on the file; a backup reads what its user can't.
+// The right to delete children of a directory is enough, without any rights on the file. A backup
+// can read files even if its user can't.
 void check_rights_from_elsewhere(void) {
     HANDLE h;
 
@@ -202,7 +204,7 @@ void check_rights_from_elsewhere(void) {
         report("a plain file");
 }
 
-// Who may only read a file can't empty it by the way it's opened.
+// If you're only allowed to read a file, you can't truncate it by how you open it.
 void check_emptied_without_the_right(void) {
     static const DWORD how[] = { CREATE_ALWAYS, TRUNCATE_EXISTING };
     HANDLE h;
@@ -218,7 +220,7 @@ void check_emptied_without_the_right(void) {
     set_acl(L"readers\\theirs", L"D:P(A;;FR;;;WD)");
 
     for (int i = 0; i < 2; i++) {
-        // (TRUNCATE_EXISTING wants GENERIC_WRITE of its callers)
+        // callers need GENERIC_WRITE for TRUNCATE_EXISTING
         h = CreateFileW(get_path(L"readers\\theirs"), i ? GENERIC_WRITE : GENERIC_READ, SHARE_ALL, NULL, how[i], 0,
                         NULL);
 
@@ -248,7 +250,8 @@ static bool can_create(const wchar_t* name, DWORD flags) {
     return true;
 }
 
-// Who restores a backup may put files into a folder that is closed to them, if they say that it's a backup.
+// When restoring from a backup you can create files in a directory to which you have no access, if
+// you say that it's a backup.
 void check_restored_from_a_backup(void) {
     set_privilege(L"SeBackupPrivilege", false);
     set_privilege(L"SeRestorePrivilege", false);
@@ -288,7 +291,8 @@ static ACCESS_MASK get_effective_access(const wchar_t* name) {
     return stat.access;
 }
 
-// WSL takes a file's permissions from what its user may do with it, not from what the handle was opened for.
+// WSL derives a file's permissions from what its user is allowed to do with it, rather than from
+// the access rights of the handle.
 void check_effective_access(void) {
     ACCESS_MASK access;
 
@@ -321,15 +325,16 @@ typedef struct {
     SECURITY_DESCRIPTOR_RELATIVE sd;
     SID owner, group;
     ACL acl;
-    ACCESS_ALLOWED_ACE ace; // with the SID's first part
+    ACCESS_ALLOWED_ACE ace; // includes the first part of the SID
 } small_descriptor;
 
-// Descriptors with a SID that isn't one: whoever may set them can, or can't, but the file has to be usable afterwards.
+// Security descriptors with an invalid SID. It doesn't matter whether setting them succeeds, but
+// the file has to be usable afterwards.
 void check_wrong_descriptors(void) {
     static const struct {
         const char* what;
-        size_t at;     // of a byte
-        BYTE value;    // that it gets
+        size_t at;     // offset of the byte to change
+        BYTE value;    // its new value
         SECURITY_INFORMATION info;
         NTSTATUS want;
     } wrong[] = {

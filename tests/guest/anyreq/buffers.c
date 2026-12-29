@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Random numbers, and buffers that may be bad ones.
+// Random numbers, and buffers that can be invalid.
 
 #include "anyreq.h"
 
@@ -88,16 +88,16 @@ uint8_t* choose_buffer(worker* w, ULONG size) {
         case 3:
             return w->going + ROOM - used;
         case 4:
-            return (uint8_t*)(0xfffff78000000000ull + below(w, 0x1000)); // mapped, but the kernel's
+            return (uint8_t*)(0xfffff78000000000ull + below(w, 0x1000)); // this is mapped, but belongs to the kernel
         case 5:
             return (uint8_t*)(0xffff800000000000ull + (next_random(w) >> 20));
         case 6:
-            return w->good + ROOM - below(w, used + 1); // ends too early
+            return w->good + ROOM - below(w, used + 1); // too short
         default:
             break;
     }
 
-    p = w->good + ROOM - used; // ends where nothing more is
+    p = w->good + ROOM - used; // ends just before the unmapped page
 
     if (below(w, 4))
         p = (uint8_t*)((uintptr_t)p & ~(uintptr_t)15);

@@ -28,14 +28,14 @@ const bigPayload = 3 * TiB
 type bigConfig struct {
 	name       string
 	format     luks.Format
-	diskSector int // 0: 512
+	diskSector int // 0 means 512
 }
 
 var bigConfigs = []bigConfig{
 	{name: "l2-xts512-4k", format: luks.LUKS2("aes-xts-plain64", 512, 4096)},
 	{name: "l2-xts256-512", format: luks.LUKS2("aes-xts-plain64", 256, 512)},
 	{name: "l2-essiv-4k-4kn", format: luks.LUKS2("aes-cbc-essiv:sha256", 256, 4096), diskSector: 4096},
-	{name: "l2-xtsplain-4k", format: luks.LUKS2("aes-xts-plain", 512, 4096)}, // 32-bit IVs: wrap at 2 TiB, as in dm-crypt
+	{name: "l2-xtsplain-4k", format: luks.LUKS2("aes-xts-plain", 512, 4096)}, // the IV only has 32 bits and wraps at 2 TiB, as in dm-crypt
 	{name: "l1-xts512", format: luks.LUKS1("aes-xts-plain64", 512, "sha256")},
 }
 
@@ -51,8 +51,8 @@ func testBigDisk(c *harness.Ctx) {
 	}
 }
 
-// checkOracle checks what the test relies on: on images cryptsetup encrypted, the host's own decryption gives the
-// plaintext (and doesn't from the wrong place: the check isn't blind).
+// checkOracle checks the host's own decryption, which the test relies on. For images encrypted by
+// cryptsetup it has to return the plaintext, and something else if the location is wrong.
 func checkOracle(c *harness.Ctx, cfg bigConfig, seed uint64) {
 	const size = 8 * MiB
 
@@ -91,7 +91,7 @@ func runBigDisk(c *harness.Ctx, cfg bigConfig, seed uint64) {
 
 	c.ProtectHeader(container)
 
-	// the read path, independently of the write path: the host puts data far out first
+	// Test reading independently of writing, by having the host write data at a large offset first.
 	far := region{offset: 2*TiB + 512*GiB, size: 256 << 10}
 	fromHost := patternSource{seed: seed + 1}
 
@@ -131,9 +131,9 @@ func runBigDisk(c *harness.Ctx, cfg bigConfig, seed uint64) {
 	c.DoneWith(container.Path)
 }
 
-// listBigRegions returns the places where a number may overflow, rounded down to the sector size.
+// listBigRegions returns the places where a number could overflow, rounded down to the sector size.
 func listBigRegions(sector int64) []region {
-	const twoTiB = int64(1) << 41 // 2^32 512-byte units
+	const twoTiB = int64(1) << 41 // 2^32 units of 512 bytes
 
 	regions := []region{
 		{offset: 0, size: 64 << 10},

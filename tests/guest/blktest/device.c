@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// The device: opening it, and its I/O.
+// Opens the device and does I/O on it.
 
 #include "blktest.h"
 #include <stddef.h>
 
 disk device;
 
-// Locks and dismounts whatever file system is there: the device is ours alone.
+// Locks the volume and dismounts any filesystem, so that nobody else is using the device.
 static void lock_volume(HANDLE h) {
     DWORD done;
 
-    // (Windows looks at a volume that has just got its letter: the lock is refused meanwhile)
+    // when a volume gets a drive letter Windows has a look at it, and locking it fails during this
+    // time
     for (int tries = 0; !DeviceIoControl(h, FSCTL_LOCK_VOLUME, NULL, 0, NULL, 0, &done, NULL); tries++) {
         if (tries == 100)
             die("FSCTL_LOCK_VOLUME");
@@ -34,7 +35,7 @@ void open_device(const wchar_t* path) {
     if (h == INVALID_HANDLE_VALUE)
         die("open device");
 
-    // (a whole disk, \\.\PhysicalDriveN, used for benchmark comparisons, has no volume to lock)
+    // \\.\PhysicalDriveN is a whole disk, which doesn't have a volume to lock (used for benchmarks)
     if (!wcsstr(path, L"PhysicalDrive"))
         lock_volume(h);
 

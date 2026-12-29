@@ -12,12 +12,12 @@ import (
 	"strings"
 )
 
-// part is a line of tests/queue.txt.
+// part is a line in tests/queue.txt.
 type part struct {
 	name    string
 	minutes int
 	what    string
-	args    []string // of wltest run
+	args    []string // arguments for wltest run
 }
 
 func (q queue) readPlan() ([]part, error) {
@@ -83,7 +83,7 @@ func (p part) getFlag(name string) []string {
 	return strings.Split(p.args[i+1], ",")
 }
 
-// listDrivers returns the submodules a part tests.
+// listDrivers returns the submodules that a part tests.
 func (p part) listDrivers() []string {
 	var drivers []string
 
@@ -102,7 +102,7 @@ func (p part) listDrivers() []string {
 	return drivers
 }
 
-// withSkip returns the arguments with more tests to skip.
+// withSkip returns the arguments with additional tests to skip.
 func (p part) withSkip(tests []string) []string {
 	if len(tests) == 0 {
 		return p.args

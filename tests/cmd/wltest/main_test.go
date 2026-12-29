@@ -12,7 +12,8 @@ import (
 	"volume-drivers.test/internal/harness"
 )
 
-// leftOut are the basic tests on Windows' own file systems on a plain disk: nothing of ours is in them.
+// leftOut contains the basic tests for Windows' own filesystems on a normal disk, as these don't
+// use any of our code.
 var leftOut = []string{
 	"F1[ntfs@none]", "F2[ntfs@none]", "F4[ntfs@none]", "F5[ntfs@none]",
 	"F1[exfat@none]", "F2[exfat@none]", "F4[exfat@none]",
@@ -25,7 +26,7 @@ func TestSelection(t *testing.T) {
 		encs    []string
 		fs      []string
 		drivers []string
-		minimum int // instances
+		minimum int // minimum number of instances
 	}{
 		{
 			args:    "--enc luks --fs none",
@@ -90,8 +91,9 @@ func TestSelectionUnknown(t *testing.T) {
 	}
 }
 
-// The parts of tests/queue.txt together run every test that isn't a benchmark, on every file system and layer it can
-// run on, and the low-resources ones under Driver Verifier.
+// TestQueueCoversEverything checks that the parts in tests/queue.txt include every test other than
+// the benchmarks, for each filesystem and layer that it supports. Those for low resources also have
+// to be run with Driver Verifier.
 func TestQueueCoversEverything(t *testing.T) {
 	plain, verified := listQueue(t)
 	all := mustSelect(t, "--enc all --fs none,all")
@@ -111,7 +113,8 @@ func TestQueueCoversEverything(t *testing.T) {
 	}
 }
 
-// listQueue returns the tests that the parts run without Driver Verifier, and those with failing allocations under it.
+// listQueue returns the tests that are run without Driver Verifier, and those for which it makes
+// allocations fail.
 func listQueue(t *testing.T) ([]string, []string) {
 	queue, err := os.ReadFile("../../queue.txt")
 

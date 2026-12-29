@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Package image handles disk images on the host: sparse files, byte regions, hashes and
-// partition tables.
+// Package image has functions for disk images on the host, i.e. sparse files, reading and writing
+// regions, hashes and partition tables.
 package image
 
 import (
@@ -14,7 +14,7 @@ import (
 	"syscall"
 )
 
-// Size units.
+// Units for sizes.
 const (
 	KiB int64 = 1 << 10
 	MiB int64 = 1 << 20
@@ -22,7 +22,7 @@ const (
 	TiB int64 = 1 << 40
 )
 
-// CreateSparse creates (or replaces) a sparse file of size bytes.
+// CreateSparse creates or replaces a sparse file of size bytes.
 func CreateSparse(path string, size int64) error {
 	_ = os.Remove(path)
 	file, err := os.Create(path)
@@ -34,9 +34,9 @@ func CreateSparse(path string, size int64) error {
 	return errors.Join(file.Truncate(size), file.Close())
 }
 
-// Preallocate gives every block of an existing file storage (the holes stay zeros), so that
-// writes into it don't allocate: the host's tmpfs allocates a page per 4 KiB written into a
-// hole, which benchmarks would otherwise count against whichever volume writes into holes.
+// Preallocate allocates all blocks of an existing file, with holes staying zeroes, so that writing
+// to it doesn't have to. On a tmpfs the host allocates a page for every 4 KiB written to a hole. In
+// a benchmark this would count against whichever volume writes to a hole first.
 func Preallocate(path string) error {
 	file, err := os.OpenFile(path, os.O_RDWR, 0)
 
@@ -59,8 +59,8 @@ func Preallocate(path string) error {
 	return syscall.Fallocate(int(file.Fd()), 0, 0, info.Size())
 }
 
-// checkSpace returns an error if the file's holes don't fit on its file system. (A full one fails the writes of every
-// other disk on it, in the middle of whatever a test is doing.)
+// checkSpace returns an error if there isn't enough space on the filesystem to fill the file's
+// holes. If it became full, writes to all other disks on it would fail in the middle of a test.
 func checkSpace(file *os.File, info os.FileInfo) error {
 	var fs syscall.Statfs_t
 
@@ -81,10 +81,10 @@ func checkSpace(file *os.File, info os.FileInfo) error {
 	return nil
 }
 
-// PreallocReserve is what Preallocate leaves free on the image's file system.
+// PreallocReserve is the amount that Preallocate leaves free on the filesystem.
 var PreallocReserve = 2 * GiB
 
-// IsZero reports whether data holds only zero bytes.
+// IsZero returns whether data consists only of zeroes.
 func IsZero(data []byte) bool {
 	return !slices.ContainsFunc(data, func(b byte) bool { return b != 0 })
 }
@@ -108,7 +108,7 @@ func ReadAt(path string, off, length int64) ([]byte, error) {
 	return b, nil
 }
 
-// WriteAt writes data at off of an existing file.
+// WriteAt writes data at off to an existing file.
 func WriteAt(path string, off int64, data []byte) error {
 	f, err := os.OpenFile(path, os.O_RDWR, 0)
 
@@ -123,8 +123,8 @@ func WriteAt(path string, off int64, data []byte) error {
 	return err
 }
 
-// CountZeroBlocks counts the all-zero 4 KiB blocks from off to the end (discarded ranges of a
-// disk image read back as zeroes).
+// CountZeroBlocks returns the number of zeroed 4 KiB blocks from off to the end. Discarded ranges
+// of a disk image are read as zeroes.
 func CountZeroBlocks(path string, off int64) (int, error) {
 	file, err := os.Open(path)
 

@@ -20,7 +20,8 @@ func blocks(t *testing.T, path string) int64 {
 	return st.Blocks * 512
 }
 
-// MoveRegion gives what CopyRegion gives, and leaves nothing of it in the source but the rest around it.
+// TestMoveRegion checks that MoveRegion has the same result as CopyRegion, and that in the source
+// it removes this region and nothing else.
 func TestMoveRegion(t *testing.T) {
 	const size, off, length = 40 * MiB, 1 * MiB, 38*MiB + 4096
 	dir := t.TempDir()
@@ -30,7 +31,7 @@ func TestMoveRegion(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for i, at := range []int64{0, off, 9*MiB + 4096, 30 * MiB, off + length} { // (with holes in between)
+	for i, at := range []int64{0, off, 9*MiB + 4096, 30 * MiB, off + length} { // with holes in between
 		if err := WriteAt(src, at, bytes.Repeat([]byte{byte(i + 1)}, 64<<10)); err != nil {
 			t.Fatal(err)
 		}

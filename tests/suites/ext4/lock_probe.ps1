@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # Copyright (C) 2026 Dénes Tornyi
 
-# E19 and E20: tries, as a standard user, to add, change, delete and rename what is in a folder, and to rename the
-# folder's parent, then to read a program in it. It prints one line for each of these that went otherwise than for an
-# administrators' folder.
+# E19 and E20: as a standard user, tries to add, change, delete and rename what's in a directory, to rename
+# the directory's parent, and to read a program in it. Prints a line for each result that's different from
+# what it should be for a directory belonging to administrators.
 $ErrorActionPreference = 'Stop'
 
 Add-Type -TypeDefinition @'
@@ -36,7 +36,8 @@ public static class Native {
         return token;
     }
 
-    // What renaming a folder needs: DELETE on it, or delete-child on its parent. Open files in it don't matter here.
+    // Renaming a directory needs either DELETE for it or delete-child for its parent. It doesn't matter here
+    // whether files in it are open.
     public static void OpenToRename(string name) {
         using (SafeFileHandle file = CreateFileW(name, Delete, ShareAll, IntPtr.Zero, OpenExisting, BackupSemantics,
             IntPtr.Zero)) {
@@ -85,7 +86,7 @@ function Test-Folder {
     }
 }
 
-# (a running program's file can't be written by anyone: that says nothing about its rights)
+# nobody can write to the file of a running program, so this says nothing about its access rights
 cmd.exe /c 'taskkill /F /IM winlukstray.exe >nul 2>&1'
 
 for ($i = 0; $i -lt 20 -and (Get-Process winlukstray -ErrorAction SilentlyContinue); $i++) {

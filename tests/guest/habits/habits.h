@@ -20,7 +20,7 @@
 #define MB (1u << 20)
 #define SHARE_ALL (FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
 
-// newer than some MinGW headers
+// missing from some versions of the MinGW headers
 #define INFO_DISPOSITION_EX 21
 #define INFO_RENAME_EX 22
 #define DISPOSE_DELETE 0x01
@@ -43,9 +43,9 @@ typedef struct {
     WCHAR FileName[MAX_PATH];
 } rename_request;
 
-extern const wchar_t* dir; // where the checks have their files
+extern const wchar_t* dir; // directory for the files of the checks
 extern const char* check_name;
-extern bool failed; // it has reported something
+extern bool failed; // the current check has reported something
 
 // common.c
 void report(const char* fmt, ...);
@@ -59,7 +59,7 @@ LONGLONG get_time(void);
 LONGLONG get_write_time(HANDLE h);
 LONGLONG get_write_time_of(const wchar_t* name);
 bool rename_to(HANDLE h, const wchar_t* name, DWORD flags);
-HANDLE create_allocated(const wchar_t* name, LONGLONG space, ULONG disposition); // Windows has no function for that
+HANDLE create_allocated(const wchar_t* name, LONGLONG space, ULONG disposition); // there's no Win32 function for this
 bool zero_range(HANDLE h, uint64_t from, uint64_t to);
 void fill_pages(HANDLE h, unsigned pages, char c);
 void check_pages(HANDLE h, unsigned from, unsigned to, char c, const char* what);

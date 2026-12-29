@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Scripts of changes. Their lines (P is a path):
-//
+// Runs scripts that make changes. These can have the following lines, with P being a path:
 //   mkdir P MODE                    create P MODE
 //   symlink P TARGET                mknod P c|b|p|s MAJOR MINOR
 //   write P OFFSET SIZE SEED        trunc P SIZE
@@ -11,20 +10,23 @@
 //   setxattr P NAME SIZE SEED       rmxattr P NAME
 //   mvxattr P OLD NEW
 //   dos P VALUE|none                isdos P VALUE|none (Windows' attributes)
-//   names P DIRECTORY COUNT         as many names has P, whether they are looked for in DIRECTORY first or not
+//   names P DIRECTORY COUNT         check that P has this many names, both with and without looking
+//   in DIRECTORY first
 //   chmod P MODE                    chown P UID GID
 //   utime P SECONDS NANOSECONDS     chproj P ID
-//   mksym P TARGET                  an empty file becomes a symbolic link
+//   mksym P TARGET                  turn an empty file into a symlink
 //   label TEXT                      commit
 //   hold P, release P               keep a file open
-//   list P COUNT                    print the next names of the script's one listing (0: all that are left)
-//   nomem N SEED                    from here on one in N allocations fails at random (0: none)
-//   crash                           a power cut: nothing more reaches the disk
-//
-// A line after "expect ERROR" (E4_ERR_* without the prefix) has to fail with that error. "try " in front of a line
-// prints "try LINE RESULT" and goes on. The byte written at offset o of a file is number o % 4 (little-endian) of
-// (o / 4 * 2654435761 ^ SEED * 40503). With E4_TRACE_LINES set, "@ LINE" is printed after each line that is done: a
-// crash test learns how far a run got.
+//   list P COUNT                    print the next names of the script's only listing (0 for all
+//   that are left)
+//   nomem N SEED                    from now on make one in N allocations fail at random (0 for
+//   none)
+//   crash                           cut the power, so that nothing else reaches the disk
+// A line after "expect ERROR" (E4_ERR_* without the prefix) has to fail with this error. A line
+// starting with "try " prints "try LINE RESULT" and carries on if there's an error. The byte
+// written at offset o of a file is byte o % 4 (little-endian) of (o / 4 * 2654435761 ^ SEED *
+// 40503). If E4_TRACE_LINES is set "@ LINE" is printed after each line that has been completed, so
+// that a crash test knows how far it got.
 
 #include <stdlib.h>
 #include <string.h>
@@ -87,7 +89,7 @@ static int run_line(const char* text) {
     return run_operation(words, count);
 }
 
-// Returns whether the line did what is expected.
+// Returns whether the result of a line was as expected.
 static bool check_line(const char* line, int number, const char* expected) {
     int err = run_line(line);
     const char* result = get_error_name(err);

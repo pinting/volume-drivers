@@ -32,7 +32,7 @@ func testReadOnlyTrim(c *harness.Ctx) {
 	checkTrimRefused(c, c.Seed+10)
 	checkTrimAllowed(c, c.Seed+11)
 
-	// the persistent allow-discards flag in the LUKS2 header
+	// Set the persistent flag allow-discards in the LUKS2 header.
 	c.RewriteHeader(container, func(metadata map[string]any) {
 		luks.GetObject(metadata, "config")["flags"] = []any{"allow-discards"}
 	})
@@ -44,7 +44,8 @@ func testReadOnlyTrim(c *harness.Ctx) {
 	volume.close(c)
 }
 
-// checkReadOnly checks both kinds of read-only volumes, and returns the container, unchanged.
+// checkReadOnly checks both types of read-only volumes, and returns the container, which hasn't
+// been changed.
 func checkReadOnly(c *harness.Ctx, seed uint64) *luks.Container {
 	container := c.CreatePatternContainer("l9", luks.Default(), readOnlyPayload, seed)
 

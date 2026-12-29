@@ -63,7 +63,7 @@ func cutPower(c *harness.Ctx, round int, delay time.Duration) {
 	acked := writer.check(what, decrypted)
 
 	if lost.Dropped > 0 {
-		// control: the check must notice the writes the cut dropped from the next epoch
+		// Check that this does notice the writes from the next epoch which were lost in the power cut.
 		problems, err := writer.schedule.CheckAfterCrash(decrypted, acked+1, 0)
 
 		c.Must(err, "the control check")

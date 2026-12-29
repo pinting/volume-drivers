@@ -1,25 +1,28 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Programs that create or open the same name at the same moment, for test F39.
+// Programs that create or open the same name at the same time, for test F39.
 //
-//   race <directory> <threads> <seconds>
+//     race <directory> <threads> <seconds>
 //
-// In each round, threads that start together make the same call for the same name. A name is one file, whoever
-// was first: all who open it or create it if needed have the same one, one alone creates a file that must be
-// new, and one alone gets a file that it doesn't share. Afterwards the directory lists the name once, and once
-// it's deleted it's gone.
+// In each round, all threads make the same call for the same name at the same time. There can only
+// be one file with this name, whoever was first. If they open it, or create it if necessary, they
+// all get the same one. If it has to be new only one thread can create it, and if it's not shared
+// only one can open it. Afterwards the name is listed once in the directory, and is gone once it's
+// been deleted.
 //
-// Then the threads open, create, empty, replace and delete one name for a while, each as it likes. Whoever creates
-// the file if it isn't there gets one; only a file about to be deleted may refuse it.
+// After that, the threads randomly open, create, truncate, replace and delete the same name for a
+// while. Anybody creating the file if it isn't there has to get one, unless it's about to be
+// deleted.
 //
-// Last, whether what a thread has written stays: while others open and close the file (the last close may empty the
-// file's cache), and while another one cuts the file short (it's all there then, or behind the end). And whether the
-// space of a deleted or replaced file is free again when all who had it open have closed it at once.
+// We then check that data written by a thread doesn't get lost, both while others open and close
+// the file (as the last close can purge the cache), and while another thread truncates it (in which
+// case it's either complete or beyond the end). We also check that the space of a deleted or
+// replaced file becomes free if everybody closes it at the same moment.
 //
-// Then threads list one directory through the same handle, which must not stop Windows.
+// Finally, the threads list a directory using the same handle, which mustn't crash Windows.
 //
-// Prints how often each kind was tried, and RACE_OK or what went wrong.
+// Prints how often each action was tried, and either RACE_OK or what went wrong.
 
 #include "race.h"
 
@@ -94,7 +97,7 @@ int wmain(int argc, wchar_t** argv) {
     check_names(milliseconds / 8);
     check_deleted(milliseconds / 4);
     check_listed(milliseconds / 8);
-    check_mapped(wcscmp(system, L"NTFS")); // (which refuses it at once)
+    check_mapped(wcscmp(system, L"NTFS")); // NTFS refuses this straight away
 
     if (failures)
         return 1;

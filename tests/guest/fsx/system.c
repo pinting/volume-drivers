@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Memory and the paging file.
+// Commands for using up memory and creating a paging file.
 
 #include "fsx.h"
 

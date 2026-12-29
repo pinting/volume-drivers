@@ -26,17 +26,17 @@ func init() {
 	})
 }
 
-// unplugRounds are F21's rounds on a plain disk that is pulled out while they run.
+// unplugRounds are the rounds of F21 on a plain disk, which gets unplugged while they're running.
 type unplugRounds struct {
 	*metaRounds
 	v      *harness.Volume
 	mounts int
 }
 
-// testLowresUnplug pulls the disk out from under F21's rounds at a random moment, while allocations fail
-// at random, and plugs it in again. Each round first checks every file the earlier rounds left, so a
-// file that a pull left with another file's data or stale data shows; the host checks the file system
-// at the end.
+// testLowresUnplug unplugs the disk at a random moment during the rounds of F21, while random
+// allocations are failing, and attaches it again. Each round begins by checking all files from the
+// previous ones, so we notice if any of them contain stale data or that of another file. At the end
+// the host checks the filesystem.
 func testLowresUnplug(c *harness.Ctx) {
 	const rounds = 30
 
@@ -48,7 +48,7 @@ func testLowresUnplug(c *harness.Ctx) {
 	random := rand.New(rand.NewPCG(c.Seed, 25))
 
 	for round := range rounds {
-		// (the volume is mounted at first)
+		// the volume is already mounted for the first round
 		if round > 0 && !r.mount(round) {
 			continue
 		}
@@ -64,14 +64,14 @@ func testLowresUnplug(c *harness.Ctx) {
 
 	c.Expect(r.mounts >= 5 && r.checked > 0, "too few mounts (%d) or file checks (%d)", r.mounts, r.checked)
 
-	// at the end: what the pulls left checks out once more, after a mount (allocations still fail)
+	// At the end, mount the volume and check once more what's left. Allocations are still failing.
 	mounted := wait.Until(5*time.Minute, 0, func() bool { return r.mount(1000) })
 
 	c.Expect(mounted, "the volume could not be mounted at the end")
 	r.run(1000)
 
-	// a clean dismount: the host's checker doesn't replay a journal (ext4's, which the mount
-	// replayed and the pulls left again), so the file system it checks must be clean
+	// Dismount the volume normally, as the filesystem has to be clean for the check on the host. This
+	// doesn't replay the journal of ext4, which would otherwise be left dirty by unplugging the disk.
 	err := wait.Tries(30, 2*time.Second, v.TryUnmount)
 
 	c.Expect(err == nil, "the volume could not be dismounted at the end in 30 attempts: %v", err)
@@ -79,7 +79,7 @@ func testLowresUnplug(c *harness.Ctx) {
 	v.LastCheck()
 }
 
-// mount plugs the disk in and mounts it. If that fails, the disk goes again.
+// mount attaches the disk and mounts it. If this fails it detaches the disk again.
 func (r *unplugRounds) mount(round int) bool {
 	r.v.Plug()
 
@@ -96,7 +96,7 @@ func (r *unplugRounds) mount(round int) bool {
 	return false
 }
 
-// pull pulls the disk out after a while of the rounds' script.
+// pull unplugs the disk after the script has been running for a while.
 func (r *unplugRounds) pull(round int, delay time.Duration) {
 	finish := r.start(round)
 
@@ -116,9 +116,9 @@ func (r *unplugRounds) pull(round int, delay time.Duration) {
 	r.judge(round, out)
 }
 
-// start runs the rounds' script again and again on its own connection, until the function it returns is called, which
-// returns all it printed and whether it ended in time. Errors are only part of that: the test's goroutine alone may
-// fail the test.
+// start repeatedly runs the script on its own connection until the returned function is called.
+// That function returns the whole output, and whether the script ended in time. Errors are only
+// added to the output, as only the test's own goroutine is allowed to fail the test.
 func (r *unplugRounds) start(seed int) func(limit time.Duration) (string, bool) {
 	stop := make(chan struct{})
 	done := make(chan string, 1)

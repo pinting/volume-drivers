@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Where WinExt4's time goes while a command runs.
+// Measures where WinExt4 spends its time while running a command.
 
 #include "e4diag.h"
 
@@ -44,7 +44,7 @@ static void print_changes(const winext4_stats* old, const winext4_stats* new) {
            new->dev_bytes[1] - old->dev_bytes[1]);
 }
 
-// Returns the command line without "e4diag perf " (the program's name may be quoted).
+// Returns the command line without "e4diag perf ". The name of the program might be in quotes.
 static wchar_t* get_command(void) {
     wchar_t* command = GetCommandLineW();
     bool quoted = false;

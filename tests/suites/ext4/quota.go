@@ -15,19 +15,19 @@ import (
 
 const (
 	quotaBlockSize = 1024
-	quotaDepth     = 4 // of the tree of a user's quota
+	quotaDepth     = 4 // depth of the tree in a quota file
 	quotaEntrySize = 72
 )
 
-// quotaFile is the quota file of a file system in an image: the kernel's format (vfsv1), for which debugfs has no
-// command to set a limit.
+// quotaFile is the quota file of the filesystem in an image, using the kernel's format (vfsv1). We
+// need this because debugfs has no command for setting a limit.
 type quotaFile struct {
 	c      *harness.Ctx
 	image  *os.File
-	blocks []int64 // of the file system, where the quota file is
+	blocks []int64 // location of the quota file, in blocks of the filesystem
 }
 
-// limitQuota sets a user's hard limits. The user must have files already.
+// limitQuota sets the hard limits for a user, who must already have some files.
 func limitQuota(c *harness.Ctx, img string, user uint32, kib, inodes uint64) {
 	const userQuotaInode = "<3>"
 
@@ -74,7 +74,7 @@ func limitQuota(c *harness.Ctx, img string, user uint32, kib, inodes uint64) {
 	c.Fatalf("uid %d not found in quota leaf", user)
 }
 
-// findLeaf goes down the tree to the block with the user's entry.
+// findLeaf returns the block in the tree containing the user's entry.
 func (q *quotaFile) findLeaf(user uint32) uint32 {
 	number := uint32(1)
 
@@ -97,7 +97,7 @@ func (q *quotaFile) read(number uint32) []byte {
 	return block
 }
 
-// locate returns where a block of the quota file is in the image.
+// locate returns the offset in the image of a block of the quota file.
 func (q *quotaFile) locate(number uint32) int64 {
 	const blockSize = 4096
 

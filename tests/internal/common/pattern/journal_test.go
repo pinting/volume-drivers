@@ -10,9 +10,9 @@ import (
 	"testing"
 )
 
-// A power cut inside the replace of step 9 (step 4's acknowledged): config.dat gone,
-// config.tmp whole. Fine where the file system can split a replace (NTFS), a lost
-// operation where it can't (ext4).
+// TestJournalCheckSplitReplace simulates a power cut during the replacement in step 9, after the
+// one in step 4 has been logged. config.dat is gone and config.tmp is complete. This is fine if the
+// filesystem can split a replacement (NTFS), but otherwise an operation has been lost (ext4).
 func TestJournalCheckSplitReplace(t *testing.T) {
 	const seed = 77
 	var acks []journalOp

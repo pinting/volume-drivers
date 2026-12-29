@@ -27,7 +27,8 @@ func testOrphans(c *harness.Ctx) {
 	checkOrphanAfterPowerCut(c)
 }
 
-// checkOrphans: a file that Linux had open and deleted is freed, and so are those of Windows' programs.
+// checkOrphans checks that files which were deleted while still open get freed, both for Linux and
+// for programs on Windows.
 func checkOrphans(c *harness.Ctx, variant, feature string) {
 	name := "e9_" + variant
 	part := makePartition(c, name, "", 64, "-O", feature)
@@ -70,7 +71,8 @@ func checkOrphanAfterPowerCut(c *harness.Ctx) {
 	d.finishClean()
 }
 
-// holdUnlinked starts a program that creates unlinked.bin, deletes it and keeps it open; returns once it has.
+// holdUnlinked starts a program that creates unlinked.bin, deletes it and keeps it open. It returns
+// once this has happened.
 func (d *testDisk) holdUnlinked(output string) int {
 	d.c.Remove(output)
 

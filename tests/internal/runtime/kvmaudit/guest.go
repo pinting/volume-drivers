@@ -37,7 +37,7 @@ var testCode = []byte{0xb0, 0x4f, 0xe6, 0xe9, 0xb0, 0x4b, 0xe6, 0xe9, 0xf4}
 
 var le = binary.LittleEndian
 
-// testVM is a VM with one processor and 4 KiB of memory.
+// testVM is a VM with one CPU and 4 KiB of memory.
 type testVM struct {
 	kvm     int
 	vm      int
@@ -47,8 +47,8 @@ type testVM struct {
 	cleanup []func()
 }
 
-// RunGuest creates a VM with 4 KiB of memory and runs real-mode code that writes "OK" to
-// port 0xE9 and halts. It returns what the guest wrote and whether it halted.
+// RunGuest creates a VM with 4 KiB of memory and runs real-mode code that writes "OK" to port 0xE9
+// and then halts. It returns what was written, and whether the VM has halted.
 func RunGuest() (string, bool, error) {
 	t := &testVM{}
 
@@ -150,7 +150,7 @@ func (t *testVM) mmap(fd, size, flags int) ([]byte, error) {
 	return memory, nil
 }
 
-// setSegments has the code segment, the first one, start at address 0.
+// setSegments makes the first segment, which is the code segment, start at address 0.
 func (t *testVM) setSegments() error {
 	registers := make([]byte, sizeofSregs)
 
@@ -177,7 +177,7 @@ func (t *testVM) setRegisters() error {
 	}
 
 	le.PutUint64(registers[16*8:], 0) // rip
-	le.PutUint64(registers[17*8:], 2) // rflags (bit 1 is reserved, always set)
+	le.PutUint64(registers[17*8:], 2) // rflags, of which bit 1 is reserved and always set
 
 	if _, err := ioctl(t.vcpu, kvmSetRegs, bufferAddress(registers)); err != nil {
 		return fmt.Errorf("KVM_SET_REGS: %w", err)
@@ -207,8 +207,8 @@ func (t *testVM) execute() (string, bool, error) {
 	return out.String(), false, nil
 }
 
-// readPort returns what the guest has written to port 0xE9 (struct kvm_run.io: direction, size, port, count,
-// data_offset).
+// readPort returns what the guest has written to port 0xE9. This is in struct kvm_run.io, which has
+// direction, size, port, count and data_offset.
 func (t *testVM) readPort() string {
 	direction, port, offset := t.run[32], le.Uint16(t.run[34:]), le.Uint64(t.run[40:])
 

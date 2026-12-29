@@ -32,14 +32,14 @@ const (
 	parallelMaxSectors = 256
 )
 
-// parallelVolume is one of the volumes that are written at once.
+// parallelVolume is one of the volumes that are written to at the same time.
 type parallelVolume struct {
 	name      string
 	container *luks.Container
 	seed      uint64
 	sector    int
 	pid       int
-	output    string // blktest's files in the guest
+	output    string // path in the guest, as for the other files
 	mapFile   string
 }
 
@@ -119,7 +119,7 @@ func startParallel(c *harness.Ctx, name string, format luks.Format, diskSector i
 	return volume
 }
 
-// startMemoryHog holds most of the free memory (there's no paging file).
+// startMemoryHog takes up most of the free memory. There's no paging file.
 func startMemoryHog(c *harness.Ctx) int {
 	_, free := c.ReadGuestMemory()
 	size := max(256, min(3000, free*3/4))

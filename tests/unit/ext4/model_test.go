@@ -18,7 +18,7 @@ import (
 	"volume-drivers.test/internal/targets/fs/ext4img"
 )
 
-// createPattern returns what a write of e4walk with a seed puts at an offset of a file.
+// createPattern returns what e4walk writes for this seed at an offset in a file.
 func createPattern(seed uint32, offset int64, length int) []byte {
 	pattern := make([]byte, length)
 
@@ -40,11 +40,11 @@ type node struct {
 	major, minor int
 	xattrs       map[string][]byte
 	children     map[string]*node
-	mtime        int64 // set by utime (0: not compared)
+	mtime        int64 // set by utime, or 0 to not compare it
 	mtimeNsec    int64
-	names        int             // non-directories: their names
-	foreign      bool            // a directory of the original image: only our entries are modelled
-	taken        map[string]bool // in lower case, the names the original image has in it
+	names        int             // number of names, for anything other than directories
+	foreign      bool            // directory in the original image, for which the model only contains our own entries
+	taken        map[string]bool // names that already exist in the original image, in lower case
 }
 
 type model struct {
@@ -56,14 +56,15 @@ type model struct {
 	held      map[string]*node
 	nameMax   int
 	xattrs    bool
-	targetMax int // longest symlink target
+	targetMax int // maximum length of a symlink's target
 	devices   bool
 	extents   bool
-	nsec      bool // inodes keep nanoseconds (more than 128 bytes)
+	nsec      bool // inodes are larger than 128 bytes, and so can store nanoseconds
 	project   bool
 }
 
-// newModel returns the model of an image with nothing but its folders in it, near the root, to be written to.
+// newModel returns the model for an image. At first this only contains the image's directories near
+// the root, for writing to.
 func newModel(p ext4img.Profile, img string, original ext4img.Tree, seed int64) *model {
 	features, _ := exec.Command("dumpe2fs", "-h", img).CombinedOutput()
 	blockSize := 4096
@@ -102,7 +103,7 @@ func newModel(p ext4img.Profile, img string, original ext4img.Tree, seed int64) 
 	return m
 }
 
-// addForeign adds a folder of the original image, and those above it.
+// addForeign adds a directory from the original image, along with its parents.
 func (m *model) addForeign(path string, perm uint32) {
 	folder := m.root
 
@@ -119,7 +120,7 @@ func (m *model) addForeign(path string, perm uint32) {
 	}
 }
 
-// addTaken notes the name of an entry of the original image, which the model doesn't know if it isn't a folder.
+// addTaken records that a name exists in the original image, as only directories are in the model.
 func (m *model) addTaken(path string) {
 	folder := m.root
 	names := strings.Split(path, "/")
@@ -129,7 +130,7 @@ func (m *model) addTaken(path string) {
 		folder = folder.children[name]
 
 		if folder == nil {
-			return // too deep: nothing is written there
+			return // too deep, so nothing gets written there
 		}
 	}
 
@@ -148,7 +149,7 @@ func newFolder(perm uint32) *node {
 	return folder
 }
 
-// newNode returns what the core makes for user 1000, with one name.
+// newNode returns a node as created by the core for user 1000, with one name.
 func newNode(typ byte) *node {
 	return &node{
 		typ:    typ,
@@ -160,7 +161,8 @@ func newNode(typ byte) *node {
 	}
 }
 
-// listPaths returns the model's listPaths matching filter, sorted for determinism.
+// listPaths returns the paths for which filter returns true. They're sorted, so that the results
+// are reproducible.
 func (m *model) listPaths(filter func(*node) bool) []string {
 	var paths []string
 
@@ -175,7 +177,7 @@ func (m *model) listPaths(filter func(*node) bool) []string {
 	return paths
 }
 
-// walk visits all that is in a folder, at a path ("": the root's), in no order.
+// walk calls visit for everything below a directory in no particular order. The root's path is "".
 func (n *node) walk(path string, visit func(path string, n *node)) {
 	for name, child := range n.children {
 		visit(joinPath(path, name), child)
@@ -213,14 +215,14 @@ func (m *model) pickPath(filter func(*node) bool) string {
 }
 
 func (m *model) findName(folder *node) string {
-	const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789-_.~" // (no spaces: scripts split on them)
+	const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789-_.~" // no spaces, as these separate the arguments in scripts
 
 	for {
 		var length int
 
 		switch k := m.random.Intn(20); {
 		case k == 0:
-			length = m.nameMax // the longest name
+			length = m.nameMax // use the maximum length
 		case k < 3:
 			length = 100 + m.random.Intn(m.nameMax-100)
 		default:
@@ -279,7 +281,7 @@ func (m *model) isHeld(n *node) bool {
 	return false
 }
 
-// release lets go of a held file, whose data is gone if it has no name left.
+// release closes a file that was kept open. If it doesn't have a name any more its data is gone.
 func (m *model) release(p string) {
 	n := m.held[p]
 
@@ -290,8 +292,8 @@ func (m *model) release(p string) {
 	}
 }
 
-// releaseAll appends the release of all held files to a script (in the same order each time, as a seed is to give the
-// same script).
+// releaseAll adds lines to the script that close all files being kept open. These are always in the
+// same order, so that a seed results in the same script.
 func (m *model) releaseAll(sc *[]string) {
 	for _, p := range slices.Sorted(maps.Keys(m.held)) {
 		*sc = append(*sc, "release "+p)
@@ -300,7 +302,7 @@ func (m *model) releaseAll(sc *[]string) {
 	}
 }
 
-// clone copies the model, keeping hard links shared.
+// clone copies the model. Hard links are still shared in the copy.
 func (m *model) clone(r *rand.Rand) *model {
 	seen := map[*node]*node{}
 	var cp func(n *node) *node
@@ -341,7 +343,7 @@ func (m *model) clone(r *rand.Rand) *model {
 	return &nm
 }
 
-// createManifest converts the model to manifest entries; nil for those of the original image.
+// createManifest converts the model to manifest entries, with nil for those in the original image.
 func (m *model) createManifest() map[string]*ext4img.Entry {
 	entries := map[string]*ext4img.Entry{}
 
@@ -380,7 +382,7 @@ func (n *node) createEntry() *ext4img.Entry {
 		entry.Content = fmt.Sprintf("%d,%d", n.major, n.minor)
 	case 'd':
 		entry.Size = -1
-		entry.Links = 2 // (its own two names, and one in each folder below it)
+		entry.Links = 2 // two for the directory itself, plus one for each subdirectory
 
 		for _, child := range n.children {
 			if child.typ == 'd' {
@@ -392,7 +394,7 @@ func (n *node) createEntry() *ext4img.Entry {
 	return entry
 }
 
-// describeXattrs gives the user's ones as the walker prints them.
+// describeXattrs returns the user xattrs in the same format as printed by e4walk.
 func (n *node) describeXattrs() string {
 	var list []string
 
@@ -411,8 +413,9 @@ func (n *node) describeXattrs() string {
 	return strings.Join(list, ";")
 }
 
-// describeMeta is what a power cut must keep exactly: everything but file contents, times and
-// xattrs (xattr outcomes are settled after a run).
+// describeMeta returns everything that has to be exactly right after a power cut. This leaves out
+// the contents of files, times and xattrs, as the results for the latter are only known after a
+// run.
 func describeMeta(e *ext4img.Entry) string {
 	switch e.Typ {
 	case 'd':

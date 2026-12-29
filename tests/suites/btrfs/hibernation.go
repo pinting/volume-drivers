@@ -28,22 +28,22 @@ func init() {
 	})
 }
 
-// powerOff is a way to turn Windows off with its memory saved, with volumes mounted.
+// powerOff is a way of turning off Windows that saves its memory, while volumes are mounted.
 type powerOff struct {
 	c           *harness.Ctx
 	tag         string
 	command     string
 	fastStartup bool
-	mustResume  bool            // not boot afresh
-	labelled    *harness.Volume // Linux gives it a new label while Windows is off
-	restored    *harness.Volume // it is an older copy of itself after that, whose generation is lower
+	mustResume  bool            // it mustn't be a normal boot
+	labelled    *harness.Volume // volume whose label is changed by Linux while Windows is off
+	restored    *harness.Volume // volume which is replaced by an older copy of itself with a lower generation
 }
 
 func testHibernation(c *harness.Ctx) {
 	c.RequireHibernation()
 
 	labelled := c.NewVolume(harness.VolumeSpec{ID: "b34u", Size: 256 * mib})
-	restored := c.NewVolume(harness.VolumeSpec{ID: "b34n", Size: 256 * mib, NVMe: true}) // (Windows may find USB disks anew)
+	restored := c.NewVolume(harness.VolumeSpec{ID: "b34n", Size: 256 * mib, NVMe: true}) // Windows might detect USB disks again
 
 	for _, p := range []*powerOff{
 		{
@@ -76,15 +76,15 @@ func (p *powerOff) check() {
 	defer os.Remove(older)
 
 	p.c.SetFastStartup(p.fastStartup)
-	p.c.SetHibernation(true) // (with the volumes mounted)
+	p.c.SetHibernation(true) // while the volumes are mounted
 
 	pids := p.keepBusy()
 
-	time.Sleep(10 * time.Second) // (for the writers to be at work)
+	time.Sleep(10 * time.Second) // give the writers some time
 
 	resumed := p.turnOffAndOn(older)
 
-	if resumed && p.mustResume { // (a hybrid shutdown ended them)
+	if resumed && p.mustResume { // a hybrid shutdown has ended them
 		for _, pid := range pids {
 			p.c.Guest.Kill(pid)
 		}
@@ -107,7 +107,8 @@ func (p *powerOff) render(v *harness.Volume, script string) string {
 	return renderPS(script, v.Letter, "t", p.tag)
 }
 
-// keepCopy returns a copy of the volume that is restored later, with a file that Windows deletes afterwards.
+// keepCopy returns a copy of the volume, which gets restored later. It contains a file that Windows
+// deletes afterwards.
 func (p *powerOff) keepCopy() string {
 	v := p.restored
 
@@ -130,8 +131,9 @@ $r = New-Object byte[] 8MB
 [IO.File]::WriteAllText('{{l}}:\kept_{{t}}.txt', 'just before')
 [IO.Directory]::GetFileSystemEntries('{{l}}:\') | Out-Null`
 
-// keepBusy leaves on each volume files that Windows has cached, some of them not written yet, and a program that goes on
-// writing during the transition. It returns the processes.
+// keepBusy creates files on each volume, so that Windows has them in its cache with some of them
+// not written yet, and starts a program that carries on writing during the transition. It returns
+// the PIDs.
 func (p *powerOff) keepBusy() []int {
 	var pids []int
 
@@ -146,8 +148,8 @@ func (p *powerOff) keepBusy() []int {
 	return pids
 }
 
-// turnOffAndOn turns Windows off and on again; meanwhile the volumes change. It says whether Windows resumed; else it
-// booted afresh.
+// turnOffAndOn turns Windows off and on again, and changes the volumes in between. It returns
+// whether Windows resumed rather than booting normally.
 func (p *powerOff) turnOffAndOn(older string) bool {
 	var changeErr error
 
@@ -180,7 +182,7 @@ func (p *powerOff) turnOffAndOn(older string) bool {
 	return resumed
 }
 
-// catchFailure turns a failed check into an error: the machine has to be started again first.
+// catchFailure returns a failed check as an error, as the VM has to be started again first.
 func catchFailure(check func()) (err error) {
 	defer func() {
 		if failure := recover(); failure != nil {
@@ -204,7 +206,7 @@ func (p *powerOff) changeLabel() {
 	p.putBack(p.labelled, img)
 }
 
-// putBack writes a file system over the volume's.
+// putBack overwrites the volume's filesystem with the one in img.
 func (p *powerOff) putBack(v *harness.Volume, img string) {
 	offset, size, err := image.FindMBRPartition(v.Image, 1, v.Spec.DiskSector)
 
@@ -212,7 +214,7 @@ func (p *powerOff) putBack(v *harness.Volume, img string) {
 	p.c.Must(image.CopyRegion(img, 0, v.Image, offset, size, false), "writing the file system of %s", v.Spec.ID)
 }
 
-// checkChanges checks that Windows sees what is on the disks, and not what it had cached.
+// checkChanges checks that Windows sees what's on the disks rather than what it had cached.
 func (p *powerOff) checkChanges() {
 	for _, v := range p.listVolumes() {
 		v.Rediscover()
@@ -232,8 +234,9 @@ func (p *powerOff) checkChanges() {
 
 const writeFileScript = `try { [IO.File]::WriteAllText('{{l}}:\try.txt', 'x'); 'written' } catch { 'refused' }`
 
-// checkReadOnly checks that a volume mounted while hibernation is on can't be written to; mounted again with it off, it
-// can. The volume stays mounted like that.
+// checkReadOnly checks that a volume is read-only if it was mounted while hibernation is enabled,
+// and that it's writable after mounting it again with hibernation disabled. The volume stays
+// mounted.
 func (p *powerOff) checkReadOnly(v *harness.Volume) {
 	try := func() string {
 		return strings.TrimSpace(p.c.RunPS(p.render(v, writeFileScript), 2*time.Minute).Stdout)
@@ -251,6 +254,6 @@ func (p *powerOff) checkReadOnly(v *harness.Volume) {
 	got = try()
 
 	p.c.Expect(got == "written", "B34 %s: writing to %s with hibernation off again: %s", p.tag, v.Spec.ID, got)
-	p.c.SetHibernation(true) // (for the other volume)
+	p.c.SetHibernation(true) // for the other volume
 	p.c.MustRunPS(p.render(v, `1..200 | % { [IO.File]::WriteAllText("{{l}}:\after_{{t}}_$_.txt", "x" * 5000) }`), 2*time.Minute)
 }

@@ -76,7 +76,7 @@ func parseFlags(command string, args []string) config {
 	return cfg
 }
 
-// selection resolves the flags into the (encryption layers x file systems) to test.
+// selection works out which encryption layers and filesystems to test from the flags.
 func (cfg config) selection() (harness.Selection, error) {
 	selected := harness.Selection{
 		Only: splitList(cfg.only),
@@ -109,7 +109,7 @@ func (cfg config) selection() (harness.Selection, error) {
 		selected.FS = append(selected.FS, systems...)
 	}
 
-	// ("all" and a name may both be there)
+	// the list might contain both "all" and a name
 	slices.SortStableFunc(selected.Encs, func(a, b enc.Layer) int { return strings.Compare(a.Name(), b.Name()) })
 	slices.SortStableFunc(selected.FS, func(a, b fs.FileSystem) int { return strings.Compare(a.Name(), b.Name()) })
 
@@ -151,7 +151,7 @@ func splitList(text string) []string {
 	return list
 }
 
-// findRoot returns the repository that the current directory is in.
+// findRoot returns the repository containing the current directory.
 func findRoot() (string, error) {
 	dir, err := os.Getwd()
 

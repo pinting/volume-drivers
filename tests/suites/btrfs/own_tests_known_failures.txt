@@ -1,8 +1,9 @@
-# WinBtrfs' own tests (btrfs/src/tests) that fail on a plain disk in this VM: "suite: test", as B3 logs them.
-# B3 fails on a failing test that isn't here, and logs the ones here that pass. Each group says how far it
-# has been looked at: "not investigated" is not "not a bug".
+# Those of WinBtrfs' own tests (btrfs/src/tests) that fail on a plain disk in this VM, in the form "suite:
+# test" as logged by B3. B3 fails if any other test does, and logs the tests in this list that have passed.
+# Each group says how much we know about it. "Not investigated" doesn't mean that it isn't a bug.
 
-# FileStandardLinkInformation: Windows' I/O manager refuses btrtest's buffer (STATUS_DATATYPE_MISALIGNMENT) before WinBtrfs sees the request
+# FileStandardLinkInformation: Windows' I/O manager refuses the test program's buffer
+# (STATUS_DATATYPE_MISALIGNMENT) before WinBtrfs sees the request
 create: Check standard link information
 delete: Check standard link information
 delete: Check standard link information #2
@@ -42,11 +43,11 @@ links_ex: Check standard link information of file 2
 rename_ex: Check standard link information of file 1
 rename_ex: Check standard link information of file 2
 
-# oplocks: the results change from run to run (the program doesn't wait for its own answers to breaks).
-# F35 compares them with NTFS'.
+# Oplocks. The results are different each time, as the program doesn't wait for its own acknowledgements of
+# breaks. F35 compares them with NTFS.
 oplock*
 
-# open by file ID or object ID: dispositions and errors differ from NTFS; not investigated
+# Opening by file ID or object ID. The dispositions and errors are different from NTFS (not investigated).
 open_id: Check directory entry 1 still there
 open_id: Check directory entry 2 still there
 open_id: Open by ID with FILE_OPEN_IF
@@ -60,10 +61,10 @@ open_id: Try to open invalid ID with FILE_OPEN
 open_id: Try to open orphaned inode by file ID
 open_id: Try to query filename without traverse privilege
 
-# expects ObCaseInsensitive=0; Windows' default is 1 (IfsTest changes it while it runs)
+# Expects ObCaseInsensitive=0, but Windows' default is 1. IfsTest changes this while it's running.
 cs: Open file in normal dir without OBJ_CASE_INSENSITIVE with wrong case
 
-# per-directory case sensitivity: inheritance and the checks NTFS makes; not investigated
+# Case sensitivity per directory. This is about inheritance and the checks done by NTFS (not investigated).
 cs: Check case-sensitive flag inherited
 cs: Check directory entry with wrong case
 cs: Open stream in case-sensitive directory with wrong case
@@ -72,7 +73,7 @@ cs: Try to set case-sensitive flag
 cs: Try to set case-sensitive flag #2
 cs: Try to set case-sensitive flag #3
 
-# reparse points: tags, attributes and errors differ from NTFS; not investigated
+# Reparse points. The tags, attributes and errors are different from NTFS (not investigated).
 reparse: Create reparse point on non-empty directory
 reparse: Delete reparse point #9
 reparse: Query FileAttributeTagInformation #7
@@ -85,8 +86,8 @@ reparse: Try checking FileReparsePointInformation
 reparse: Try deleting reparse point with wrong tag
 reparse: Try to set as mount point #4
 
-# WinBtrfs lets programs without SeCreateSymbolicLinkPrivilege make symlinks, as it always has;
-# NTFS doesn't. The others are on the same files: they expect that there's no reparse point yet, or another one.
+# WinBtrfs has always allowed programs without SeCreateSymbolicLinkPrivilege to create symlinks, unlike NTFS.
+# The other tests use the same files, and expect that there's no reparse point yet or a different one.
 reparse: Try to set as symlink without SeCreateSymbolicLinkPrivilege
 reparse: Delete reparse point #10
 reparse: Delete reparse point #11
@@ -99,11 +100,12 @@ reparse: Set with Microsoft reparse tag #5
 reparse: Set with generic reparse tag #4
 reparse: Set with generic reparse tag #5
 
-# extended attributes: what still differs from NTFS after the EaSize and packing fixes; not investigated
+# Extended attributes. These are the remaining differences from NTFS after EaSize and the packing were fixed
+# (not investigated).
 ea: Open file with FILE_NO_EA_KNOWLEDGE
 ea: Read EAs #2
 
-# alternate data streams: names, sizes and errors differ from NTFS; not investigated
+# Alternate data streams. The names, sizes and errors are different from NTFS (not investigated).
 streams: Check FILE_STANDARD_INFORMATION_EX #10
 streams: Check FILE_STANDARD_INFORMATION_EX #2
 streams: Check FILE_STANDARD_INFORMATION_EX #4
@@ -124,7 +126,7 @@ streams: Rename to stream with unusual name (slash)
 streams: Try to create ::$DATA stream on directory
 streams: Try to create stream with FILE_DIRECTORY_FILE
 
-# other differences from NTFS; not investigated one by one
+# Other differences from NTFS (not investigated individually).
 create: Check FileAllInformation
 create: Check alignment information
 create: Try to check normalized name

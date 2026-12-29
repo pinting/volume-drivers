@@ -31,7 +31,7 @@ var winfspTestsPS string
 //go:embed winfstest.ps1
 var winfstestPS string
 
-// fsxRuns are WinFsp's fsx runs. exfat are other arguments for exFAT.
+// fsxRuns are the fsx runs from WinFsp. exfat contains different arguments for exFAT.
 var fsxRuns = []struct {
 	name  string
 	args  string
@@ -83,7 +83,7 @@ func runWinfstest(c *harness.Ctx, v *harness.Volume) Outcomes {
 	return outcomes
 }
 
-// fsxScript runs one of the fsxRuns, and prints how it ended.
+// fsxScript runs one of the fsxRuns and prints the result.
 const fsxScript = `
 $work = '{{letter}}:\fsx'
 New-Item -ItemType Directory -Force $work | Out-Null
@@ -133,7 +133,7 @@ func testFstests(c *harness.Ctx) {
 		c.Must(c.Guest.PushTree(filepath.Join(root, sub), fstGuest+`\`+sub), "pushing %s", sub)
 	}
 
-	// Configure embeddable Python's ._pth file so it can import winfstest.
+	// Change the ._pth file of the embeddable Python so that it can import winfstest.
 	c.MustRunPS(harness.RenderPS(`
 $pth = Get-ChildItem '{{dir}}\python\python3*._pth' | Select-Object -First 1
 if (-not (Select-String -LiteralPath $pth.FullName -SimpleMatch '{{dir}}\winfstest' -Quiet)) {

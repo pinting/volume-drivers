@@ -55,7 +55,8 @@ func testCorruptImages(c *harness.Ctx) {
 	}
 }
 
-// damage makes a copy of a partition with some bytes changed, most of them where the metadata is.
+// damage returns a copy of a partition with some bytes changed, most of them in areas containing
+// metadata.
 func damage(c *harness.Ctx, random *rand.Rand, whole partition, number int) partition {
 	content, err := os.ReadFile(whole.image)
 
@@ -78,7 +79,8 @@ func damage(c *harness.Ctx, random *rand.Rand, whole partition, number int) part
 	return damaged
 }
 
-// walkDamaged reads all that Windows mounts of the partitions, and returns how many that are.
+// walkDamaged reads everything on the partitions that Windows was able to mount, and returns how
+// many this was.
 func walkDamaged(c *harness.Ctx, id string, damaged []partition) int {
 	disk := wrapGPT(c, id, damaged)
 
@@ -93,7 +95,7 @@ func walkDamaged(c *harness.Ctx, id string, damaged []partition) int {
 
 	for _, volume := range mounted {
 		if letter := volume.Letter(); letter != "" {
-			// Per-file I/O errors are expected; hangs and bugchecks are not.
+			// I/O errors for files are fine, but hangs and bugchecks aren't.
 			c.RunPS(fmt.Sprintf(`cmd /c "%s walk %s:\ > NUL 2> NUL"`, c.Tool("e4diag.exe"), letter), 20*time.Minute)
 		}
 	}

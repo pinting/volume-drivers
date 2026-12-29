@@ -77,7 +77,8 @@ func useFromManyThreads(c *harness.Ctx, device string, round uint64) {
 	c.Expect(code == 0 && strings.Contains(out, "BLKTEST_OK"), "blktest failed:\n%s", report.Tail(out, 2000))
 }
 
-// findKey searches the guest's memory for the key. It returns where it is, or "".
+// findKey searches the guest's memory for the key. It returns the locations, or "" if it's not
+// there.
 func findKey(c *harness.Ctx, key []byte) string {
 	var context []string
 

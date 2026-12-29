@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Whether what a thread has written stays, while others close the file or cut it short.
+// Checks that data written by a thread doesn't get lost while others close or truncate the file.
 
 #include "race.h"
 
 #define END (1 << 20)
-#define WORDS 512 // in a page
+#define WORDS 512 // per page
 
 static wchar_t path[MAX_PATH];
 static volatile LONG written, cut;
@@ -21,7 +21,7 @@ static bool set_size(HANDLE h, uint64_t size) {
     return SetFileInformationByHandle(h, FileEndOfFileInfo, &end, sizeof(end));
 }
 
-// Every thread writes in its own page of the file, and looks for that with another handle.
+// Each thread writes to its own page of the file, and checks this using another handle.
 static DWORD WINAPI write_own_page(void* number) {
     for (uint64_t n = 1; !done && failures < MAX_FAILURES; n++) {
         uint64_t mine = n << 8 | (uintptr_t)number, found = 0;
@@ -49,7 +49,8 @@ static DWORD WINAPI write_own_page(void* number) {
     return 0;
 }
 
-// Writes a page behind the end: afterwards it's all there, or behind the end again.
+// Writes a page beyond the end of the file. After this it's either complete or beyond the end
+// again.
 static void write_behind(HANDLE h, uint64_t n) {
     OVERLAPPED at = { .Offset = END + (DWORD)(n % 64) * 65536 + 65536 };
     uint64_t page[WORDS], found[WORDS];
@@ -76,7 +77,7 @@ static void write_behind(HANDLE h, uint64_t n) {
     }
 }
 
-// One thread writes behind the end, all the others cut the file there.
+// One thread writes beyond the end, while all others truncate the file there.
 static DWORD WINAPI cut_short(void* number) {
     HANDLE h = open_file(GENERIC_READ | GENERIC_WRITE, OPEN_EXISTING);
 

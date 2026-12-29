@@ -13,13 +13,13 @@ import (
 )
 
 const (
-	// bootLimit is how long Windows may take to start (it needs about 12 s).
+	// bootLimit is the maximum time for starting Windows, which usually takes about 12 s.
 	bootLimit = 3 * time.Minute
-	// downLimit is how long it may take to shut down (or to hibernate, or to write a crash dump).
+	// downLimit is the maximum time for shutting down, hibernating or writing a crash dump.
 	downLimit = 4 * time.Minute
 )
 
-// Reboot restarts Windows in an orderly way.
+// Reboot restarts Windows normally.
 func (m *Machine) Reboot() error {
 	if err := m.goDown("/r"); err != nil {
 		return err
@@ -30,7 +30,7 @@ func (m *Machine) Reboot() error {
 	return err
 }
 
-// ShutDown shuts Windows down in an orderly way, and ends QEMU.
+// ShutDown shuts down Windows normally and ends QEMU.
 func (m *Machine) ShutDown() error {
 	if err := m.goDown("/s"); err != nil {
 		return err
@@ -42,18 +42,19 @@ func (m *Machine) ShutDown() error {
 	return err
 }
 
-// Stop ends the VM at once, and throws away what Windows has written.
+// Stop ends the VM immediately, and discards everything written by Windows.
 func (m *Machine) Stop() error {
 	return m.discard()
 }
 
-// Kill is Stop for a process that is about to end: other goroutines may still use the VM.
+// Kill does the same as Stop if the process is about to exit. Other goroutines might still be using
+// the VM.
 func (m *Machine) Kill() error {
 	return errors.Join(killQEMU(m.Dir), os.RemoveAll(m.Dir))
 }
 
-// boot starts QEMU with the test disks plugged in before the firmware runs, as disks that stayed connected are,
-// and waits for Windows. A boot that doesn't get anywhere is tried once more and reported.
+// boot starts QEMU and waits for Windows. The test disks are attached before the firmware runs,
+// like disks that have stayed connected. If booting gets stuck it's tried once more and reported.
 func (m *Machine) boot(disks map[string]*Disk) error {
 	m.stuck.Store(false)
 
@@ -105,8 +106,8 @@ func (m *Machine) start(disks map[string]*Disk) error {
 	return m.QMP("cont", nil, nil)
 }
 
-// restart ends QEMU, runs whileOff, and boots Windows again with those of the test disks that keep accepts (nil: all).
-// It returns the others.
+// restart ends QEMU, calls whileOff, and boots Windows again. It attaches the test disks for which
+// keep returns true, or all of them if it's nil, and returns the others.
 func (m *Machine) restart(keep func(id string) bool, whileOff func()) (map[string]*Disk, error) {
 	m.noteCrash()
 
@@ -131,7 +132,7 @@ func (m *Machine) restart(keep func(id string) bool, whileOff func()) (map[strin
 	return left, m.boot(stay)
 }
 
-// goDown has Windows shut down (how: /s) or restart (/r), up to the point where QEMU stops.
+// goDown makes Windows shut down (how: /s) or restart (/r), and waits until QEMU has paused.
 func (m *Machine) goDown(how string) error {
 	if _, err := m.Guest.Spawn("shutdown.exe " + how + " /t 0 /f"); err != nil {
 		return err
@@ -140,7 +141,7 @@ func (m *Machine) goDown(how string) error {
 	return m.waitDown(downLimit, "a restart or shutdown")
 }
 
-// waitReady waits until Windows has started and the agent says that the tests may begin.
+// waitReady waits until Windows has started and the agent says that it's ready for the tests.
 func (m *Machine) waitReady(limit time.Duration) error {
 	waiting := "the agent"
 	done := wait.Until(limit, 200*time.Millisecond, func() bool {
@@ -162,7 +163,7 @@ func (m *Machine) waitReady(limit time.Duration) error {
 	return m.Up()
 }
 
-// waitDown waits until the guest is off; as is what caused it.
+// waitDown waits until the guest is off. as is what caused this.
 func (m *Machine) waitDown(limit time.Duration, as string) error {
 	if status := m.q.waitStatus(limit, "shutdown"); status != "shutdown" {
 		return fmt.Errorf("Windows didn't go down for %s within %s (QEMU: %s): %s", as, limit, status, m.Diagnose("down"))

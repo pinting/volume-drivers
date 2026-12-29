@@ -19,7 +19,8 @@ func testForced(c *harness.Ctx) {
 	w := c.NewVolume(harness.VolumeSpec{ID: "p9c", Size: 900 * MiB, Cached: true, FUA: true, NVMe: true})
 	c.MustRunPS(`C:\forced\forced.exe `+w.Letter+`:\ prepare`, time.Minute*2)
 	for _, n := range []int{1, 200, 1000, 4000, 12000} {
-		// fragments the file by n writes to random blocks, each committed with some others by a flush at the end
+		// fragments the file using n writes to random blocks, which get committed together with others by
+		// a flush at the end
 		c.RunPS(fmt.Sprintf(`C:\\forced\\forced.exe %s:\\ one 4 0 %d`, w.Letter, n), 5*time.Minute)
 		c.Flush(w.Letter)
 		time.Sleep(4 * time.Second)

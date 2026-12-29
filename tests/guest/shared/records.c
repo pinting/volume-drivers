@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Records of several threads in one file, through all kinds of handles.
+// Records of several threads in the same file, using all types of handles.
 
 #include "shared.h"
 
-#define RECORD 700u // bytes of a cached record
-#define RECORDS 12000u // 8.4 MB of them
-#define VIEW (1u << 20) // what is mapped, and the file's size at first
+#define RECORD 700u // size of a cached record in bytes
+#define RECORDS 12000u // 8.4 MB in total
+#define VIEW (1u << 20) // size of the mapping, and initial size of the file
 #define BLOCK 4096u
 #define BLOCKS_START (16u << 20)
 #define BLOCKS 2000u
@@ -25,7 +25,7 @@ typedef struct {
     bool is_block;
     uint32_t index, size;
     uint64_t offset;
-    uint16_t* version; // what its owner wrote last; 0: nothing yet
+    uint16_t* version; // last version written by its owner, or 0
 } item;
 
 typedef struct {
@@ -33,11 +33,11 @@ typedef struct {
     uint32_t id, threads;
     uint64_t random, operations;
     uint8_t* view;
-    HANDLE handles[3]; // by way
+    HANDLE handles[3]; // one for each way of writing
     char failure[300];
 } worker;
 
-static uint16_t record_versions[RECORDS], block_versions[BLOCKS]; // each has one owner
+static uint16_t record_versions[RECORDS], block_versions[BLOCKS]; // each only gets written by its owner
 static volatile LONG stop;
 
 static item get_item(bool is_block, uint32_t index) {
@@ -50,7 +50,7 @@ static item get_item(bool is_block, uint32_t index) {
 static void make_content(uint8_t* buf, const item* i) {
     head h = { 0x53484152, i->is_block, i->index, *i->version };
 
-    // never written: a hole, or not there at all
+    // never written, so it's either a hole or beyond the end
     if (!h.version) {
         memset(buf, 0, i->size);
 
@@ -96,7 +96,8 @@ static bool read_item(worker* w, HANDLE h, const char* how, const item* i, uint8
     return true;
 }
 
-// Compares what an item reads as now with what its owner wrote last. No handle: through the view.
+// Compares the contents of an item with what its owner wrote last. If there's no handle, uses the
+// view.
 static bool check_item(worker* w, HANDLE h, const char* how, const item* i, uint8_t* buf) {
     const head* found = (const head*)buf;
     uint8_t want[BLOCK];
@@ -145,11 +146,11 @@ static bool write_item(worker* w, way how, const item* i, uint8_t* buf) {
     return false;
 }
 
-// Writes an item of the worker's own, mostly, and reads it back.
+// Usually this writes one of the worker's own items and reads it back.
 static bool do_operation(worker* w, uint8_t* buf) {
     uint32_t dice = next_random(&w->random) % 100;
     bool is_block = dice >= 85;
-    // the file grows as it goes: the later the higher
+    // use higher ones later on, so that the file grows
     uint32_t limit = (uint32_t)min(is_block ? BLOCKS : RECORDS, 1600 + w->operations * w->threads / 16);
     uint32_t index = next_random(&w->random) % (limit / w->threads) * w->threads + w->id;
     item i = get_item(is_block, index);
@@ -202,7 +203,7 @@ static DWORD WINAPI run_worker(void* p) {
     return 0;
 }
 
-// Runs the workers for that long, and returns how many operations they did.
+// Runs the workers for this long, and returns the number of operations.
 static uint64_t run_workers(const wchar_t* path, uint32_t threads, uint32_t seconds, uint64_t seed, uint8_t* view) {
     static worker workers[MAX_THREADS];
     HANDLE handles[MAX_THREADS];
@@ -242,7 +243,7 @@ static uint64_t run_workers(const wchar_t* path, uint32_t threads, uint32_t seco
     return operations;
 }
 
-// Reads everything again, through a new handle.
+// Reads everything again using a new handle.
 static void check_file(const wchar_t* path) {
     HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
     worker w = { .path = path };

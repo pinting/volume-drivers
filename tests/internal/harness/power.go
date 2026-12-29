@@ -9,23 +9,24 @@ import (
 	"time"
 )
 
-// Windows' power settings, for the tests of hibernation and fast startup.
+// Windows' power settings, for testing hibernation and fast startup.
 
 const powerKey = `HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power`
 
-// SetHibernation switches hibernation on or off (off, fast startup is off too).
+// SetHibernation enables or disables hibernation. Disabling it also disables fast startup.
 func (c *Ctx) SetHibernation(on bool) {
 	c.MustRunPS("powercfg /hibernate "+map[bool]string{true: "on", false: "off"}[on], 5*time.Minute)
 }
 
-// SetFastStartup switches fast startup on or off: with it a "shut down" hibernates the kernel.
+// SetFastStartup enables or disables fast startup, which makes shutting down hibernate the kernel.
 func (c *Ctx) SetFastStartup(on bool) {
 	c.MustRunPS(fmt.Sprintf("Set-ItemProperty -LiteralPath '%s' -Name HiberbootEnabled -Type DWord -Value %d",
 		powerKey, map[bool]int{true: 1}[on]), 2*time.Minute)
 }
 
-// RequireHibernation fails the test if the VM offers no hibernation, and puts the power settings back
-// at its end. Hibernation is off afterwards. s3: the VM can sleep (S3) too.
+// RequireHibernation fails the test if the VM doesn't support hibernation. It disables hibernation,
+// and restores the power settings at the end of the test. s3 is whether the VM also supports sleep
+// (S3).
 func (c *Ctx) RequireHibernation() (s3 bool) {
 	fast := strings.TrimSpace(c.RunPS(fmt.Sprintf("(Get-ItemProperty -LiteralPath '%s').HiberbootEnabled", powerKey), 0).Stdout) != "0"
 
@@ -43,7 +44,7 @@ func (c *Ctx) RequireHibernation() (s3 bool) {
 	return strings.Contains(offered, "Standby (S3)")
 }
 
-// ReadBootTime says when Windows booted: the same after it resumed from a hibernation.
+// ReadBootTime returns when Windows was booted. This doesn't change when resuming from hibernation.
 func (c *Ctx) ReadBootTime() string {
 	return strings.TrimSpace(c.RunPS("(Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToString('o')", 0).Stdout)
 }

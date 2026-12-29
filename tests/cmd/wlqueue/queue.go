@@ -17,7 +17,7 @@ import (
 )
 
 type queue struct {
-	root string // of the repository
+	root string // the repository
 	logs string
 }
 
@@ -25,7 +25,7 @@ func (q queue) path(name string) string {
 	return filepath.Join(q.logs, name)
 }
 
-// findProcess returns the process of the running queue, or 0.
+// findProcess returns the PID of the running queue, or 0.
 func (q queue) findProcess() int {
 	file, _ := os.ReadFile(q.path("queue.pid"))
 	pid, _ := strconv.Atoi(strings.TrimSpace(string(file)))
@@ -73,7 +73,7 @@ func (q queue) stop() error {
 		return errors.New("it isn't running")
 	}
 
-	return syscall.Kill(pid, syscall.SIGTERM) // (it ends the running test first)
+	return syscall.Kill(pid, syscall.SIGTERM) // it stops the current test before exiting
 }
 
 func (q queue) logf(format string, args ...any) {
@@ -120,8 +120,8 @@ func (q queue) run() error {
 	}
 }
 
-// runRound runs every part that has not passed yet, and what failed once more at the end. It returns whether all
-// passed.
+// runRound runs all parts that haven't passed yet, and then repeats those that failed. It returns
+// whether everything passed.
 func (q queue) runRound(stop <-chan os.Signal) (bool, error) {
 	for range 2 {
 		if err := q.runWaiting(stop); err != nil {
@@ -134,7 +134,7 @@ func (q queue) runRound(stop <-chan os.Signal) (bool, error) {
 	return next == nil, err
 }
 
-// runWaiting runs every part that has not passed yet once.
+// runWaiting runs each part that hasn't passed yet once.
 func (q queue) runWaiting(stop <-chan os.Signal) error {
 	tried := map[string]bool{}
 
@@ -153,8 +153,8 @@ func (q queue) runWaiting(stop <-chan os.Signal) error {
 	}
 }
 
-// findNext returns the first part that hasn't passed, but for those tried; nil if there is none. (The plan is read
-// each time: somebody may have changed it.)
+// findNext returns the first part that hasn't passed and isn't in tried, or nil if there are none.
+// This reads the plan each time, as it could have been changed.
 func (q queue) findNext(tried map[string]bool) (*part, error) {
 	parts, err := q.readPlan()
 
@@ -171,7 +171,7 @@ func (q queue) findNext(tried map[string]bool) (*part, error) {
 	return nil, nil
 }
 
-// archive moves the logs of a round that is over.
+// archive moves the logs of a finished round.
 func (q queue) archive(dir string) error {
 	parts, err := q.readPlan()
 

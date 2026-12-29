@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Compression into fragmented free space (test B11).
+// Tests compression if the free space is fragmented (test B11).
 
 #include "btrtest.h"
 
@@ -10,15 +10,15 @@
 
 typedef struct {
     const wchar_t* root;
-    bool by_property; // compressed by the zstd property alone, without the flag
-    uint64_t target;  // the size of the file to be compressed
+    bool by_property; // use only the zstd property, without the flag
+    uint64_t target;  // size of the file to compress
     uint8_t* buf;
     uint8_t* read_buf;
     unsigned long files, deleted, writes, failed, bad;
-    DWORD full_error; // that ended the filling
+    DWORD full_error; // the error once the volume was full
 } fragment_test;
 
-// 128 KiB files until the volume is full: every chunk is allocated then.
+// Fills the volume with 128 KiB files, so that all chunks are allocated.
 static void fill_with_pieces(fragment_test* t) {
     wchar_t path[MAX_PATH];
 
@@ -52,7 +52,7 @@ static void fill_with_pieces(fragment_test* t) {
     }
 }
 
-// Every other one goes: the free space is in pieces of 128 KiB.
+// Deletes every other file, so that the free space is in pieces of 128 KiB.
 static void delete_every_other(fragment_test* t) {
     wchar_t path[MAX_PATH];
 
@@ -63,7 +63,7 @@ static void delete_every_other(fragment_test* t) {
             t->deleted++;
     }
 
-    commit(t->root); // (what was freed can be used)
+    commit(t->root); // makes the space that was freed usable
 }
 
 static void compress_folder(fragment_test* t) {
@@ -91,7 +91,8 @@ static void fill_part(fragment_test* t, uint64_t offset) {
     fill_blocks(t->buf, WRITE_SIZE, offset / SECTOR + 1, false);
 
     if (t->by_property && offset == 0)
-        fill_blocks(t->buf, PIECE, 7, true); // an incompressible start (a disk image's header, say)
+        // start with data that can't be compressed, like the header of a disk image
+        fill_blocks(t->buf, PIECE, 7, true);
 }
 
 static void write_parts(fragment_test* t, HANDLE h) {
@@ -144,7 +145,7 @@ int run_fragcomp(int argc, wchar_t** argv) {
     if (!GetDiskFreeSpaceExW(t.root, &available, NULL, NULL))
         die("GetDiskFreeSpaceEx");
 
-    // compressed, it takes an eighth of the free space
+    // compressed, this uses an eighth of the free space
     t.target = (available.QuadPart / 4) & ~(uint64_t)(WRITE_SIZE - 1);
 
     swprintf(path, MAX_PATH, L"%ls\\packed\\big.bin", t.root);
@@ -170,7 +171,7 @@ int run_fragcomp(int argc, wchar_t** argv) {
     if (t.failed || t.bad || t.full_error != ERROR_DISK_FULL)
         return 1;
 
-    // compressed: zstd takes most of it (an uncompressed part is a part that didn't compress)
+    // Most of it has to be compressed with zstd. Any uncompressed part didn't get smaller.
     if (info.disk_size_zstd <= info.disk_size_uncompressed || info.flags & INODE_NOCOMPRESS)
         return 1;
 

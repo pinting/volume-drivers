@@ -15,8 +15,8 @@ import (
 	"volume-drivers.test/internal/common/report"
 )
 
-// debuggerURL is Microsoft's WinDbg package, for the command line debugger in it (and Sysinternals' Handle, which goes
-// with it).
+// debuggerURL is Microsoft's WinDbg package, from which we use the command line debugger. We also
+// use Handle from Sysinternals.
 const debuggerURL = "https://windbg.download.prss.microsoft.com/dbazure/prod/1-2612-1001-0/windbg.msixbundle"
 
 const measureScript = `$os = Get-CimInstance Win32_OperatingSystem
@@ -25,22 +25,23 @@ const measureScript = `$os = Get-CimInstance Win32_OperatingSystem
 "$([int]((Get-Volume C).Size / 1MB - (Get-Volume C).SizeRemaining / 1MB)) MiB on C:"
 Get-ChildItem C:\ -Force -File | ForEach-Object { "$($_.Name) $([int]($_.Length / 1MB)) MiB" }`
 
-// baseBuild has the files that the base image is made of.
+// baseBuild contains the files used for building the base image.
 type baseBuild struct {
 	*Machine
 	iso      string // the Windows 11 DVD
-	agent    string // the built wlagent.exe
+	agent    string // wlagent.exe
 	source   string // vm/image
-	scratch  string // in RAM
-	stick    string // the USB stick with Windows PE
-	applied  string // the disk with nothing but Microsoft's files
-	debugger string // the directory of the debugger
+	scratch  string // directory in RAM
+	stick    string // USB stick with Windows PE
+	applied  string // the disk after applying Windows, with nothing but Microsoft's files
+	debugger string // directory containing the debugger
 }
 
-// BuildBase makes the base image from a Windows 11 DVD image: Windows PE applies it to a disk (vm/image/apply.cmd),
-// Windows starts for the first time and is trimmed (trim.ps1). The disk with nothing but Microsoft's files is kept
-// as <base>.applied until all is done and used if it's there: an interrupted build or changed scripts don't write
-// those gigabytes to the SSD again.
+// BuildBase creates the base image from a Windows 11 DVD image. Windows PE applies this to a disk
+// (vm/image/apply.cmd), and then Windows is started for the first time and trimmed (trim.ps1). The
+// disk with nothing but Microsoft's files is kept as <base>.applied until everything is finished,
+// and used again if it exists. This avoids writing several gigabytes to the SSD again if the build
+// was interrupted or the scripts have changed.
 func (m *Machine) BuildBase(iso, agentExe string) error {
 	scratch := filepath.Join(filepath.Dir(m.Dir), "image")
 	b := &baseBuild{
@@ -69,7 +70,7 @@ func (b *baseBuild) clear() error {
 	return errors.Join(b.discard(), os.RemoveAll(b.scratch), os.RemoveAll(b.layerDir()), os.MkdirAll(b.scratch, 0o755))
 }
 
-// applyWindows has Windows PE copy Windows from the DVD to an empty disk.
+// applyWindows makes Windows PE copy Windows from the DVD to an empty disk.
 func (b *baseBuild) applyWindows() error {
 	if _, err := os.Stat(b.applied); err == nil {
 		return nil
@@ -92,7 +93,7 @@ func (b *baseBuild) applyWindows() error {
 	return nil
 }
 
-// changeWindows has Windows PE edit the Windows that has never run.
+// changeWindows makes Windows PE modify the Windows installation before it has been started.
 func (b *baseBuild) changeWindows() error {
 	report.Logf("image: Windows PE changes Windows")
 
@@ -120,8 +121,8 @@ func (b *baseBuild) startWindows() error {
 	)
 }
 
-// trimWindows removes what the tests don't need. What was removed goes at the next start. The services' settings show
-// only then, too.
+// trimWindows removes what the tests don't need. The files only disappear at the next start, which
+// is also when changes to the services take effect.
 func (b *baseBuild) trimWindows() error {
 	for _, script := range []string{"trim.ps1", "cleanup.ps1"} {
 		report.Logf("image: %s", script)
@@ -164,7 +165,7 @@ func (b *baseBuild) logOutput(script string, timeout time.Duration) error {
 	return err
 }
 
-// save turns the layer that Windows has written to and what is below it into the base image.
+// save merges the layer written by Windows and everything below it into the base image.
 func (b *baseBuild) save() error {
 	if err := b.ShutDown(); err != nil {
 		return err
@@ -187,7 +188,8 @@ func (b *baseBuild) save() error {
 	return nil
 }
 
-// createPE makes a USB stick with the DVD's Windows PE that runs apply.cmd: pe.img in scratch.
+// createPE creates pe.img in scratch, a USB stick with Windows PE from the DVD which runs
+// apply.cmd.
 func (b *baseBuild) createPE() error {
 	report.Logf("image: making a Windows PE of the DVD's")
 
@@ -214,7 +216,7 @@ rm -r "$scratch/pe" "$scratch/add"`
 	return err
 }
 
-// runPE boots Windows PE, whose apply.cmd works on disk.
+// runPE boots Windows PE and runs apply.cmd on disk.
 func (b *baseBuild) runPE(dvd, disk string) error {
 	q, err := startQEMU(b.Dir, hardware{disk: disk, boot: b.stick, cdrom: dvd, memory: b.Memory, cpus: b.CPUs})
 
@@ -242,8 +244,8 @@ func (b *baseBuild) runPE(dvd, disk string) error {
 	return nil
 }
 
-// firstBoot starts a Windows that Setup or servicing still works on: it may restart itself a few times until its
-// user is logged on.
+// firstBoot starts a Windows that's still being set up or serviced. It can restart itself several
+// times before the user is logged on.
 func (b *baseBuild) firstBoot() error {
 	for range 6 {
 		q, err := startQEMU(b.Dir, hardware{disk: b.top(), memory: b.Memory, cpus: b.CPUs})
@@ -270,7 +272,7 @@ func (b *baseBuild) firstBoot() error {
 	return errors.New("the first start of Windows doesn't come to an end")
 }
 
-// fetchDebugger downloads the debugger if it isn't there. Its package has 1.2 GB.
+// fetchDebugger downloads the debugger if necessary. The package is 1.2 GB.
 func (b *baseBuild) fetchDebugger() error {
 	if _, err := os.Stat(filepath.Join(b.debugger, "cdb.exe")); err == nil {
 		return nil

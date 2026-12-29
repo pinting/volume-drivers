@@ -26,13 +26,13 @@ func init() {
 	})
 }
 
-// powerOff is a way to turn Windows off with its memory saved, with volumes mounted.
+// powerOff is a way of turning off Windows that saves its memory, while volumes are mounted.
 type powerOff struct {
 	c           *harness.Ctx
 	tag         string
 	command     string
 	fastStartup bool
-	mustResume  bool // not boot afresh
+	mustResume  bool // it mustn't be a normal boot
 	disks       []*testDisk
 }
 
@@ -71,15 +71,15 @@ func testHibernation(c *harness.Ctx) {
 
 func (p *powerOff) check() {
 	p.c.SetFastStartup(p.fastStartup)
-	p.c.SetHibernation(true) // (with the volumes mounted)
+	p.c.SetHibernation(true) // while the volumes are mounted
 
 	pids := p.keepBusy()
 
-	time.Sleep(10 * time.Second) // (for the storms to blow)
+	time.Sleep(10 * time.Second) // give the writers some time
 
 	resumed := p.turnOffAndOn()
 
-	if resumed && p.mustResume { // (a hybrid shutdown ended them)
+	if resumed && p.mustResume { // a hybrid shutdown has ended them
 		for _, pid := range pids {
 			p.c.Guest.Kill(pid)
 		}
@@ -101,7 +101,7 @@ func (p *powerOff) describe(d *testDisk) string {
 	return p.tag + ": " + d.what
 }
 
-// render is testDisk.render, with {{t}} for the tag.
+// render does the same as testDisk.render, and also replaces {{t}} with the tag.
 func (p *powerOff) render(d *testDisk, script string) string {
 	return harness.RenderPS(script, map[string]string{"l": d.letter, "t": p.tag})
 }
@@ -113,8 +113,9 @@ $r = New-Object byte[] 8MB
 [IO.File]::WriteAllText('{{l}}:\kept_{{t}}.txt', 'just before')
 [IO.Directory]::GetFileSystemEntries('{{l}}:\') | Out-Null`
 
-// keepBusy leaves on each volume a directory and files that Windows has cached, some of them not written back yet, a
-// deleted file that is open, and changes that go on during the transition. It returns the processes that do that.
+// keepBusy prepares each volume with a directory and files that Windows has cached, some of them
+// not written yet, a deleted file that's still open, and changes that carry on during the
+// transition. It returns the PIDs of the programs doing this.
 func (p *powerOff) keepBusy() []int {
 	var pids []int
 
@@ -132,8 +133,9 @@ func (p *powerOff) keepBusy() []int {
 	return pids
 }
 
-// turnOffAndOn turns Windows off and on again; meanwhile another system changes the volumes, which must be clean then.
-// It says whether Windows resumed; else it booted afresh.
+// turnOffAndOn turns Windows off and on again. In between, another system changes the volumes,
+// which have to be clean at that point. It returns whether Windows resumed rather than booting
+// normally.
 func (p *powerOff) turnOffAndOn() bool {
 	var changeErr error
 
@@ -167,7 +169,7 @@ func (p *powerOff) turnOffAndOn() bool {
 	return resumed
 }
 
-// catch turns a failed check into an error: the machine has to be started again first.
+// catch returns a failed check as an error, as the VM has to be started again first.
 func catch(check func()) (err error) {
 	defer func() {
 		if failure := recover(); failure != nil {
@@ -180,8 +182,9 @@ func catch(check func()) (err error) {
 	return nil
 }
 
-// changeOnLinux changes the file system on an unplugged disk the way another system would: with
-// blocks, inodes and directory entries freed and taken that Windows knew otherwise.
+// changeOnLinux changes the filesystem on an unplugged disk like another system would. This
+// includes freeing and allocating blocks, inodes and directory entries, so that they're different
+// from what Windows knew.
 func (p *powerOff) changeOnLinux(disk string) {
 	part := disk + "?offset=1048576"
 	text := p.c.Path("e18_" + p.tag + ".txt")
@@ -205,12 +208,13 @@ write TEXT file.txt
 	os.Remove(script)
 }
 
-// getLinuxText returns the content of the files that changeOnLinux makes.
+// getLinuxText returns the contents of the files created by changeOnLinux.
 func (p *powerOff) getLinuxText() string {
 	return strings.Repeat("linux "+p.tag+"\n", 100000)
 }
 
-// checkLinuxChanges checks that Windows sees what changeOnLinux did, and not what it had cached.
+// checkLinuxChanges checks that Windows sees the changes made by changeOnLinux rather than what it
+// had cached.
 func (p *powerOff) checkLinuxChanges(d *testDisk) {
 	got := p.c.MustRunPS(p.render(d, `
 "$(Test-Path '{{l}}:\old_{{t}}.bin') $((Get-Item '{{l}}:\from_{{t}}.txt').Length) " +
@@ -223,8 +227,9 @@ func (p *powerOff) checkLinuxChanges(d *testDisk) {
 		p.describe(d), report.Head(got, 200), want, report.Tail(ext4fs.ReadLog(p.c.Guest), 2000))
 }
 
-// checkReadOnly checks that a volume mounted while hibernation is on can't be written to; mounted again with it off, it
-// can. The volume stays mounted like that.
+// checkReadOnly checks that a volume is read-only if it was mounted while hibernation is enabled,
+// and that it's writable after mounting it again with hibernation disabled. The volume stays
+// mounted.
 func (p *powerOff) checkReadOnly(d *testDisk) {
 	try := func() string {
 		return strings.TrimSpace(d.runPS(`try { [IO.File]::WriteAllText('{{l}}:\try.txt', 'x'); 'written' } catch { 'refused' }`, 2*time.Minute))
@@ -242,7 +247,7 @@ func (p *powerOff) checkReadOnly(d *testDisk) {
 	got = try()
 
 	p.c.Expect(got == "written", "%s: writing with hibernation off again: %s", p.describe(d), got)
-	p.c.SetHibernation(true) // (for the other volume)
+	p.c.SetHibernation(true) // for the other volume
 	p.c.MustRunPS(p.render(d, `1..200 | % { [IO.File]::WriteAllText("{{l}}:\after_{{t}}_$_.txt", "x" * 5000) }
 Remove-Item -Recurse '{{l}}:\storm_{{t}}'`), 2*time.Minute)
 }

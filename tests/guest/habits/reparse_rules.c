@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Requests for reparse points with something wrong in them: each has its own answer.
+// Invalid requests for reparse points, each of which has its own error.
 
 #include "habits.h"
 
-#define OWN_TAG 0x00001234 // (nobody's: a tag that isn't Microsoft's has a GUID)
+#define OWN_TAG 0x00001234 // unused tag; those that don't belong to Microsoft need a GUID
 #define MS_TAG 0x80001234
 #define MAX_DATA 16384
-#define JUNCTION 26 // the length of write_junction's
+#define JUNCTION 26 // length of the data written by write_junction
 
 #define BAD_SIZE ((NTSTATUS)0xC0000206) // STATUS_INVALID_BUFFER_SIZE
 #define BAD_BUFFER ((NTSTATUS)0xC00000E8) // STATUS_INVALID_USER_BUFFER
@@ -24,17 +24,17 @@ NTSTATUS NTAPI NtSetEaFile(HANDLE, PIO_STATUS_BLOCK, PVOID, ULONG);
 
 typedef struct {
     const wchar_t* name;
-    DWORD code, tag, length; // the length that is in the data
-    DWORD in, out;           // the sizes of the buffers; there's none for 0
+    DWORD code, tag, length; // the length given in the data
+    DWORD in, out;           // sizes of the buffers, with 0 meaning that there isn't one
     NTSTATUS want;
-    DWORD bytes; // how many it returns
+    DWORD bytes; // number of bytes returned
 } wrong_request;
 
 static const DWORD set = FSCTL_SET_REPARSE_POINT, get = FSCTL_GET_REPARSE_POINT, del = FSCTL_DELETE_REPARSE_POINT;
 
-// The data of a junction to C:, for a request that isn't wrong in what it contains.
+// Writes the data for a junction to C:, for requests where the contents are valid.
 static void write_junction(BYTE* data) {
-    const WORD lengths[4] = { 0, 14, 16, 0 }; // where the path and the name for the user are
+    const WORD lengths[4] = { 0, 14, 16, 0 }; // offsets and lengths of the path and of the name to display
 
     memcpy(data, lengths, sizeof(lengths));
     memcpy(data + sizeof(lengths), L"\\??\\C:\\\0", 18);
@@ -69,7 +69,7 @@ static void set_attribute(const wchar_t* name) {
     HANDLE h = open_file(name, FILE_WRITE_EA, SHARE_ALL, OPEN_EXISTING, 0);
     IO_STATUS_BLOCK iosb;
 
-    list[5] = 4; // the lengths of its name and value
+    list[5] = 4; // lengths of its name and value
     list[6] = 1;
     memcpy(list + 8, "NAME\0v", 6);
 
@@ -80,7 +80,7 @@ static void set_attribute(const wchar_t* name) {
 }
 
 void check_wrong_reparse_requests(void) {
-    // (what NTFS of Windows 11 answers)
+    // these are the errors returned by NTFS in Windows 11
     static const wrong_request requests[] = {
         { L"plain", set, OWN_TAG, 8, 32, 8, STATUS_INVALID_PARAMETER, 0 },
         { L"plain", set, OWN_TAG, 8, 0, 0, BAD_SIZE, 0 },

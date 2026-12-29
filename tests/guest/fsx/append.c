@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Many writers at the end of one file.
+// Several writers appending to the same file.
 
 #include "fsx.h"
 
@@ -11,7 +11,7 @@
 
 typedef struct {
     uint32_t magic, thread, number;
-    uint32_t size; // with this header
+    uint32_t size; // including this header
 } record;
 
 typedef struct {
@@ -29,8 +29,8 @@ static uint8_t choose_filling(const record* r) {
     return (uint8_t)(r->thread * 7 + r->number);
 }
 
-// Cached, through a handle that can only append; unbuffered, with "at the end" as the offset (Windows refuses the other
-// on an unbuffered handle, on NTFS too).
+// Cached writers use a handle that can only append. Unbuffered ones pass "at the end" as the
+// offset, as Windows doesn't allow the former for unbuffered handles, including on NTFS.
 static DWORD WINAPI run_writer(void* p) {
     job* j = p;
     bool unbuffered = (j->flags & FILE_FLAG_NO_BUFFERING) != 0;
@@ -101,7 +101,7 @@ static bool is_whole(const record* r, uint64_t room, DWORD flags) {
     return true;
 }
 
-// Every record has to be there, whole and in its thread's order.
+// Checks that all records are complete, and that those of each thread are in order.
 static bool check_records(const uint8_t* data, uint64_t size, uint32_t threads, DWORD flags) {
     uint32_t next[THREADS] = { 0 };
 

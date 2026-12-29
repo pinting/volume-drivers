@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// libFuzzer target for WinExt4's core: the input is the start of a 16 MiB device (zeros after it). It's mounted
-// read-only (with journal replay into memory) and walked: every folder read and every name looked up, files, symbolic
-// links and extended attributes read (with bounded work). For inputs of even length the superblock's checksum is fixed
-// up, so mutations get past it; odd lengths fuzz the checksum check itself.
+// A libFuzzer target for WinExt4's core. The input is the start of a 16 MiB device, and the rest of
+// it is zeroes. This gets mounted read-only, with the journal being replayed in memory. We then
+// read every directory, look up every name, and read files, symbolic links and extended attributes,
+// with a limit on the amount of work. If the length of the input is even we correct the
+// superblock's checksum, so that mutations get past it. If it's odd we don't, which tests the
+// checksum itself.
 
 #include <stdlib.h>
 #include <string.h>
@@ -79,7 +81,7 @@ static void read_link(struct e4_inode* inode) {
 static listing* read_folder(struct e4_inode* folder, uint64_t size) {
     listing* l = calloc(1, sizeof(*l));
 
-    // a big one, maybe inside itself, takes its time
+    // large files can take a long time, and might even contain themselves
     budget -= (int)(size >> 21 < 1000 ? size >> 21 : 1000);
 
     e4_readdir(folder, 0, add_entry, l);

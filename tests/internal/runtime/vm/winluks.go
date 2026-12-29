@@ -11,16 +11,16 @@ import (
 	"time"
 )
 
-// WinluksOpts are options of a winluks.exe run.
+// WinluksOpts contains the options for running winluks.exe.
 type WinluksOpts struct {
-	Passphrase *string           // piped on stdin (one line)
+	Passphrase *string           // passed to stdin as one line
 	Env        map[string]string // environment variables
 	Timeout    time.Duration
 }
 
 var rcLine = regexp.MustCompile(`WINLUKS_RC=(-?\d+)\s*`)
 
-// Winluks runs winluks.exe with args; returns its exit code and output (stdout and stderr).
+// Winluks runs winluks.exe, and returns its exit code and output (stdout and stderr).
 func (g *Guest) Winluks(args string, o WinluksOpts) (int, string, error) {
 	if o.Timeout == 0 {
 		o.Timeout = 10 * time.Minute
@@ -37,7 +37,7 @@ func (g *Guest) Winluks(args string, o WinluksOpts) (int, string, error) {
 	input := ""
 
 	if o.Passphrase != nil {
-		// PowerShell 5.1 pipes to native programs in ASCII unless told otherwise
+		// By default PowerShell 5.1 uses ASCII for piping to programs.
 		b.WriteString("$OutputEncoding = New-Object System.Text.UTF8Encoding $false\n")
 
 		input = Quote(*o.Passphrase) + " | "
@@ -63,7 +63,7 @@ func (g *Guest) Winluks(args string, o WinluksOpts) (int, string, error) {
 
 	out := rcLine.ReplaceAllString(r.Stdout, "")
 
-	if found == nil && strings.TrimSpace(r.Stderr) != "" { // (it didn't start: PowerShell knows why)
+	if found == nil && strings.TrimSpace(r.Stderr) != "" { // it couldn't be started, and PowerShell's error says why
 		out += "\n" + r.Stderr
 	}
 

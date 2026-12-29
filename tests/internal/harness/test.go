@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Package harness runs the integration tests over an orthogonal matrix of
-// encryption/block layers (internal/targets/enc: "none", "luks", ...) and file systems
-// (internal/targets/fs: "none" for raw block tests, "ntfs", "exfat", "ext4", ...).
+// Package harness runs the integration tests for all combinations of encryption layers
+// (internal/targets/enc: "none", "luks", ...) and filesystems (internal/targets/fs: "none" for raw
+// block tests, "ntfs", "exfat", "ext4", ...).
 //
-// Each registered test declares whether it tests a raw block/encryption layer
-// (RawBlock: true, no file system) or a file system on top of a block layer
-// (RawBlock: false), plus optional constraints (OnlyEnc, OnlyFS, Needs).
+// Each test specifies whether it's for a block layer without a filesystem (RawBlock: true), or for
+// a filesystem on top of a block layer (RawBlock: false). It can also have restrictions (OnlyEnc,
+// OnlyFS, Needs).
 package harness
 
 import (
@@ -20,57 +20,64 @@ import (
 	"volume-drivers.test/internal/targets/fs"
 )
 
-// Test is a registered integration test.
+// Test is an integration test.
 type Test struct {
-	ID    string // short stable ID: L1, F12, E3, B9, P1, S1
-	Name  string // short slug: raw-oracle, interop, ext4-automount
+	ID    string // short ID that doesn't change: L1, F12, E3, B9, P1, S1
+	Name  string // short name: raw-oracle, interop, ext4-automount
 	Title string
 	Run   func(c *Ctx)
 
-	// RawBlock marks a pure block/encryption-layer test with NO file system (fs = none).
+	// RawBlock means that the test is for the encryption layer itself, without a filesystem (fs =
+	// none).
 	RawBlock bool
 
-	// OnlyEnc restricts the test to one encryption layer (e.g. "luks" for WinLUKS-specific
-	// lifecycle tests, or "none" for raw partition-layout tests). Empty means any layer.
+	// OnlyEnc restricts the test to one encryption layer, e.g. "luks" for tests of WinLUKS' own
+	// features, or "none" for tests of partition layouts. If it's empty the test works with any layer.
 	OnlyEnc    string
-	OnlyEncWhy string // optional explanation shown when skipped for other encryption layers
+	OnlyEncWhy string // the reason, shown when it's skipped for the other layers (optional)
 
-	// OnlyFS restricts the test to one file system (e.g. "ext4"). Empty means any FS.
+	// OnlyFS restricts the test to one filesystem, e.g. "ext4". If it's empty the test works with any
+	// of them.
 	OnlyFS string
 
-	// Needs checks file system capabilities required by this test; NeedsWhat names them.
+	// Needs returns whether a filesystem has the features needed by this test. NeedsWhat is a
+	// description of these.
 	Needs     func(fs.Caps) bool
 	NeedsWhat string
 
-	// SkipOn returns why the test makes no sense with a file system, encrypted or not ("": it does).
+	// SkipOn returns why the test makes no sense for a filesystem, with or without encryption, or ""
+	// if it does.
 	SkipOn func(fileSystem string, encrypted bool) string
 
-	// Reboots marks tests that restart Windows, cut its power or change it: no other test runs in the same one.
+	// Reboots means that the test restarts Windows, cuts its power or makes changes to it. No other
+	// test gets run in the same Windows.
 	Reboots bool
-	// Desktop marks tests about Windows' desktop: Explorer lets go of a disk only with all of the shell there.
+	// Desktop means that the test needs Windows' desktop. Explorer only closes its handles for a disk
+	// if all of the shell is running.
 	Desktop bool
-	// Memory is the memory the VM needs for the test, in MiB (0: DefaultMemory).
+	// Memory is the amount of memory that the VM needs for this test in MiB, with 0 meaning
+	// DefaultMemory.
 	Memory int
-	// LowResources marks tests that run only in Driver Verifier's fault-injection pass.
+	// LowResources means that the test only gets run while Driver Verifier makes allocations fail.
 	LowResources bool
-	// KeepsNTFS marks tests after which Windows may keep an NTFS volume that WinLUKS has closed (see
-	// enc.ntfsLinger).
+	// KeepsNTFS means that after this test, Windows might still have an NTFS volume that WinLUKS has
+	// closed, see enc.ntfsLinger.
 	KeepsNTFS bool
-	// OwnDriver restricts the test to file systems whose driver is ours (ext4, Btrfs): Driver
-	// Verifier's low-resources simulation fails only our drivers' allocations.
+	// OwnDriver restricts the test to filesystems for which the driver is ours (ext4 and Btrfs), as
+	// Driver Verifier only makes our own drivers' allocations fail.
 	OwnDriver bool
-	// Bench marks benchmarks: they run only when --only names them.
+	// Bench means that this is a benchmark, which only gets run if it's selected with --only.
 	Bench bool
 }
 
-// allowsLayer reports whether the test may run on an encryption layer.
+// allowsLayer returns whether the test can be run on an encryption layer.
 func (t *Test) allowsLayer(layer enc.Layer) bool {
 	return t.OnlyEnc == "" || t.OnlyEnc == layer.Name()
 }
 
 var registry []*Test
 
-// Register adds a test to the global registry (called from suite init functions).
+// Register adds a test. This gets called by the init functions of the suites.
 func Register(t Test) {
 	for _, other := range registry {
 		if other.ID == t.ID || (other.Name == t.Name && other.RawBlock == t.RawBlock && other.OnlyFS == t.OnlyFS) {
@@ -81,8 +88,9 @@ func Register(t Test) {
 	registry = append(registry, &t)
 }
 
-// Tests returns all registered tests in deterministic order: raw block tests first,
-// then generic FS tests, then FS-specific tests, sorted by numeric ID within each group.
+// Tests returns all tests, starting with those for raw block devices, followed by those for all
+// filesystems and those for a specific one. Within each group they're sorted by the number in their
+// ID.
 func Tests() []*Test {
 	return slices.SortedStableFunc(slices.Values(registry), func(a, b *Test) int {
 		return cmp.Or(
@@ -93,7 +101,7 @@ func Tests() []*Test {
 	})
 }
 
-// group is where the test comes in the order of Tests.
+// group returns the position of the test's group in the order used by Tests.
 func (t *Test) group() int {
 	switch {
 	case t.RawBlock:
@@ -105,7 +113,7 @@ func (t *Test) group() int {
 	}
 }
 
-// parseIDNumber is the number in a test ID ("F12": 12).
+// parseIDNumber returns the number in a test's ID, e.g. 12 for "F12".
 func parseIDNumber(id string) int {
 	n, _ := strconv.Atoi(strings.TrimLeft(id, "ABCDEFGHIJKLMNOPQRSTUVWXYZ"))
 

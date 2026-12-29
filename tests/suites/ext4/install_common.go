@@ -14,13 +14,14 @@ import (
 	"volume-drivers.test/internal/harness"
 )
 
-// lockUser is the standard user E19 and E20 try the installed folders as.
+// lockUser is a standard user, as which E19 and E20 try to modify the installed directories.
 const lockUser = "e19user"
 
 //go:embed lock_probe.ps1
 var lockProbeScript string
 
-// runInstaller runs a batch file from the pushed dist folders as administrator, as a user would.
+// runInstaller runs a batch file from the copied dist directories as administrator, like a user
+// would.
 func runInstaller(c *harness.Ctx, path string, args ...string) (int, string) {
 	rc, out := c.Run(fmt.Sprintf(`cmd /c '"%s" %s 2>&1' | Out-String`, path, strings.Join(args, " ")), 10*time.Minute)
 
@@ -29,7 +30,7 @@ func runInstaller(c *harness.Ctx, path string, args ...string) (int, string) {
 	return rc, out
 }
 
-// mustRunInstaller runs one that has to succeed, and returns what it printed.
+// mustRunInstaller does the same and returns the output. The test fails if this isn't successful.
 func mustRunInstaller(c *harness.Ctx, path string, args ...string) string {
 	rc, out := runInstaller(c, path, args...)
 
@@ -38,7 +39,7 @@ func mustRunInstaller(c *harness.Ctx, path string, args ...string) string {
 	return out
 }
 
-// checkInstallerRefuses runs one that has to fail, and say why.
+// checkInstallerRefuses runs a batch file that has to fail, with why in its output.
 func checkInstallerRefuses(c *harness.Ctx, why, path string, args ...string) {
 	rc, out := runInstaller(c, path, args...)
 
@@ -46,8 +47,8 @@ func checkInstallerRefuses(c *harness.Ctx, why, path string, args ...string) {
 		c.Test.ID, path, strings.Join(args, " "), rc, why, out)
 }
 
-// checkMachine waits a little for the machine's state (the Service Control Manager and the task
-// scheduler take their time) to be what it has to be: a line for each item.
+// checkMachine waits for a while for the state of the machine to be as expected, with one line per
+// item. The Service Control Manager and the task scheduler can take some time.
 func checkMachine(c *harness.Ctx, when, script string, want []string) {
 	var got string
 
@@ -60,7 +61,8 @@ func checkMachine(c *harness.Ctx, when, script string, want []string) {
 	c.Expect(ok, "%s %s: the machine's state is\n%s\nexpected\n%s", c.Test.ID, when, got, strings.Join(want, "\n"))
 }
 
-// createLockUser creates lockUser (again) and returns its password; it is removed at the end.
+// createLockUser creates lockUser, replacing any existing one, and returns the password. The user
+// is deleted at the end.
 func createLockUser(c *harness.Ctx) string {
 	password := fmt.Sprintf("E19-%d-x!", c.Seed)
 
@@ -74,8 +76,8 @@ New-LocalUser {{user}} -Password $password -AccountNeverExpires -PasswordNeverEx
 	return password
 }
 
-// probeFolder tries, as lockUser (a standard user), what lock_probe.ps1 says. It returns nothing if the folder is as it
-// should be.
+// probeFolder runs lock_probe.ps1 on a directory as lockUser. It returns "" if there's nothing
+// wrong.
 func probeFolder(c *harness.Ctx, password, dir, exe string) string {
 	return strings.TrimSpace(c.MustRunPS(harness.RenderPS(lockProbeScript, map[string]string{
 		"user":     lockUser,
@@ -85,7 +87,8 @@ func probeFolder(c *harness.Ctx, password, dir, exe string) string {
 	}), 2*time.Minute))
 }
 
-// checkLocked checks that a standard user can't change what elevated programs run from a folder.
+// checkLocked checks that a standard user can't change anything in a directory that's run by
+// elevated programs.
 func checkLocked(c *harness.Ctx, when, password, dir, exe string) {
 	out := probeFolder(c, password, dir, exe)
 
@@ -93,7 +96,8 @@ func checkLocked(c *harness.Ctx, when, password, dir, exe string) {
 		"%s %s: a standard user can change what elevated programs run from %s:\n%s", c.Test.ID, when, dir, out)
 }
 
-// hasFileSystem waits a while for a volume with a file system to be there, and says whether one is.
+// hasFileSystem waits for a while for a volume with this filesystem, and returns whether there is
+// one.
 func hasFileSystem(c *harness.Ctx, name string) bool {
 	const script = `[IO.DriveInfo]::GetDrives() | Where-Object IsReady | ForEach-Object DriveFormat`
 

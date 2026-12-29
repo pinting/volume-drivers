@@ -19,7 +19,7 @@ func init() {
 		ID:   "F29",
 		Name: "everyday-programs",
 		Run:  testEveryday,
-		// (its last step deletes thousands of files)
+		// the last step deletes thousands of files
 		KeepsNTFS: true,
 		Title: "what Windows and its programs do all day: robocopy (a second run copies nothing), tar, ZIP files, saving with ReplaceFile, " +
 			"programs run from the volume, a virtual disk on it, change notifications, the recycle bin, a build's worth of small files",
@@ -48,9 +48,10 @@ func testEveryday(c *harness.Ctx) {
 	}
 }
 
-// CheckNVMeStarts: with the volume's disk gone, the next NVMe disk starts. Windows' virtual disk driver keeps a
-// reference to the device a volume names as its disk; when WinLUKS named the NVMe disk itself, its driver
-// couldn't unload, and no NVMe disk started any more until a restart.
+// CheckNVMeStarts checks that another NVMe disk can be used after removing the one with the volume.
+// Windows' virtual disk driver keeps a reference to the device that a volume names as its disk.
+// When WinLUKS returned the NVMe disk itself, the NVMe driver couldn't be unloaded, and no NVMe
+// disk worked until the next restart.
 func CheckNVMeStarts(c *harness.Ctx) {
 	img := c.Path("next.img")
 

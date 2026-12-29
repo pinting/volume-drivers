@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// FSCTL_GET_RETRIEVAL_POINTERS.
+// Tests FSCTL_GET_RETRIEVAL_POINTERS.
 
 #include "btrtest.h"
 
@@ -19,7 +19,7 @@ static void report(const char* format, ...) {
     problems++;
 }
 
-// The clusters that the file's size needs.
+// Returns the number of clusters needed for the file's size.
 static int64_t count_clusters(HANDLE h, const wchar_t* path) {
     wchar_t root[4] = { path[0], L':', L'\\', 0 };
     DWORD sectors, bytes, free_clusters, clusters;
@@ -34,7 +34,7 @@ static int64_t count_clusters(HANDLE h, const wchar_t* path) {
     return (size.QuadPart + cluster - 1) / cluster;
 }
 
-// Asks for all runs at once: they have to go up, to the end of the file.
+// Gets all runs at once, and checks that they're in order and cover the whole file.
 static void check_all(HANDLE h, int64_t clusters, RETRIEVAL_POINTERS_BUFFER* all, DWORD size) {
     STARTING_VCN_INPUT_BUFFER start = { 0 };
     int64_t vcn;
@@ -64,7 +64,7 @@ static void check_all(HANDLE h, int64_t clusters, RETRIEVAL_POINTERS_BUFFER* all
         report("runs end at VCN %lld, before the end of the file (%lld clusters)", (long long)vcn, (long long)clusters);
 }
 
-// Asks for two runs at a time, from where the last answer ended: they have to be the same.
+// Gets two runs at a time, starting from the end of the previous ones. They have to be the same.
 static void check_two_at_a_time(HANDLE h, const RETRIEVAL_POINTERS_BUFFER* all) {
     uint8_t buf[sizeof(RETRIEVAL_POINTERS_BUFFER) + sizeof(LARGE_INTEGER) * 2];
     RETRIEVAL_POINTERS_BUFFER* two = (RETRIEVAL_POINTERS_BUFFER*)buf;

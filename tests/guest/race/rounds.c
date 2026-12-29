@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Rounds in which all threads make the same call for the same name, at the same moment.
+// Rounds in which all threads make the same call for the same name at the same time.
 
 #include "race.h"
 
@@ -11,10 +11,10 @@ typedef struct {
     const char* what;
     DWORD disposition, share;
     winners win;
-    DWORD error; // what the others get
-    bool exists; // the file is there before
-    bool spelled; // half of them write the name in capitals
-    bool linked; // half of them open another name of the same file
+    DWORD error; // error that the other threads should get
+    bool exists; // whether the file exists before
+    bool spelled; // half of the threads use upper case
+    bool linked; // half of the threads use another name of the same file
     bool stream, directory;
 } kind;
 
@@ -22,7 +22,7 @@ typedef struct {
     int number;
     HANDLE h;
     DWORD error;
-    uint64_t id; // of the file it got
+    uint64_t id; // ID of the file that was opened
     bool created;
 } taker;
 
@@ -34,7 +34,7 @@ static const kind kinds[] = {
     { "stream of a new file", OPEN_ALWAYS, SHARE_ALL, EVERYONE, 0, .stream = true },
     { "new directory", 0, 0, ONE, ERROR_ALREADY_EXISTS, .directory = true },
     { "opened by all", OPEN_EXISTING, SHARE_ALL, EVERYONE, 0, .exists = true },
-    // (a virus scanner may have the file open: then nobody gets it)
+    // a virus scanner might have the file open, in which case nobody gets it
     { "opened alone", OPEN_EXISTING, 0, AT_MOST_ONE, ERROR_SHARING_VIOLATION, .exists = true },
     { "created alone", OPEN_ALWAYS, 0, AT_MOST_ONE, ERROR_SHARING_VIOLATION, .exists = false },
     { "opened alone by two names", OPEN_EXISTING, 0, AT_MOST_ONE, ERROR_SHARING_VIOLATION, .exists = true,
@@ -66,7 +66,7 @@ static bool has_it(const taker* t) {
     return now->directory ? t->created : t->h != INVALID_HANDLE_VALUE;
 }
 
-// Asks which file it is, and writes the thread's own byte.
+// Gets the file's ID, and writes a byte that's different for each thread.
 static void use_file(taker* t) {
     OVERLAPPED at = { .Offset = (DWORD)t->number };
     uint8_t byte = (uint8_t)(t->number + 1);
@@ -78,7 +78,7 @@ static void use_file(taker* t) {
     if (GetFileInformationByHandle(t->h, &info))
         t->id = (uint64_t)info.nFileIndexHigh << 32 | info.nFileIndexLow;
 
-    // (with CREATE_ALWAYS, the next one empties it)
+    // for CREATE_ALWAYS, the next thread truncates it
     if (!WriteFile(t->h, &byte, 1, &size, &at))
         t->error = GetLastError();
     else if (t->error == ERROR_ALREADY_EXISTS)
@@ -115,7 +115,7 @@ static DWORD WINAPI run_taker(void* p) {
 
         take(t);
         EnterSynchronizationBarrier(&opened, 0);
-        // the main thread looks at it
+        // the main thread looks at the results
         EnterSynchronizationBarrier(&closed, 0);
 
         if (t->h != INVALID_HANDLE_VALUE)
@@ -125,7 +125,7 @@ static DWORD WINAPI run_taker(void* p) {
     }
 }
 
-// Counts how often the directory lists the name.
+// Counts how many times the name is listed in the directory.
 static int count_listed(void) {
     wchar_t pattern[MAX_PATH];
     WIN32_FIND_DATAW entry;
@@ -218,7 +218,7 @@ static bool make_file(void) {
     return !now->linked || CreateHardLinkW(link, path, NULL);
 }
 
-// A scanner may have it open for a moment.
+// A virus scanner might have it open for a moment.
 static bool remove_name(const wchar_t* what) {
     for (int i = 0; i < 100; i++) {
         if (now->directory ? RemoveDirectoryW(what) : DeleteFileW(what))
@@ -272,7 +272,7 @@ static void print_rounds(void) {
 
         printf("\n");
 
-        // a scanner is no excuse for every time
+        // a virus scanner can't be responsible every single time
         if (rounds[i] > 20 && by_nobody[i] > rounds[i] / 2)
             fail("%s: hardly anybody gets it", kinds[i].what);
     }

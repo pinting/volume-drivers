@@ -12,13 +12,13 @@ import (
 	"volume-drivers.test/internal/targets/luks"
 )
 
-// cipherSpec is a dm-crypt cipher spec with 64-bit and with 32-bit ("plain") IVs.
+// cipherSpec is a dm-crypt cipher specification, with 64-bit and 32-bit ("plain") IVs.
 type cipherSpec struct {
 	plain64 string
 	plain   string
 }
 
-// specs are the C tests' names of the modes.
+// specs maps the names of modes used by the C tests.
 var specs = map[string]cipherSpec{
 	"xts":         {plain64: "aes-xts-plain64", plain: "aes-xts-plain"},
 	"cbc-plain64": {plain64: "aes-cbc-plain64", plain: "aes-cbc-plain"},
@@ -39,9 +39,10 @@ var vectorKeys = []struct {
 	{mode: "cbc-essiv", size: 32},
 }
 
-// writeVectors writes lines "<mode> <sector_size> <start_iv> <keyhex> <plaintexthex>
-// <ciphertexthex>" for luks_crypto_test: every mode and key size, every sector size, IVs at
-// the edges (0, 2^32-1, 2^32+1, near 2^64: the wrap) and random ones.
+// writeVectors writes the test vectors for luks_crypto_test, as lines "<mode> <sector_size>
+// <start_iv> <keyhex> <plaintexthex> <ciphertexthex>". These cover all modes, key sizes and sector
+// sizes. The IVs are random or edge cases, i.e. 0, 2^32-1, 2^32+1, and close to 2^64 where it wraps
+// around.
 func writeVectors(w io.Writer, seed uint64) error {
 	random := rand.New(rand.NewPCG(seed, 0x9e3779b97f4a7c15))
 
@@ -62,7 +63,7 @@ func writeVector(w io.Writer, random *rand.Rand, mode string, keySize, sector in
 	key := generateBytes(random, keySize)
 
 	if mode == "xts" && bytes.Equal(key[:keySize/2], key[keySize/2:]) {
-		return nil // (not allowed)
+		return nil // this combination isn't allowed
 	}
 
 	plain := generateBytes(random, sector*(1+random.IntN(3)))
@@ -87,7 +88,7 @@ func generateBytes(random *rand.Rand, n int) []byte {
 	return data
 }
 
-// encrypt encrypts sector by sector, the k-th with IV sector start + k*(sector/512).
+// encrypt encrypts the sectors one by one, with sector k using the IV start + k*(sector/512).
 func encrypt(spec string, key, plain []byte, sector int, start uint64) ([]byte, error) {
 	crypter, err := luks.NewSectorCipher(spec, key, sector)
 

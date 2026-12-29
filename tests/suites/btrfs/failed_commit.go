@@ -24,17 +24,18 @@ func init() {
 	})
 }
 
-// failingChange is what is done before a commit that fails. In the scripts {{tool}} is btrtest.exe.
+// failingChange is a change to make before a commit that fails. In the scripts {{tool}} is
+// btrtest.exe.
 type failingChange struct {
 	name   string
-	before string // this is still committed
+	before string // done before the last successful commit
 	script string
 }
 
 var failingChanges = []failingChange{
 	{name: "files"},
 	{
-		// (whose blocks are free from then on)
+		// its blocks are free after this
 		name:   "a deleted subvolume",
 		before: `& {{tool}} subvol {{l}}:\ gone; Copy-Item -Recurse {{l}}:\dir0* {{l}}:\gone`,
 		script: `cmd /c rmdir /s /q {{l}}:\gone`,
@@ -47,7 +48,7 @@ var failingChanges = []failingChange{
 	},
 }
 
-// failedCommits is one volume on which commits fail, and what was on it before.
+// failedCommits is a volume on which commits fail, along with what was on it before.
 type failedCommits struct {
 	c    *harness.Ctx
 	v    *harness.Volume
@@ -101,7 +102,8 @@ func (f *failedCommits) render(script string) string {
 	return renderPS(script, f.v.Letter, "tool", f.c.Tool("btrtest.exe"))
 }
 
-// changeFilesScript does what isn't committed yet: files made all over the volume.
+// changeFilesScript makes changes that haven't been committed yet, by creating files all over the
+// volume.
 const changeFilesScript = `
 $ErrorActionPreference = 'Continue'
 foreach ($i in 0..19) {
@@ -116,7 +118,7 @@ foreach ($k in 0..9) { try { [IO.File]::WriteAllText("{{l}}:\late$k.txt", 'late'
 try { {{flush}}; 'FLUSHED' } catch { "flush: $_" }
 try { [IO.File]::WriteAllText('{{l}}:\after.txt', 'after'); 'WRITTEN' } catch { "after: $_" }`
 
-// failCommit has the disk refuse all writes of the next commit.
+// failCommit makes all writes of the next commit fail.
 func (f *failedCommits) failCommit(change failingChange) {
 	f.c.RunPS(f.render(changeFilesScript), 5*time.Minute)
 	f.v.Cache.RefuseWrites(true)
@@ -137,7 +139,7 @@ $n = (Get-ChildItem {{l}}:\ -Recurse -Force -ErrorAction SilentlyContinue -Error
 $e | Where-Object { "$($_.TargetObject)" -notmatch '\\(new|late|sub|snap|gone)' } |
     ForEach-Object { "LISTERR $($_.TargetObject): $_" }`
 
-// checkFolders: every folder that the last commit has can be listed.
+// checkFolders checks that all directories from the last commit can be listed.
 func (f *failedCommits) checkFolders(what string) {
 	list := f.c.RunPS(f.render(listFoldersScript), 10*time.Minute).Stdout
 

@@ -20,7 +20,8 @@ func init() {
 	})
 }
 
-// mutations are ways to change a volume. The last ones take away what the others need.
+// mutations are different ways of changing a volume. The last ones remove things that are needed by
+// the others.
 var mutations = []struct {
 	name   string
 	script string
@@ -52,7 +53,7 @@ func testReadOnly(c *harness.Ctx) {
 	c.Detach(d.id)
 	checkUnchanged(c, d.path, hash, "E14 read-only")
 
-	// control: on a disk that can be written to, all of them work
+	// Check that all of them do work on a writable disk.
 	d.attach(harness.DiskOpts{})
 	checkMutations(d, "allowed")
 	d.eject()

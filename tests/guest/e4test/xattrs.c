@@ -7,7 +7,7 @@ typedef struct {
     ULONG next;
     UCHAR flags, name_length;
     USHORT value_length;
-    CHAR name[1]; // with a zero, then the value
+    CHAR name[1]; // null-terminated, followed by the value
 } full_ea;
 
 typedef struct {
@@ -16,7 +16,7 @@ typedef struct {
     CHAR name[1];
 } ea_name;
 
-// Without a value (len 0) it's deleted.
+// Sets an attribute, or deletes it if len is 0.
 void set_ea(HANDLE h, const char* name, const void* value, USHORT len) {
     size_t name_length = strlen(name), size = offsetof(full_ea, name) + name_length + 1 + len;
     full_ea* ea = calloc(1, size);
@@ -34,7 +34,7 @@ void set_ea(HANDLE h, const char* name, const void* value, USHORT len) {
     free(ea);
 }
 
-// Fails unless the attribute has that value; len 0: unless there is none.
+// Fails unless the attribute has this value. If len is 0, fails if the attribute exists.
 static void expect_ea(HANDLE h, const char* name, const void* want, USHORT len) {
     size_t name_length = strlen(name), name_size = offsetof(ea_name, name) + name_length + 1;
     size_t size = offsetof(full_ea, name) + name_length + 1 + 65536;
@@ -63,7 +63,7 @@ static void check_large(HANDLE h) {
     free(value);
 }
 
-// What WSL keeps in attributes is the inode's owner and mode.
+// The owner and mode that WSL stores in extended attributes are those of the inode.
 static void check_linux_metadata(HANDLE h) {
     ULONG uid = 1234, gid = 5678, mode = 0100751;
 
@@ -75,7 +75,8 @@ static void check_linux_metadata(HANDLE h) {
     expect_ea(h, "$LXMOD", &mode, sizeof(mode));
 }
 
-// Two files that Linux gave one block of attributes: a change of one's doesn't show in the other.
+// Linux has made two files share a block of attributes. Changing those of one file mustn't affect
+// the other.
 static void check_shared_block(const wchar_t* dir) {
     wchar_t path[PATH_SIZE];
     HANDLE h;

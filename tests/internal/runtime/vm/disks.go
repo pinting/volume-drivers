@@ -17,30 +17,34 @@ import (
 	"volume-drivers.test/internal/runtime/qmp"
 )
 
-// DiskOpts describe how a test disk is plugged in.
+// DiskOpts contains the options for attaching a test disk.
 type DiskOpts struct {
-	Sector    int  // logical sector size (default 512)
-	Phys      int  // physical sector size (default: Sector)
-	Removable bool // USB: the removable-media bit
+	Sector    int  // logical sector size, defaults to 512
+	Phys      int  // physical sector size, defaults to Sector
+	Removable bool // set the removable bit (USB only)
 	ReadOnly  bool // write-protected
-	NVMe      bool // an NVMe disk on a PCIe hotplug port instead of USB storage (Windows doesn't TRIM USB disks)
-	Serial    string
-	Cache     *nbdcache.Server // served through a volatile-cache NBD disk instead of the image file
-	FUA       bool             // with Cache, USB: writes marked FUA stay so. Else QEMU takes the mark away, as a bad disk would
-	NoDiscard bool             // TRIM is accepted but leaves the image's storage allocated (benchmarks)
+	// attach it as an NVMe disk on a PCIe hotplug port rather than as USB storage, for which Windows
+	// doesn't do TRIM
+	NVMe   bool
+	Serial string
+	Cache  *nbdcache.Server // use this NBD server with a volatile cache instead of the image file
+	// With Cache and USB: keep the FUA flag of writes. Otherwise QEMU removes it, which simulates a
+	// bad disk.
+	FUA       bool
+	NoDiscard bool // accept TRIMs but keep the image allocated, for benchmarks
 }
 
-// Disk is a plugged-in test disk.
+// Disk is a test disk that's attached.
 type Disk struct {
 	Image string
 	Opts  DiskOpts
-	port  string // NVMe: its PCIe root port
+	port  string // PCIe root port, for NVMe
 }
 
 var hotplugPorts = []string{"rp1", "rp2"}
 
-// createBlockNode returns the arguments of blockdev-add for test disk id's medium. A flush of the guest's needn't reach
-// the host's disk: only the host's crash would lose it.
+// createBlockNode returns the arguments of blockdev-add for the medium of a test disk. A flush by
+// the guest doesn't have to reach the host's disk, as that only matters if the host crashes.
 func createBlockNode(id, image string, o DiskOpts) qmp.Args {
 	file := map[string]any{"driver": "file", "filename": image, "aio": "threads"}
 
@@ -65,18 +69,18 @@ func createBlockNode(id, image string, o DiskOpts) qmp.Args {
 	}
 }
 
-// device is the QOM path of the device that does test disk id's I/O.
+// device returns the QOM path of the device that does the I/O for a test disk.
 func (d *Disk) device(id string) string {
 	dev := "/machine/peripheral/d" + id
 
 	if !d.Opts.NVMe {
-		dev += "/d" + id + ".0/legacy[0]" // (the SCSI disk that usb-storage makes for itself has no id)
+		dev += "/d" + id + ".0/legacy[0]" // usb-storage creates its SCSI disk without an ID
 	}
 
 	return dev
 }
 
-// findFreePort returns a PCIe hotplug port without a disk, or "".
+// findFreePort returns an unused PCIe hotplug port, or "".
 func (m *Machine) findFreePort() string {
 	var used []string
 
@@ -93,7 +97,7 @@ func (m *Machine) findFreePort() string {
 	return ""
 }
 
-// Attach hot-plugs image as test disk id: USB storage, or NVMe.
+// Attach hot-plugs an image as a USB or NVMe disk.
 func (m *Machine) Attach(id, image string, o DiskOpts) error {
 	if m.disks[id] != nil {
 		return fmt.Errorf("there's a disk %s already", id)
@@ -127,7 +131,7 @@ func (m *Machine) Attach(id, image string, o DiskOpts) error {
 	return nil
 }
 
-// createDevice returns the arguments of device_add for test disk id.
+// createDevice returns the arguments of device_add for a test disk.
 func (d *Disk) createDevice(id string) qmp.Args {
 	args := qmp.Args{
 		"id":                  "d" + id,
@@ -155,8 +159,8 @@ func (d *Disk) createDevice(id string) qmp.Args {
 	return args
 }
 
-// ChangeMedium swaps the medium of test disk id (attached with Removable) for image, as
-// someone does with the card in a card reader: the disk stays, nobody asks the guest.
+// ChangeMedium replaces the medium of a test disk that was attached with Removable, like changing
+// the card in a card reader. The disk itself stays, and the guest doesn't get asked.
 func (m *Machine) ChangeMedium(id, image string) error {
 	d := m.disks[id]
 
@@ -178,7 +182,7 @@ func (m *Machine) ChangeMedium(id, image string) error {
 		{"blockdev-close-tray", qmp.Args{"id": dev}},
 	} {
 		if step.cmd == "blockdev-del" {
-			time.Sleep(2 * time.Second) // nobody changes a card faster
+			time.Sleep(2 * time.Second) // nobody can change a card faster than this
 		}
 
 		if err := m.QMP(step.cmd, step.args, nil); err != nil {
@@ -191,7 +195,8 @@ func (m *Machine) ChangeMedium(id, image string) error {
 	return nil
 }
 
-// SlowWrites limits what the disk writes in a second, as slow USB sticks do; 0: no limit.
+// SlowWrites limits the number of bytes that can be written per second, to simulate a slow USB
+// stick. 0 means no limit.
 func (m *Machine) SlowWrites(id string, bytesPerSecond int64) error {
 	d := m.disks[id]
 
@@ -203,7 +208,7 @@ func (m *Machine) SlowWrites(id string, bytesPerSecond int64) error {
 		"bps": 0, "bps_rd": 0, "bps_wr": bytesPerSecond, "iops": 0, "iops_rd": 0, "iops_wr": 0}, nil)
 }
 
-// GetSerial is the serial number a test disk gets by default.
+// GetSerial returns the default serial number of a test disk.
 func GetSerial(id string) string {
 	s := "WL" + strings.ToUpper(id)
 
@@ -214,7 +219,7 @@ func GetSerial(id string) string {
 	return s
 }
 
-// Detach unplugs test disk id (a surprise removal for the guest) and releases its image.
+// Detach unplugs a test disk and closes its image. For the guest this is a surprise removal.
 func (m *Machine) Detach(id string) error {
 	defer delete(m.disks, id)
 
@@ -241,7 +246,8 @@ func (m *Machine) unplug(id string) error {
 	})
 }
 
-// waitUnplugged waits until the guest has let go of an NVMe disk. Others go at once.
+// waitUnplugged waits until the guest has released an NVMe disk. For others this happens
+// immediately.
 func (m *Machine) waitUnplugged(id string) error {
 	var err error
 
@@ -281,7 +287,7 @@ func (m *Machine) DetachAll() error {
 	return errors.Join(errs...)
 }
 
-// plug attaches disks as they were attached before.
+// plug attaches disks with the same options as before.
 func (m *Machine) plug(disks map[string]*Disk) error {
 	for _, id := range slices.Sorted(maps.Keys(disks)) {
 		if err := m.Attach(id, disks[id].Image, disks[id].Opts); err != nil {
@@ -292,14 +298,14 @@ func (m *Machine) plug(disks map[string]*Disk) error {
 	return nil
 }
 
-// BlockStats are QEMU's I/O counters of a test disk.
+// BlockStats contains QEMU's I/O counters for a test disk.
 type BlockStats struct {
 	FlushOperations int64 `json:"flush_operations"`
 	UnmapOperations int64 `json:"unmap_operations"`
 	WrOperations    int64 `json:"wr_operations"`
 }
 
-// ReadBlockStats returns the I/O counters of test disk id.
+// ReadBlockStats returns the I/O counters for a test disk.
 func (m *Machine) ReadBlockStats(id string) (BlockStats, error) {
 	var devices, nodes []blockStatsEntry
 

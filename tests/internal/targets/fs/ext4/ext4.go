@@ -18,22 +18,21 @@ import (
 	"volume-drivers.test/internal/targets/fs"
 )
 
-// Ext4 is ext4 under WinExt4: made by e2fsprogs' mkfs.ext4 (with files, from a directory:
-// mkfs.ext4 -d), checked by e2fsck -fn and read back by debugfs rdump, all independent of
-// the driver. Windows can't format ext4 or chkdsk it: volumes are always made on the host.
-//
-// Variants share the code and differ in mkfs options (the feature matrix): "ext4" is
-// mkfs.ext4's default, as current distributions make it.
+// Ext4 is ext4 using WinExt4. Volumes are created using mkfs.ext4 from e2fsprogs (with files from a
+// directory, mkfs.ext4 -d), checked using e2fsck -fn and read using debugfs rdump, all of which are
+// independent of the driver. Windows can't format ext4 or run chkdsk on it, so volumes are always
+// created on the host. There are variants with different mkfs options for testing different
+// features. "ext4" uses the defaults of mkfs.ext4, like current distributions.
 type Ext4 struct {
 	name string
-	opts []string // extra mkfs.ext4 options
+	opts []string // additional options for mkfs.ext4
 }
 
 func init() {
 	fs.Register(Ext4{name: "ext4"})
 }
 
-// New returns ext4 that is made with extra mkfs.ext4 options.
+// New returns ext4 with additional options for mkfs.ext4.
 func New(opts ...string) Ext4 {
 	return Ext4{name: "ext4", opts: opts}
 }
@@ -64,17 +63,17 @@ func (Ext4) Caps() fs.Caps {
 	}
 }
 
-// Mkfs makes the file system; files (paths with / for subdirectories) are put in by
-// mkfs.ext4 -d. The block size is at least the sector size.
+// Mkfs creates the filesystem. files are added using mkfs.ext4 -d, with slashes in their names for
+// subdirectories. The block size is at least the sector size.
 func (e Ext4) Mkfs(img string, size int64, label string, sector int, files image.Files) error {
 	if err := image.CreateSparse(img, size); err != nil {
 		return err
 	}
 
-	// nodiscard: mke2fs punches holes in an image file and then counts on them reading
-	// zeros (it leaves the inode tables and the journal unwritten and marks the tables
-	// zeroed), which isn't so once the image is encrypted sparsely (see luks.Container), nor
-	// on a real dm-crypt device
+	// We need nodiscard because mke2fs otherwise punches holes in the image file, and relies on these
+	// being read as zeroes. It leaves the inode tables and the journal unwritten and marks the tables
+	// as zeroed. This isn't true after we've encrypted only the parts with data (see luks.Container),
+	// or on a real dm-crypt device.
 	args := []string{"mkfs.ext4", "-F", "-q", "-L", label, "-E", "root_owner=0:0,nodiscard"}
 
 	if sector > 1024 {
@@ -100,7 +99,7 @@ func (e Ext4) Mkfs(img string, size int64, label string, sector int, files image
 	return err
 }
 
-// Check runs e2fsck -fn (forced, read-only): exit code 0 is a clean file system.
+// Check runs e2fsck -fn (forced and read-only). The exit code is 0 if there are no errors.
 func (Ext4) Check(img string) (bool, string, error) {
 	r, err := hostexec.Run(nil, 0, "e2fsck", "-fn", img)
 
@@ -111,8 +110,8 @@ func (Ext4) Check(img string) (bool, string, error) {
 	return r.Code == 0, r.Output(), nil
 }
 
-// ReadFiles extracts every file with debugfs rdump. Symlinks appear as "symlink:" + their
-// target instead of a hash; lost+found (made by mkfs) is left out.
+// ReadFiles extracts all files using debugfs rdump. For symlinks the result is "symlink:" and the
+// target rather than a hash. lost+found is left out, as it was created by mkfs.
 func (Ext4) ReadFiles(img, work string) (image.Tree, error) {
 	out, err := os.MkdirTemp(work, "ext4x-")
 
@@ -137,7 +136,8 @@ func (Ext4) ReadFiles(img, work string) (image.Tree, error) {
 	return image.ReadTree(out, "lost+found")
 }
 
-// findRdumpProblems returns what debugfs complains about, but for the owners, which it needs root to restore.
+// findRdumpProblems returns the errors printed by debugfs. It ignores those about file owners, as
+// restoring these needs root.
 func findRdumpProblems(out string) []string {
 	var problems []string
 
@@ -152,8 +152,8 @@ func findRdumpProblems(out string) []string {
 
 const superMagic = 0xEF53
 
-// VerifyLayout checks the primary superblock (it must describe the whole volume) and the
-// backup in group 1.
+// VerifyLayout checks the primary superblock, which must be for the whole volume, and the backup in
+// group 1.
 func (Ext4) VerifyLayout(read func(off, n int64) ([]byte, error), size int64, sector int) error {
 	super, err := read(1024, 1024)
 
@@ -170,7 +170,7 @@ func (Ext4) VerifyLayout(read func(off, n int64) ([]byte, error), size int64, se
 	blockSize := int64(1024) << le.Uint32(super[24:])
 	blocks := int64(le.Uint32(super[4:]))
 	perGroup := int64(le.Uint32(super[32:]))
-	backup := int64(le.Uint32(super[20:])) + perGroup // s_first_data_block: 1 with 1 KiB blocks
+	backup := int64(le.Uint32(super[20:])) + perGroup // s_first_data_block, which is 1 if the block size is 1 KiB
 
 	if le.Uint32(super[96:])&0x80 != 0 { // INCOMPAT_64BIT
 		blocks |= int64(le.Uint32(super[0x150:])) << 32
@@ -181,7 +181,7 @@ func (Ext4) VerifyLayout(read func(off, n int64) ([]byte, error), size int64, se
 	}
 
 	if blocks <= backup {
-		return nil // one group only
+		return nil // there's only one group
 	}
 
 	copied, err := read(backup*blockSize, 1024)

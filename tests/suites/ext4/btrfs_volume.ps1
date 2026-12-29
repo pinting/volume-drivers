@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # Copyright (C) 2026 Dénes Tornyi
 
-# E20: makes a volume with mkbtrfs.exe on a new disk, and prints the owner and the mode of a new file and a new folder.
+# E20: creates a volume on a new disk using mkbtrfs.exe, and prints the owner and mode of a new file and a new
+# directory.
 $ErrorActionPreference = 'Stop'
 
 Add-Type -TypeDefinition @'
@@ -24,7 +25,7 @@ public static class Linux {
     static extern SafeFileHandle CreateFileW(string name, uint access, int share, IntPtr security, int disposition,
         int flags, IntPtr template);
 
-    // Returns "UID GID MODE" of a file or folder, or the status with which asking for them failed.
+    // Returns "UID GID MODE" of a file or directory, or the status if the query failed.
     public static string GetOwner(string name) {
         uint[] info = new uint[StatLxSize / 4];
 

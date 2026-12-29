@@ -21,8 +21,8 @@ func init() {
 	})
 }
 
-// emptyFullScript makes small files, whose data is kept with the metadata, on a full volume, and deletes all but
-// kept.bin.
+// emptyFullScript creates small files on a full volume, with their data stored inline in the
+// metadata, and then deletes everything except for kept.bin.
 const emptyFullScript = `
 $n = 0
 New-Item -ItemType Directory -Force '{{l}}:\small' | Out-Null

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Bounds, alignment, odd buffers and big transfers.
+// Tests the limits of the device, alignment, unusual buffers and large transfers.
 
 #include "blktest.h"
 
@@ -64,7 +64,7 @@ static void check_bounds(uint8_t* data) {
     expect("read 1 MiB at 0", false, 0, MIB, data, true);
 }
 
-// Returns whether a request with an odd buffer was refused, which is all right.
+// Returns whether a request with an unaligned buffer has been refused, which is allowed.
 static bool is_refused(const char* what, DWORD shift, DWORD error) {
     if (error != ERROR_INVALID_PARAMETER && error != ERROR_NOACCESS) {
         report_wrong(what, shift, "failed", error);
@@ -103,7 +103,7 @@ static bool is_filled(const uint8_t* from, const uint8_t* to) {
     return true;
 }
 
-// Reads into an odd buffer in area; the bytes around it must stay untouched.
+// Reads into an unaligned buffer within area, and checks that the bytes around it haven't changed.
 static void read_odd(uint64_t offset, uint8_t* area, uint8_t* odd, uint8_t* aligned, DWORD size, DWORD shift) {
     const char* what = "read into a buffer off alignment";
     DWORD error;
@@ -128,12 +128,13 @@ static void read_odd(uint64_t offset, uint8_t* area, uint8_t* odd, uint8_t* alig
         printf("%s (%lu): exact\n", what, shift);
 }
 
-// Requests whose buffer isn't aligned. The I/O manager refuses them if the device's alignment requirement says so; if
-// one goes through, the data must be exact: the driver mustn't assume aligned or page-contained buffers when it
-// encrypts out of them or decrypts into them.
+// Sends requests with unaligned buffers. The I/O manager refuses these if the device has an
+// alignment requirement. If a request gets through, the data has to be correct, i.e. the driver
+// can't assume that buffers are aligned or within one page when encrypting or decrypting.
 static void check_odd_buffers(void) {
-    static const DWORD shifts[] = { 1, 3, 8, 16, 511 }; // bytes past a page boundary
-    const DWORD size = 3 * device.sector_size + (device.sector_size >= PAGE ? 0 : 2 * PAGE); // spans pages either way
+    static const DWORD shifts[] = { 1, 3, 8, 16, 511 }; // offsets from the start of a page
+    // always crosses a page boundary
+    const DWORD size = 3 * device.sector_size + (device.sector_size >= PAGE ? 0 : 2 * PAGE);
     const uint64_t offset = 8 * (uint64_t)device.sector_size;
     uint8_t* area = allocate(3 * MIB);
     uint8_t* saved = area + MIB;
@@ -171,7 +172,7 @@ static void compare_big(const uint8_t* written, const uint8_t* read, DWORD size,
         printf("%lu MiB transfer at %llu (not aligned to it): exact\n", size / MIB, offset);
 }
 
-// One transfer, more than any lower disk takes in one request: the driver splits it.
+// Does a single transfer that is too large for any lower disk, so the driver has to split it.
 static void check_big_transfer(DWORD size) {
     const uint64_t middle = device.size / 2 / device.sector_size * device.sector_size;
     const uint64_t offset = device.size >= 4 * (uint64_t)size ? middle - device.sector_size : 0;

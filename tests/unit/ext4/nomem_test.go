@@ -14,13 +14,13 @@ import (
 	"testing"
 )
 
-// Allocation failures: the model's random scripts run as "try" lines while one allocation in
-// 8 to 64 fails, as the driver's do under Driver Verifier's low-resources simulation, and the
-// disk is pulled at the end (a commit, then nothing more). An operation that fails may fail
-// anywhere inside its transaction, and what it changed before the failure is committed with
-// the rest: so it must leave nothing a crash could turn into damage. The core's read-write
-// mount (journal replayed, orphans finished) must leave an image e2fsck -fn finds clean, and
-// so must a clean unmount when the disk isn't pulled.
+// TestNoMem makes memory allocations fail. It runs the model's random scripts as try lines, with
+// one in 8 to 64 allocations failing, like for the driver when Driver Verifier simulates low
+// resources. At the end the disk is unplugged, i.e. there's a commit and nothing after that. An
+// operation can fail anywhere within its transaction, and what it has changed up to then still gets
+// committed. So it mustn't leave behind anything that a crash could turn into corruption. After the
+// core has mounted the image read-write, replaying the journal and removing orphans, e2fsck -fn
+// must find no errors. The same goes for a normal unmount if the disk isn't unplugged.
 
 func TestNoMem(t *testing.T) {
 	requireMemory(t)
@@ -46,14 +46,14 @@ func TestNoMem(t *testing.T) {
 	}
 }
 
-// noMemTest is an image, which each round copies, and the model of what is on it.
+// noMemTest contains an image, which is copied for each round, and the model of what's on it.
 type noMemTest struct {
 	walker, work, base string
 	model              *model
 	seed               int64
 }
 
-// createScript makes one of random operations, any of which may fail.
+// createScript returns a script of random operations, all of which are allowed to fail.
 func (n *noMemTest) createScript(rm *model, every int, pull bool) []string {
 	sc := []string{fmt.Sprintf("nomem %d %d", every, rm.random.Uint32())}
 	var tries []tryOp
@@ -63,7 +63,7 @@ func (n *noMemTest) createScript(rm *model, every int, pull bool) []string {
 
 		rm.generate(&sc, &tries, "w")
 
-		// every line may fail: the errors the model expects become try lines too
+		// Any line can fail, so also change those with errors that the model expects to try lines.
 		kept := sc[:before]
 
 		for _, l := range sc[before:] {
@@ -82,7 +82,8 @@ func (n *noMemTest) createScript(rm *model, every int, pull bool) []string {
 	}
 
 	if pull {
-		// the last commit, as the driver's timer or a flush makes one, then the disk is gone
+		// Do a last commit, as the driver does because of its timer or a flush, after which the disk is
+		// gone.
 		return append(sc, "try commit", "crash")
 	}
 
@@ -127,7 +128,7 @@ func (n *noMemTest) checkRound(t *testing.T, round int) {
 	}
 }
 
-// logFailures says how many lines of a script failed, and when the volume turned read-only.
+// logFailures logs how many lines of a script have failed, and when the volume became read-only.
 func logFailures(t *testing.T, what, out string) {
 	t.Helper()
 

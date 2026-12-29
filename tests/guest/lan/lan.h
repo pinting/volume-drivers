@@ -14,7 +14,7 @@
 
 #define SHARE_ALL (FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
 
-// The two ways to the folder: 0 is the local one, 1 the share's.
+// The two paths to the directory: 0 is the local one and 1 that of the share.
 extern const wchar_t* dirs[2];
 extern const char* const sides[2];
 

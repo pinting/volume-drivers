@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// The walk through all files. Each folder is read twice, at once and one entry per call, and every entry is looked up
-// by name: all three must agree.
+// Walks through all files. Each directory is read twice, once in a single call and once with one
+// entry per call, and each entry is looked up by name. The results of all three have to be the
+// same.
 
 #define _GNU_SOURCE
 #include <stdlib.h>
@@ -40,7 +41,7 @@ void print_manifest(void) {
     if (line_count)
         qsort(lines, line_count, sizeof(*lines), compare_lines);
 
-    // (without the leading /)
+    // skip the leading /
     for (size_t i = 0; i < line_count; i++)
         printf("%s\n", lines[i].text + 1);
 }
@@ -211,7 +212,7 @@ static void look_up_entry(struct e4_inode* folder, const char* path, const entry
         fail("%s/%s: lookup gives %u (%s), readdir %u", path, e->name, err ? 0 : ino, e4_strerror(err), e->ino);
 }
 
-// Checks . or .. and returns whether the entry was that one.
+// Checks the entries for . and .., and returns whether this was one of them.
 static bool check_dots(const entry* e, const char* path, const char* name, uint32_t ino) {
     if (strcmp(e->name, name))
         return false;

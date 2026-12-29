@@ -11,7 +11,7 @@ import (
 	"sync"
 )
 
-// Options controls sim_c execution, filtering, CSV output, and report verbosity.
+// Options contains the options for sim_c, filtering, the CSV file and the output.
 type Options struct {
 	SimCPath         string
 	MinTokens        int
@@ -29,7 +29,7 @@ type Options struct {
 	Jobs             int
 }
 
-// Match represents one verified code similarity between a target file and a reference file.
+// Match is a verified similarity between a target file and a reference file.
 type Match struct {
 	SimilarityHash string
 	TPath          string
@@ -43,7 +43,7 @@ type Match struct {
 	Compat         CompatKind
 }
 
-// AuditPair represents a directed (Target <- Ref) project comparison to execute.
+// AuditPair is a pair of projects to be compared (Target <- Ref).
 type AuditPair struct {
 	Target        *Project
 	Ref           *Project
@@ -51,8 +51,8 @@ type AuditPair struct {
 	FileLevelOnly bool
 }
 
-// SkippedPair records a directed project pair skipped because ref -> target is compatible
-// (weaker/equal license to stronger license) or excluded by documented provenance.
+// SkippedPair is a pair of projects that wasn't compared, either because copying from ref to target
+// is allowed or because of its git history.
 type SkippedPair struct {
 	Target     *Project
 	Ref        *Project
@@ -60,17 +60,17 @@ type SkippedPair struct {
 	Reason     string
 }
 
-// PairReport holds all findings for one executed AuditPair.
+// PairReport contains the matches for a pair.
 type PairReport struct {
 	Pair       AuditPair
 	Matches    []Match
 	PercentOut string
 }
 
-// BuildAuditPairs selects directed (Target <- Ref) pairs where incorporating Ref into
-// Target goes from a stronger or incompatible license to a weaker or incompatible one,
-// either at the project level or between individual files' SPDX headers.
-// Self-pairs are omitted; provenance-exempt and fully compatible pairs are returned in skipped.
+// BuildAuditPairs returns the pairs (Target <- Ref) for which copying from Ref to Target would be a
+// problem, because its license is stronger or incompatible. This can be because of the projects'
+// licenses or those of individual files. It leaves out comparing a project with itself, and returns
+// the pairs with a compatible license or an exception in skipped.
 func BuildAuditPairs(targets, refs []*Project, pairExceptions []PairException) (pairs []AuditPair, skipped []SkippedPair) {
 	for _, tgt := range targets {
 		for _, ref := range refs {
@@ -115,10 +115,9 @@ func BuildAuditPairs(targets, refs []*Project, pairExceptions []PairException) (
 	return pairs, skipped
 }
 
-// filterConflictingFiles returns the subsets of target and reference files whose
-// effective file-level SPDX licenses require auditing even when project-level licenses
-// are compatible (e.g., GPL-2.0-or-later files inside a GPL-2.0-only target checked
-// against a GPL-2.0-only reference).
+// filterConflictingFiles returns those files that need to be compared because of their own
+// licenses, even though those of the projects are compatible. An example of this are
+// GPL-2.0-or-later files in a GPL-2.0-only project, when compared with one that's GPL-2.0-only.
 func filterConflictingFiles(tgt, ref *Project) (tgtFiles, refFiles []SourceFile) {
 	refLics := make(map[LicenseKind]bool)
 	for _, rf := range ref.Files {
@@ -160,8 +159,8 @@ func filterConflictingFiles(tgt, ref *Project) (tgtFiles, refFiles []SourceFile)
 	return tgtFiles, refFiles
 }
 
-// RunAudit executes all audit pairs concurrently (bounded by opt.Jobs) and returns
-// their reports in input order.
+// RunAudit compares all pairs, up to opt.Jobs at the same time, and returns the reports in the same
+// order as the pairs.
 func RunAudit(opt Options, pairs []AuditPair) ([]PairReport, error) {
 	reports := make([]PairReport, len(pairs))
 	errs := make([]error, len(pairs))
@@ -443,8 +442,8 @@ func parseLineRange(s string) (a, b int, ok bool) {
 	return a, b, true
 }
 
-// dedupMatches removes matches whose line spans are fully subsumed by a wider match
-// between the same pair of files.
+// dedupMatches removes matches that are completely contained in another match between the same two
+// files.
 func dedupMatches(in []Match) []Match {
 	sorted := make([]Match, len(in))
 	copy(sorted, in)
@@ -500,7 +499,7 @@ func sortMatches(matches []Match) {
 	})
 }
 
-// RunSimCPercent runs sim_c -p for a file-level percentage similarity summary (>=5%).
+// RunSimCPercent runs sim_c -p, which prints how similar each file is in percent (from 5%).
 func RunSimCPercent(opt Options, tgt, ref *Project) string {
 	smallTgt, _ := splitBySize(tgt.Files, LargeFileBytes)
 	smallRef, _ := splitBySize(ref.Files, LargeFileBytes)

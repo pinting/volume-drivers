@@ -40,8 +40,8 @@ func copyFile(t *testing.T, src, dst string) {
 	runCommand(t, "cp", "--sparse=always", src, dst)
 }
 
-// requireMemory skips a test that writes tens of gigabytes of images, unless they are in memory (the host's, or the
-// graphics card's) and not on an SSD.
+// requireMemory skips a test that writes tens of gigabytes to images, unless these are in memory
+// (the host's or the graphics card's) rather than on an SSD.
 func requireMemory(t *testing.T) {
 	t.Helper()
 
@@ -74,7 +74,7 @@ func crcOf(b []byte) string {
 	return ext4img.ComputeCRC(b)
 }
 
-// runWalker runs e4walk, and returns its output, its errors and its exit code.
+// runWalker runs e4walk, and returns its output, its errors and the exit code.
 func runWalker(walker string, env []string, args ...string) (string, string, int) {
 	var stdout, stderr strings.Builder
 
@@ -90,7 +90,7 @@ func runWalker(walker string, env []string, args ...string) (string, string, int
 	return stdout.String(), stderr.String(), cmd.ProcessState.ExitCode()
 }
 
-// writeScript puts the entries of a script into a file, and returns its path.
+// writeScript writes the entries of a script to a file and returns the path.
 func writeScript(t *testing.T, path string, entries ...string) string {
 	t.Helper()
 	writeFile(t, path, []byte(strings.Join(entries, "\n")+"\n"))
@@ -98,14 +98,15 @@ func writeScript(t *testing.T, path string, entries ...string) string {
 	return path
 }
 
-// runEntries has the core run a script on an image, where nothing may fail.
+// runEntries runs a script on an image using the core. Nothing in it is allowed to fail.
 func runEntries(t *testing.T, walker, img string, entries ...string) string {
 	t.Helper()
 
 	return runScript(t, walker, img, strings.Join(entries, "\n")+"\n")
 }
 
-// listFillEntries gives the entries that allocate all of a volume to a file, in pieces of falling sizes.
+// listFillEntries returns entries that allocate the whole volume to a file, using smaller and
+// smaller pieces.
 func listFillEntries(largest, smallest int) []string {
 	var entries []string
 
@@ -121,7 +122,7 @@ func listFillEntries(largest, smallest int) []string {
 	return entries
 }
 
-// createImage makes a volume with mkfs.ext4.
+// createImage creates a volume using mkfs.ext4.
 func createImage(t *testing.T, size string, options ...string) string {
 	t.Helper()
 
@@ -132,14 +133,14 @@ func createImage(t *testing.T, size string, options ...string) string {
 	return img
 }
 
-// showInode returns what debugfs shows of a file.
+// showInode returns debugfs's description of a file.
 func showInode(t *testing.T, img, path string) string {
 	t.Helper()
 
 	return runCommand(t, "debugfs", "-R", "stat "+path, img)
 }
 
-// writeAt changes a few bytes of an image.
+// writeAt changes several bytes in an image.
 func writeAt(t *testing.T, img string, offset int64, data []byte) {
 	t.Helper()
 

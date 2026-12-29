@@ -26,7 +26,7 @@ func init() {
 	})
 }
 
-// faults collects what the guest tool finds wrong.
+// faults collects the problems found by the guest tool.
 type faults struct {
 	c    *harness.Ctx
 	list []string
@@ -65,18 +65,18 @@ func checkOddRequests(c *harness.Ctx, f *faults) {
 	f.try("streams", v.Letter)
 	v.Remount()
 	f.try("streamsagain", v.Letter)
-	runTool(c, "compress", v.Path("plain.bin")) // sets the flags; the data still has no checksums
+	runTool(c, "compress", v.Path("plain.bin")) // sets the flags, but the existing data still has no checksums
 	runTool(c, "compress", v.Path("other.bin"))
 	v.Eject()
 
-	ok, out := v.HostCheckResult() // (it goes through the data, too)
+	ok, out := v.HostCheckResult() // this checks the data as well
 
 	if !ok {
 		f.list = append(f.list, "the host's check: "+out)
 	}
 }
 
-// checkDiskUsage makes chunks over two disks, then one over three.
+// checkDiskUsage creates chunks on two disks, and then one on three disks.
 func checkDiskUsage(c *harness.Ctx, f *faults) {
 	a := newArray(c, "b27r", "raid0", 2)
 
@@ -102,8 +102,8 @@ for ($i = 0; $i -lt 30 -and -not $there; $i++) {
 }
 if ($there) { 'BACK' } else { "not there: $why" }`
 
-// restartArrayDisk does what Windows does by itself, too, when it first sees a disk after a boot: it goes, and comes
-// back at once.
+// restartArrayDisk removes a disk and brings it back immediately. Windows also does this by itself
+// when it first sees a disk after booting.
 func restartArrayDisk(c *harness.Ctx, a *array) {
 	out := joinLines(c.RunPS(renderPS(restartDiskScript, a.letter), 5*time.Minute).Stdout)
 
@@ -111,7 +111,7 @@ func restartArrayDisk(c *harness.Ctx, a *array) {
 	c.Expect(strings.Contains(out, "BACK"), "B27: the array after one of its disks was restarted: %s", out)
 }
 
-// fillFile writes a file of so many MiB, the same one again and again.
+// fillFile writes a file of this size in MiB, always with the same data.
 func fillFile(c *harness.Ctx, letter, name string, size int) {
 	c.MustRunPS(renderPS(`$b = New-Object byte[] 1MB
 (New-Object Random 1).NextBytes($b)

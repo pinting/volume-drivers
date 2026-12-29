@@ -19,21 +19,23 @@ import (
 	"volume-drivers.test/internal/common/report"
 )
 
-// The system disk is a stack of images. At the bottom is the base, a Windows without any of our drivers
-// (vm/windows11.qcow2, made by "wlvm image"): the only one on an SSD, and never written to. Above it are
-// layers, copy-on-write images in RAM: each adds something (the drivers, Driver Verifier's settings), is made once
-// by booting Windows on the ones below, and doesn't change after that. On top is the layer that the running
-// Windows writes to. It is thrown away when a test may have left something behind, so there is nothing to
-// uninstall, clean up or repair.
+// The system disk is a stack of images. At the bottom there's the base, which is Windows without
+// any of our drivers (vm/windows11.qcow2, created by "wlvm image"). It's the only one on an SSD,
+// and never gets written to. Above this are the layers, which are copy-on-write images in RAM. Each
+// adds something, such as the drivers or the settings for Driver Verifier. It's created once by
+// booting Windows on the layers below, and doesn't change after that. At the top is the layer for
+// the changes made by the running Windows. This is discarded if a test might have left something
+// behind, so there's never any need to uninstall, clean up or repair anything.
 
-// Layer is something added to Windows.
+// Layer is something that gets added to Windows.
 type Layer struct {
 	Name string
-	Key  string // changes when what Make does would
+	Key  string // has to be different if Make would do something else
 	Make func(m *Machine) error
 }
 
-// layerFile is the image of the last of layers. Its name has those below it in front (removeLayer).
+// layerFile returns the path of the last layer's image. Its name starts with those of the layers
+// below, which is used by removeLayer.
 func (m *Machine) layerFile(layers []Layer) string {
 	if len(layers) == 0 {
 		return m.Base
@@ -58,8 +60,9 @@ func (m *Machine) layerFile(layers []Layer) string {
 
 const layerSuffix = ".qcow2"
 
-// removeLayer removes a layer with all that were made on it. They have only what differs from this very image: on
-// another one, also if it was made in the same way, Windows would find a damaged disk.
+// removeLayer deletes a layer and all layers based on it. These only contain the differences from
+// this specific image. If they were used with another one Windows would see a damaged disk, even if
+// it had been created in the same way.
 func (m *Machine) removeLayer(file string) {
 	above := strings.TrimSuffix(file, layerSuffix) + "+"
 
@@ -78,17 +81,17 @@ func (m *Machine) top() string {
 	return filepath.Join(m.Dir, "top.qcow2")
 }
 
-// createTop puts a new, empty layer on top.
+// createTop adds a new empty layer at the top.
 func (m *Machine) createTop(below string) error {
 	_ = os.Remove(m.top())
 	_ = os.Remove(filepath.Join(m.Dir, "firmware.fd"))
-	// (small clusters: a changed 4 KiB block takes 32 KiB of RAM)
+	// use small clusters, so that changing a 4 KiB block only takes up 32 KiB of RAM
 	_, err := hostexec.Must(nil, "qemu-img", "create", "-q", "-f", "qcow2", "-o", "cluster_size=32k,lazy_refcounts=off", "-b", below, "-F", "qcow2", m.top())
 
 	return err
 }
 
-// Use makes the layers that aren't there yet, and boots Windows on them with a new one on top.
+// Use creates the layers that don't exist yet, and boots Windows on them with a new one on top.
 func (m *Machine) Use(layers ...Layer) error {
 	if _, err := os.Stat(m.Base); err != nil {
 		return fmt.Errorf("the VM's base image is missing (make setup): %w", err)
@@ -114,12 +117,12 @@ func (m *Machine) Use(layers ...Layer) error {
 		m.layers = layers[:i+1]
 	}
 
-	m.touchLayers(layers) // (the new ones too)
+	m.touchLayers(layers) // includes any new ones
 
 	return m.Fresh()
 }
 
-// requireLayer makes a layer on those in use, unless it's there.
+// requireLayer creates a layer on top of the current ones if it doesn't exist.
 func (m *Machine) requireLayer(layer Layer, file string) error {
 	if _, err := os.Stat(file); err == nil {
 		return nil
@@ -136,10 +139,11 @@ func (m *Machine) requireLayer(layer Layer, file string) error {
 	return nil
 }
 
-// maxOldLayers is how much RAM layers may take that aren't in use, but may be again.
+// maxOldLayers is how much RAM can be taken up by layers that aren't in use but might be needed
+// again.
 const maxOldLayers = 1 << 30
 
-// pruneLayers removes the layers that haven't been in use for the longest, but none of those given.
+// pruneLayers deletes the layers that have been unused for the longest, except for the given ones.
 func (m *Machine) pruneLayers(layers []Layer) {
 	used := m.touchLayers(layers)
 	old := m.listLayers()
@@ -155,7 +159,8 @@ func (m *Machine) pruneLayers(layers []Layer) {
 	}
 }
 
-// touchLayers marks layers as used now, the lower ones as newer: no layer goes before those that are on top of it.
+// touchLayers marks layers as recently used. The lower ones are marked as newer, so that a layer
+// never gets deleted before the ones on top of it.
 func (m *Machine) touchLayers(layers []Layer) []string {
 	var files []string
 
@@ -170,7 +175,7 @@ func (m *Machine) touchLayers(layers []Layer) []string {
 	return files
 }
 
-// listLayers returns the files of all layers, those used last first.
+// listLayers returns the files of all layers, with the most recently used first.
 func (m *Machine) listLayers() []string {
 	files, _ := filepath.Glob(filepath.Join(m.layerDir(), "*"))
 	used := map[string]time.Time{}
@@ -199,12 +204,13 @@ func (m *Machine) makeLayer(l Layer, file string) error {
 		return errors.Join(err, m.discard())
 	}
 
-	m.removeLayer(file) // (what was made on an earlier one)
+	m.removeLayer(file) // created on top of an earlier one
 
 	return os.Rename(m.top(), file)
 }
 
-// Fresh throws away what Windows has written since the layers were made, and boots it anew. The test disks are gone.
+// Fresh discards everything that Windows has written since the layers were created, and boots it
+// again. This detaches the test disks.
 func (m *Machine) Fresh() error {
 	if err := m.discard(); err != nil {
 		return err
@@ -219,7 +225,7 @@ func (m *Machine) Fresh() error {
 	return m.boot(nil)
 }
 
-// discard ends Windows, if it runs, and its top layer.
+// discard ends Windows if it's running, and deletes the top layer.
 func (m *Machine) discard() error {
 	if m.q != nil {
 		m.noteCrash()
@@ -235,7 +241,7 @@ func (m *Machine) discard() error {
 	return errors.Join(os.RemoveAll(m.Dir), os.MkdirAll(m.Dir, 0o755))
 }
 
-// Written is what the layer on top takes, in bytes of RAM.
+// Written returns the size of the top layer in RAM in bytes.
 func (m *Machine) Written() int64 {
 	return getAllocated(m.top())
 }

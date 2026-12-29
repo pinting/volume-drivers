@@ -1,6 +1,6 @@
 package main
 
-// TokKind identifies the lexical category of a C/C++ token.
+// TokKind is the type of a C/C++ token.
 type TokKind int
 
 const (
@@ -11,7 +11,7 @@ const (
 	TkOP
 )
 
-// SliceTok represents a single lexical token extracted from a matched code slice.
+// SliceTok is a token in a piece of code.
 type SliceTok struct {
 	Kind     TokKind
 	Text     string
@@ -75,7 +75,7 @@ type sliceLexer struct {
 	inBlockComment bool
 }
 
-// TokenizeSlice lexes a C/C++ source excerpt into up to maxToks tokens.
+// TokenizeSlice splits a piece of C/C++ code into tokens, returning up to maxToks of them.
 func TokenizeSlice(src string, maxToks int) []SliceTok {
 	lx := sliceLexer{src: src}
 	out := make([]SliceTok, 0, 128)

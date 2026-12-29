@@ -11,16 +11,16 @@ import (
 	"volume-drivers.test/internal/common/pattern"
 )
 
-// treeChanges makes random changes to the files below one directory of the subvolume. There are few names, so what was
-// there before, and what had been deleted, is replaced all the time, by files and by directories.
+// treeChanges makes random changes to the files below a directory in the subvolume. There are only
+// a few names, so existing and deleted ones keep getting replaced by files and directories.
 type treeChanges struct {
 	rng    *pattern.Rng
 	files  []string
-	dirs   []string // the first is the one all is in
+	dirs   []string // the first one is the directory containing everything
 	script []string
 }
 
-const randomBytes = 1 << 20 // the size of rand.bin
+const randomBytes = 1 << 20 // size of rand.bin
 
 func (t *treeChanges) pick(n int) int {
 	return int(t.rng.Next() % uint64(n))
@@ -30,7 +30,7 @@ func (t *treeChanges) pickFile() string {
 	return t.files[t.pick(len(t.files))]
 }
 
-// pickFolder returns any folder but the one all is in.
+// pickFolder returns any directory except for the one containing everything.
 func (t *treeChanges) pickFolder() string {
 	return t.dirs[1+t.pick(len(t.dirs)-1)]
 }
@@ -43,7 +43,7 @@ func (t *treeChanges) isTaken(path string) bool {
 	return slices.Contains(t.files, path) || slices.Contains(t.dirs, path)
 }
 
-// findName finds a name that isn't taken (or, for a move, isn't below what is moved).
+// findName returns a name that isn't in use. For a move this isn't below what is being moved.
 func (t *treeChanges) findName(moving string) string {
 	names := []string{"a", "b", "c", "d", "e", "f", "a longer name", "ünicöde"}
 
@@ -60,7 +60,7 @@ func (t *treeChanges) findName(moving string) string {
 	}
 }
 
-// replacePath forgets a path and what is below it, or (to isn't "") moves it.
+// replacePath moves a path and everything below it, or removes them if to is "".
 func (t *treeChanges) replacePath(path, to string) {
 	replace := func(list []string) []string {
 		var changed []string
@@ -79,7 +79,7 @@ func (t *treeChanges) replacePath(path, to string) {
 	t.files, t.dirs = replace(t.files), replace(t.dirs)
 }
 
-// generate returns a script with n changes.
+// generate returns a script that makes n changes.
 func (t *treeChanges) generate(n int) string {
 	t.script = nil
 

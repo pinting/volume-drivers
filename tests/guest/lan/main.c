@@ -1,26 +1,23 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// A folder that is shared in the network, used through the share and locally at the same time
-// (runs in the Windows VM; the share is this computer's own).
+// Uses a directory both locally and through a network share at the same time. This runs in the
+// Windows VM, which provides the share itself.
 //
-//   lan coherent <local dir> <share's dir> <seed> <seconds>
-//       Random writes, appends, size changes, renames and deletions of a few files, each through
-//       one of the two paths, with handles that stay open and with new ones; what's read through
-//       either of them has to be the last thing written. The network client caches files for as
-//       long as the file system lets it (oplocks): with a read cache it's told of a change, but
-//       not waited for, so what the client reads may be old for a moment. Prints LAN_OK.
-//
-//   lan notify <local dir> <share's dir>
-//       A folder open in Explorer on another computer shows new files at once: change
-//       notifications arrive through the share. Prints NOTIFY_OK.
-//
-//   lan oplocks <file>
-//       What a background program does that wants to give way to others: an oplock on the file is
-//       granted, and broken by another program that opens, replaces or deletes the file, which
-//       waits until the holder has closed its handle, and then succeeds. A file that's open twice
-//       gets no oplock that lets one side cache writes. Prints OPLOCKS_OK, or
-//       OPLOCKS_NONE if the file system grants none.
+//     lan coherent <local dir> <share's dir> <seed> <seconds>
+//         Does random writes, appends, size changes, renames and deletions for a few files. Each uses one of the two paths,
+//         with handles that stay open as well as new ones. Reading a file through either path has to return what was last
+//         written. The network client caches files for as long as the filesystem lets it, using oplocks. If it only has a
+//         read cache it gets told about a change but nobody waits for it, so it may return old data for a moment. Prints
+//         LAN_OK.
+//     lan notify <local dir> <share's dir>
+//         Checks that change notifications work through the share, so that a directory open in Explorer on another computer
+//         shows new files immediately. Prints NOTIFY_OK.
+//     lan oplocks <file>
+//         Does what a background program does that wants to make way for others. It gets an oplock on the file, which is
+//         broken when another program opens, replaces or deletes the file. The other program has to wait until the holder has
+//         closed its handle, and then succeed. If a file is open twice, nobody can get an oplock that allows caching writes.
+//         Prints OPLOCKS_OK, or OPLOCKS_NONE if the filesystem doesn't grant any.
 
 #include "lan.h"
 

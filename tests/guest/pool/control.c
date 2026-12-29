@@ -15,7 +15,7 @@ void lock_bytes(int i) {
     LockFile(h, 100, 0, 10, 0);
     UnlockFile(h, 0, 0, 10, 0);
     close(h2);
-    close(h); // with a lock left
+    close(h); // while there's still a lock
 }
 
 void request_oplock(int i) {
@@ -62,7 +62,7 @@ void watch_folder(int i) {
     CloseHandle(e);
 }
 
-// Sends every control code of file systems without what it needs.
+// Sends all filesystem control codes without the data that they need.
 void send_controls(int i) {
     HANDLE h = open_rw(L"a");
     DWORD n;
@@ -70,7 +70,7 @@ void send_controls(int i) {
     for (DWORD f = 0; f < 256; f++) {
         DWORD code = CTL_CODE(FILE_DEVICE_FILE_SYSTEM, f, METHOD_BUFFERED, FILE_ANY_ACCESS);
 
-        // oplocks (they would wait), and what's for volumes
+        // skip oplocks, which would wait, and those for volumes
         if (f <= 8 || f == 21 || f == 144)
             continue;
 
@@ -86,7 +86,7 @@ void use_volume(int i) {
 
     ReadFile(v, buf, 4096, &n, NULL);
     DeviceIoControl(v, FSCTL_IS_VOLUME_MOUNTED, NULL, 0, NULL, 0, &n, NULL);
-    DeviceIoControl(v, FSCTL_LOCK_VOLUME, NULL, 0, NULL, 0, &n, NULL); // refused: our directory is open
+    DeviceIoControl(v, FSCTL_LOCK_VOLUME, NULL, 0, NULL, 0, &n, NULL); // this fails, as our directory is open
     DeviceIoControl(v, IOCTL_DISK_GET_LENGTH_INFO, NULL, 0, buf, 64, &n, NULL);
     DeviceIoControl(v, 0x2d1400, buf, 12, buf + 64, 1024, &n, NULL);
     close(v);
@@ -95,7 +95,7 @@ void use_volume(int i) {
 void flush_volume(int i) {
     HANDLE v = CreateFileW(volume, GENERIC_READ | GENERIC_WRITE, SHARE_ALL, NULL, OPEN_EXISTING, 0, NULL);
 
-    // (it is slow)
+    // this is slow
     if (i % 10 == 0) {
         close(open_rw(i % 20 ? L"flushed 1" : L"flushed 2"));
         FlushFileBuffers(v);

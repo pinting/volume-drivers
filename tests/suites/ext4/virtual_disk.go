@@ -36,7 +36,7 @@ Remove-Item $commands`
 func testVirtualDisk(c *harness.Ctx) {
 	part := makePartition(c, "e23", "", 512)
 	disk := c.Attach("e23", part.image, harness.DiskOpts{NVMe: true})
-	letter := waitVolumes(c, disk, 1, "E23")[0].Letter() // (partition 0: the whole disk)
+	letter := waitVolumes(c, disk, 1, "E23")[0].Letter() // partition 0 means the whole disk
 	out := c.RunPS(harness.RenderPS(virtualDiskScript, map[string]string{"l": letter}), 5*time.Minute).Stdout
 
 	c.Expect(strings.Contains(out, "ATTACH=0") && strings.Contains(out, "DETACH=0"),

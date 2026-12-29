@@ -16,19 +16,21 @@ import (
 	"time"
 )
 
-// Journals no working system leaves but a damaged or a very old one can: the core has to come
-// to an end with them, and to lose nothing.
+// These tests use journals that no working system would create, but that can exist on a damaged
+// volume or on a very old one. The core mustn't get stuck on these or lose anything.
 
 var castagnoli = crc32.MakeTable(crc32.Castagnoli)
 
-// computeJournalCRC is jbd2's CRC-32C: no inversions, seed first.
+// computeJournalCRC returns the CRC-32C as used by jbd2, i.e. without inverting it at the start or
+// end, and beginning with the seed.
 func computeJournalCRC(seed uint32, b []byte) uint32 {
 	return ^crc32.Update(^seed, castagnoli, b)
 }
 
 var extentRE = regexp.MustCompile(`\((\d+)(?:-(\d+))?\):(\d+)`)
 
-// findJournalBlocks gives where each block of the journal of img (4 KiB blocks) is, in bytes.
+// findJournalBlocks returns the offset in bytes of each block of an image's journal. The image must
+// have blocks of 4 KiB.
 func findJournalBlocks(t *testing.T, img string) []int64 {
 	t.Helper()
 
@@ -66,7 +68,7 @@ func findJournalBlocks(t *testing.T, img string) []int64 {
 	return at
 }
 
-// createJournalImage makes a small volume with a journal and, unless script is empty, runs it.
+// createJournalImage creates a small volume with a journal, and runs the script if there is one.
 func createJournalImage(t *testing.T, walker, img, script string) {
 	t.Helper()
 	os.Remove(img)
@@ -77,7 +79,7 @@ func createJournalImage(t *testing.T, walker, img, script string) {
 	}
 }
 
-// setSequence makes the (empty) journal's next transaction tid.
+// setSequence sets the ID of the next transaction in the journal, which has to be empty.
 func setSequence(t *testing.T, img string, jsb int64, tid uint32) {
 	t.Helper()
 
@@ -111,8 +113,8 @@ func setSequence(t *testing.T, img string, jsb int64, tid uint32) {
 	}
 }
 
-// TestSequenceWrap commits over the end of the journal's 32-bit transaction numbers: number 0
-// must not be taken for "in no transaction", whose blocks are never written.
+// TestSequenceWrap does commits until the 32-bit transaction ID has wrapped. ID 0 mustn't be
+// mistaken for "not in a transaction", as those blocks would never get written.
 func TestSequenceWrap(t *testing.T) {
 	walker := buildWalker(t)
 	dir := t.TempDir()
@@ -139,7 +141,7 @@ func TestSequenceWrap(t *testing.T) {
 			runScript(t, walker, img, sc.String())
 
 			if crash {
-				runCommand(t, walker, "-w", img, "walk") // recovers the journal
+				runCommand(t, walker, "-w", img, "walk") // this recovers the journal
 			}
 
 			checkImage(t, img, "after the sequence wrapped")
@@ -155,8 +157,8 @@ func TestSequenceWrap(t *testing.T) {
 	}
 }
 
-// TestEndlessLog mounts a journal full of descriptors of one transaction, with no commit
-// anywhere: reading it goes round and round unless something counts.
+// TestEndlessLog mounts a volume whose journal is full of descriptors for a single transaction,
+// without a commit. Reading this would go round in circles forever if there was no limit.
 func TestEndlessLog(t *testing.T) {
 	walker := buildWalker(t)
 	img := filepath.Join(t.TempDir(), "fs.img")
@@ -177,10 +179,10 @@ func TestEndlessLog(t *testing.T) {
 	desc := make([]byte, 4096)
 
 	be.PutUint32(desc[0:], 0xc03b3998)
-	be.PutUint32(desc[4:], 1) // a descriptor
+	be.PutUint32(desc[4:], 1) // type for a descriptor
 	be.PutUint32(desc[8:], tid)
 	be.PutUint32(desc[12:], 1000)
-	be.PutUint32(desc[16:], 2|8) // same UUID, the last tag
+	be.PutUint32(desc[16:], 2|8) // flags for the same UUID and for the last tag
 	be.PutUint32(desc[4092:], computeJournalCRC(seed, desc))
 
 	for _, at := range blocks[1:] {

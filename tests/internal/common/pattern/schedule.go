@@ -7,25 +7,25 @@ import (
 	"slices"
 )
 
-// Extent is a run of sectors.
+// Extent is a range of sectors.
 type Extent struct {
 	Start uint64
 	Count uint64
 }
 
-// Schedule recomputes what "blktest run" writes and trims in each epoch (plan_epoch in
-// guest/blktest): it depends only on the seed and the device geometry.
+// Schedule works out what "blktest run" writes and trims in each epoch, see plan_epoch in
+// guest/blktest. This only depends on the seed and the device's geometry.
 type Schedule struct {
 	seed           uint64
 	ios            int
 	trims          int
 	maxSectors     uint64
-	sectors        uint64 // of the volume
-	units          uint64 // of the volume
+	sectors        uint64 // size of the volume
+	units          uint64 // size of the volume
 	unitsPerSector uint64
 }
 
-// NewSchedule describes a run over a volume of size bytes.
+// NewSchedule returns the schedule for a run on a volume of size bytes.
 func NewSchedule(seed uint64, size int64, sector int, ios, maxSectors, trims int) *Schedule {
 	sectors := uint64(size) / uint64(sector)
 
@@ -40,7 +40,7 @@ func NewSchedule(seed uint64, size int64, sector int, ios, maxSectors, trims int
 	}
 }
 
-// Epoch returns the writes and trims of epoch e (1-based).
+// Epoch returns the writes and trims of epoch e, starting from 1.
 func (s *Schedule) Epoch(e int) ([]Extent, []Extent) {
 	r := NewRng(s.seed, uint64(1000+e))
 	busy := make([]bool, s.sectors)
@@ -50,7 +50,7 @@ func (s *Schedule) Epoch(e int) ([]Extent, []Extent) {
 	return writes, trims
 }
 
-// Replay returns the generation of every unit after the given number of completed epochs.
+// Replay returns the generation of each unit after this number of epochs.
 func (s *Schedule) Replay(epochs int) []uint64 {
 	generations := make([]uint64, s.units)
 
@@ -64,7 +64,7 @@ func (s *Schedule) Replay(epochs int) []uint64 {
 	return generations
 }
 
-// pick chooses up to tries runs of sectors; one that hits a busy sector is left out.
+// pick chooses up to tries ranges of sectors, leaving out any that include a busy sector.
 func (s *Schedule) pick(r *Rng, busy []bool, tries int, maxCount uint64) []Extent {
 	var picked []Extent
 

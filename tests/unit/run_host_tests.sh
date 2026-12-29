@@ -2,11 +2,13 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # Copyright (C) 2026 Dénes Tornyi
 
-# The host's unit tests: the crypto engine against known answers and an oracle's vectors, libluks against headers that
-# cryptsetup made, the check for foreign signatures, and WinBtrfsFork's checks of metadata against real file systems.
+# Runs the unit tests on the host. These test the encryption code using known answers and test vectors,
+# libluks using headers created by cryptsetup, the check for foreign signatures, and WinBtrfsFork's checks of
+# metadata using real filesystems.
 #
-# Needs gcc, go, cryptsetup, mkfs.{ntfs,exfat,vfat,ext4,btrfs}, sgdisk, sfdisk. The vectors and images come from
-# tests/cmd/unitgen. WORK keeps what is made (default: a temporary folder), BIN_DIR the programs.
+# This needs gcc, go, cryptsetup, mkfs.{ntfs,exfat,vfat,ext4,btrfs}, sgdisk and sfdisk. The vectors and images
+# are created by tests/cmd/unitgen. If WORK is set it's used as the directory for all files, rather than a
+# temporary one. BIN_DIR is the directory for the programs.
 
 set -euo pipefail
 
@@ -19,7 +21,7 @@ crypto=("$luks/common/luks_crypto.c" "$luks/common/sha256.c")
 argon2=("$luks/lib/argon2/"{argon2,core,encoding,opt,thread}.c "$luks/lib/argon2/blake2/blake2b.c")
 libluks=("$luks/lib/"luks_{af,hash,header,json,util}.c "${crypto[@]}" "${argon2[@]}")
 
-# compile NAME SOURCE...: with the compiler flags in $flags.
+# compile NAME SOURCE...: uses the compiler flags in $flags.
 compile() {
     local name="$1"
     shift
@@ -33,7 +35,8 @@ make_inputs() {
     "$bin/unitgen" crypto-vectors > "$work/vectors.txt"
     "$bin/unitgen" luks-images "$work/images"
 
-    # the vectors of the driver's self-test are committed: they must be what unitgen makes
+    # the vectors for the driver's self-test are in the repository, so check that they're the same as those
+    # created by unitgen
     if ! "$bin/unitgen" selftest | diff -u "$luks/common/luks_selftest_vectors.h" - > /dev/null; then
         echo "luks/src/common/luks_selftest_vectors.h is stale: write tests/cmd/unitgen selftest's output there" >&2
 
@@ -103,10 +106,11 @@ make_btrfs_source() {
     truncate -s 5M "$1/hole"
     ln "$1/text" "$1/hard"
     ln -s text "$1/soft"
-    setfattr -n user.x -v y "$1/text" 2> /dev/null || true # (not every file system of the host has them)
+    setfattr -n user.x -v y "$1/text" 2> /dev/null || true # not supported by all filesystems on the host
 }
 
-# check_btrfs OPTIONS: a file system made with mkfs.btrfs' options. (Files only fit on one device.)
+# check_btrfs OPTIONS: checks a filesystem created using these options for mkfs.btrfs. Files can only be added
+# if there's a single device.
 check_btrfs() {
     local disks=("$folder/1") source=(--rootdir "$folder/source")
 
@@ -160,8 +164,8 @@ mkdir -p "$work" "$bin"
 
 make_inputs
 
-# the release build's -O3 without sanitizers too: UBSan's instrumentation hides undefined behavior that the optimizer
-# makes use of (the old bug in sha256.c's message schedule)
+# Also test the release build's -O3 without sanitizers, as UBSan's instrumentation hides undefined behaviour
+# that the optimizer takes advantage of. This was the case for an old bug in the message schedule in sha256.c.
 flags=(-O3)
 test_luks "-O3"
 

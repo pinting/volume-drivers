@@ -77,7 +77,8 @@ func testFrag(c *harness.Ctx) {
 	w.LastCheck()
 }
 
-// sample writes to a file where the vCPUs are, and what their stacks hold, until the returned function is called.
+// sample writes the location and stack contents of the vCPUs to a file until the returned function
+// is called.
 func sample(c *harness.Ctx, path string) func() {
 	c.Must(c.Guest.PushTree("/tmp/meta", `C:\meta`), "push")
 	f, err := os.Create(path)
@@ -122,7 +123,7 @@ func sample(c *harness.Ctx, path string) func() {
 	return func() {
 		close(done)
 		wg.Wait()
-		// a counter array of the driver, at P10_ARRAY bytes behind its base
+		// P10_ARRAY is the offset of an array of counters in the driver, relative to its base address.
 		if off := harness.GetEnvInt("P10_ARRAY", 0); off != 0 {
 			var out string
 			for _, l := range strings.Split(c.RunPS(`C:\meta\meta.exe bases`, time.Minute).Stdout, "\n") {

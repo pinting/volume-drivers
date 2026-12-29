@@ -16,14 +16,15 @@ import (
 	"volume-drivers.test/internal/targets/fs/ext4img"
 )
 
-// partition is a file system in an image file of its own, to be put on a disk.
+// partition is a filesystem in its own image file, to be copied to a disk.
 type partition struct {
 	name  string
 	image string
 	size  int64
 }
 
-// makePartition makes a file system with mkfs.ext4, with the files of a folder unless that is "".
+// makePartition creates a filesystem using mkfs.ext4. If source isn't "" it contains the files from
+// this directory.
 func makePartition(c *harness.Ctx, name, source string, sizeMB int, options ...string) partition {
 	img := c.Path("e4_" + name + ".img")
 	size := int64(sizeMB) << 20
@@ -44,7 +45,7 @@ func makePartition(c *harness.Ctx, name, source string, sizeMB int, options ...s
 	return partition{name: name, image: img, size: size}
 }
 
-// buildProfile makes the file system of a profile (ext4img.ListProfiles).
+// buildProfile creates the filesystem for a profile (ext4img.ListProfiles).
 func buildProfile(c *harness.Ctx, profile ext4img.Profile) partition {
 	source := prepareSource(c, profile.Source, profile.SourceKey())
 	img := c.Path("e4_" + profile.Name + ".img")
@@ -54,7 +55,7 @@ func buildProfile(c *harness.Ctx, profile ext4img.Profile) partition {
 	return partition{name: profile.Name, image: img, size: int64(profile.SizeMB) << 20}
 }
 
-// prepareSource returns a folder with files to make file systems from. It is made once.
+// prepareSource returns a directory with files for creating filesystems. It's only created once.
 func prepareSource(c *harness.Ctx, opts ext4img.Opts, key string) string {
 	return c.Cache("e4src-"+key, func() any {
 		dir := c.SharedRAMPath("e4src-" + key)
@@ -66,7 +67,8 @@ func prepareSource(c *harness.Ctx, opts ext4img.Opts, key string) string {
 	}).(string)
 }
 
-// findWalker returns e4walk, the driver's file system code as a program of the host's. It is built once.
+// findWalker returns the path of e4walk, which is the driver's filesystem code as a program for the
+// host. It's only built once.
 func findWalker(c *harness.Ctx) string {
 	return c.Cache("e4walk", func() any {
 		path := filepath.Join(c.Root, "build", "e4walk")
@@ -78,7 +80,7 @@ func findWalker(c *harness.Ctx) string {
 	}).(string)
 }
 
-// changeWithWalker changes a file system with a script of e4walk's.
+// changeWithWalker modifies a filesystem using a script for e4walk.
 func changeWithWalker(c *harness.Ctx, img, name string, commands ...string) {
 	path := c.Path(name + ".e4script")
 
@@ -99,7 +101,7 @@ func changeWithDebugfs(c *harness.Ctx, img string, commands ...string) {
 	}
 }
 
-// checkClean checks a file system on the host: e2fsck -fn, which changes nothing.
+// checkClean checks a filesystem on the host using e2fsck -fn, which doesn't change anything.
 func checkClean(c *harness.Ctx, img, what string) {
 	ok, out, err := (ext4fs.Ext4{}).Check(img)
 
@@ -107,13 +109,13 @@ func checkClean(c *harness.Ctx, img, what string) {
 	c.Expect(ok, "%s: e2fsck found problems:\n%s", what, report.Tail(out, 3000))
 }
 
-// repair runs e2fsck so that it changes the file system: -fy after debugfs took shortcuts, -p to
-// replay the journal.
+// repair runs e2fsck with options that modify the filesystem, i.e. -fy after taking shortcuts with
+// debugfs, or -p for replaying the journal.
 func repair(c *harness.Ctx, img, options string) {
 	result, err := hostexec.Run(nil, 0, "e2fsck", options, img)
 
 	c.Must(err, "e2fsck %s", options)
-	c.Expect(result.Code&^3 == 0, // 1, 2: corrected
+	c.Expect(result.Code&^3 == 0, // 1 and 2 mean that errors were corrected
 		"e2fsck %s %s: exit code %d:\n%s", options, img, result.Code, report.Tail(result.Output(), 3000))
 }
 

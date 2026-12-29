@@ -17,7 +17,7 @@ func TestLoadFile(t *testing.T) {
 	}
 
 	t.Setenv("DOTENV_KEPT", "environment")
-	t.Setenv("DOTENV_NEW", "") // (put back at the end of the test)
+	t.Setenv("DOTENV_NEW", "") // gets restored at the end of the test
 	os.Unsetenv("DOTENV_NEW")
 
 	write := func(text string) {

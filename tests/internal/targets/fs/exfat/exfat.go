@@ -13,8 +13,9 @@ import (
 	"volume-drivers.test/internal/targets/fs"
 )
 
-// ExFAT: made by exfatprogs' mkfs.exfat, checked by fsck.exfat, read by a small reader
-// written here from the specification (independent of both Windows and exfatprogs).
+// ExFAT is exFAT, created using mkfs.exfat from exfatprogs and checked using fsck.exfat. For
+// reading files we have a small reader based on the specification, so that it's independent of both
+// Windows and exfatprogs.
 type ExFAT struct{}
 
 func init() {
@@ -72,8 +73,8 @@ func (ExFAT) ReadFiles(img, work string) (image.Tree, error) {
 
 	tree := image.Tree{}
 	err = r.walkRoot(func(path string, e entry) error {
-		// folders Windows manages itself (the shell makes a Recycle Bin on drives it mounts),
-		// as the NTFS reader skips them
+		// Skip the directories created by Windows, as for NTFS. The shell creates a Recycle Bin on drives
+		// that it mounts.
 		if strings.HasPrefix(path, "System Volume Information") || strings.HasPrefix(path, "$RECYCLE.BIN") {
 			return nil
 		}
@@ -84,7 +85,7 @@ func (ExFAT) ReadFiles(img, work string) (image.Tree, error) {
 			return fmt.Errorf("%s: %w", path, err)
 		}
 
-		clear(data[e.valid:]) // (never written: Windows reads zeros there)
+		clear(data[e.valid:]) // this part hasn't been written, and Windows returns zeroes for it
 
 		tree[path] = image.HashBytes(data)
 

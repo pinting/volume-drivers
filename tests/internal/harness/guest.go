@@ -12,12 +12,14 @@ import (
 	"volume-drivers.test/internal/runtime/vm"
 )
 
-// flushScript writes out all that is cached of a volume, and fails if that does. Not Write-VolumeCache: Windows' storage
-// cmdlets don't know the volumes of WinLUKS, and without -ErrorAction Stop the script goes on as if they had been flushed.
+// flushScript flushes a volume and fails if this returns an error. We don't use Write-VolumeCache
+// for this. Windows' storage cmdlets don't recognize WinLUKS volumes, and without -ErrorAction Stop
+// the script would carry on as if they had been flushed.
 const flushScript = `$flushed = & C:\winluks\btrtest.exe flush %s 2>&1 | Out-String
 if ($flushed -notmatch 'FLUSH error=0\b') { throw "flush: $flushed" }`
 
-// RenderPS substitutes {{key}} placeholders in a multi-line PowerShell script template. {{flush}} flushes the volume {{l}}.
+// RenderPS replaces {{key}} in the template of a PowerShell script. {{flush}} flushes the volume
+// {{l}}.
 func RenderPS(tmpl string, vars map[string]string) string {
 	pairs := make([]string, 0, len(vars)*2+2)
 
@@ -32,7 +34,8 @@ func RenderPS(tmpl string, vars map[string]string) string {
 	return strings.NewReplacer(pairs...).Replace(tmpl)
 }
 
-// RunPS runs a PowerShell script; transport errors abort the test, script exit codes do not.
+// RunPS runs a PowerShell script. The test is aborted if this isn't possible, but not because of
+// the script's exit code.
 func (c *Ctx) RunPS(script string, timeout time.Duration) vm.PSResult {
 	r, err := c.Guest.RunPS(script, timeout)
 
@@ -41,7 +44,8 @@ func (c *Ctx) RunPS(script string, timeout time.Duration) vm.PSResult {
 	return r
 }
 
-// MustRunPS runs a PowerShell script that must exit 0 and returns its stdout.
+// MustRunPS runs a PowerShell script and returns its stdout. The test is aborted if the exit code
+// isn't 0.
 func (c *Ctx) MustRunPS(script string, timeout time.Duration) string {
 	out, err := c.Guest.MustRunPS(script, timeout)
 
@@ -50,13 +54,13 @@ func (c *Ctx) MustRunPS(script string, timeout time.Duration) string {
 	return out
 }
 
-// Flush writes out all that is cached of a volume.
+// Flush flushes a volume.
 func (c *Ctx) Flush(letter string) {
 	c.MustRunPS(fmt.Sprintf(flushScript, letter), time.Minute)
 }
 
-// Run runs a command line in the guest (PowerShell syntax); returns the last program's exit code, and
-// what was printed.
+// Run runs a command in the guest, using PowerShell syntax. It returns the last program's exit
+// code, and the output.
 func (c *Ctx) Run(command string, timeout time.Duration) (int, string) {
 	code, out, err := c.Guest.Run(command, timeout)
 
@@ -65,8 +69,8 @@ func (c *Ctx) Run(command string, timeout time.Duration) (int, string) {
 	return code, out
 }
 
-// ReadGuestMemory returns the size of the guest's physical memory and the part of it that is free, in MiB
-// (memory-pressure tests size their hogs from it, so they work with any).
+// ReadGuestMemory returns the total and free physical memory of the guest in MiB. Tests for low
+// memory use this to decide how much to take up, so that they work with any amount.
 func (c *Ctx) ReadGuestMemory() (int, int) {
 	var total, free int
 
@@ -78,17 +82,17 @@ func (c *Ctx) ReadGuestMemory() (int, int) {
 	return total, free
 }
 
-// Tool returns the guest path to a deployed test tool binary.
+// Tool returns the path of a test program in the guest.
 func (c *Ctx) Tool(name string) string {
 	return c.Guest.ToolDir + `\` + name
 }
 
-// Push copies host files into the guest's tool directory.
+// Push copies files to the directory for tools in the guest.
 func (c *Ctx) Push(paths ...string) {
 	c.Must(c.Guest.Push(c.Guest.ToolDir, paths...), "pushing files")
 }
 
-// Spawn launches a background command in the guest that goes on by itself.
+// Spawn starts a command in the background of the guest.
 func (c *Ctx) Spawn(cmd, outFile string) int {
 	pid, err := c.Guest.Spawn(fmt.Sprintf("cmd /c %s > %s 2>&1", cmd, outFile))
 
@@ -97,7 +101,8 @@ func (c *Ctx) Spawn(cmd, outFile string) int {
 	return pid
 }
 
-// Hold starts a program that keeps something open (see vm.Guest.Hold), and returns its pid once it does.
+// Hold starts a program that keeps something open, see vm.Guest.Hold. It returns its PID once this
+// is the case.
 func (c *Ctx) Hold(script string) int {
 	pid, err := c.Guest.Hold(script)
 
@@ -106,17 +111,18 @@ func (c *Ctx) Hold(script string) int {
 	return pid
 }
 
-// HoldFile starts a program that has a file open for reading.
+// HoldFile starts a program that keeps a file open for reading.
 func (c *Ctx) HoldFile(path string) int {
 	return c.Hold(`$f = [IO.File]::OpenRead(` + vm.Quote(path) + `)`)
 }
 
-// HoldOpen starts a program that has a file open for reading and writing, and shares it; it's made if it isn't there.
+// HoldOpen starts a program that keeps a file open for reading and writing, while sharing it with
+// others. The file is created if it doesn't exist.
 func (c *Ctx) HoldOpen(path string) int {
 	return c.Hold(vm.OpenShared(path))
 }
 
-// WaitPIDs blocks until all given guest PIDs have exited.
+// WaitPIDs waits until all of these processes in the guest have exited.
 func (c *Ctx) WaitPIDs(pids []int, timeout time.Duration) {
 	deadline := time.Now().Add(timeout)
 

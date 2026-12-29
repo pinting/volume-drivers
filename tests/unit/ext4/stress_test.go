@@ -12,10 +12,12 @@ import (
 
 // stressProfile is a volume for TestStress.
 type stressProfile struct {
-	name     string
-	size     string
-	options  []string
-	shutdown bool // with deleted files still open, which are freed: nothing is left for the next mount
+	name    string
+	size    string
+	options []string
+	// shut down while deleted files are still open, which get freed so that nothing is left for the
+	// next mount
+	shutdown bool
 }
 
 var stressProfiles = []stressProfile{
@@ -34,8 +36,8 @@ var stressProfiles = []stressProfile{
 	{name: "shutdown-list", size: "64M", options: []string{"-O", "^orphan_file"}, shutdown: true},
 }
 
-// TestStress runs the core from many threads (host/stress.c) with ASan and with TSan; the
-// volume must be fine for e2fsck afterwards.
+// TestStress uses the core from several threads (host/stress.c), with both ASan and TSan. After
+// this e2fsck mustn't find any errors on the volume.
 func TestStress(t *testing.T) {
 	asan := buildWalker(t)
 	tsan := filepath.Join(filepath.Dir(asan), "e4walk-tsan")

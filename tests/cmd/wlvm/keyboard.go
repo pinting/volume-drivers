@@ -12,7 +12,7 @@ import (
 	"volume-drivers.test/internal/runtime/vm"
 )
 
-// The keys of the US layout's punctuation, as QEMU names them: alone, and with shift.
+// QEMU's names for the punctuation keys on a US keyboard, with and without shift.
 var (
 	plainKeys = map[rune]string{
 		' ':  "spc",
@@ -56,7 +56,7 @@ var (
 	}
 )
 
-// pressKeys presses keys together.
+// pressKeys presses several keys at the same time.
 func pressKeys(m *vm.Machine, codes []string) error {
 	var keys []map[string]string
 

@@ -29,20 +29,21 @@ func init() {
 	})
 }
 
-// movingArray is the file system that moves, and what is on it.
+// movingArray is a filesystem that gets moved between disks, along with what's on it.
 type movingArray struct {
 	*array
 	want image.Tree
 }
 
-const addedDisk = 384 * mib // the size of the disks that are added
+const addedDisk = 384 * mib // size of the disks that get added
 
-// getAddedImage is the image of the disk that is getAddedImage as device i.
+// getAddedImage returns the path of the image for the disk that gets added as device i.
 func (a *array) getAddedImage(i int) string {
 	return a.c.Path(fmt.Sprintf("%s_added%d.img", a.id, i))
 }
 
-// plugInNew attaches a new, empty disk to be added as device i, and returns Windows' number of it.
+// plugInNew attaches a new empty disk, to be added as device i, and returns its disk number in
+// Windows.
 func (a *array) plugInNew(i int) int {
 	a.c.Must(image.CreateSparse(a.getAddedImage(i), addedDisk), "making a disk")
 
@@ -83,7 +84,8 @@ func testDevices(c *harness.Ctx) {
 	checkHostFiles(c, a.getAddedImage(2), a.want, "in the end")
 }
 
-// checkNoRoom: while it is full no disk can go, and nothing gets lost.
+// checkNoRoom checks that a disk can't be removed while the filesystem is full, and that nothing is
+// lost by trying.
 func (a *movingArray) checkNoRoom() {
 	a.c.Logf("B18: %s", runTool(a.c, "fill", a.letter+`:\fill.bin`))
 	a.removeDevice(3, "c000007f") // STATUS_DISK_FULL
@@ -115,14 +117,15 @@ func (a *movingArray) removeDevice(id int, status string) {
 	a.c.Expect(got == status, "B18: removing disk %d ended with %s, not %s", id, got, status)
 }
 
-// checkBalances spreads the files over three disks, with balances and removals that are stopped half way.
+// checkBalances spreads the files over three disks, using balances and removals that are stopped
+// halfway.
 func (a *movingArray) checkBalances() {
 	c := a.c
 
 	runTool(c, "balance", a.letter)
 	a.checkAll("after a balance over three disks")
 
-	// a balance of the chunks that are up to 100% full is one of all of them
+	// balancing the chunks with a usage of up to 100% means balancing all of them
 	n, _ := strconv.Atoi(findField(runTool(c, "balusage", a.letter+" 0 100"), `BALUSAGE chunks=(\d+)`))
 
 	c.Expect(n >= 3, "B18: a balance of all chunks by their usage took %d", n)
@@ -132,7 +135,7 @@ func (a *movingArray) checkBalances() {
 	a.addFile("busy.bin", 5*mib)
 	a.checkAll("after a dismount during a balance")
 
-	// stopped half way, the disk stays, and is used as before
+	// If this is stopped halfway the disk stays, and is used as before.
 	c.Logf("B18: %s", runTool(c, "rmdev", a.letter+" 1 stop"))
 	checkDevices(c, a.array, 1, 2, 3)
 	a.addFile("stopped.bin", 5*mib)
@@ -140,7 +143,8 @@ func (a *movingArray) checkBalances() {
 	a.checkAll("after a removal that was stopped")
 }
 
-// checkFirstDiskGone unplugs the removed disk: Windows and WinBtrfs have nothing to do with it any more.
+// checkFirstDiskGone unplugs the disk that was removed, which neither Windows nor WinBtrfs should
+// be using any more.
 func (a *movingArray) checkFirstDiskGone() {
 	img := a.copyMedium(0)
 
@@ -157,11 +161,12 @@ func (a *movingArray) checkFirstDiskGone() {
 	a.checkAll("with the first disk unplugged")
 }
 
-// checkResizing shrinks and grows a disk after a removal: this once took the disk for the one to be removed.
+// checkResizing shrinks and grows a disk after another one has been removed. The driver used to
+// mistake it for the one being removed.
 func (a *movingArray) checkResizing() {
 	for _, resize := range []struct{ to, size int }{
 		{to: 160 * mib, size: 160 * mib},
-		{to: 0, size: addedDisk}, // (as large as the disk)
+		{to: 0, size: addedDisk}, // the size of the disk
 	} {
 		out := runTool(a.c, "resize", fmt.Sprintf("%s 2 %d", a.letter, resize.to))
 		status := findField(out, `RESIZE status=(\w+)`)
@@ -177,7 +182,8 @@ func (a *movingArray) checkResizing() {
 
 var deviceRE = regexp.MustCompile(`DEVICE id=(\d+) size=(\d+) max=\d+ disk=\d+ missing=0`)
 
-// checkDevices expects the file system to be on these devices, and returns how big it takes them to be.
+// checkDevices checks that the filesystem is on these devices, and returns their sizes according to
+// the filesystem.
 func checkDevices(c *harness.Ctx, a *array, want ...int) []int {
 	var ids, sizes []int
 

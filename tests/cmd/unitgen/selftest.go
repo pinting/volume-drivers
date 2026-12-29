@@ -10,8 +10,8 @@ import (
 	"strings"
 )
 
-// The driver's self-test: winluks.sys encrypts these deterministic cases at load (software
-// and AES-NI paths) and refuses to unlock anything if a ciphertext's SHA-256 differs.
+// The cases for the driver's self-test. When it's loaded, winluks.sys encrypts these with both
+// software AES and AES-NI, and refuses to unlock anything if the SHA-256 of a ciphertext is wrong.
 var selftestCases = []struct {
 	mode    string
 	keySize int
@@ -23,7 +23,7 @@ var selftestCases = []struct {
 	{mode: "xts", keySize: 64, sector: 4096, sectors: 3, start: 12345},
 	{mode: "xts", keySize: 32, sector: 512, sectors: 9, start: 0},
 	{mode: "xts", keySize: 64, sector: 512, sectors: 4, start: 0xFFFFFFFE},
-	{mode: "xts", keySize: 64, sector: 512, sectors: 4, start: 0x1FFFFFFFE, iv32: true}, // "plain": wraps at 2^32
+	{mode: "xts", keySize: 64, sector: 512, sectors: 4, start: 0x1FFFFFFFE, iv32: true}, // "plain", which wraps around at 2^32
 	{mode: "xts", keySize: 48, sector: 2048, sectors: 2, start: 777},                    // AES-192
 	{mode: "cbc-essiv", keySize: 32, sector: 512, sectors: 8, start: 5},
 	{mode: "cbc-essiv", keySize: 16, sector: 4096, sectors: 2, start: 1 << 40},

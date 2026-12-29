@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # Copyright (C) 2026 Dénes Tornyi
 
-# What the scripts of B17 have in common: $w is the subvolume, $R holds random bytes to write. The scripts of the random
-# changes have a line for each: hence functions with short names.
+# Functions used by the scripts of B17. $w is the subvolume, and $R contains random bytes for writing. The
+# names are short, as the scripts for the random changes have one line for each change.
 $ErrorActionPreference = 'Stop'
 $l = '{{l}}'
 $w = "${l}:\work"

@@ -22,8 +22,8 @@ func init() {
 	})
 }
 
-// testOldCache: who made a volume with an older Linux has the old cache. btrfs check compares it with what is in use,
-// if the last commit wrote it.
+// testOldCache tests volumes with the old free space cache, created by older versions of Linux.
+// btrfs check compares this with what's in use, if it was written by the last commit.
 func testOldCache(c *harness.Ctx) {
 	c.FS = btrfsfs.New("-O", "^free-space-tree,^block-group-tree")
 
@@ -32,7 +32,7 @@ func testOldCache(c *harness.Ctx) {
 }
 
 func checkOldCacheNearlyFull(c *harness.Ctx) {
-	// (only chunks of 100 MB and more have a cache, and a chunk is a tenth of the volume)
+	// only chunks of at least 100 MB have a cache, and the size of a chunk is a tenth of the volume
 	v := c.NewVolume(harness.VolumeSpec{ID: "b32", Size: 2 << 30})
 
 	for round := range 3 {
@@ -47,7 +47,7 @@ func checkOldCacheNearlyFull(c *harness.Ctx) {
 	verifyVolume(c, v, c.HashGuestTree(v.Letter+`:\`), "B32, nearly full")
 }
 
-// checkOldCache has Linux compare the cache, which it only does if it is one of the last commit.
+// checkOldCache makes Linux check the cache, which it only does if this is from the last commit.
 func checkOldCache(c *harness.Ctx, v *harness.Volume) {
 	ok, out := v.HostCheckResult()
 

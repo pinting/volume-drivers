@@ -2,19 +2,19 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # Copyright (C) 2026 Dénes Tornyi
 
-# Fetches the third-party file system test suites that F15 runs, into build/fstests. None of them is part of
-# volume-drivers; each is pinned by its hash.
+# Downloads the third-party filesystem test suites used by F15 to build/fstests. None of these are part of
+# volume-drivers. The downloads are checked against known hashes.
 #
-#   winfsp-tests   WinFsp's test suite (external mode: tests the file system of the current directory), from the
-#                  WinFsp 2.2 release (GPLv3). It links winfsp-x64.dll, taken from the WinFsp installer; the WinFsp
-#                  driver isn't needed.
-#   winfstest      black-box Win32 file system tests from billziss-gh/secfs.test (BSD-style licence), built here with
-#                  MinGW-w64. Its harness is Python 2: it gets a mechanical port to Python 3 (tests/cmd/srcpatch), and
-#                  the Windows embeddable Python runs it.
-#   fsx            the Windows port of Apple's fsx in the same repository (what WinFsp's CI runs), built here with
-#                  MinGW-w64 (APSL 2.0).
+#   winfsp-tests   WinFsp's test suite from the WinFsp 2.2 release (GPLv3), used in external mode, which tests
+#                  the filesystem of the current directory. It's linked with winfsp-x64.dll, which we extract
+#                  from the WinFsp installer. The WinFsp driver isn't needed.
+#   winfstest      Win32 filesystem tests from billziss-gh/secfs.test (BSD-style licence), built using
+#                  MinGW-w64. The scripts are for Python 2, so tests/cmd/srcpatch converts them to Python 3.
+#                  They're run using the embeddable Python for Windows.
+#   fsx            Windows port of Apple's fsx from the same repository (APSL 2.0), as used by WinFsp's CI,
+#                  built using MinGW-w64.
 #
-# Needs curl, msitools (msiextract), 7z, go and x86_64-w64-mingw32-gcc.
+# This needs curl, msitools (msiextract), 7z, go and x86_64-w64-mingw32-gcc.
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
@@ -92,7 +92,7 @@ END
     cp -r "$folder/winfstest.py" "$folder/License" "$folder/t" "$out/winfstest/"
 }
 
-# With MinGW-w64's signal type, and without UCRT's errno mapping (tests/cmd/srcpatch).
+# Uses MinGW-w64's signal type, and leaves out the mapping of UCRT's errno (tests/cmd/srcpatch).
 build_fsx() {
     local folder=$sources/fstools/src/fsx
 
@@ -111,7 +111,7 @@ END
         "$folder/win/mman.c" "$folder/mingw_shim.c" -lntdll
 }
 
-# The Windows embeddable Python, which runs winfstest's tests.
+# The embeddable Python for Windows, for running winfstest's scripts.
 unpack_python() {
     rm -rf "${out:?}/python"
     mkdir -p "$out/python"

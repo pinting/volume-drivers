@@ -34,8 +34,9 @@ $f.Flush($true)
 $f.Close()
 {{flush}}`
 
-// testRemoval uses a USB disk that isn't removable media: Windows takes it for a fixed disk, and QEMU pulls it out at
-// once (an NVMe disk's unplug only asks the guest, which refuses while fsx has its file open).
+// testRemoval uses a USB disk without the removable bit. Windows treats this as a fixed disk, but
+// QEMU can unplug it immediately. For an NVMe disk it only asks the guest, which refuses while fsx
+// has its file open.
 func testRemoval(c *harness.Ctx) {
 	files := image.Files{"a.bin": pattern.Bytes(c.Seed, 7300, 3*mib)}
 	v := c.NewVolume(harness.VolumeSpec{ID: "b7", Size: 400 * mib, HostFiles: files})
@@ -69,7 +70,7 @@ func testRemoval(c *harness.Ctx) {
 	v.Done()
 }
 
-// pullInUse writes and flushes a file, and pulls the disk out while fsx writes to another one.
+// pullInUse writes and flushes a file, and unplugs the disk while fsx is writing to another one.
 func pullInUse(c *harness.Ctx, v *harness.Volume, flushed string) {
 	c.MustRunPS(renderPS(writeFlushedScript, v.Letter, "name", flushed), 2*time.Minute)
 

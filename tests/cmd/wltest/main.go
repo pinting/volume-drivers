@@ -1,24 +1,24 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Command wltest runs the volume-drivers integration test suite in the Windows test VM.
+// Command wltest runs the integration tests of volume-drivers in the Windows test VM.
 //
-//	wltest list   [selection]          print what a selection would run or skip
-//	wltest run    [selection] [flags]  boot the VM with the drivers that were built, and run selected tests
-//	wltest install                     boot the VM with them and leave it running (build/wlvm works on it)
+//	wltest list   [selection]          print which tests would be run or skipped
+//	wltest run    [selection] [flags]  boot the VM with the drivers that you've built, and run the selected tests
+//	wltest install                     boot the VM with these and leave it running, for use with build/wlvm
 //
-// Orthogonal selection (any encryption layer x any file system):
+// You can combine any encryption layer with any filesystem:
 //
-//	--enc none,luks          encryption/block layers to test
-//	--fs  none,ntfs,exfat,ext4,btrfs  file systems to test ("none" = raw block / pure encryption tests, "all" = every FS)
-//	--only L3,F2[ext4@none]  run only matching test IDs, names, or instance names (--skip excludes)
+//	--enc none,luks          encryption layers to test
+//	--fs  none,ntfs,exfat,ext4,btrfs  filesystems to test ("none" for tests using the raw volume, "all" for all filesystems)
+//	--only L3,F2[ext4@none]  only run tests with these IDs, names or instance names (--skip does the opposite)
 //
 // Examples:
 //
-//	Pure encryption driver (no FS):  wltest run --enc luks --fs none
-//	Ext4 driver without encryption:  wltest run --enc none --fs ext4
-//	Ext4 stacked on WinLUKS:         wltest run --enc luks --fs ext4
-//	Full matrix:                     wltest list --enc none,luks --fs none,all
+//	Encryption driver without a filesystem:  wltest run --enc luks --fs none
+//	Ext4 driver without encryption:          wltest run --enc none --fs ext4
+//	Ext4 on WinLUKS:                         wltest run --enc luks --fs ext4
+//	Everything:                              wltest list --enc none,luks --fs none,all
 package main
 
 import (
@@ -39,11 +39,11 @@ import (
 	_ "volume-drivers.test/suites/luks"
 )
 
-// Exit codes; see also exitStopped.
+// Exit codes, in addition to exitStopped.
 const (
-	exitFailed = 1 // tests did
+	exitFailed = 1 // some tests have failed
 	exitError  = 2
-	exitUnable = 4 // the host lacks something that every test needs
+	exitUnable = 4 // the host is missing something that all tests need
 )
 
 func main() {
@@ -120,7 +120,7 @@ func createEnv(cfg config) (*harness.Env, error) {
 	return env, nil
 }
 
-// install leaves a VM running with the drivers that were built.
+// install starts a VM with the drivers that you've built and leaves it running.
 func install(env *harness.Env, selected harness.Selection, cfg config) (int, error) {
 	profile := harness.Profile{Desktop: cfg.desktop}
 

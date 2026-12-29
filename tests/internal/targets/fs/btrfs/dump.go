@@ -14,7 +14,8 @@ import (
 
 var itemRE = regexp.MustCompile(`^\titem \d+ key \((\S+) (\S+) (\S+)\)`)
 
-// treeItem is one of a tree: its key, and the lines that btrfs-progs prints of its contents.
+// treeItem is an item in a tree, consisting of its key and the lines printed by btrfs-progs for its
+// contents.
 type treeItem struct {
 	object string
 	kind   string
@@ -22,15 +23,17 @@ type treeItem struct {
 	lines  []string
 }
 
-// DumpTree returns the lines btrfs-progs prints of a tree ("chunk", "5") of a file system on these devices.
+// DumpTree returns the lines printed by btrfs-progs for a tree ("chunk", "5") of the filesystem on
+// these devices.
 func DumpTree(tree string, devices ...string) ([]string, error) {
 	r, err := hostexec.Must(nil, append([]string{"btrfs", "inspect-internal", "dump-tree", "-t", tree}, devices...)...)
 
 	return strings.Split(string(r.Stdout), "\n"), err
 }
 
-// CountOrphans counts the files of the file system's main tree that have no name any more, but still their data: the driver
-// is to delete them once nobody has them open. After a clean dismount there is none.
+// CountOrphans returns the number of files in the main tree that have been deleted but still have
+// their data. The driver is supposed to delete these once nobody has them open. There shouldn't be
+// any after a normal dismount.
 func CountOrphans(img string) (int, error) {
 	items, err := dumpItems("5", img)
 
@@ -53,8 +56,8 @@ func CountOrphans(img string) (int, error) {
 	return count, nil
 }
 
-// DumpStream has btrfs receive read a stream, checksums and all, without receiving it, and returns how many commands
-// of each kind it saw.
+// DumpStream makes btrfs receive parse a stream and verify its checksums, without actually
+// receiving it. It returns the number of commands of each type.
 func DumpStream(path string) (Commands, error) {
 	r, err := hostexec.Must(nil, "btrfs", "receive", "--dump", "-f", path)
 
@@ -94,7 +97,7 @@ func dumpItems(tree string, devices ...string) ([]treeItem, error) {
 	return items, nil
 }
 
-// unescape undoes what btrfs-progs does to print names and values.
+// unescape reverses the escaping that btrfs-progs uses when printing names and values.
 func unescape(text string) string {
 	var out strings.Builder
 

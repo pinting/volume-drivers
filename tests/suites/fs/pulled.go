@@ -31,9 +31,11 @@ func init() {
 	})
 }
 
-// skipPulledNTFS: Windows' NTFS makes the MFT's bitmap longer without clearing the new part: pulled out then, it has
-// whatever the disk held there, and chkdsk complains ("BITMAP attribute is incorrect"; the files are all there). Plain
-// NTFS does so on a disk filled with random data; a new container reads like one.
+// skipPulledNTFS returns why this isn't tested for NTFS. Windows' NTFS extends the bitmap of the
+// MFT without clearing the new part. If the disk is unplugged at that point it contains whatever
+// was on the disk before, and chkdsk complains ("BITMAP attribute is incorrect"), although all of
+// the files are there. Plain NTFS does the same on a disk filled with random data, which is what a
+// new container looks like.
 func skipPulledNTFS(fileSystem string, encrypted bool) string {
 	if fileSystem == "ntfs" && encrypted {
 		return "a bug of NTFS's own"
@@ -42,8 +44,9 @@ func skipPulledNTFS(fileSystem string, encrypted bool) string {
 	return ""
 }
 
-// testPulledAfterCopy: Windows tells people that a USB disk needn't be ejected, so what a program did is on
-// the disk a second later, not when the file system's next commit is due.
+// testPulledAfterCopy checks that anything a program has done is on the disk one second later,
+// rather than at the time of the filesystem's next commit. This is because Windows says that
+// there's no need to eject a USB disk.
 func testPulledAfterCopy(c *harness.Ctx) {
 	const files = 300
 	v := c.NewVolume(harness.VolumeSpec{ID: "f30", Size: 512 * MiB})
@@ -79,7 +82,7 @@ if (Test-Path "$v\gone.txt") { 'the deleted file is back' }
 if ($r -ge 1 -and -not (Test-Path "$v\after.txt")) { 'the renamed file has its old name' }
 if ($r -ge 2 -and -not (Test-Path "$v\new")) { 'the renamed directory has its old name' }`, v.Letter, round, files), 2*time.Minute)
 
-		if c.FS.Name() == "ntfs" || c.FS.Name() == "exfat" { // Windows' own drivers do as they please
+		if c.FS.Name() == "ntfs" || c.FS.Name() == "exfat" { // Windows' own drivers have their own rules
 			c.Logf("F30, round %d: %s", round, strings.TrimSpace(out))
 
 			continue
@@ -100,8 +103,9 @@ var (
 	pulledCheckScript string
 )
 
-// testPulledWhileOpen: a log, a document that is saved but not closed, a file that grew by megabytes. Nobody flushes or
-// closes them, but a disk with the quick-removal policy has them a few seconds later.
+// testPulledWhileOpen checks files that never get flushed or closed: a log, a document that's saved
+// but still open, and a file that grew by several megabytes. On a disk with the quick removal
+// policy these have to be there after a few seconds.
 func testPulledWhileOpen(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "f43", Size: 512 * MiB})
 	script := fmt.Sprintf(`[IO.File]::WriteAllBytes('%s', (New-Object byte[] 100000))`, v.Path("old.bin"))
@@ -119,7 +123,7 @@ func testPulledWhileOpen(c *harness.Ctx) {
 
 		out := strings.TrimSpace(c.MustRunPS(harness.RenderPS(pulledCheckScript, values), 2*time.Minute))
 
-		if c.FS.Name() == "ntfs" || c.FS.Name() == "exfat" { // Windows' own drivers do as they please
+		if c.FS.Name() == "ntfs" || c.FS.Name() == "exfat" { // Windows' own drivers have their own rules
 			c.Logf("F43, round %d: %s", round, out)
 
 			continue
@@ -128,8 +132,9 @@ func testPulledWhileOpen(c *harness.Ctx) {
 		c.Expect(out == "DONE", "F43, round %d: after the disk was pulled out: %s", round, out)
 	}
 
-	// exFAT has no journal, and notes what an open file takes only at a flush or its close: pulled out before, it gives the
-	// same clusters to the next file, on a plain disk as well.
+	// exFAT has no journal, and only records the clusters allocated for an open file when this is
+	// flushed or closed. If the disk is unplugged before that, it allocates the same clusters again
+	// for the next file. This also happens on a plain disk.
 	if c.FS.Name() == "exfat" {
 		return
 	}

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Package fs holds the tests of the file system layer: a file system (the one selected
-// with --fs) on a volume of the stack under test (--enc: on WinLUKS, or on a plain disk
-// as the baseline). They use harness.Volume only, so the same test runs on either stack
-// and on any file system; tests of WinLUKS' own behaviour with a mounted file system
-// (close, removal, sleep) are marked as having no plain variant.
+// Package fs contains the tests for filesystems. They run on a volume with the filesystem selected
+// using --fs and the encryption layer selected using --enc, i.e. on WinLUKS or on a plain disk for
+// comparison. They only use harness.Volume, so that they work with all combinations. Tests for how
+// WinLUKS behaves with a mounted filesystem (closing, removal, sleep) are marked as needing
+// encryption.
 package fs
 
 import (
@@ -43,7 +43,8 @@ func hasPagingFiles(c fs.Caps) bool {
 	return c.PagingFiles
 }
 
-// filterHostFiles is files for a host-made file system, or nil when the host tools can't add any.
+// filterHostFiles returns the files to add when creating the filesystem on the host, or nil if the
+// host's tools can't do this.
 func filterHostFiles(c *harness.Ctx, f image.Files) image.Files {
 	if !c.FS.Caps().HostFiles {
 		return nil
@@ -52,7 +53,8 @@ func filterHostFiles(c *harness.Ctx, f image.Files) image.Files {
 	return f
 }
 
-// generateFiles is n files of assorted sizes (and a unicode name) from the run's seed.
+// generateFiles returns files of these sizes with random contents based on the seed, one of which
+// has a Unicode name.
 func generateFiles(c *harness.Ctx, stream uint64, sizes ...int) image.Files {
 	f := image.Files{}
 
@@ -65,22 +67,23 @@ func generateFiles(c *harness.Ctx, stream uint64, sizes ...int) image.Files {
 	return f
 }
 
-// checkFiles checks files on the volume against their contents.
+// checkFiles checks the contents of files on the volume.
 func checkFiles(c *harness.Ctx, v *harness.Volume, files image.Files, what string) {
 	for name, h := range files.Hash() {
 		c.Expect(c.HashFile(v.Path(name)) == h, "%s: %s reads back wrong", what, name)
 	}
 }
 
-// checkTree compares a guest directory with a tree.
+// checkTree compares a directory in the guest with a tree.
 func checkTree(c *harness.Ctx, root string, want image.Tree, what string, ignore ...string) {
 	p := image.CompareTrees(want, c.HashGuestTree(root), ignore...)
 
 	c.Expect(len(p) == 0, "%s: the files differ: %s", what, report.Head(strings.Join(p, "; "), 1500))
 }
 
-// RunFsx runs the suite's fsx (random reads, writes, truncations, mapped and unbuffered I/O
-// against a model file) on a file of up to size bytes; returns the model's path.
+// RunFsx runs our fsx on a file of up to size bytes. It does random reads, writes, truncations, and
+// mapped and unbuffered I/O, and compares the results with a model. RunFsx returns the path of the
+// model file.
 func RunFsx(c *harness.Ctx, path string, seed uint64, ops, size int) string {
 	model := c.Tool(fmt.Sprintf("%s_model_%s", strings.ToLower(c.Test.ID), strings.NewReplacer(":", "", `\`, "_").Replace(path)))
 	rc, out := c.Run(fmt.Sprintf(`& %s %s %d %d %d %s`, getFsxCommand(c), path, seed, ops, size, model), time.Hour)
@@ -91,8 +94,8 @@ func RunFsx(c *harness.Ctx, path string, seed uint64, ops, size int) string {
 	return model
 }
 
-// getFsxCommand returns the command that runs fsx on the test's file system: NTFS, not ours, needs one that flushes its
-// mapped writes (tests/guest/fsx/random.c).
+// getFsxCommand returns the command for running fsx on the test's filesystem. On NTFS, unlike on
+// our own, fsx has to flush its mapped writes (tests/guest/fsx/random.c).
 func getFsxCommand(c *harness.Ctx) string {
 	if c.FS.Name() == "ntfs" {
 		return c.Tool("fsx.exe") + " fsx-flushed"
@@ -101,8 +104,8 @@ func getFsxCommand(c *harness.Ctx) string {
 	return c.Tool("fsx.exe") + " " + cmp.Or(os.Getenv("FSX_CMD"), "fsx")
 }
 
-// RunSmallFsx runs fsx on files of a few KiB in a folder: how those are stored (in the metadata, compressed,
-// in a block of their own) changes with every other operation.
+// RunSmallFsx runs fsx on files of a few KiB in a directory. How these are stored (inline in the
+// metadata, compressed, in their own block) changes with every other operation.
 func RunSmallFsx(c *harness.Ctx, folder string) map[string]string {
 	models := map[string]string{}
 
@@ -114,15 +117,15 @@ func RunSmallFsx(c *harness.Ctx, folder string) map[string]string {
 	return models
 }
 
-// canUseNVMe: whether fsx can be expected to pass on an NVMe disk. Windows' exFAT shows stale
-// data there where a file grew past its valid data (23 of 24 runs on a plain disk, without
-// WinLUKS, in F19; none of 24 on a USB disk).
+// canUseNVMe returns whether fsx should pass on an NVMe disk. Windows' exFAT returns stale data on
+// these if a file was extended beyond its valid data length. This happened in 23 out of 24 runs on
+// a plain disk without WinLUKS in F19, but never in 24 runs on a USB disk.
 func canUseNVMe(c *harness.Ctx) bool {
 	return c.FS.Name() != "exfat"
 }
 
-// FindVerdict returns the line where fsx says what went wrong, which comes before its
-// operation history (and so is the first thing a tail of the output loses).
+// FindVerdict returns the line in which fsx says what went wrong. As it's before the history of
+// operations, it's lost if only the end of the output gets logged.
 func FindVerdict(out string) string {
 	for _, l := range strings.Split(out, "\n") {
 		l = strings.TrimSpace(l)
@@ -137,10 +140,10 @@ func FindVerdict(out string) string {
 	return "(no verdict line)"
 }
 
-// openExplorer opens an Explorer window on the desktop showing letter:\folder (a new folder
-// each time: Explorer only reactivates a window already showing the same path) and waits
-// until Explorer holds handles on the drive and is done with opening the window: while it still
-// looks at files, a safe removal is refused, rightly.
+// openExplorer opens an Explorer window for letter:\folder on the desktop. This has to be a new
+// directory each time, as Explorer otherwise just activates the window that's already showing it.
+// It then waits until Explorer has handles for the drive and has finished opening the window, as
+// while it's still looking at files it's right for a safe removal to be refused.
 func openExplorer(c *harness.Ctx, letter, folder string) int {
 	c.RunPS(fmt.Sprintf(`New-Item -ItemType Directory %s:\%s -Force | Out-Null`, letter, folder), time.Minute)
 
@@ -171,7 +174,7 @@ func openExplorer(c *harness.Ctx, letter, folder string) int {
 	return held
 }
 
-// describeExplorer tells an Explorer that hasn't opened its window from one that waits for the drive.
+// describeExplorer returns whether Explorer hasn't opened its window or is waiting for the drive.
 func describeExplorer(c *harness.Ctx, letter string) string {
 	screen := c.VM.Diagnose("explorer")
 	out := c.RunPS(fmt.Sprintf(`$t = [Diagnostics.Stopwatch]::StartNew()
@@ -192,7 +195,7 @@ func countExplorerHandles(c *harness.Ctx, letter string) int {
 	return guesttools.ParseHandles(c.RunPS(fmt.Sprintf("& %s handles explorer.exe %s:", c.Tool("fsx.exe"), letter), 2*time.Minute).Stdout)
 }
 
-// copyFiles copies files (plain ASCII names) onto a mounted volume through the guest.
+// copyFiles copies files to a mounted volume using the guest. Their names have to be ASCII.
 func copyFiles(c *harness.Ctx, v *harness.Volume, files image.Files) {
 	var paths []string
 

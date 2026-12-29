@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Files by their IDs.
+// Checks for opening files by ID.
 
 #include "habits.h"
 
@@ -36,7 +36,7 @@ static bool can_open_by_id(const wchar_t* hint, const FILE_ID_INFO* id) {
     return true;
 }
 
-// A folder that has just been moved, and what's in it, are found by their IDs as before.
+// A directory that has just been moved, and the files in it, can still be found by ID.
 void check_ids_after_a_move(void) {
     FILE_ID_INFO folder, file;
 
@@ -64,7 +64,7 @@ void check_ids_after_a_move(void) {
         report("the file isn't there");
 }
 
-// A listing with IDs gives each file its own.
+// A directory listing with IDs returns the right one for each file.
 void check_ids_in_a_listing(void) {
     static const wchar_t* const names[] = { L"one", L"two" };
     static uint64_t buf[2048];
@@ -135,8 +135,8 @@ static void open_by_short_id(HANDLE hint, LARGE_INTEGER id, const char* by) {
     CloseHandle(h);
 }
 
-// A file is found by its ID of 8 bytes, whether the handle that says on which volume is of the file, a folder or the
-// volume itself.
+// Files can be opened using their 8-byte ID. The handle that identifies the volume can be for a
+// file, a directory or the volume itself.
 void check_ids_of_8_bytes(void) {
     wchar_t name[] = L"\\\\.\\X:";
     BY_HANDLE_FILE_INFORMATION info;
@@ -195,8 +195,8 @@ static void expect_path(HANDLE h, const wchar_t* name) {
         report("%ls is called %ls", name, path);
 }
 
-// Who has a file or folder open by its ID can ask for its path and make a link to it, but not rename or delete it: that
-// would be about one of its names.
+// If you've opened a file or directory by ID, you can get its path and create a link to it. You
+// can't rename or delete it, as that would need one of its names.
 void check_paths_by_id(void) {
     static const wchar_t* const names[] = { L"by id\\folder", L"by id\\folder\\file" };
     FILE_DISPOSITION_INFO gone = { TRUE };

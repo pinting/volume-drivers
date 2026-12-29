@@ -13,7 +13,8 @@ import (
 	"testing"
 )
 
-// The tree must be the one the earlier Python suite made (same names, sizes and content).
+// TestMakeTree checks that this is the same tree as in the previous version of the suite in Python,
+// i.e. it has the same names, sizes and contents.
 func TestMakeTree(t *testing.T) {
 	tree, err := CreateTree(filepath.Join(t.TempDir(), "tree"), 99)
 

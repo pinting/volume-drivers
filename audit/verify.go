@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-// VerifyVerdict classifies a sim_c candidate match after lexical verification.
+// VerifyVerdict is the result of checking a match found by sim_c.
 type VerifyVerdict int
 
 const (
@@ -35,7 +35,7 @@ func (v VerifyVerdict) String() string {
 	}
 }
 
-// IsReportable reports whether a verdict should be kept under the given options.
+// IsReportable returns whether to report matches with this verdict.
 func (v VerifyVerdict) IsReportable(includeData, showRaw bool) bool {
 	if showRaw {
 		return true
@@ -50,7 +50,7 @@ func (v VerifyVerdict) IsReportable(includeData, showRaw bool) bool {
 	}
 }
 
-// VerifyStats captures token similarity metrics and the final classification verdict.
+// VerifyStats contains the measurements for a match and the resulting verdict.
 type VerifyStats struct {
 	Verdict    VerifyVerdict
 	ExactPct   int
@@ -202,7 +202,8 @@ func lcsLength(a, b []string) int {
 	return dp[(len(a)&1)*cols+len(b)]
 }
 
-// countExactIDMatches performs multiset matching of identifier and function-call names.
+// countExactIDMatches counts how many identifiers and names of called functions occur in both
+// pieces of code.
 func countExactIDMatches(tt, rr []SliceTok) (idExact, distinctIDExact, callExact int) {
 	rUsedID := make([]bool, len(rr))
 	rUsedCall := make([]bool, len(rr))
@@ -233,8 +234,9 @@ func countExactIDMatches(tt, rr []SliceTok) (idExact, distinctIDExact, callExact
 	return idExact, len(seenExactIDs), callExact
 }
 
-// measureIdentifierBijection aligns normalized token streams via LCS and measures how
-// consistently identifiers map 1-to-1 (to distinguish ported/renamed code from coincidence).
+// measureIdentifierBijection aligns the normalized tokens using their longest common subsequence,
+// and measures how consistently each identifier corresponds to a single one on the other side. This
+// is the case for code that was copied and renamed, but not for a coincidence.
 func measureIdentifierBijection(tt, rr []SliceTok) (idPairs, idConsistent, distinctPairs int) {
 	if len(tt) > MaxMappingTokens || len(rr) > MaxMappingTokens {
 		return 0, 0, 0
@@ -320,8 +322,8 @@ func classifyVerdict(vs VerifyStats, feat tokenFeatures, minLit, litMatch, disti
 	}
 }
 
-// VerifyMatch reads the matched target and reference line ranges, computes lexical
-// similarity metrics, and classifies whether the overlap is real copying or boilerplate.
+// VerifyMatch reads the two ranges of lines, measures how similar they are, and decides whether
+// this is copied code or just boilerplate.
 func VerifyMatch(tPath string, t1, t2 int, rPath string, r1, r2, simTokens int) VerifyStats {
 	var vs VerifyStats
 	if (t2-t1+1 < 3 || r2-r1+1 < 3) && simTokens < 48 {

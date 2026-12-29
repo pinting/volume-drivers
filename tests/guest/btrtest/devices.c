@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// The disks of a file system.
+// Commands for the devices of a filesystem.
 
 #include "btrtest.h"
 
@@ -97,7 +97,7 @@ int run_usage(int argc, wchar_t** argv) {
         printf(" type=%llx size=%llu disks=%llu sum=%llu;", (unsigned long long)u->type, (unsigned long long)u->size,
                (unsigned long long)u->num_devices, (unsigned long long)sum);
 
-        // (a chunk over three disks may not divide evenly)
+        // a chunk on three devices might not divide evenly
         if (sum > u->size * copies || sum + 65536 * 64 < u->size * copies)
             faults++;
 
@@ -158,7 +158,7 @@ int run_resize(int argc, wchar_t** argv) {
     btrfs_resize r = { .device = id, .size = size };
     NTSTATUS status = ctl(h, FSCTL_BTRFS_RESIZE, &r, sizeof(r), NULL, 0);
 
-    if (status == STATUS_MORE_PROCESSING_REQUIRED) // what's behind the new end is being moved
+    if (status == STATUS_MORE_PROCESSING_REQUIRED) // everything beyond the new end is being moved
         status = wait_balance(h, false);
 
     printf("RESIZE status=%08lx\nRESIZE_OK\n", (unsigned long)status);
@@ -198,7 +198,7 @@ static void start_paused_balance(HANDLE h) {
     status = ctl(h, FSCTL_BTRFS_START_BALANCE, &b, sizeof(b), NULL, 0);
 
     for (int i = 0; i < 50 && status == STATUS_DEVICE_NOT_READY; i++) {
-        Sleep(100); // (the scrub's thread is about to end)
+        Sleep(100); // the thread of the scrub is about to end
 
         status = ctl(h, FSCTL_BTRFS_START_BALANCE, &b, sizeof(b), NULL, 0);
     }
@@ -207,7 +207,7 @@ static void start_paused_balance(HANDLE h) {
     check(ctl(h, FSCTL_BTRFS_PAUSE_BALANCE, NULL, 0, NULL, 0), "FSCTL_BTRFS_PAUSE_BALANCE");
 }
 
-// The scrub and the balance are paused, so that they can't be over too early.
+// We pause the scrub and the balance, so that they can't finish too early.
 int run_busy(int argc, wchar_t** argv) {
     uint64_t id = _wcstoui64(argv[1], NULL, 10);
     btrfs_query_balance q;
@@ -229,7 +229,7 @@ int run_busy(int argc, wchar_t** argv) {
     start_paused_balance(h);
     dismount(argv[0]);
 
-    // h keeps the old volume
+    // h still refers to the old volume
     status = ctl(h, FSCTL_BTRFS_QUERY_BALANCE, NULL, 0, &q, sizeof(q));
 
     if (status >= 0 && q.status & (BTRFS_BALANCE_RUNNING | BTRFS_BALANCE_PAUSED)) {

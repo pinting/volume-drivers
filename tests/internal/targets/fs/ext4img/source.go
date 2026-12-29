@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Package ext4img makes the ext4 test images: a source tree with the cases ext4 must get
-// right (sizes around block boundaries, holes, deep extent trees, files over 4 GiB,
-// symlinks, hard links, FIFOs, unicode and long names, xattrs), a matrix of mkfs.ext4
-// profiles over it, and the manifest format of e4walk (the core built for the host),
-// which the guest's e4diag walk writes too. The host unit tests and the VM tests share it.
+// Package ext4img creates the ext4 test images. It contains a source tree with cases that ext4 has
+// to handle correctly (sizes around block boundaries, holes, deep extent trees, files over 4 GiB,
+// symlinks, hard links, FIFOs, Unicode and long names, xattrs), a set of mkfs.ext4 profiles, and a
+// parser for the manifests written by e4walk (the driver's core compiled for the host) and by
+// e4diag walk in the guest. It's used for both the unit tests on the host and the tests in the VM.
 package ext4img
 
 import (
@@ -23,12 +23,13 @@ import (
 
 var castagnoli = crc32.MakeTable(crc32.Castagnoli)
 
-// ComputeCRC is the manifest's content checksum (crc32c).
+// ComputeCRC returns the checksum of a file's contents as used in the manifest (CRC32C).
 func ComputeCRC(b []byte) string {
 	return fmt.Sprintf("%08x", crc32.Checksum(b, castagnoli))
 }
 
-// ComputeFileCRC is CrcOf of a file's contents, without holding them in memory: the sparse ones are of several GiB.
+// ComputeFileCRC does the same as ComputeCRC for a file, without reading all of it into memory. The
+// sparse ones are several GiB in size.
 func ComputeFileCRC(path string) (string, error) {
 	file, err := os.Open(path)
 
@@ -47,7 +48,7 @@ func ComputeFileCRC(path string) (string, error) {
 	return fmt.Sprintf("%08x", hash.Sum32()), nil
 }
 
-// GeneratePattern is n bytes of deterministic data.
+// GeneratePattern returns n bytes that only depend on the seed.
 func GeneratePattern(seed, n int) []byte {
 	r := rand.New(rand.NewSource(int64(seed)))
 	b := make([]byte, n)
@@ -57,17 +58,18 @@ func GeneratePattern(seed, n int) []byte {
 	return b
 }
 
-// Opts selects optional parts of the source tree.
+// Opts selects the optional parts of the source tree.
 type Opts struct {
-	LongNames  int  // files with 200-byte names in "long/" (htree depth)
-	BigXattr   bool // an 8000-byte xattr (needs ea_inode)
+	LongNames  int  // number of files with 200-byte names in "long/", for a deeper htree
+	BigXattr   bool // include an xattr of 8000 bytes (needs ea_inode)
 	NoXattr    bool
-	Casefold   bool // a "cf" directory for casefolding
-	SmallFiles int  // files in "big/"
+	Casefold   bool // include a directory "cf" for casefolding
+	SmallFiles int  // number of files in "big/"
 }
 
-// CreateSourceRoot makes a temporary directory for source trees. Their large xattrs fit into an ext4 only with
-// ea_inode, which is seldom on: without it they fail with "no space left on device". A tmpfs takes them.
+// CreateSourceRoot creates a temporary directory for source trees. On ext4 the large xattrs only
+// fit if ea_inode is enabled, which it usually isn't, and we'd get "no space left on device". This
+// isn't a problem on tmpfs.
 func CreateSourceRoot() (string, error) {
 	var failed error
 
@@ -92,7 +94,7 @@ func CreateSourceRoot() (string, error) {
 	return "", fmt.Errorf("no file system for files with large xattrs: %w", failed)
 }
 
-// source is a tree in the making. After the first failure nothing more is made.
+// source is a tree that's being created. After the first error nothing else gets created.
 type source struct {
 	root string
 	err  error
@@ -129,13 +131,13 @@ func (s *source) xattr(p, name string, value []byte) {
 	s.try(func() error { return syscall.Setxattr(s.path(p), name, value, 0) })
 }
 
-// piece is some of a file's data.
+// piece is a range of data in a file.
 type piece struct {
 	at   int64
 	data []byte
 }
 
-// sparse makes a file with holes between the pieces.
+// sparse creates a file with holes between these ranges.
 func (s *source) sparse(p string, pieces ...piece) {
 	s.try(func() error {
 		f, err := os.Create(s.path(p))
@@ -153,7 +155,7 @@ func (s *source) sparse(p string, pieces ...piece) {
 	})
 }
 
-// CreateSource writes the tree mkfs.ext4 -d copies.
+// CreateSource creates the tree that gets copied by mkfs.ext4 -d.
 func CreateSource(root string, o Opts) error {
 	s := &source{root: root}
 
@@ -173,8 +175,8 @@ func (s *source) sizes() {
 	s.write("a.txt", []byte("hello\n"))
 	s.write("empty", nil)
 	s.write("tiny", []byte("x"))
-	s.write("fifty", GeneratePattern(1, 50))   // fits inline (60 bytes)
-	s.write("seventy", GeneratePattern(2, 70)) // doesn't
+	s.write("fifty", GeneratePattern(1, 50))   // fits into the inode (60 bytes)
+	s.write("seventy", GeneratePattern(2, 70)) // doesn't fit
 
 	for i, n := range []int{511, 512, 513, 1023, 1024, 1025, 4095, 4096, 4097, 65535, 65536, 65537} {
 		s.write(fmt.Sprintf("sizes/s%d", n), GeneratePattern(10+i, n))
@@ -188,7 +190,8 @@ func (s *source) sizes() {
 func (s *source) holes() {
 	s.sparse("sparse", piece{at: 0, data: []byte("start")}, piece{at: 3 << 20, data: []byte("middle")}, piece{at: 10 << 20, data: []byte("end")})
 
-	// fragmented: data in every other 4 KiB block (many extents: a deeper extent tree)
+	// Every other 4 KiB block contains data, so that there are lots of extents and the extent tree is
+	// deeper.
 	var every []piece
 
 	for i := range 1200 {
@@ -196,7 +199,7 @@ func (s *source) holes() {
 	}
 
 	s.sparse("frag", every...)
-	// over 4 GiB, mostly a hole (triple indirect blocks with 1 KiB blocks)
+	// over 4 GiB but mostly a hole (triple indirect if blocks are 1 KiB)
 	s.sparse("huge", piece{at: 0, data: []byte("head")}, piece{at: 5 << 30, data: []byte("tail")})
 }
 

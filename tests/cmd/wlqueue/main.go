@@ -1,19 +1,22 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Command wlqueue runs all the integration tests in the VM, part by part and round after round.
+// Command wlqueue runs all of the integration tests in the VM, one part after another, for as many
+// rounds as possible.
 //
-//	wlqueue start   run in the background (nothing if it runs already)
-//	wlqueue stop    stop it; the running test starts over next time
-//	wlqueue run     run in the foreground
-//	wlqueue state   print how the round is going
-//	wlqueue hours   hours of tests done, in all rounds whose logs are here
+//	wlqueue start   start it in the background (does nothing if it's already running)
+//	wlqueue stop    stop it; the current test starts from the beginning next time
+//	wlqueue run     run it in the foreground
+//	wlqueue state   print the progress of the current round
+//	wlqueue hours   print the total hours of testing, for all rounds with logs in here
 //
-// The parts are the lines of tests/queue.txt. The logs are in the folder logs of WLTEST_WORK (.env): a part's is
-// <part>.log; one that passed has a <part>.ok. A part that is started again skips the tests its log says passed, unless a driver
-// changed since: then all of it runs again, with another seed. What failed gets one more try at the end of the round;
-// after a round in which everything passed the logs move to round-<date>, and the next
-// one starts. After a round with failures the queue stops, for somebody to look at them.
+// Each line of tests/queue.txt is a part. The logs are in the directory logs of WLTEST_WORK (.env).
+// The log of a part is <part>.log, and once it has passed there's also a <part>.ok. If a part is
+// started again, it skips those tests that passed according to its log. But if one of the drivers
+// has changed since then, it runs all of them again with a different seed. Tests that have failed
+// are repeated once at the end of the round. If everything has passed, the logs are moved to
+// round-<date> and the next round begins. If there were failures the queue stops, so that somebody
+// can have a look at them.
 package main
 
 import (
@@ -49,7 +52,7 @@ func run(command string) error {
 		return err
 	}
 
-	root := filepath.Dir(filepath.Dir(exe)) // of build/wlqueue
+	root := filepath.Dir(filepath.Dir(exe)) // the directory containing build/wlqueue
 	q := queue{root: root, logs: filepath.Join(cmp.Or(os.Getenv("WLTEST_WORK"), harness.DefaultWorkDir), "logs")}
 
 	if err := os.MkdirAll(q.logs, 0o755); err != nil {

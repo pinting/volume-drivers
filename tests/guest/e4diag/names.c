@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Names and links' targets as ext4 stores them.
+// Converts names and link targets to the form in which ext4 stores them.
 
 #include "e4diag.h"
 
@@ -57,8 +57,8 @@ static size_t encode_utf8(uint32_t c, char* out) {
     return 4;
 }
 
-// Undoes the driver's escapes (U+DC80..U+DCFF: a byte that isn't UTF-8; U+F001..U+F07F: a character Windows forbids);
-// the rest is UTF-8.
+// Converts a name to UTF-8, reversing the driver's escapes. U+DC80 to U+DCFF are bytes that aren't
+// valid UTF-8, and U+F001 to U+F07F are characters not allowed by Windows.
 size_t convert_name(const wchar_t* name, size_t length, char* out) {
     size_t size = 0;
 
@@ -88,7 +88,8 @@ size_t convert_name(const wchar_t* name, size_t length, char* out) {
     return size;
 }
 
-// Converts a target one part of the path after another: '\\' separates them, everything else is as in names.
+// Converts a target. Its parts are separated by backslashes, and are converted in the same way as
+// names.
 static void convert_target(const wchar_t* target, size_t length, char* out, size_t size) {
     size_t used = 2, start = 0;
 

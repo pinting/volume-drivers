@@ -28,14 +28,14 @@ func readPID(dir string) int {
 	return pid
 }
 
-// findQEMU returns the process of the QEMU of dir and whether it still runs.
+// findQEMU returns the PID of the QEMU that uses dir, and whether it's still running.
 func findQEMU(dir string) (int, bool) {
 	pid := readPID(dir)
 
 	return pid, isQEMU(dir, pid)
 }
 
-// isQEMU reports whether a process is the QEMU of dir and still runs.
+// isQEMU returns whether a process is the QEMU that uses dir, and still running.
 func isQEMU(dir string, pid int) bool {
 	if pid <= 0 {
 		return false
@@ -47,15 +47,16 @@ func isQEMU(dir string, pid int) bool {
 		return false
 	}
 
-	if len(cmdline) == 0 { // it is ending: its memory is gone, and the command line with it
+	if len(cmdline) == 0 { // it's exiting, and its memory has been freed along with the command line
 		return isEnding(pid)
 	}
 
 	return strings.Contains(string(cmdline), pidFile(dir))
 }
 
-// isEnding reports whether a process without memory may still have its ports and files: until its last thread has
-// ended. The first one is a zombie before that, if it ended earlier than the others.
+// isEnding returns whether a process without any memory might still have ports and files open. This
+// is the case until its last thread has ended. If the first thread ends before the others it's
+// already a zombie.
 func isEnding(pid int) bool {
 	threads, _ := filepath.Glob(fmt.Sprintf("/proc/%d/task/*/stat", pid))
 
@@ -71,7 +72,7 @@ func killQEMU(dir string) error {
 	return killProcess(dir, readPID(dir))
 }
 
-// killProcess ends a process if it is the QEMU of dir.
+// killProcess kills a process if it's the QEMU that uses dir.
 func killProcess(dir string, pid int) error {
 	if !isQEMU(dir, pid) {
 		return nil
@@ -90,7 +91,8 @@ func killProcess(dir string, pid int) error {
 	return nil
 }
 
-// waitQEMUGone waits for the process itself: a QEMU that quits removes its pid file long before it has closed its ports.
+// waitQEMUGone waits for the process itself. When QEMU quits it deletes its PID file long before it
+// closes its ports.
 func waitQEMUGone(dir string, pid int, limit time.Duration) bool {
 	return wait.Until(limit, 20*time.Millisecond, func() bool {
 		return !isQEMU(dir, pid)

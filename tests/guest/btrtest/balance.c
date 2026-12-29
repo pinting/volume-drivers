@@ -3,8 +3,8 @@
 
 #include "btrtest.h"
 
-// Waits until a balance, a removal or a shrinking is over, and returns how it ended. With stop, it's stopped as soon as
-// it knows which chunks to move.
+// Waits for a balance, device removal or shrinking to finish, and returns its status. If stop is
+// set, it's stopped as soon as it has found the chunks to move.
 NTSTATUS wait_balance(HANDLE h, bool stop) {
     btrfs_query_balance q;
 
@@ -18,7 +18,7 @@ NTSTATUS wait_balance(HANDLE h, bool stop) {
             printf("STOPPED with %llu of %llu chunks left\n", (unsigned long long)q.chunks_left,
                    (unsigned long long)q.total_chunks);
 
-            ctl(h, FSCTL_BTRFS_STOP_BALANCE, NULL, 0, NULL, 0); // (refused if it has just ended)
+            ctl(h, FSCTL_BTRFS_STOP_BALANCE, NULL, 0, NULL, 0); // this fails if it has just finished
 
             stop = false;
         }
@@ -68,7 +68,7 @@ int run_balusage(int argc, wchar_t** argv) {
 
     check(ctl(h, FSCTL_BTRFS_START_BALANCE, &b, sizeof(b), NULL, 0), "FSCTL_BTRFS_START_BALANCE");
 
-    // (how many chunks it takes is known once it has looked at all of them)
+    // the total isn't known until it has looked at all of the chunks
     uint64_t total = 0;
 
     do {

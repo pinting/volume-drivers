@@ -11,8 +11,8 @@ import (
 	"volume-drivers.test/internal/common/hostexec"
 )
 
-// FetchSuite ensures a third-party test suite is downloaded under build/, running its
-// fetch script from tests/thirdparty/ if marker is missing.
+// FetchSuite makes sure that a third-party test suite is in build/. If marker doesn't exist it runs
+// the script in tests/thirdparty/ that downloads the suite.
 func (c *Ctx) FetchSuite(script, marker string) string {
 	path := filepath.Join(c.Root, "build", marker)
 

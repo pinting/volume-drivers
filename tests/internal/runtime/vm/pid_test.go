@@ -23,8 +23,8 @@ func init() {
 		return
 	}
 
-	// a process whose first thread ends before the others, as QEMU's does now and then
-	runtime.LockOSThread() // (init runs on the first thread)
+	// this is a process whose first thread ends before the others, which happens with QEMU sometimes
+	runtime.LockOSThread() // init runs on the first thread
 	go func() {
 		time.Sleep(time.Second)
 		os.Exit(0)
@@ -35,7 +35,8 @@ func init() {
 	_, _, _ = syscall.RawSyscall(syscall.SYS_EXIT, 0, 0, 0)
 }
 
-// A QEMU counts as ended only when nothing of it can hold the ports that the next one needs.
+// TestAlive checks that QEMU counts as running for as long as it might be using the ports needed by
+// the next one.
 func TestAlive(t *testing.T) {
 	dir := t.TempDir()
 
@@ -71,13 +72,14 @@ func TestAlive(t *testing.T) {
 	}
 
 	if !wait.Until(5*time.Second, time.Millisecond, func() bool { _, ok := findQEMU(dir); return !ok }) {
-		t.Error("it has ended, but counts as alive") // (a zombie: nobody has waited for it yet)
+		t.Error("it has ended, but counts as alive") // it's a zombie, as nobody has waited for it yet
 	}
 
 	_ = cmd.Wait()
 }
 
-// A QEMU that quits removes its pid file first, and closes its ports later.
+// TestGoneWithoutPIDFile checks that we wait for a QEMU that has deleted its PID file but hasn't
+// closed its ports yet.
 func TestGoneWithoutPIDFile(t *testing.T) {
 	dir := t.TempDir()
 	cmd := exec.Command(os.Args[0], "-pidfile", pidFile(dir))
@@ -87,7 +89,7 @@ func TestGoneWithoutPIDFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	pid := cmd.Process.Pid // (there is no pid file any more)
+	pid := cmd.Process.Pid // at this point there's no PID file any more
 
 	if waitQEMUGone(dir, pid, 500*time.Millisecond) {
 		t.Error("it still runs, but counts as ended")

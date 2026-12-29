@@ -25,8 +25,8 @@ func init() {
 	})
 }
 
-// LoadVerifyFilter loads the test VM's filter driver (tests/guest/verifydisk.c) on a disk, below a
-// volume mounted from now on. It goes at the end of the test.
+// LoadVerifyFilter loads our filter driver (tests/guest/verifydisk.c) on a disk, which has to be
+// done before mounting a volume on it. It's removed at the end of the test.
 func LoadVerifyFilter(c *harness.Ctx, disk int) {
 	c.Defer(func() { c.RunPS("sc.exe stop wlverify; sc.exe delete wlverify", 0) })
 
@@ -39,7 +39,8 @@ sc.exe start wlverify; "START=$LASTEXITCODE"`, c.Tool("verifydisk.sys"), disk), 
 	c.Expect(strings.Contains(out, "START=0"), "loading the filter driver:\n%s", out)
 }
 
-// RequestVerify has the disk want its medium verified: the "same" one, or an "other" one.
+// RequestVerify makes the disk report that its medium has to be verified. This can be the "same"
+// one or an "other" one.
 func RequestVerify(c *harness.Ctx, medium string) {
 	out := c.RunPS(`cmd.exe /c "echo x> \\.\wlverify\`+medium+`" 2>&1 | Out-String; (sc.exe query wlverify | Select-String STATE).Line`, time.Minute).Stdout
 
@@ -60,7 +61,7 @@ func testMediumCheck(c *harness.Ctx) {
 	checkFiles(c, v, files, "after the medium checks")
 	c.ExpectChkdsk(v.Letter)
 
-	// another medium, under writes
+	// Now with a different medium, while files are being written.
 	writer := startMediumFsx(c, v, c.Seed+1)
 
 	RequestVerify(c, "other")
@@ -68,7 +69,7 @@ func testMediumCheck(c *harness.Ctx) {
 	c.Guest.Kill(writer)
 	v.Unplug()
 
-	// the first one is intact
+	// Check that nothing has happened to the original one.
 	c.RunPS("sc.exe stop wlverify", 0)
 	v.Insert()
 	checkFiles(c, v, files, "after the change of the medium")
@@ -76,7 +77,7 @@ func testMediumCheck(c *harness.Ctx) {
 	v.LastCheck()
 }
 
-// startMediumFsx starts an fsx, which checks what it wrote, and lets it run for a while.
+// startMediumFsx starts fsx, which checks what it has written, and lets it run for a while.
 func startMediumFsx(c *harness.Ctx, v *harness.Volume, seed uint64) int {
 	command := fmt.Sprintf("%s %s %d 1000000 8388608 %s", getFsxCommand(c), v.Path("fsx.bin"), seed, c.Tool("f20_model.bin"))
 	pid := c.Spawn(command,
@@ -87,7 +88,8 @@ func startMediumFsx(c *harness.Ctx, v *harness.Volume, seed uint64) int {
 	return pid
 }
 
-// checkSameMedium has the medium verified again and again under writes: it is the same one, and nobody notices.
+// checkSameMedium makes Windows verify the medium several times while files are being written. As
+// it's still the same one nobody should notice.
 func checkSameMedium(c *harness.Ctx, v *harness.Volume) {
 	writer := startMediumFsx(c, v, c.Seed)
 
@@ -104,7 +106,8 @@ func checkSameMedium(c *harness.Ctx, v *harness.Volume) {
 	c.Guest.Kill(writer)
 }
 
-// checkLateFiles: data that is still in the cache when the medium is verified isn't lost.
+// checkLateFiles checks that data doesn't get lost if it's still in the cache when the medium is
+// verified.
 func checkLateFiles(c *harness.Ctx, v *harness.Volume) {
 	late := image.Files{}
 	text := strings.Repeat("written just before the medium check ", 400)

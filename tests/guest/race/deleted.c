@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Whether a deleted file's space is free again, however the threads that had it open close it at the same moment.
+// Checks that the space of a deleted file becomes free, even if several threads close it at the
+// same moment.
 
 #include "race.h"
 
 #define SIZE (1 << 20)
-#define TOLERATED (8 * SIZE) // the file system's own needs
+#define TOLERATED (8 * SIZE) // for the filesystem's own use
 #define POSIX_DELETE 3       // FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS
 #define POSIX_REPLACE 3      // FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS
 #define DISPOSITION_EX ((FILE_INFO_BY_HANDLE_CLASS)21)
@@ -36,7 +37,7 @@ static void make_file(const wchar_t* name) {
 static void delete_by_handle(HANDLE h) {
     DWORD flags = POSIX_DELETE;
 
-    // (it may be gone already)
+    // it might have been deleted already
     if (!SetFileInformationByHandle(h, DISPOSITION_EX, &flags, sizeof(flags)) && GetLastError() != ERROR_ACCESS_DENIED)
         fail("deleted: error %lu", GetLastError());
 }
@@ -90,7 +91,7 @@ static int64_t read_free_space(void) {
     return (int64_t)space.QuadPart;
 }
 
-// The space comes back a while later, with the file system's next commit.
+// The space only becomes free after a while, when the filesystem does its next commit.
 static void check_space(int64_t before, unsigned rounds) {
     int64_t missing = 0;
 

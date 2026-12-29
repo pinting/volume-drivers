@@ -29,7 +29,8 @@ func testSideTables(c *harness.Ctx) {
 	checkEncryptAndVerity(c)
 }
 
-// quotaScript writes to limited.bin, whose owner may have 1 MiB, and to a new file, which has another owner.
+// quotaScript writes to limited.bin, whose owner has a limit of 1 MiB, and to a new file, which has
+// a different owner.
 const quotaScript = `
 $ErrorActionPreference = 'Stop'
 $half = New-Object byte[] 524288
@@ -47,7 +48,7 @@ try {
 `
 
 func checkQuota(c *harness.Ctx) {
-	const user = 4321 // not the owner of the files that Windows makes
+	const user = 4321 // different from the owner of files created by Windows
 
 	part := makePartition(c, "e12_quota", "", 128, "-O", "quota,project")
 
@@ -58,7 +59,7 @@ func checkQuota(c *harness.Ctx) {
 		"commit",
 	)
 
-	limitQuota(c, part.image, user, 1024, 100) // KiB, inodes
+	limitQuota(c, part.image, user, 1024, 100) // in KiB, and number of inodes
 
 	d := attachDisk(c, "e12q", "E12 quota", part, harness.DiskOpts{NVMe: true})
 	out := d.runPS(quotaScript, 2*time.Minute)
@@ -99,7 +100,8 @@ func checkCasefold(c *harness.Ctx) {
 
 	d.runTool("CASEFOLD_OK", "casefold {{l}}:", 5*time.Minute)
 
-	// Churn 300 files in a child dir of win_cf (inherits +F) so e2fsck verifies casefold htree hashes.
+	// Create and delete 300 files in a subdirectory of win_cf, which inherits +F, so that e2fsck
+	// checks the hashes in a casefolded htree.
 	d.runTool("DIRS_OK", `dirs {{l}}:\win_cf\sub 300`, 5*time.Minute)
 	d.dismount()
 	d.finishClean()
@@ -131,7 +133,8 @@ func checkEncryptAndVerity(c *harness.Ctx) {
 		"commit",
 	)
 
-	// Set EXT4_VERITY_FL (0x00100000) on ver.txt and EXT4_ENCRYPT_FL (0x00000800) on enc.txt/encdir.
+	// Set EXT4_VERITY_FL (0x00100000) for ver.txt and EXT4_ENCRYPT_FL (0x00000800) for enc.txt and
+	// encdir.
 	changeWithDebugfs(c, part.image,
 		"set_inode_field /ver.txt flags 0x00180000",
 		"set_inode_field /enc.txt flags 0x00080800",
@@ -150,7 +153,8 @@ func checkEncryptAndVerity(c *harness.Ctx) {
 
 	d.eject()
 
-	// e2fsck rejects synthetic encrypted inodes without an fscrypt xattr context, so verify plain.txt via host core.
+	// e2fsck doesn't accept our fake encrypted inodes, as they have no xattr with an fscrypt context.
+	// So check plain.txt using the driver's core on the host.
 	img := d.extract()
 	plain := readHostTree(c, img, 512)["plain.txt"]
 

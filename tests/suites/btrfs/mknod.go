@@ -22,7 +22,8 @@ func init() {
 	})
 }
 
-// nodesTest is the volume of B26. Each thing that is wrong is a fault of its own: all of them are told in the end.
+// nodesTest is the volume used by B26. Problems are collected and all of them are reported at the
+// end.
 type nodesTest struct {
 	c     *harness.Ctx
 	v     *harness.Volume
@@ -61,7 +62,7 @@ func testNodes(c *harness.Ctx) {
 	t.checkACLs(again, " after a remount")
 	t.tryTool("a name shorter than the padding of the request's structure", "mknod", t.v.Path("acls")+" a f")
 
-	// last: it crashed Windows
+	// do this last, as it used to crash Windows
 	c.Logf("B26: %s", strings.TrimSpace(runTool(c, "snapvolume", t.v.Letter)))
 	c.Expect(len(t.wrong) == 0, "B26: %s", strings.Join(t.wrong, "\n"))
 	t.v.Finish()
@@ -77,17 +78,18 @@ func (t *nodesTest) tryTool(what, command, args string) {
 	}
 }
 
-// readACL returns the security descriptor of a file, as SDDL.
+// readACL returns the security descriptor of a file as SDDL.
 func (t *nodesTest) readACL(name string) string {
 	script := fmt.Sprintf(`(Get-Acl -LiteralPath '%s' -ErrorAction Stop).Sddl`, t.v.Path(name))
 
 	return strings.TrimSpace(t.c.MustRunPS(script, time.Minute))
 }
 
-// checkACLs: what the driver was asked for inherits as what is made as usual does, and again.txt has its ACL.
+// checkACLs checks that files created through our FSCTLs inherit ACLs in the same way as normal
+// ones, and that again.txt has its own ACL.
 func (t *nodesTest) checkACLs(again, when string) {
 	for _, extension := range []string{"", ".txt"} {
-		// (the owner may differ: the stream gives it to a received file)
+		// the owner can be different, as for received files it's taken from the stream
 		_, usual, _ := strings.Cut(t.readACL(`acls\usual`+extension), "D:")
 		_, asked, _ := strings.Cut(t.readACL(`acls\asked`+extension), "D:")
 
@@ -104,7 +106,7 @@ func (t *nodesTest) checkACLs(again, when string) {
 	}
 }
 
-// makeFilesOfEachKind makes them in a folder, for btrtest byid.
+// makeFilesOfEachKind creates files of each type in a directory, for btrtest byid.
 func makeFilesOfEachKind(c *harness.Ctx, v *harness.Volume) string {
 	dir := v.Path("kinds")
 

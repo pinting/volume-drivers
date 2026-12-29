@@ -85,7 +85,7 @@ func TestMergeSimilaritiesCSVNoOverwrite(t *testing.T) {
 
 	csvPath := filepath.Join(dir, "similarities.csv")
 
-	// 1. Initial merge writes 1 row with empty review.
+	// 1. The first merge adds a row with an empty review.
 	res1, err := MergeSimilaritiesCSV(csvPath, makeReport("aaaa1111", "bbbb2222"))
 	if err != nil {
 		t.Fatalf("initial merge failed: %v", err)
@@ -94,7 +94,7 @@ func TestMergeSimilaritiesCSVNoOverwrite(t *testing.T) {
 		t.Fatalf("unexpected initial sync result: %+v", res1)
 	}
 
-	// Simulate a reviewer filling in the review column for row 1.
+	// Fill in the review column of this row.
 	f, err := os.Open(csvPath)
 	if err != nil {
 		t.Fatal(err)
@@ -118,7 +118,7 @@ func TestMergeSimilaritiesCSVNoOverwrite(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 2. Re-running with the same similarity and same commits must NOT overwrite the review or okay value.
+	// 2. Doing the same again must not overwrite the review or okay column.
 	res2, err := MergeSimilaritiesCSV(csvPath, makeReport("aaaa1111", "bbbb2222"))
 	if err != nil {
 		t.Fatalf("second merge failed: %v", err)
@@ -127,7 +127,8 @@ func TestMergeSimilaritiesCSVNoOverwrite(t *testing.T) {
 		t.Fatalf("unexpected idempotent sync result: %+v", res2)
 	}
 
-	// 3. Re-running with a new target_commit must append a second row without overwriting row 1.
+	// 3. With a different target_commit there should be a second row, and the first one shouldn't
+	//    change.
 	res3, err := MergeSimilaritiesCSV(csvPath, makeReport("cccc3333", "bbbb2222"))
 	if err != nil {
 		t.Fatalf("third merge failed: %v", err)
@@ -144,7 +145,7 @@ func TestMergeSimilaritiesCSVNoOverwrite(t *testing.T) {
 		t.Fatalf("unexpected unreviewed rows: total=%d unrev=%+v", total, unrev)
 	}
 
-	// Confirm row 1 review and okay are still completely intact.
+	// Check that the review and okay columns of the first row are still the same.
 	rawBytes, err := os.ReadFile(csvPath)
 	if err != nil {
 		t.Fatal(err)
@@ -153,7 +154,7 @@ func TestMergeSimilaritiesCSVNoOverwrite(t *testing.T) {
 		t.Fatalf("existing review/okay was overwritten or lost:\n%s", string(rawBytes))
 	}
 
-	// 4. Mark row 2 as actual copied code (okay=false) and confirm counts.
+	// 4. Mark the second row as copied code (okay=false) and check the counts.
 	f2, err := os.Open(csvPath)
 	if err != nil {
 		t.Fatal(err)

@@ -17,10 +17,10 @@ import (
 // Compile-time check that Btrfs implements fs.Driver.
 var _ fs.Driver = Btrfs{}
 
-// UninstallCommand is the command that removes an installed WinBtrfs.
+// UninstallCommand is the command for uninstalling WinBtrfs.
 const UninstallCommand = `cmd /c "C:\opt\bin\uninstall-winbtrfs.bat <nul 2>&1"`
 
-// ToolPath is the command line tool of WinBtrfs, as installed.
+// ToolPath is the installed command line tool of WinBtrfs.
 const ToolPath = `C:\opt\bin\btrfs.exe`
 
 var installerFiles = []string{
@@ -28,7 +28,7 @@ var installerFiles = []string{
 	"btrfs.sys", "shellbtrfs.dll", "ubtrfs.dll", "mkbtrfs.exe", "btrfs.exe",
 }
 
-// PushInstaller copies the WinBtrfs built here, with its install.bat, to a guest directory.
+// PushInstaller copies our build of WinBtrfs and its install.bat to a directory in the guest.
 func PushInstaller(g *vm.Guest, repoRoot, dir string) error {
 	var paths []string
 
@@ -39,7 +39,7 @@ func PushInstaller(g *vm.Guest, repoRoot, dir string) error {
 	return g.Push(dir, paths...)
 }
 
-// CheckInstalled checks that the driver runs.
+// CheckInstalled checks that the driver is running.
 func (Btrfs) CheckInstalled(g *vm.Guest) error {
 	status := strings.TrimSpace(g.ReadOutput(`(Get-Service btrfs).Status`, time.Minute))
 
@@ -47,13 +47,13 @@ func (Btrfs) CheckInstalled(g *vm.Guest) error {
 		return fmt.Errorf("WinBtrfs doesn't run: %q", status)
 	}
 
-	// only errors; the driver watches its key
+	// only log errors; the driver notices changes to its key
 	_, err := g.MustRunPS(`Set-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\btrfs -Name DebugLogLevel -Value 1 -Type DWord; Start-Sleep 1`, time.Minute)
 
 	return err
 }
 
-// readLog returns what WinBtrfs has logged. The driver keeps the file open.
+// readLog returns WinBtrfs' log. The driver keeps the file open.
 func readLog(g *vm.Guest) string {
 	r, err := g.RunPS(`if (Test-Path C:\btrfs.log) {
     $f = [IO.File]::Open('C:\btrfs.log', 'Open', 'Read', 'ReadWrite')
@@ -68,9 +68,10 @@ func readLog(g *vm.Guest) string {
 	return r.Stdout
 }
 
-// volumeFunctions defines Btrfs-Volumes: "\\?\Volume{...}\ {fsid}" for each volume that WinBtrfs
-// made a device for (those of plain, non-removable disks), and Btrfs-Fsid: the id of the file
-// system at a byte offset of a disk, as in the device's name.
+// volumeFunctions defines two functions. Btrfs-Volumes returns "\\?\Volume{...}\ {fsid}" for each
+// volume for which WinBtrfs has created a device, i.e. those on normal non-removable disks.
+// Btrfs-Fsid returns the ID of the filesystem at an offset on a disk, in the same form as in the
+// device's name.
 const volumeFunctions = `
 Add-Type -Namespace WL -Name Dev -MemberDefinition @'
 [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern uint QueryDosDeviceW(string name, System.Text.StringBuilder target, int max);
@@ -106,7 +107,8 @@ function Btrfs-Fsid([int]$disk, [long]$off) {
 }
 `
 
-// mountScript gives the volume of a partition (disk, partition) a letter, and waits for its file system.
+// mountScript assigns a drive letter to the volume of a partition (disk, partition), and waits for
+// its filesystem.
 const mountScript = `
 $ErrorActionPreference = 'Stop'
 Set-Disk -Number %[1]d -IsOffline $false -ErrorAction SilentlyContinue
@@ -134,20 +136,22 @@ for ($i = 0; $i -lt 150 -and -not $there; $i++) {
 if (-not $there) { throw "no file system at %[3]s: (volume '$vol' of $id; $why): $(@(Btrfs-Volumes) -join ', ')" }
 `
 
-// MountOwnVolume brings the disk online and gives its volume the drive letter: the one that
-// WinBtrfs made, or (removable disks) the partition's own, on which WinBtrfs mounts directly.
+// MountOwnVolume brings the disk online and assigns the drive letter to its volume. This is either
+// the one created by WinBtrfs or, for removable disks, the partition's own, on which WinBtrfs is
+// mounted directly.
 func (Btrfs) MountOwnVolume(g *vm.Guest, disk, part int, letter string) error {
 	_, err := g.MustRunPS(volumeFunctions+fmt.Sprintf(mountScript, disk, part, letter), 5*time.Minute)
 
 	return err
 }
 
-// UnmountOwnVolume locks and dismounts the volume, and takes the disk offline while holding it.
+// UnmountOwnVolume locks and dismounts the volume, and takes the disk offline while still holding
+// the lock.
 func (Btrfs) UnmountOwnVolume(g *vm.Guest, disk int, letter string) error {
 	return fs.TakeOffline(g, disk, letter)
 }
 
-// Cleanup verifies that WinBtrfs has let go of its volumes once all test disks are unplugged.
+// Cleanup checks that WinBtrfs has released its volumes after all test disks have been unplugged.
 func (Btrfs) Cleanup(g *vm.Guest, expectCorruption bool) (string, []string) {
 	log := "--- winbtrfs ---\n" + readLog(g)
 

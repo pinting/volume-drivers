@@ -1,21 +1,21 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Unbuffered, overlapped I/O on the large file.
+// Unbuffered overlapped I/O on the large file.
 
 #include "fsbench.h"
 
 #define PAGE 4096
 
 typedef struct {
-    OVERLAPPED overlapped; // (first: the completion port returns it)
+    OVERLAPPED overlapped; // has to be first, as this is what the completion port returns
     uint8_t* data;
 } slot;
 
 typedef struct {
     const direct_load* load;
     HANDLE file;
-    uint64_t random; // the generator's state
+    uint64_t random; // state of the random number generator
     uint64_t sent;
 } sender;
 
@@ -38,8 +38,8 @@ void create_large(const wchar_t* path) {
     CloseHandle(h);
 }
 
-// Every page that is written starts with its own file offset, so that check_stamps can tell that the data landed where
-// it was sent, whichever slot sent it.
+// Starts every page that gets written with its offset in the file. This allows check_stamps to
+// verify that all of the data ended up in the right place, whichever slot it was sent from.
 static void put_stamps(uint8_t* data, uint64_t offset, DWORD size) {
     for (DWORD i = 0; i < size; i += PAGE)
         *(uint64_t*)(data + i) = offset + i;
@@ -107,7 +107,7 @@ static slot* wait_for_one(HANDLE port, DWORD size) {
     return (slot*)overlapped;
 }
 
-// Returns how many seconds the requests took.
+// Returns the time taken by the requests in seconds.
 double run_direct(const wchar_t* path, const direct_load* load, uint64_t seed) {
     DWORD access = load->write ? GENERIC_READ | GENERIC_WRITE : GENERIC_READ;
     sender s = { .load = load, .file = open_direct(path, access, OPEN_EXISTING), .random = seed };
@@ -142,7 +142,7 @@ double run_direct(const wchar_t* path, const direct_load* load, uint64_t seed) {
     return seconds;
 }
 
-// Reads the large file back through the cache: every page must carry its stamp.
+// Reads the large file through the cache, and checks that every page starts with its offset.
 void check_stamps(const wchar_t* path) {
     HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
     uint8_t* data = malloc(LARGE_BLOCK);

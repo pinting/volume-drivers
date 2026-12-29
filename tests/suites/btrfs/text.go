@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// findField returns the first group of a pattern in an output, or nothing.
+// findField returns the first group of a pattern in some output, or "" if it doesn't match.
 func findField(out, pattern string) string {
 	found := regexp.MustCompile(pattern).FindStringSubmatch(out)
 
@@ -25,7 +25,7 @@ func getLastLines(text string, count int) string {
 	return strings.TrimSpace(strings.Join(lines[max(0, len(lines)-count):], " "))
 }
 
-// joinLines puts what a program printed on one line.
+// joinLines converts a program's output to a single line.
 func joinLines(text string) string {
 	return strings.Join(strings.Fields(text), " ")
 }

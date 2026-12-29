@@ -1,86 +1,89 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// btrtest.exe: what WinBtrfs offers beyond files (its control codes; tests B4 to B6 and B17 to B19)
-//   subvol <dir> <name>                makes a subvolume
-//   snapshot <subvolume> <dir> <name> [ro]  makes a snapshot of it
-//   compress <file or dir>             turns compression on
-//   nocow <dir>                        files made in it from now on are written in place, without checksums
-//   info <file>                        "INFO subvol=N inode=N size=uncompressed/zlib/lzo/zstd"
-//   reflink <from> <to>                clones a file (its extents are shared)
-//   scrub <letter>                     scrubs; "SCRUB errors=N recovered=N"
-//   balance <letter> [convert to this metadata/data profile: single|dup]
-//   balusage <letter> <from> <to>      balances the chunks that are so many percent full; "BALUSAGE chunks=N"
-//   devices <letter>                   "DEVICE id=N size=N max=N disk=N missing=N", and what is allocated on each
-//   adddev <letter> <disk number>      adds an empty disk to the file system
-//   rmdev <letter> <device ID> [stop]  removes one, or stops that at once; "RMDEV status=N"
-//   busy <letter> <device ID>          the device can't be removed while a scrub is running, and a dismount ends a
-//                                      balance, also when a file is still open
-//   resize <letter> <device ID> <size>  grows or shrinks one, 0: as far as the disk goes; "RESIZE status=N"
-//   flush <letter>                     FlushFileBuffers of the whole volume; "FLUSH error=N"
-//   fill <file>                        writes until the volume is full; "FILL bytes=N error=N"
-//   stress <subvolume> <dir> <seed> <seconds> [ops]  writers against a model, snapshots of the subvolume (into dir)
-//                                      checked against it, a balance on the way, no operation of 10 s (B10); "STRESS ops=N ..."; ops (to
-//                                      narrow a failure down): letters of what is done, of "wutrdcvfsb" (write,
-//                                      unbuffered, truncate, replace, delete, clone, verify, flush, snapshot, balance);
-//                                      k keeps the snapshots
-//   fullstress <dir> [half]            writers fill the volume together, twice: what was written stays (B10); half:
-//                                      every MiB half zeros (for a compressed directory)
-//   fragcomp <root> flag|prop          fills the volume with 128 KiB files and deletes every other one, so the free
-//                                      space is in 128 KiB pieces, then writes compressible data in 4 MiB unbuffered
-//                                      writes into <root>\packed, compressed by the COMPRESS flag and the zstd property
-//                                      (flag) or by the property alone, with the file's first 128 KiB incompressible
-//                                      (prop); reads it back; "FRAGCOMP written=N ..."
-//   symwrite <file>                    makes <file> a relative symlink to "reparse1", then writes 4096 bytes through
-//                                      the same handle (WinBtrfs' test reparse5); "SYMWRITE ..."
-//   rpointers <file>                   FSCTL_GET_RETRIEVAL_POINTERS at once and two runs at a time: the same runs, in
-//                                      order, up to the end of the file; "RPOINTERS runs=N"
-//   changing <file>                    writes a buffer without the cache that another thread changes meanwhile, and reads
-//                                      the file; "CHANGING write_errors=N unreadable=N"
-//   unaligned <file>                   writes and reads without the cache, with buffers that begin in the middle of a
-//                                      page; "UNALIGNED failed=N wrong=N"
-//   reread <file> <times>              reads the file without the cache again and again: the driver's nonpaged memory
-//                                      must not grow; "REREAD allocations=N to N"
-//   inode <file> <octal mode> <uid> <gid>  sets what Linux knows of a file and Windows doesn't
-//   stream <file or dir> <name> [value]  makes or replaces a named stream, or deletes it
-//   mknod <dir> <name> b|c|p|s [major minor]  makes a block or character device, a FIFO or a socket (or a file: f, or a
-//                                      directory: d)
-//   byid <dir>                         opens a file, dir, chr, blk, fifo, sock and sym in <dir> by ID and renames them
-//   mknods <letter> <files>            many threads make files of the same names in <letter>:\mknods, with this request
-//                                      and as usual, while the volume is flushed: each name goes to one of them; none
-//                                      is made in a deleted directory; the driver forgets them, as it does other files;
-//                                      "MKNODS ..."
-//   snapvolume <letter>                asks for a snapshot of the volume's own handle, which has no subvolume: it's
-//                                      refused
-//   oldhandles <letter>                attributes set through a handle from before the subvolume became read-only, a
-//                                      subvolume in a read-only one renamed and deleted, unknown inode flags, a stream
-//                                      made of the data of a file with two names; "OLDHANDLES ..." and a line for each
-//                                      that is wrong
-//   usage <letter>                     the sizes of all disks' parts of the chunks add up; "USAGE ..."
-//   aclagain <file or dir> <SDDL>      sets the ACL as btrfs receive does, commits, removes it, and sets it again at
-//                                      once
-//   send <stream> <dir> <subvolume> [parent|- [clone source]...]  sends a read-only subvolume into a file, as btrfs
-//                                      send does, while files are made and deleted in <dir>; "SEND bytes=N reads=N"
-//   sendcancel <subvolume> <times>     begins to send it and closes the handle again and again; while it's sent it
-//                                      can't be made writable, afterwards it is; the driver's nonpaged memory must not
-//                                      grow
-//   delsubvol <letter> <rounds>        deletes subvolumes while their files are open and mapped, goes on using the
-//                                      handles, and asks for sends and snapshots of them; <letter>:\keep is a read-only
-//                                      subvolume for that; "DELSUBVOL rounds=N free=N to N"
-//   commits <letter> <times>           changes a file and commits, again and again: the driver's paged memory must not
-//                                      grow; "COMMITS allocations=N to N"
-//   nearfull <letter> <seed> <rounds>  fills the volume, then replaces files by others of the same size, with a commit
-//                                      after each; what was written stays; "NEARFULL written=N full=N"
-//   samehash <letter> add|change|drop  an extent with hundreds of references, four of which have the same hash, in <letter>:\many
-//   sendbusy <subvolume>               sends it while all processors are busy; the reads come to an end
-//   senddismount <letter> <subvolume>  dismounts the volume in the middle of a send, which then ends with an error
-// Each ends with "<COMMAND>_OK" if it worked.
+// btrtest.exe uses the features of WinBtrfs that go beyond files, through its control codes (tests
+// B4 to B6 and B17 to B19).
+//
+//     subvol <dir> <name>                creates a subvolume
+//     snapshot <subvolume> <dir> <name> [ro]  creates a snapshot of it
+//     compress <file or dir>             enables compression
+//     nocow <dir>                        makes new files in it get written in place, without checksums
+//     info <file>                        "INFO subvol=N inode=N size=uncompressed/zlib/lzo/zstd"
+//     reflink <from> <to>                clones a file, sharing its extents
+//     scrub <letter>                     does a scrub; "SCRUB errors=N recovered=N"
+//     balance <letter> [convert to this metadata/data profile: single|dup]
+//     balusage <letter> <from> <to>      balances the chunks with this percentage in use; "BALUSAGE chunks=N"
+//     devices <letter>                   "DEVICE id=N size=N max=N disk=N missing=N", and what is allocated on each
+//     adddev <letter> <disk number>      adds an empty disk to the filesystem
+//     rmdev <letter> <device ID> [stop]  removes a device, or stops doing so immediately; "RMDEV status=N"
+//     busy <letter> <device ID>          checks that a device can't be removed during a scrub, and that dismounting ends a
+//                                        balance, even if there's an open file
+//     resize <letter> <device ID> <size>  resizes a device, with 0 meaning the size of the disk; "RESIZE status=N"
+//     flush <letter>                     calls FlushFileBuffers for the volume; "FLUSH error=N"
+//     fill <file>                        writes until the volume is full; "FILL bytes=N error=N"
+//     stress <subvolume> <dir> <seed> <seconds> [ops]  runs writers and compares the files with a model (B10). Also
+//                                        takes snapshots of the subvolume in dir and checks these, and does a balance. No
+//                                        operation can take 10 s. "STRESS ops=N ..."; ops limits it to some operations for
+//                                        narrowing down a failure, using the letters "wutrdcvfsb" (write, unbuffered,
+//                                        truncate, replace, delete, clone, verify, flush, snapshot, balance), and k to
+//                                        keep the snapshots
+//     fullstress <dir> [half]            writers fill the volume at the same time, twice, and everything written has to
+//                                        remain (B10); with half, half of every MiB is zeroes (for a compressed directory)
+//     fragcomp <root> flag|prop          fills the volume with 128 KiB files and deletes every other one, so that the free
+//                                        space is in pieces of 128 KiB. Then writes compressible data to <root>\packed, in
+//                                        unbuffered writes of 4 MiB. With flag it's compressed because of the COMPRESS flag
+//                                        and the zstd property. With prop there's only the property, and the first 128 KiB
+//                                        of the file can't be compressed. Reads it again; "FRAGCOMP written=N ..."
+//     symwrite <file>                    turns <file> into a relative symlink to "reparse1", then writes 4096 bytes using
+//                                        the same handle (reparse5 in WinBtrfs' own tests); "SYMWRITE ..."
+//     rpointers <file>                   checks that FSCTL_GET_RETRIEVAL_POINTERS returns the same runs all at once and two
+//                                        at a time, in order and up to the end of the file; "RPOINTERS runs=N"
+//     changing <file>                    does an uncached write from a buffer that another thread is changing, then reads
+//                                        the file; "CHANGING write_errors=N unreadable=N"
+//     unaligned <file>                   does uncached reads and writes with buffers that start in the middle of a page;
+//                                        "UNALIGNED failed=N wrong=N"
+//     reread <file> <times>              does many uncached reads of the file, during which the driver's nonpaged memory
+//                                        mustn't grow; "REREAD allocations=N to N"
+//     inode <file> <octal mode> <uid> <gid>  sets the attributes that only exist on Linux
+//     stream <file or dir> <name> [value]  creates, replaces or deletes a named stream
+//     mknod <dir> <name> b|c|p|s [major minor]  creates a block or character device, FIFO or socket (or f for a file, d for
+//                                        a directory)
+//     byid <dir>                         opens file, dir, chr, blk, fifo, sock and sym in <dir> by ID and renames them
+//     mknods <letter> <files>            many threads create files with the same names in <letter>:\mknods, both with mknod
+//                                        and normally, while the volume is being flushed. Only one can succeed for each
+//                                        name, none in a deleted directory, and the driver has to free them like any other
+//                                        file; "MKNODS ..."
+//     snapvolume <letter>                checks that a snapshot of the volume's handle, which has no subvolume, is refused
+//     oldhandles <letter>                sets attributes using a handle from before the subvolume became read-only, renames
+//                                        and deletes a subvolume within a read-only one, sets unknown inode flags, and turns
+//                                        the data of a file with two names into a stream; "OLDHANDLES ..." and a line for
+//                                        each failure
+//     usage <letter>                     checks that the parts of the chunks on all disks add up; "USAGE ..."
+//     aclagain <file or dir> <SDDL>      sets the ACL like btrfs receive, commits, removes it, and immediately sets it again
+//     send <stream> <dir> <subvolume> [parent|- [clone source]...]  sends a read-only subvolume to a file like btrfs send,
+//                                        while creating and deleting files in <dir>; "SEND bytes=N reads=N"
+//     sendcancel <subvolume> <times>     starts to send it and closes the handle, many times. The subvolume can't be made
+//                                        writable while it's being sent, but can be afterwards. The driver's nonpaged memory
+//                                        mustn't grow.
+//     delsubvol <letter> <rounds>        deletes subvolumes while files in them are open and mapped, carries on using the
+//                                        handles, and tries to send and snapshot them, for which <letter>:\keep has to be a
+//                                        read-only subvolume; "DELSUBVOL rounds=N free=N to N"
+//     commits <letter> <times>           changes a file and commits, many times. The driver's paged memory mustn't grow;
+//                                        "COMMITS allocations=N to N"
+//     nearfull <letter> <seed> <rounds>  fills the volume, then replaces files with others of the same size, with a commit
+//                                        after each. Everything written has to remain; "NEARFULL written=N full=N"
+//     samehash <letter> add|change|drop  uses an extent with hundreds of references, of which four have the same hash, in
+//                                        <letter>:\many
+//     sendbusy <subvolume>               checks that sending it finishes even while all CPUs are busy
+//     senddismount <letter> <subvolume>  dismounts the volume while sending, which then has to end with an error
+//
+// Each command prints "<COMMAND>_OK" at the end if it was successful.
 
 #include "btrtest.h"
 
 typedef struct {
     const wchar_t* name;
-    int least; // arguments
+    int least; // minimum number of arguments
     int (*run)(int argc, wchar_t** argv);
 } command;
 

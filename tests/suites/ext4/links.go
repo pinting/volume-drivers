@@ -56,7 +56,7 @@ func testLinks(c *harness.Ctx) {
 	checkLinksFromWindows(c, d)
 }
 
-// createLinks makes links and a FIFO in a folder, and returns it.
+// createLinks creates links and a FIFO in a directory, and returns its path.
 func createLinks(c *harness.Ctx) string {
 	dir := c.Path("e6src")
 
@@ -73,7 +73,7 @@ func createLinks(c *harness.Ctx) string {
 		"d/up":     "../target.txt",
 		"abs":      "/etc/passwd",
 		"dangling": "missing",
-		"slow":     strings.Repeat("s/", 200) + "x", // too long for the inode
+		"slow":     strings.Repeat("s/", 200) + "x", // too long to fit into the inode
 	} {
 		must(os.Symlink(target, filepath.Join(dir, name)))
 	}
@@ -84,7 +84,8 @@ func createLinks(c *harness.Ctx) string {
 	return dir
 }
 
-// checkLinksFromLinux: a read-only disk shows them, and they lead where they should.
+// checkLinksFromLinux checks that the links are visible on a read-only disk and have the correct
+// targets.
 func checkLinksFromLinux(c *harness.Ctx, d *testDisk, want ext4img.Tree) {
 	hash := hashImage(c, d.path)
 
@@ -114,7 +115,8 @@ func checkLinksFromLinux(c *harness.Ctx, d *testDisk, want ext4img.Tree) {
 	checkUnchanged(c, d.path, hash, "E6 links read-only")
 }
 
-// copyDeviceNodeMetadata aligns fields Windows cannot query on unopenable char/block devices.
+// copyDeviceNodeMetadata copies the fields that Windows can't query for device nodes, as these
+// can't be opened.
 func copyDeviceNodeMetadata(want, got ext4img.Tree) {
 	for path, entry := range got {
 		known := want[path]
@@ -128,7 +130,8 @@ func copyDeviceNodeMetadata(want, got ext4img.Tree) {
 	}
 }
 
-// checkLinksFromWindows: hard links and relative/drive/slow/LX symlinks that Windows makes are right for Linux.
+// checkLinksFromWindows checks that hard links and symlinks created by Windows (relative, with a
+// drive letter, long ones, LX) are correct for Linux.
 func checkLinksFromWindows(c *harness.Ctx, d *testDisk) {
 	d.attach(harness.DiskOpts{NVMe: true})
 	d.runTool("LINKS_OK", `links {{l}}:\`, 5*time.Minute)

@@ -6,8 +6,7 @@ import (
 	"strings"
 )
 
-// LicenseKind represents normalized open-source license categories ordered roughly
-// from weakest/permissive to strongest copyleft.
+// LicenseKind is a type of license, sorted roughly from permissive to strong copyleft.
 type LicenseKind int
 
 const (
@@ -42,8 +41,7 @@ func (k LicenseKind) String() string {
 	}
 }
 
-// CompatKind describes whether code under a reference license can be incorporated
-// into a target project under its license.
+// CompatKind is whether code with the reference's license can be used in the target project.
 type CompatKind int
 
 const (
@@ -69,9 +67,9 @@ func (c CompatKind) String() string {
 	}
 }
 
-// NeedsAudit reports whether copying from ref into target goes from a stronger or
-// incompatible license to a weaker or incompatible one, and therefore must be checked.
-// Compatible weaker-to-stronger (or equal/permissive) flows return false.
+// NeedsAudit returns whether the license of ref is stronger than that of target or incompatible
+// with it, which means that we need to check for copied code. It returns false if copying is
+// allowed.
 func (c CompatKind) NeedsAudit() bool {
 	return c == CompatConflict || c == CompatUpgrade || c == CompatUnknown
 }
@@ -90,7 +88,7 @@ func containsAnyFold(hay string, needles ...string) bool {
 	return false
 }
 
-// ParseLicense maps an SPDX expression or common license string to a LicenseKind.
+// ParseLicense returns the LicenseKind for an SPDX expression or the name of a license.
 func ParseLicense(s string) LicenseKind {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -124,7 +122,7 @@ func ParseLicense(s string) LicenseKind {
 	return LicUnknown
 }
 
-// CheckCompat reports whether code under ref can be incorporated into target.
+// CheckCompat returns whether code with the license ref can be used in target.
 func CheckCompat(target, ref LicenseKind) CompatKind {
 	if target == LicUnknown || ref == LicUnknown {
 		return CompatUnknown
@@ -175,9 +173,9 @@ func CheckCompat(target, ref LicenseKind) CompatKind {
 	}
 }
 
-// EffectiveCompat resolves effective file-level licenses (falling back to project licenses)
-// and computes compatibility, escalating to CompatConflict if the combined target project
-// license conflicts with the reference file license.
+// EffectiveCompat does the same as CheckCompat using the licenses of the individual files, or those
+// of the projects for files without one. The result is CompatConflict if the target project's
+// license conflicts with that of the reference file.
 func EffectiveCompat(projTarget, fileTarget, projRef, fileRef LicenseKind) (effTarget, effRef LicenseKind, compat CompatKind) {
 	effTarget = projTarget
 	if fileTarget != LicUnknown {
@@ -278,7 +276,7 @@ func extractSPDXTag(line string) (string, bool) {
 	return raw, raw != ""
 }
 
-// ScanFileLicense inspects the first 35 lines for SPDX-License-Identifier or license notices.
+// ScanFileLicense looks for an SPDX-License-Identifier or a license notice in the first 35 lines.
 func ScanFileLicense(path string) (LicenseKind, string) {
 	f, err := os.Open(path)
 	if err != nil {

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Programs that format, check or copy a whole volume count on being alone with it.
+// Programs that format, check or copy a whole volume rely on nobody else using it.
 
 #include "habits.h"
 
-#define TRIES 50 // Windows itself has files open at times
+#define TRIES 50 // Windows itself sometimes has files open
 
 static HANDLE open_volume(DWORD share) {
     wchar_t name[] = L"\\\\.\\X:";
@@ -82,7 +82,7 @@ void check_volume_locked_by_one(void) {
     if (!lock_in_time(volume))
         report("locking it: error %lu", GetLastError());
 
-    other = open_volume(FILE_SHARE_READ | FILE_SHARE_WRITE); // NTFS says "not ready", exFAT "access denied"
+    other = open_volume(FILE_SHARE_READ | FILE_SHARE_WRITE); // NTFS returns "not ready", and exFAT "access denied"
 
     if (other != INVALID_HANDLE_VALUE) {
         report("the volume can be opened while it's locked");

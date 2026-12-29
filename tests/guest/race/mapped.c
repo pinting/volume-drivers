@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// A file that's mapped for a moment, as virus scanners do it, can be cut short and emptied all the same.
+// Checks that a file can be truncated even if somebody maps it for a moment, as virus scanners do.
 
 #include "race.h"
 
@@ -41,7 +41,7 @@ static DWORD WINAPI map_for(void* milliseconds) {
     return 0;
 }
 
-// Makes the file shorter in one of the ways, and returns the error.
+// Truncates the file in one of several ways, and returns the error.
 static DWORD shorten(HANDLE h, action how) {
     FILE_END_OF_FILE_INFO end = { .EndOfFile.QuadPart = SHORTER };
     FILE_ALLOCATION_INFO allocation = { .AllocationSize.QuadPart = SHORTER };
@@ -100,7 +100,7 @@ static void check_action(action how, DWORD milliseconds, bool can_be_cut) {
     CloseHandle(h);
 }
 
-// can_wait: the file system waits a moment for the mapping to go.
+// can_wait means that the filesystem waits for a moment in case the mapping goes away.
 void check_mapped(bool can_wait) {
     make_path(path, L"mapped.tmp");
 

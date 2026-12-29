@@ -36,7 +36,7 @@ func init() {
 type forcedCut struct {
 	path  string
 	acked string
-	log   bool // the superblock refers to a log
+	log   bool // the superblock should refer to a log
 }
 
 func testForcedWrites(c *harness.Ctx) {
@@ -80,7 +80,7 @@ func testForcedWrites(c *harness.Ctx) {
 	c.Guest.Kill(pid)
 	v.Eject()
 
-	v.Cache = nil // from here on the disk is the image file
+	v.Cache = nil // from now on use the image file directly
 	var bad []string
 
 	for i, cut := range cuts {
@@ -116,7 +116,8 @@ func testForcedWrites(c *harness.Ctx) {
 	v.Done()
 }
 
-// testReplayCut cuts the power, and then again before one of the first writes of each mount that follows.
+// testReplayCut cuts the power, and then cuts it again before one of the first writes during each
+// of the following mounts.
 func testReplayCut(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "b38", Size: 1024 * mib, Cached: true, FUA: true, NVMe: c.Seed%2 == 1})
 	c.Must(c.Guest.PushTree("/tmp/forcedw", `C:\forcedw`), "copying the program")
@@ -210,7 +211,7 @@ func testReplayCut(c *harness.Ctx) {
 	v.Done()
 }
 
-// hasLog says whether the volume's superblock refers to a log. Its disk isn't plugged in.
+// hasLog returns whether the volume's superblock refers to a log. The disk must not be attached.
 func hasLog(c *harness.Ctx, v *harness.Volume) bool {
 	superblock, err := v.ReadOnHost(superblockAt, 4096)
 

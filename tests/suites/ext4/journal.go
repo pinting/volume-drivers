@@ -30,7 +30,7 @@ func testJournal(c *harness.Ctx) {
 	checkStorm(c)
 }
 
-// checkReplay: a journal that Linux has left is replayed.
+// checkReplay checks that a journal left behind by Linux gets replayed.
 func checkReplay(c *harness.Ctx) {
 	source := prepareSource(c, ext4img.Opts{SmallFiles: 20}, "small-x")
 	part := makePartition(c, "e8_dirty", source, 64)
@@ -47,7 +47,7 @@ func checkReplay(c *harness.Ctx) {
 	d.finish(d.readTree())
 }
 
-// checkStorm cuts the power while files are made, renamed and deleted.
+// checkStorm cuts the power while files are being created, renamed and deleted.
 func checkStorm(c *harness.Ctx) {
 	acknowledged, output := c.Tool("e8_ack.txt"), c.Tool("e8_out.txt")
 	d := newDisk(c, "e8b", "E8 storm", makePartition(c, "e8_storm", "", 256))
@@ -75,7 +75,7 @@ func checkStorm(c *harness.Ctx) {
 	d.finishClean()
 }
 
-// parseStormLog returns the files that must be there, by name, with their content.
+// parseStormLog returns the names and contents of the files that must exist.
 func parseStormLog(text string) map[string]string {
 	files := map[string]string{}
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Files made by FSCTL_BTRFS_MKNOD (test B26).
+// Tests files created with FSCTL_BTRFS_MKNOD (test B26).
 
 #include "btrtest.h"
 
@@ -9,7 +9,7 @@
 
 static wchar_t dir_path[32];
 static int count;
-static volatile LONG* made; // how many threads have made each name
+static volatile LONG* made; // number of threads that have created each name
 static volatile LONG flusher_stop;
 
 static NTSTATUS make_node(HANDLE dir, const wchar_t* name, wchar_t type, uint32_t major, uint32_t minor) {
@@ -68,11 +68,12 @@ static void make_as_usual(const wchar_t* name, int i) {
     if (h != INVALID_HANDLE_VALUE) {
         InterlockedIncrement(&made[i]);
         CloseHandle(h);
-    } else if (GetLastError() != ERROR_FILE_EXISTS && GetLastError() != ERROR_ACCESS_DENIED) // (denied: a directory)
+    // access denied, because it's a directory
+    } else if (GetLastError() != ERROR_FILE_EXISTS && GetLastError() != ERROR_ACCESS_DENIED)
         die("creating a file beside the requests");
 }
 
-// All threads go through the same names, so most of the time several want the same one.
+// The threads go through the names in the same order, so usually several want the same one.
 static DWORD WINAPI run_maker(void* p) {
     bool by_request = (uintptr_t)p % 3 != 0;
     HANDLE dir = open_path(dir_path, FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY | SYNCHRONIZE, OPEN_EXISTING);
@@ -157,7 +158,8 @@ static NTSTATUS make_in_deleted(const wchar_t* letter) {
     return status;
 }
 
-// how much more nonpaged memory the driver has after files were made, and committed
+// Returns by how much the driver's nonpaged memory has grown after creating files and committing
+// them.
 static LONG kept_after(const wchar_t* letter, const wchar_t* prefix, bool by_request) {
     HANDLE dir = open_path(dir_path, FILE_ADD_FILE | SYNCHRONIZE, OPEN_EXISTING);
     LONG before, more = 0;
@@ -178,7 +180,7 @@ static LONG kept_after(const wchar_t* letter, const wchar_t* prefix, bool by_req
             CloseHandle(open_path(path, GENERIC_WRITE, CREATE_NEW));
     }
 
-    for (int i = 0; i < 10; i++) { // until it has let go of them
+    for (int i = 0; i < 10; i++) { // wait until it has freed them
         commit(letter);
 
         more = nonpaged_pieces() - before;

@@ -41,7 +41,7 @@ NTSTATUS NTAPI NtFsControlFile(HANDLE, HANDLE, PIO_APC_ROUTINE, PVOID, PIO_STATU
 void die(const char* what);
 void check(NTSTATUS status, const char* what);
 void expect(bool right, const char* what, NTSTATUS status);
-extern int faults; // that expect has found
+extern int faults; // number of failures found by expect
 NTSTATUS ctl(HANDLE h, ULONG code, void* in, ULONG inlen, void* out, ULONG outlen);
 void enable_manage_volume(void);
 HANDLE open_path(const wchar_t* path, DWORD access, DWORD disposition);
@@ -79,7 +79,7 @@ void draw_bytes(uint64_t* state, uint8_t* p, uint32_t n);
 bool read_at(HANDLE h, uint64_t offset, uint8_t* p, uint32_t n, DWORD* got);
 bool write_at(HANDLE h, uint64_t offset, const uint8_t* p, uint32_t n);
 
-// the commands (main.c says what they do); argv begins with a command's first argument
+// The commands, which are described in main.c. argv[0] is the first argument of the command.
 int run_subvol(int argc, wchar_t** argv);
 int run_snapshot(int argc, wchar_t** argv);
 int run_compress(int argc, wchar_t** argv);

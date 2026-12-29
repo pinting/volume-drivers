@@ -12,23 +12,23 @@ import (
 	"volume-drivers.test/internal/targets/fs"
 )
 
-// Selection specifies which (Enc x FS) combinations and tests to run.
+// Selection specifies which tests to run, and with which encryption layers and filesystems.
 type Selection struct {
-	Encs       []enc.Layer     // encryption/block layers (e.g. none, luks)
-	FS         []fs.FileSystem // file systems for FS tests (ntfs, exfat, ext4, btrfs)
-	IncludeRaw bool            // include RawBlock (fs = none) tests
-	Only       []string        // filter by ID, Name, or Instance Name (empty = all)
-	Skip       []string        // exclude by ID, Name, or Instance Name
+	Encs       []enc.Layer     // encryption layers, e.g. none and luks
+	FS         []fs.FileSystem // filesystems for FS tests (ntfs, exfat, ext4, btrfs)
+	IncludeRaw bool            // include RawBlock tests (fs = none)
+	Only       []string        // only include these IDs, names or instance names (empty for all)
+	Skip       []string        // exclude these IDs, names or instance names
 }
 
-// Skipped records an instance omitted from execution along with the reason.
+// Skipped is an instance that doesn't get run, and the reason for this.
 type Skipped struct {
 	Instance Instance
 	Why      string
 }
 
-// VerifierDrivers returns the deduplicated list of kernel driver names to enable in
-// Driver Verifier for the selected encryption layers and file systems.
+// VerifierDrivers returns the names of the kernel drivers for the selected encryption layers and
+// filesystems, for use with Driver Verifier.
 func (s Selection) VerifierDrivers() []string {
 	var drivers []string
 
@@ -43,8 +43,8 @@ func (s Selection) VerifierDrivers() []string {
 	return drivers
 }
 
-// Check returns an error for a pattern of Only or Skip that names no test at all: a typo would
-// otherwise run nothing, or something that was meant to be left out.
+// Check returns an error if a pattern in Only or Skip doesn't match any test. Otherwise a typo
+// would run nothing, or something that was supposed to be left out.
 func (s Selection) Check() error {
 	instances := createAllInstances()
 
@@ -57,7 +57,7 @@ func (s Selection) Check() error {
 	return nil
 }
 
-// Expand turns the selection into the instances to run, and those that are left out for a reason worth telling.
+// Expand returns the instances to run, and those that are left out for a reason worth mentioning.
 func (s Selection) Expand(lowResources bool) ([]Instance, []Skipped) {
 	var run []Instance
 	var skipped []Skipped
@@ -83,7 +83,8 @@ func (s Selection) Expand(lowResources bool) ([]Instance, []Skipped) {
 	return run, skipped
 }
 
-// createInstances combines a test with the selected layers and file systems that it is about.
+// createInstances combines a test with those of the selected layers and filesystems that it applies
+// to.
 func (s Selection) createInstances(test *Test) []Instance {
 	var instances []Instance
 
@@ -103,7 +104,7 @@ func (s Selection) createInstances(test *Test) []Instance {
 		}
 
 		for _, layer := range s.Encs {
-			// (a test about one file system on one layer isn't missed on the others)
+			// nobody expects a test for a specific filesystem and layer to be run on the others
 			if test.OnlyFS == "" || test.allowsLayer(layer) {
 				instances = append(instances, Instance{Test: test, Enc: layer, FS: fileSystem})
 			}
@@ -113,7 +114,7 @@ func (s Selection) createInstances(test *Test) []Instance {
 	return instances
 }
 
-// wants reports whether the selection's patterns let an instance run.
+// wants returns whether an instance matches the patterns of the selection.
 func (s Selection) wants(inst Instance) bool {
 	if matchesPattern(inst, s.Skip) {
 		return false
@@ -132,7 +133,8 @@ func matchesPattern(inst Instance, patterns []string) bool {
 	})
 }
 
-// createAllInstances combines all tests with all layers and file systems, also where that makes no sense.
+// createAllInstances combines all tests with all layers and filesystems, including combinations
+// that make no sense.
 func createAllInstances() []Instance {
 	var instances []Instance
 

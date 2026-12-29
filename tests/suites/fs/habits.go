@@ -24,7 +24,8 @@ func init() {
 	})
 }
 
-// listHabitWords are what habits.exe is told of the file system: it leaves out the checks for what isn't there.
+// listHabitWords returns what to tell habits.exe about the filesystem, so that it leaves out the
+// checks for unsupported features.
 func listHabitWords(c *harness.Ctx) string {
 	caps, name := c.FS.Caps(), c.FS.Name()
 	words := []string{}
@@ -37,18 +38,18 @@ func listHabitWords(c *harness.Ctx) string {
 		{word: "streams", has: caps.Streams},
 		{word: "sparse", has: caps.Sparse},
 		{word: "posix", has: name != "exfat"},
-		{word: "clock", has: name != "exfat"}, // exFAT's change when the handle is closed, and count in 2 s
+		{word: "clock", has: name != "exfat"}, // exFAT updates timestamps when the handle is closed, with a resolution of 2 s
 		{word: "linknames", has: name != "exfat"},
-		{word: "cancel", has: name != "exfat"}, // CancelSynchronousIo waits for the oplock's holder there, on a plain disk as well
+		{word: "cancel", has: name != "exfat"}, // on exFAT CancelSynchronousIo waits for the owner of the oplock, including on a plain disk
 		{word: "objectid", has: name == "ntfs" || name == "ext4"},
-		{word: "dataname", has: caps.Streams && name != "ext4"}, // its streams are small, and somewhere else than the data
+		{word: "dataname", has: caps.Streams && name != "ext4"}, // ext4 stores streams separately from the data, and they have to be small
 	} {
 		if feature.has {
 			words = append(words, feature.word)
 		}
 	}
 
-	if only := os.Getenv("HABITS"); only != "" { // such as "stream,by ID": only the checks with that in their names
+	if only := os.Getenv("HABITS"); only != "" { // only run the checks with one of these in their names, e.g. "stream,by ID"
 		words = append(words, "'@"+strings.ReplaceAll(only, ",", "' '@")+"'")
 	}
 
@@ -60,14 +61,14 @@ func testHabits(c *harness.Ctx) {
 
 	checkHabits(c, v.Path("habits_folder"), "mkdir '%s' | Out-Null")
 
-	if c.FS.Name() == "btrfs" { // where a file's number says nothing without the subvolume's
+	if c.FS.Name() == "btrfs" { // file IDs are only unique within a subvolume
 		checkHabits(c, v.Path("habits_subvolume"), `C:\opt\bin\btrfs.exe subvolume create '%s' | Out-Null`)
 	}
 
 	checkSettled(c, v)
 }
 
-// checkHabits runs the checks in a folder that is made with a command.
+// checkHabits runs the checks in a directory, which gets created using the command in create.
 func checkHabits(c *harness.Ctx, folder, create string) {
 	c.MustRunPS(fmt.Sprintf(create, folder), time.Minute)
 
@@ -93,19 +94,20 @@ func checkHabits(c *harness.Ctx, folder, create string) {
 	c.Logf("F37: %d checks in %s", strings.Count(out, "OK "), folder)
 }
 
-// listKnownDifferences gives the lines of known/habits_<fs>.txt: "check: difference". One that ends in * stands for all
-// that begin like it.
+// listKnownDifferences returns the lines of known/habits_<fs>.txt, which have the form "check:
+// difference". If a line ends in * it's a prefix.
 func listKnownDifferences(fs string) []string {
 	text, err := knownFailures.ReadFile("known/habits_" + fs + ".txt")
 
 	if err != nil {
-		return nil // as NTFS in everything
+		return nil // there are no differences from NTFS
 	}
 
 	return strings.Split(strings.TrimSpace(string(text)), "\n")
 }
 
-// findUnknown takes what a check has found ("check: difference; difference;") apart, and leaves out what is known.
+// findUnknown splits the output of a check ("check: difference; difference;"), and returns the
+// differences that aren't known.
 func findUnknown(found string, known []string) []string {
 	var unknown []string
 

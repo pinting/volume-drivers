@@ -75,15 +75,16 @@ New-SmbShare -Name wldiskio -Path '{{dir}}' -FullAccess Everyone | Out-Null
 	c.Expect(len(problems) == 0, "DiskIO found problems:\n%s", strings.Join(problems, "\n"))
 }
 
-// runDiskIO runs DiskIO with the arguments and returns what is wrong, or nothing.
+// runDiskIO runs DiskIO with these arguments, and returns what went wrong or "".
 func runDiskIO(c *harness.Ctx, v *harness.Volume, pass int, args string) string {
 	log := fmt.Sprintf(`%s\diskio_%d.txt`, hlkGuest, pass)
 
 	if v.FS.Name() == "btrfs" {
-		// DiskIO's file takes nearly all the free space by default. Btrfs writes a rewritten block somewhere
-		// new (copy-on-write) and frees the old extent only once nothing of it is used, so rewriting such a
-		// file runs out of space - "not enough space on the disk", then "data corruption" where those writes
-		// failed - as it would under Linux too. A file of 512 MB has been seen to take 1366 MB, everything there was.
+		// By default the file used by DiskIO takes up almost all of the free space. On Btrfs rewriting a
+		// file like this runs out of space, as it would on Linux. A block that's rewritten goes to a new
+		// location (copy-on-write), and the old extent only gets freed once none of it is in use. This
+		// resulted in "not enough space on the disk", followed by "data corruption" where these writes
+		// had failed. We've seen a file of 512 MB use up all of the available 1366 MB.
 		args += fmt.Sprintf(" /s %dMB", v.Spec.Size/MiB/6)
 	}
 
@@ -100,7 +101,7 @@ func runDiskIO(c *harness.Ctx, v *harness.Volume, pass int, args string) string 
 	return judgeDiskIO(c, fmt.Sprintf("DiskIO (%s, %s)", args, v.Enc.Name()), how, c.ReadText(log))
 }
 
-// waitDiskIO waits until DiskIO has nothing more to do, and returns how it ended.
+// waitDiskIO waits until DiskIO has finished, and returns the result.
 func waitDiskIO(c *harness.Ctx, log string) string {
 	how := "didn't end in time"
 
@@ -124,7 +125,8 @@ func waitDiskIO(c *harness.Ctx, log string) string {
 	return how
 }
 
-// deleteTestFiles: the test file of a DiskIO stopped at butterfly seeks stays; the next pass gets the space back.
+// deleteTestFiles deletes the file left behind when DiskIO is stopped during butterfly seeks, so
+// that the space is available for the next pass.
 func deleteTestFiles(c *harness.Ctx, folder string) {
 	c.RunPS(harness.RenderPS(`for ($i = 0; $i -lt 30; $i++) {
     Get-ChildItem '{{dir}}' -Filter 'testfile_*' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
@@ -153,8 +155,9 @@ func judgeDiskIO(c *harness.Ctx, what, how, out string) string {
 	c.Logf("%s: %s, %d passed, %d failure line(s), %d MiB moved; bandwidths (MB/s): %s",
 		what, how, passed, len(failed), moved/MiB, strings.Join(bandwidths, ", "))
 
-	// DiskIO's writes come with write-through, by way of the share. Btrfs commits before each of them returns, so it moves
-	// less; before c4c1cf6c it only said that they were on the disk.
+	// DiskIO's writes go through the share and are write-through. Btrfs does a commit before returning
+	// from each of them, so the total is lower. Before c4c1cf6c it just claimed that they were on the
+	// disk.
 	atLeast := int64(GiB)
 
 	if c.FS.Name() == "btrfs" {

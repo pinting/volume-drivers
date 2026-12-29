@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Pointers that are none: an error, not a crash, and nothing written there.
+// Checks that invalid pointers result in an error rather than a crash, and that nothing gets
+// written there.
 
 #include "habits.h"
 
@@ -38,7 +39,8 @@ void check_wild_pointers(void) {
     CloseHandle(h);
 }
 
-// Requests that have to wait, with a buffer that isn't there: whoever queues them has to find out.
+// Requests that have to wait, with an invalid buffer. The driver has to notice this before queuing
+// them.
 void check_wild_pointers_that_wait(void) {
     char* gone = VirtualAlloc(NULL, 1 << 16, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     char* block = VirtualAlloc(NULL, 1 << 16, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);

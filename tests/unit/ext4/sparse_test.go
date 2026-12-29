@@ -16,14 +16,15 @@ import (
 	"testing"
 )
 
-// Sparse files whose blocks lie further from each other than the volume is large: where a
-// block of one is wanted is calculated from the block before it, and may be outside of the
-// volume (which once gave blocks of bigalloc volumes a wrong place in their cluster).
+// Tests for sparse files in which blocks are further apart than the size of the volume. The
+// preferred location for a block is calculated from that of the previous one, and so can be outside
+// of the volume. This used to give blocks on bigalloc volumes the wrong position within their
+// cluster.
 
 const (
 	farFiles  = 4
 	farWrites = 400
-	farBlocks = 200000 // a file is of up to so many KiB
+	farBlocks = 200000 // maximum size of a file in KiB
 )
 
 func TestFarWrites(t *testing.T) {
@@ -53,15 +54,15 @@ func TestFarWrites(t *testing.T) {
 	}
 }
 
-// checkFarWrites writes blocks of 1 KiB here and there. The contents of each are known, so that blocks that share a
-// place show.
+// checkFarWrites writes 1 KiB blocks at random offsets. We know the contents of each, so we would
+// notice if two of them used the same location.
 func checkFarWrites(t *testing.T, walker, img string, seed int64) {
 	t.Helper()
 
 	var entries []string
 
 	random := rand.New(rand.NewSource(seed))
-	written := make([]map[int]int, farFiles) // for each file: the seed of the block at a KiB
+	written := make([]map[int]int, farFiles) // for each file this maps the offset in KiB to the block's seed
 
 	for i := range written {
 		written[i] = map[int]int{}
@@ -89,8 +90,9 @@ func checkFarWrites(t *testing.T, walker, img string, seed int64) {
 	}
 }
 
-// checkBlocks has debugfs read a file, and compares the KiB that were written (place: seed). The file is of
-// up to 200 MiB, so it's read as it comes, not into memory.
+// checkBlocks reads a file using debugfs, and checks each KiB that was written. blocks maps the
+// offsets to the seeds. As the file can be up to 200 MiB we process it as a stream rather than
+// reading it into memory.
 func checkBlocks(img, name string, blocks map[int]int) error {
 	cmd := exec.Command("debugfs", "-R", "cat "+name, img)
 	out, err := cmd.StdoutPipe()
@@ -104,11 +106,11 @@ func checkBlocks(img, name string, blocks map[int]int) error {
 	}
 
 	defer cmd.Wait()
-	defer out.Close() // (first, so that debugfs ends)
+	defer out.Close() // do this first, so that debugfs exits
 
 	in := bufio.NewReaderSize(out, 1<<20)
 	block := make([]byte, 1024)
-	at := 0 // in KiB
+	at := 0 // offset in KiB
 
 	for _, k := range slices.Sorted(maps.Keys(blocks)) {
 		if _, err := io.CopyN(io.Discard, in, int64(k-at)*1024); err != nil {

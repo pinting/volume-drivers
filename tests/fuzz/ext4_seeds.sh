@@ -2,11 +2,11 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # Copyright (C) 2026 Dénes Tornyi
 
-# The images fuzz_ext4rw starts from: small file systems of many feature sets, with every kind of structure in them
-# (hash trees, deep extent trees, indirect blocks, extended attributes, orphans), each unmounted cleanly and with its
-# journal full.
+# Creates the initial images for fuzz_ext4rw. These are small filesystems with many different sets of
+# features, containing every type of structure (hash trees, deep extent trees, indirect blocks, extended
+# attributes, orphans). Each has been unmounted cleanly and has a full journal.
 #
-# usage: ext4_seeds.sh FOLDER E4WALK
+# usage: ext4_seeds.sh DIRECTORY E4WALK
 
 set -euo pipefail
 
@@ -16,7 +16,7 @@ source="$folder/source"
 log="$folder/log"
 value="$folder/value"
 
-# Prints the names that fuzz_ext4rw knows as well (get_name in ext4rw/operations.c).
+# Prints the names that fuzz_ext4rw also uses (get_name in ext4rw/operations.c).
 print_name() {
     local width=40
 
@@ -59,13 +59,13 @@ print_attributes() {
     printf '%s\n' "create /ea2 644" "try setxattr /ea2 user.x1 3000 1" "try setxattr /ea2 user.x2 30 1"
 }
 
-# print_script END: END is the last line
+# print_script END: prints the script, with END as the last line
 print_script() {
     print_folders
     print_files
     print_attributes
 
-    # with an orphan
+    # leaves an orphan
     printf '%s\n' "link /a /d/n1" "create /n2long 644" "try falloc /n2long 0 90000 0" "hold /n2long" "unlink /n2long"
     printf '%s\n' "create /in 644" "write /in 0 60 5" "commit"
 
@@ -80,7 +80,7 @@ print_script() {
     fi
 }
 
-# What e4walk can't make: inline files and folders, values in inodes of their own.
+# Creates what e4walk can't, i.e. inline files and directories, and xattr values in their own inodes.
 make_source() {
     mkdir -p "$source/id/sub"
     echo tiny > "$source/it"
@@ -120,10 +120,10 @@ make_image() {
     fi
 
     print_debugfs_script "$options" | debugfs -w -f - "$image" > /dev/null 2>&1
-    e2fsck -fy "$image" > /dev/null 2>&1 || true # quotas, and block counts that debugfs gets wrong
+    e2fsck -fy "$image" > /dev/null 2>&1 || true # fixes quotas, and block counts that debugfs gets wrong
     print_script "$4" | "$e4walk" -w "$image" run - > "$log" 2>&1 || code=$?
 
-    # (a script that failed half way leaves a seed all the same)
+    # the image is still usable as a seed if a script failed halfway
     if [[ $code != 0 ]]; then
         echo "$image ($options): exit code $code: $(tail -1 "$log")" >&2
     fi

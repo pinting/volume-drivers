@@ -31,7 +31,7 @@ func testLargeVolume(c *harness.Ctx) {
 		blockSize = 4096
 	)
 
-	disk := c.SharedRAMPath("e13_18t.disk") // (ext4, where the other test disks are, has no files over 16 TiB)
+	disk := c.SharedRAMPath("e13_18t.disk") // the other test disks are on ext4, which doesn't support files over 16 TiB
 
 	c.Must(os.MkdirAll(filepath.Dir(disk), 0o755), "creating a folder for the disk")
 	os.Remove(disk)

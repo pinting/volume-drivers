@@ -14,8 +14,8 @@ import (
 	"volume-drivers.test/internal/runtime/qmp"
 )
 
-// TakeCrashes returns the bugchecks since the last call: Windows tells the hypervisor of each, also when it can't write
-// a dump.
+// TakeCrashes returns the bugchecks since the last call. Windows tells the hypervisor about each of
+// these, even if it can't write a dump.
 func (m *Machine) TakeCrashes() []string {
 	m.noteCrash()
 
@@ -29,7 +29,7 @@ func (m *Machine) TakeCrashes() []string {
 	return crashes
 }
 
-// noteCrash keeps the crash of a QEMU that is about to go.
+// noteCrash records the crash of a QEMU that's about to be ended.
 func (m *Machine) noteCrash() {
 	if m.q == nil {
 		return
@@ -40,7 +40,7 @@ func (m *Machine) noteCrash() {
 	}
 }
 
-// AnalyzeCrash boots a Windows that has crashed once more, and returns the debugger's analysis of the dump it wrote.
+// AnalyzeCrash boots Windows again after a crash, and returns the debugger's analysis of the dump.
 func (m *Machine) AnalyzeCrash() (string, error) {
 	if status := m.q.waitStatus(downLimit, "shutdown"); status != "shutdown" {
 		return "", fmt.Errorf("Windows is still writing its dump (QEMU: %s): %s", status, m.Diagnose("dump"))
@@ -50,12 +50,14 @@ func (m *Machine) AnalyzeCrash() (string, error) {
 		return "", err
 	}
 
-	// (some crashes are about a thread, which is their first parameter, and not the one that ran then)
+	// for some bugchecks the first parameter is the thread concerned, which might not be the current
+	// one
 	return m.Guest.AnalyzeDump("!thread @$bug_param1 1f", "dt nt!_ETHREAD @$bug_param1 Cid StartAddress Win32StartAddress ExitStatus IrpList")
 }
 
-// CrashDump crashes Windows with an NMI and returns the analysis of its dump, for a hang or a leak that shows only
-// as something that never lets go: the dump holds who holds what. commands are the debugger's, on top of its analysis.
+// CrashDump crashes Windows using an NMI and returns an analysis of the dump. This is for hangs,
+// and for leaks where the only symptom is that something never gets released, as the dump shows who
+// is holding it. commands are additional ones for the debugger.
 func (m *Machine) CrashDump(commands ...string) (string, error) {
 	if err := m.QMP("inject-nmi", nil, nil); err != nil {
 		return "", err
@@ -69,12 +71,12 @@ func (m *Machine) CrashDump(commands ...string) (string, error) {
 		return "", err
 	}
 
-	m.crashes = nil // (we did that)
+	m.crashes = nil // we caused this one ourselves
 
 	return m.Guest.AnalyzeDump(commands...)
 }
 
-// Diagnose describes a VM that doesn't do what it should, with a screenshot of the guest.
+// Diagnose describes a VM that isn't doing what it should, including a screenshot.
 func (m *Machine) Diagnose(tag string) string {
 	if m.q == nil {
 		return "no QEMU runs"
@@ -100,7 +102,7 @@ func (m *Machine) Diagnose(tag string) string {
 	return strings.Join(parts, "; ")
 }
 
-// readAgentMessages returns the last things that the agent has written to the serial port.
+// readAgentMessages returns the last messages that the agent has written to the serial port.
 func (m *Machine) readAgentMessages() string {
 	data, err := os.ReadFile(filepath.Join(m.Dir, "serial.log"))
 
@@ -114,8 +116,8 @@ func (m *Machine) readAgentMessages() string {
 	return "the agent's last messages: " + strings.Join(lines[max(len(lines)-3, 0):], ", ")
 }
 
-// describeCaches shows the counters of the disks that we serve ourselves, twice: QEMU's main loop hangs if one of them
-// never answers a request.
+// describeCaches returns the counters of the disks that we serve ourselves, twice. If one of these
+// doesn't reply to a request, QEMU's main loop hangs.
 func (m *Machine) describeCaches() string {
 	first := m.readCaches()
 

@@ -1,20 +1,21 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// e4diag: WinExt4's diagnostics, through its control device \\.\WinExt4 (administrators).
+// e4diag shows diagnostics for WinExt4, using its control device \\.\WinExt4. Only administrators
+// can use it.
 //
-//   e4diag stats    driver counters (mounted volumes, outstanding pool allocations, errors)
-//   e4diag log      the driver's debug log since the last read
-//   e4diag volumes  the mounted ext4 volumes, one per line: volume GUID path, the disk and
-//                   partition number under it, drive letters and mount points, label
-//   e4diag perf CMD runs CMD (a command line) and prints where WinExt4's time went meanwhile:
-//                   IRPs by major function, fast I/O, the core's synchronous device I/O
-//   e4diag walk DIR the tree under DIR in the manifest format of the host's e4walk (path,
-//                   type, perm, uid, gid, inode, size, crc32c/->target/major,minor,
-//                   user xattrs, mtime, links), read through the Windows APIs: the VM tests
-//                   compare it with what the core reads from the same image on the host
+//     e4diag stats    driver counters (mounted volumes, pool allocations, errors)
+//     e4diag log      the driver's debug log since the last time it was read
+//     e4diag volumes  the mounted ext4 volumes, one per line: volume GUID path, disk and partition number, drive letters
+//                     and mount points, label
+//     e4diag perf CMD runs CMD (a command line) and prints where WinExt4 spent its time: IRPs by major function, fast I/O,
+//                     and synchronous device I/O of the core
+//     e4diag walk DIR the tree below DIR in the same format as e4walk on the host (path, type, perm, uid, gid, inode, size,
+//                     crc32c/->target/major,minor, user xattrs, mtime, links). This is read using the Windows API. The VM
+//                     tests compare it with what the core reads from the same image on the host.
 //
-// Exit codes: 0 success, 1 usage, 2 the driver isn't loaded, 3 other errors.
+// Exit codes: 0 for success, 1 for an invalid command line, 2 if the driver isn't loaded, 3 for
+// other errors.
 
 #include "e4diag.h"
 

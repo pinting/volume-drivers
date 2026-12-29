@@ -15,12 +15,12 @@ import (
 	"golang.org/x/crypto/xts"
 )
 
-// Crypter de- and encrypts payload regions with Go's AES (XTS from golang.org/x/crypto),
-// for containers too big for cryptsetup's whole-payload decryption. The IV rules are
-// dm-crypt's: the IV sector counts 512-byte units from the start of the payload (also with
-// bigger encryption sectors); plain64 is that number, little-endian, in 16 bytes; plain
-// truncates it to 32 bits; essiv:sha256 encrypts it with AES under SHA-256(volume key).
-// Tests check it against cryptsetup before trusting it.
+// Crypter encrypts and decrypts parts of a payload using Go's AES (XTS from golang.org/x/crypto).
+// This is for containers that are too large to be decrypted completely using cryptsetup. IVs work
+// as in dm-crypt. The IV sector is in units of 512 bytes from the start of the payload, even if the
+// encryption sectors are larger. For plain64 the IV is this number as 16 bytes in little-endian.
+// plain truncates it to 32 bits, and essiv:sha256 encrypts it using AES with SHA-256(volume key) as
+// the key. There are tests that compare the results with cryptsetup.
 type Crypter struct {
 	sector int
 	iv     IVRule
@@ -28,14 +28,14 @@ type Crypter struct {
 	cbc    cipher.Block // CBC
 }
 
-// IVRule is how a sector's IV comes from its number.
+// IVRule is how the IV gets calculated from the sector number.
 type IVRule struct {
-	Plain32 bool         // "plain": the number truncated to 32 bits
-	ESSIV   cipher.Block // "essiv:sha256": the number encrypted under SHA-256(key)
+	Plain32 bool         // "plain": truncate the number to 32 bits
+	ESSIV   cipher.Block // "essiv:sha256": encrypt the number with SHA-256(key) as the key
 }
 
-// NewSectorCipher returns a crypter for a dm-crypt cipher spec ("aes-xts-plain64",
-// "aes-cbc-essiv:sha256", ...), key and encryption sector size.
+// NewSectorCipher returns a crypter for a dm-crypt cipher specification ("aes-xts-plain64",
+// "aes-cbc-essiv:sha256", ...), a key and an encryption sector size.
 func NewSectorCipher(spec string, key []byte, sector int) (*Crypter, error) {
 	parts := strings.SplitN(spec, "-", 3)
 
@@ -97,8 +97,8 @@ func (c *Container) NewCrypter() (*Crypter, error) {
 	return NewSectorCipher(c.Format.Cipher, c.VolumeKey, c.Sector)
 }
 
-// CryptSector de- or encrypts one encryption sector whose IV sector (in 512-byte units, any
-// iv_tweak included) is ivSector.
+// CryptSector encrypts or decrypts one encryption sector. ivSector is the IV sector in units of 512
+// bytes, including any iv_tweak.
 func (cr *Crypter) CryptSector(dst, src []byte, ivSector uint64, encrypt bool) {
 	if cr.iv.Plain32 {
 		ivSector &= 0xffffffff
@@ -130,13 +130,13 @@ func (cr *Crypter) cryptCBC(dst, src []byte, ivSector uint64, encrypt bool) {
 	}
 }
 
-// Crypt de- or encrypts data, which sits at byte off of the payload (both multiples of the
-// encryption sector size).
+// Crypt encrypts or decrypts data at offset off of the payload. Both have to be multiples of the
+// encryption sector size.
 func (cr *Crypter) Crypt(off int64, data []byte, encrypt bool) ([]byte, error) {
 	return cr.CryptTweaked(off, 0, data, encrypt)
 }
 
-// CryptTweaked is Crypt with a LUKS2 iv_tweak (added to every IV sector).
+// CryptTweaked does the same as Crypt with a LUKS2 iv_tweak, which is added to each IV sector.
 func (cr *Crypter) CryptTweaked(off int64, ivTweak uint64, data []byte, encrypt bool) ([]byte, error) {
 	if off%int64(cr.sector) != 0 || len(data)%cr.sector != 0 {
 		return nil, fmt.Errorf("crypter: %d+%d isn't sector-aligned", off, len(data))

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Commits, many of them, also when there is hardly any room (test B32).
+// Tests doing many commits, including while there's hardly any space left (test B32).
 
 #include "btrtest.h"
 
@@ -14,7 +14,7 @@ typedef struct {
     const wchar_t* letter;
     uint64_t random;
     uint8_t *data, *got;
-    uint64_t seeds[FILES]; // of the contents, 0: there is no such file
+    uint64_t seeds[FILES]; // seeds for the contents, or 0 if the file doesn't exist
     uint32_t sizes[FILES];
     uint32_t filler_sizes[MAX_FILLERS];
     unsigned long fillers, written, full;
@@ -24,7 +24,8 @@ static void name_file(const near_full* t, wchar_t* path, const wchar_t* kind, un
     swprintf(path, MAX_PATH, L"%lc:\\%ls%04lu", t->letter[0], kind, i);
 }
 
-// Writes a file anew; false: the volume is full, and the file is gone.
+// Writes a new version of a file. If the volume is full this returns false, and the file no longer
+// exists.
 static bool replace_file(near_full* t, const wchar_t* path, uint64_t seed, uint32_t size) {
     HANDLE h = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_FLAG_NO_BUFFERING | FILE_FLAG_WRITE_THROUGH,
                            NULL);
@@ -53,7 +54,7 @@ static bool replace_file(near_full* t, const wchar_t* path, uint64_t seed, uint3
     return false;
 }
 
-// What an earlier run has left.
+// Deletes the files of an earlier run.
 static void delete_files(const near_full* t) {
     wchar_t path[MAX_PATH];
 
@@ -67,7 +68,7 @@ static void delete_files(const near_full* t) {
     commit(t->letter);
 }
 
-// Leaves no room, not even for what the driver itself would write as data.
+// Leaves no space at all, not even for what the driver itself would write as data.
 static void fill_volume(near_full* t) {
     wchar_t path[MAX_PATH];
 
@@ -94,7 +95,8 @@ static void drop_filler(near_full* t) {
         die("deleting a file");
 }
 
-// Most of the time as much is written as becomes free: a chunk then has as much in use as before, elsewhere.
+// Usually this frees the same amount as it writes, so that a chunk has as much in use as before but
+// in different places.
 static void replace_one(near_full* t) {
     uint32_t i = draw_below(&t->random, FILES);
     uint32_t size = t->seeds[i] ? t->sizes[i] : (1 + draw_below(&t->random, LARGEST / SECTOR)) * SECTOR;
@@ -172,7 +174,8 @@ int run_nearfull(int argc, wchar_t** argv) {
 
     check_files(&t);
 
-    // with some room again, the last commit can write what is free, also of the chunks that it didn't change
+    // now that there's space again, the last commit can write what's free, including for chunks it
+    // didn't change
     for (int i = 0; i < 20; i++) {
         drop_filler(&t);
     }
@@ -192,7 +195,7 @@ int run_commits(int argc, wchar_t** argv) {
 
     swprintf(path, MAX_PATH, L"%lc:\\again", argv[0][0]);
 
-    // (the first quarter fills the driver's caches)
+    // the first quarter is for filling the driver's caches
     for (unsigned long i = 0; i < times; i++) {
         put_text(path, i % 2 ? "one" : "another");
         commit(argv[0]);

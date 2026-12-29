@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Package registry keeps things by their name: the encryption layers and the file systems under test.
+// Package registry maps names to encryption layers and filesystems.
 package registry
 
 import (
@@ -11,14 +11,14 @@ import (
 	"strings"
 )
 
-// Named is what a registry can hold.
+// Named is implemented by anything that can be in a registry.
 type Named interface {
 	Name() string // in lower case
 }
 
-// Registry holds entries of one kind.
+// Registry contains entries of the same type.
 type Registry[T Named] struct {
-	kind    string // for errors
+	kind    string // for error messages
 	entries map[string]T
 }
 
@@ -27,12 +27,12 @@ func New[T Named](kind string) *Registry[T] {
 	return &Registry[T]{kind: kind, entries: map[string]T{}}
 }
 
-// Register adds an entry, or replaces the one of its name.
+// Register adds an entry, replacing any that has the same name.
 func (r *Registry[T]) Register(entry T) {
 	r.entries[entry.Name()] = entry
 }
 
-// Lookup finds an entry by its name (case-insensitive).
+// Lookup returns the entry with this name, ignoring case.
 func (r *Registry[T]) Lookup(name string) (T, error) {
 	entry, ok := r.entries[strings.ToLower(name)]
 
@@ -43,12 +43,12 @@ func (r *Registry[T]) Lookup(name string) (T, error) {
 	return entry, nil
 }
 
-// ListNames returns the names in sorted order.
+// ListNames returns the names in alphabetical order.
 func (r *Registry[T]) ListNames() []string {
 	return slices.Sorted(maps.Keys(r.entries))
 }
 
-// List returns the entries in the order of their names.
+// List returns the entries sorted by name.
 func (r *Registry[T]) List() []T {
 	var list []T
 

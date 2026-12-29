@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Counts the allocations of each pool tag before and after many requests of a kind.
+// Counts the allocations for each pool tag before and after many requests of the same type.
 
 #include "pool.h"
 
@@ -25,7 +25,7 @@ typedef struct {
 } pool_tags;
 
 typedef struct {
-    char tag[TAG_SIZE + 1]; // empty: none
+    char tag[TAG_SIZE + 1]; // empty for none
     LONG allocations;
     LONG64 bytes;
 } growth;
@@ -61,7 +61,8 @@ static const pool_tag* find_tag(const pool_tags* tags, const char* name) {
     return &none;
 }
 
-// Returns the tag that has grown the most, by at least the limit. only: looks at this one, if it isn't empty.
+// Returns the tag that has grown the most, if this is at least the limit. If only isn't empty, just
+// checks this tag.
 static growth find_growth(const pool_tags* before, const pool_tags* after, const char* only, LONG limit) {
     growth worst = { .allocations = limit - 1 };
 
@@ -70,7 +71,7 @@ static growth find_growth(const pool_tags* before, const pool_tags* after, const
         const pool_tag* then = find_tag(before, now->tag);
         LONG allocations = count_alive(now) - count_alive(then);
 
-        // Windows' memory manager's own: it grows on NTFS, too
+        // used by Windows' memory manager, and also grows with NTFS
         if (!memcmp(now->tag, "MPte", TAG_SIZE))
             continue;
 
@@ -93,7 +94,8 @@ static void settle(void) {
     close(v);
 }
 
-// Makes the request many times, and returns the tag that grew with it, even after some time for what is freed later.
+// Does the request many times. Returns the tag that has grown, after waiting a while for anything
+// that gets freed later.
 static growth measure(request_fn run, int times, const char* only) {
     pool_tags* before;
     growth grown;
@@ -130,7 +132,7 @@ static growth measure(request_fn run, int times, const char* only) {
 void check_leak(const char* name, request_fn run, int times) {
     growth grown = { 0 };
 
-    // what the first ones need stays
+    // anything needed by the first requests stays allocated
     for (int i = 0; i < 20; i++)
         run(i);
 

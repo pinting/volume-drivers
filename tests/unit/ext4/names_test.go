@@ -14,13 +14,14 @@ import (
 	"testing"
 )
 
-// Endings that give names of 240 times "a" and one of them the same hash (ext4's "legacy").
+// oneHash contains endings which result in the same hash (ext4's "legacy" one) when added to a name of 240 times "a".
 //
 //go:embed testdata/one_hash.txt
 var oneHash string
 
-// TestOneHash fills an indexed directory with names of one hash, more than one index block
-// has room for, and renames and removes them all: each must be found wherever it is.
+// TestOneHash creates files in an indexed directory whose names all have the same hash, more than
+// fit into one index block. It then renames and deletes them, and each has to be found regardless
+// of where it is.
 func TestOneHash(t *testing.T) {
 	walker := buildWalker(t)
 	img := createImage(t, "32M", "-b", "1024", "-O", "dir_index")
@@ -53,11 +54,12 @@ func TestOneHash(t *testing.T) {
 	checkImage(t, img, "with the names out")
 }
 
-// checkOneHashIndex: all names are listed, and the index has more than one level.
+// checkOneHashIndex checks that all names are listed and that the index has more than one level.
 func checkOneHashIndex(t *testing.T, walker, img, stem string, want int) {
 	t.Helper()
 
-	// (the walker lists each directory twice, at once and an entry per call: both must agree)
+	// e4walk lists each directory twice, in a single call and with one entry per call, and the results
+	// have to be the same
 	listed := 0
 
 	for path := range walkImage(t, walker, 512, img) {
@@ -77,7 +79,7 @@ func checkOneHashIndex(t *testing.T, walker, img, stem string, want int) {
 	}
 }
 
-// createFolders makes empty files in folders below a new source folder for mkfs.
+// createFolders creates empty files in directories below a new source directory for mkfs.
 func createFolders(t *testing.T, folders, files []string) string {
 	t.Helper()
 
@@ -96,7 +98,7 @@ func createFolders(t *testing.T, folders, files []string) string {
 	return source
 }
 
-// listNumbered returns a name with each number below count.
+// listNumbered returns this name followed by each of the numbers below count.
 func listNumbered(name string, count int) []string {
 	var names []string
 
@@ -107,8 +109,9 @@ func listNumbered(name string, count int) []string {
 	return names
 }
 
-// TestListingWhileGrowing lists a small directory in two goes and fills it in between, so that it
-// gets a block of its own or an index: a name that was there all along comes once, not twice.
+// TestListingWhileGrowing reads a small directory in two steps and adds files in between, so that
+// it gets its own block or an index. A name that has always been there must be returned once rather
+// than twice.
 func TestListingWhileGrowing(t *testing.T) {
 	walker := buildWalker(t)
 
@@ -137,7 +140,7 @@ func TestListingWhileGrowing(t *testing.T) {
 	}
 }
 
-// checkListed: no name is listed twice, and none of the files is missing.
+// checkListed checks that no name is listed twice and that no file is missing.
 func checkListed(t *testing.T, out string, files []string) {
 	t.Helper()
 
@@ -166,8 +169,8 @@ func checkListed(t *testing.T, out string, files []string) {
 	found.report(t)
 }
 
-// TestDamagedNotEmpty removes a directory whose block can't be read: it has files, for all anyone
-// knows, so it isn't removed as an empty one.
+// TestDamagedNotEmpty tries to delete a directory whose block can't be read. As we don't know
+// whether there are any files in it, it mustn't be treated as empty.
 func TestDamagedNotEmpty(t *testing.T) {
 	walker := buildWalker(t)
 
@@ -177,7 +180,7 @@ func TestDamagedNotEmpty(t *testing.T) {
 
 			runEntries(t, walker, img, "mkdir d 755", "create d/file 644", "mkdir e 755")
 
-			// (after debugfs' own line)
+			// skip the first line, which is from debugfs itself
 			words := strings.Fields(runCommand(t, "debugfs", "-R", "blocks /d", img))
 			block, err := strconv.ParseInt(words[len(words)-1], 10, 64)
 
@@ -185,9 +188,9 @@ func TestDamagedNotEmpty(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			writeAt(t, img, block*4096+4, []byte{3, 0}) // ("."'s record length)
+			writeAt(t, img, block*4096+4, []byte{3, 0}) // length of the record for "."
 
-			// (its exit code tells of the damage, too)
+			// the exit code is also affected by the corruption
 			script := writeScript(t, img+".script", "try unlink d", "try unlink e")
 			out, _, _ := runWalker(walker, nil, "-w", img, "run", script)
 
@@ -198,12 +201,13 @@ func TestDamagedNotEmpty(t *testing.T) {
 	}
 }
 
-// TestFullInlineDirs moves files between directories kept in their inodes when no block is
-// left: a directory that needs one now fails the whole rename, not its second half.
+// TestFullInlineDirs moves files between directories stored in their inodes, when there are no free
+// blocks. If one of the directories now needs a block the whole rename has to fail, rather than
+// just the second half.
 func TestFullInlineDirs(t *testing.T) {
 	walker := buildWalker(t)
 
-	// (only mkfs makes inline directories: the core gives a new one its block)
+	// only mkfs creates inline directories, as the core always allocates a block for a new one
 	source := createFolders(t, listNumbered("i", 8), []string{"x", "y"})
 	img := createImage(t, "16M", "-b", "4096", "-m", "0", "-O", "inline_data", "-N", "2048", "-d", source)
 
@@ -215,7 +219,7 @@ func TestFullInlineDirs(t *testing.T) {
 	runEntries(t, walker, img, listFillEntries(8<<20, 4096)...)
 	checkRefused(t, walker, img, "rename i0/x i1/moved")
 
-	// one block comes back: room for one of the two directories
+	// Free a single block, which is enough for one of the two directories.
 	runEntries(t, walker, img, "unlink block", "commit")
 	checkRefused(t, walker, img, "rename i2/x i3/moved")
 
@@ -228,7 +232,8 @@ func TestFullInlineDirs(t *testing.T) {
 	}
 }
 
-// checkRefused: there isn't room for an operation, which leaves the volume consistent.
+// checkRefused checks that an operation fails because of a lack of space, and that the volume is
+// still consistent.
 func checkRefused(t *testing.T, walker, img, operation string) {
 	t.Helper()
 
@@ -241,9 +246,10 @@ func checkRefused(t *testing.T, walker, img, operation string) {
 	checkImage(t, img, "after a refused "+operation)
 }
 
-// TestFreedSpace deletes a file that took all the space of a volume, and at once does what needs
-// a block of its own: until the deletion can't be undone by a crash its blocks aren't free yet,
-// which must cost time, not a "disk full" with an empty disk.
+// TestFreedSpace deletes a file that was using all of the space on a volume, and immediately does
+// something that needs a new block. The file's blocks can't be reused until a crash can no longer
+// undo the deletion. This is allowed to take time, but not to fail with "disk full" when the disk
+// is empty.
 func TestFreedSpace(t *testing.T) {
 	walker := buildWalker(t)
 	base := createImage(t, "16M", "-b", "1024", "-m", "0")
@@ -251,7 +257,7 @@ func TestFreedSpace(t *testing.T) {
 	target := strings.Repeat("t", 200)
 	entries := []string{"mkdir d 755", "mkdir dir 755", "create x 644", "create fill 644"}
 
-	for _, letter := range []string{"a", "b", "c"} { // d's block is full then
+	for _, letter := range []string{"a", "b", "c"} { // after this the block for d is full
 		entries = append(entries, "create d/"+strings.Repeat(letter, 240)+" 644")
 	}
 
@@ -282,9 +288,9 @@ func TestFreedSpace(t *testing.T) {
 	}
 }
 
-// TestWritesIntoOwnBlocks writes here and there into blocks that a file got when there was space,
-// on a volume that is full since: a cached write there was accepted long before it reaches the core,
-// so none may fail for want of a block for the extent tree.
+// TestWritesIntoOwnBlocks writes to random places in blocks that a file already owns, on a volume
+// that has become full since. A cached write gets accepted long before it reaches the core, so none
+// of these can be allowed to fail because there's no block for the extent tree.
 func TestWritesIntoOwnBlocks(t *testing.T) {
 	const blocks = 3000
 
@@ -296,7 +302,7 @@ func TestWritesIntoOwnBlocks(t *testing.T) {
 			entries := []string{"create own 644", fmt.Sprintf("falloc own 0 %d 0", blocks*blockSize), "create fill 644"}
 			entries = append(entries, listFillEntries(32<<20, blockSize)...)
 
-			// (small files and directories take what file data may not)
+			// small files and directories can use space that isn't available for file data
 			for i := range 200 {
 				entries = append(entries,
 					fmt.Sprintf("try mkdir dir%d 755", i),
@@ -324,9 +330,10 @@ func TestWritesIntoOwnBlocks(t *testing.T) {
 	}
 }
 
-// TestWritesWhileFreedBlocksWait writes into files' own blocks while the blocks of a large deleted file wait for a
-// commit: they count as free, but nothing can have them yet. New data once took what is kept for the extent trees
-// then, and a file whose tree couldn't be written made the whole volume read-only.
+// TestWritesWhileFreedBlocksWait writes to files' own blocks while the blocks of a large deleted
+// file are waiting for a commit. These count as free but can't be used yet. In this situation new
+// data used to take the blocks reserved for extent trees. If the tree of a file then couldn't be
+// written the whole volume became read-only.
 func TestWritesWhileFreedBlocksWait(t *testing.T) {
 	const (
 		files     = 400
@@ -338,7 +345,7 @@ func TestWritesWhileFreedBlocksWait(t *testing.T) {
 
 	var entries []string
 
-	// (one extent more than there is room for in the inode, so that a block holds them)
+	// one extent more than fits into the inode, so that the tree needs a block
 	for i := range files {
 		entries = append(entries, fmt.Sprintf("create own%d 644", i))
 

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # Copyright (C) 2026 Dénes Tornyi
 
-# F43: reads what pulled_write.ps1 has written, after the disk was pulled out.
+# F43: reads the files written by pulled_write.ps1 after the disk has been unplugged.
 function Is($what, $ok) { if (-not $ok) { "$what isn't what was written" } }
 
 $r = {{round}}

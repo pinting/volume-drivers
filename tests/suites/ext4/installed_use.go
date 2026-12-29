@@ -15,7 +15,8 @@ import (
 
 const installPassphrase = "e19 installers"
 
-// runInstalledWinluks runs the winluks.exe that the installer put into C:\opt\bin, with a passphrase if it isn't "".
+// runInstalledWinluks runs the winluks.exe installed in C:\opt\bin, passing it the passphrase if
+// this isn't "".
 func runInstalledWinluks(c *harness.Ctx, passphrase, args string) (int, string) {
 	input := ""
 
@@ -33,7 +34,7 @@ New-Item -ItemType Directory '{{l}}:\dir' | Out-Null
 $format = [IO.DriveInfo]::new('{{l}}').DriveFormat
 if ($format -ne 'ext4') { throw "not ext4: $format" }`
 
-// useContainer uses an ext4 volume in a LUKS container, by the installed winluks.exe.
+// useContainer uses an ext4 volume in a LUKS container by means of the installed winluks.exe.
 func (t *installers) useContainer() {
 	c := t.c
 	plain := makePartition(c, "e19", "", 128)
@@ -49,7 +50,8 @@ func (t *installers) useContainer() {
 
 	c.MustRunPS(harness.RenderPS(installedFilesScript, map[string]string{"l": letter}), 2*time.Minute)
 
-	// uninstalling is refused while the container is open, and installing again doesn't disturb it
+	// Uninstalling should be refused while the container is open, and installing again mustn't affect
+	// it.
 	checkInstallerRefuses(c, "still open", `C:\inst\luks\uninstall.bat`)
 	t.installBoth()
 	t.checkMachine("after installing over an open container", true)
@@ -78,7 +80,7 @@ func (t *installers) useContainer() {
 	}
 }
 
-// openContainer opens the container on a disk, and returns its drive letter.
+// openContainer opens the container on a disk and returns its drive letter.
 func (t *installers) openContainer(disk int) string {
 	rc, out := runInstalledWinluks(t.c, installPassphrase, fmt.Sprintf("open disk%d", disk))
 
@@ -97,7 +99,8 @@ func (t *installers) openContainer(disk int) string {
 	return ""
 }
 
-// checkRemovableContainers opens containers on USB disks, which goes as chosen at the (last) install or doesn't.
+// checkRemovableContainers opens containers on USB disks, which should only work if it was enabled
+// by the last installation.
 func (t *installers) checkRemovableContainers() {
 	c := t.c
 	container := c.CreateContainerWith("e19u", luks.Default(), 16<<20, "", installPassphrase)

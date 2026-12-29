@@ -12,16 +12,16 @@
 #include <string.h>
 
 #define LARGE_SIZE (384ull << 20)
-#define LARGE_BLOCK (1u << 20) // of sequential I/O
+#define LARGE_BLOCK (1u << 20) // for sequential I/O
 #define SMALL_COUNT 2000
 #define SMALL_SIZE 4096u
 
 typedef struct {
     DWORD block;
-    int depth; // of the queue
+    int depth; // queue depth
     uint64_t requests;
     bool write;
-    bool random; // over the file, or one after another
+    bool random; // random offsets rather than sequential ones
 } direct_load;
 
 // main.c
@@ -40,7 +40,7 @@ extern double buffered_parts[2];
 double write_buffered(const wchar_t* path);
 double read_buffered(const wchar_t* path);
 
-// small.c: each returns how many operations it made
+// small.c: each of these returns the number of operations
 int create_small(const wchar_t* dir);
 int list_small(const wchar_t* dir);
 int query_small(const wchar_t* dir);

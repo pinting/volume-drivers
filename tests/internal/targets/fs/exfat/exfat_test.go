@@ -16,9 +16,10 @@ import (
 	"volume-drivers.test/internal/common/pattern"
 )
 
-// The reader finds files in folders, follows the FAT, and reads zeros where nothing has been written yet.
+// TestReadFiles checks that the reader finds files in directories, follows the FAT, and returns
+// zeroes for parts that haven't been written.
 func TestReadFiles(t *testing.T) {
-	const folder, whole, chained, next, partly = 1000, 1001, 1003, 1010, 1011 // clusters
+	const folder, whole, chained, next, partly = 1000, 1001, 1003, 1010, 1011 // cluster numbers
 	const longName = "a name of more than fifteen letters, ünïcødé.txt"
 
 	r := createImage(t)
@@ -63,7 +64,7 @@ func TestReadFiles(t *testing.T) {
 	}
 }
 
-// createImage makes a file system and returns a reader of it, whose file can be written too.
+// createImage creates a filesystem and returns a reader for it, whose file is also writable.
 func createImage(t *testing.T) *reader {
 	if _, err := exec.LookPath("mkfs.exfat"); err != nil {
 		t.Skip("no mkfs.exfat")
@@ -94,7 +95,7 @@ func createImage(t *testing.T) *reader {
 	return r
 }
 
-// put writes data into a cluster.
+// put writes data to a cluster.
 func put(t *testing.T, r *reader, cluster uint32, off int64, data []byte) {
 	t.Helper()
 
@@ -103,7 +104,7 @@ func put(t *testing.T, r *reader, cluster uint32, off int64, data []byte) {
 	}
 }
 
-// findRootEnd returns where the root directory's first unused entry is.
+// findRootEnd returns the location of the first unused entry in the root directory.
 func findRootEnd(t *testing.T, r *reader) int64 {
 	data, err := r.readCluster(r.root)
 
@@ -122,8 +123,8 @@ func findRootEnd(t *testing.T, r *reader) int64 {
 	return 0
 }
 
-// createEntrySet makes the directory entries of a file or folder (without the checksums, which the reader leaves to
-// fsck).
+// createEntrySet returns the directory entries for a file or directory. It leaves out the
+// checksums, as our reader doesn't check these but relies on fsck.
 func createEntrySet(e entry) []byte {
 	name := utf16.Encode([]rune(e.name))
 	count := 2 + (len(name)+14)/15

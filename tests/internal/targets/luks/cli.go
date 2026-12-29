@@ -13,7 +13,7 @@ var (
 	trims        = regexp.MustCompile(`(\d+) trims`)
 )
 
-// ParseVolumeNumber finds the number of the volume in what "winluks open" printed.
+// ParseVolumeNumber returns the volume number from the output of "winluks open".
 func ParseVolumeNumber(openOutput string) (int, bool) {
 	found := openedVolume.FindStringSubmatch(openOutput)
 
@@ -26,7 +26,8 @@ func ParseVolumeNumber(openOutput string) (int, bool) {
 	return number, err == nil
 }
 
-// ParseTrimCount returns how many TRIM requests the volume passed down, as "winluks status" shows it (0 if it doesn't).
+// ParseTrimCount returns the number of TRIM requests that the volume has passed to the disk from
+// the output of "winluks status", or 0 if it's not there.
 func ParseTrimCount(status string) int {
 	found := trims.FindStringSubmatch(status)
 

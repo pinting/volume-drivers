@@ -15,16 +15,18 @@ import (
 	"volume-drivers.test/internal/runtime/vm"
 )
 
-// skipDeviceCheck has winluks.exe leave it to the driver to look at what is on a device.
+// skipDeviceCheck makes winluks.exe skip its own check of what's on a device, so that the driver
+// has to do this.
 var skipDeviceCheck = map[string]string{"WINLUKS_TEST_SKIP_DEVICE_CHECK": "1"}
 
-// checkDetachedOnNTFS points a detached header at the wrong device (disk numbers shift when disks come
-// and go): one with a file system or a partition table is refused, by the CLI and by the driver
-// (CLI check skipped), and nothing on it changes.
+// checkDetachedOnNTFS uses a detached header with the wrong device, which can happen because disk
+// numbers change when disks are added or removed. If the device has a filesystem or a partition
+// table it has to be refused without changing anything, both by winluks.exe and by the driver
+// (skipping the check in winluks.exe).
 //
-// Windows writes to a mounted NTFS volume on its own now and then (its log, System Volume
-// Information), even after it has settled. So a disk that changed is tried again, with a new
-// one each time: a write of ours would show up on every one of them.
+// Windows sometimes writes to a mounted NTFS volume by itself, i.e. to its log or System Volume
+// Information, even if nothing has happened for a while. So if a disk has changed we try again with
+// a new one. If it was us who had written to it, this would happen every time.
 func checkDetachedOnNTFS(c *harness.Ctx) {
 	const tries = 3
 
@@ -55,7 +57,7 @@ func isLeftAlone(c *harness.Ctx, id string) bool {
 
 	before := waitSettled(c, letter, disk)
 
-	// (mounted: the driver's exclusive open would fail as busy before its own check)
+	// if it was mounted, opening it exclusively would fail before the driver gets to do its own check
 	openDetached(c, fmt.Sprintf("disk%dp1", number), "not the data of this container", nil)
 
 	wholeDisk := fmt.Sprintf("disk%d", number)
@@ -82,8 +84,9 @@ func readImage(c *harness.Ctx, disk string) []byte {
 	return data
 }
 
-// listChanges describes the places in which two images of a disk differ: where, how much, and what is there now (NTFS
-// marks its records: FILE, INDX, and RSTR and RCRD in its log).
+// listChanges describes the differences between two images of a disk, i.e. where they are, how much
+// has changed, and what's there now. NTFS records start with a signature, which is FILE, INDX, or
+// RSTR and RCRD in its log.
 func listChanges(before, after []byte) []string {
 	const record = 1024
 
@@ -115,7 +118,8 @@ func listChanges(before, after []byte) []string {
 	return changes
 }
 
-// waitSettled waits until Windows writes nothing more to a volume, and returns what is on its disk.
+// waitSettled waits until Windows no longer writes anything to a volume, and returns the contents
+// of its disk.
 func waitSettled(c *harness.Ctx, letter, disk string) []byte {
 	c.Flush(letter)
 
@@ -136,7 +140,7 @@ func waitSettled(c *harness.Ctx, letter, disk string) []byte {
 	return data
 }
 
-// openDetached expects a device to be refused with the reason.
+// openDetached checks that a device is refused for this reason.
 func openDetached(c *harness.Ctx, device, reason string, env map[string]string) {
 	args := "open " + device + " --header " + c.Tool("l2_header.img") + " --no-letter"
 	code, out := c.Winluks(args, vm.WinluksOpts{Passphrase: harness.Pass(passphrase), Env: env})
@@ -146,8 +150,9 @@ func openDetached(c *harness.Ctx, device, reason string, env map[string]string) 
 		device, env, code, reason, out)
 }
 
-// checkDetachedOnBtrfs does the same with a disk that is Btrfs from end to end, whose superblock is
-// 64 KiB in. Only its magic is there, so WinBtrfs doesn't mount it and it isn't busy.
+// checkDetachedOnBtrfs does the same for a disk that's completely used for Btrfs, which has its
+// superblock at 64 KiB. We only write the magic number, so that WinBtrfs doesn't mount it and it's
+// not in use.
 func checkDetachedOnBtrfs(c *harness.Ctx) {
 	disk := c.Path("l2btrfs.img")
 

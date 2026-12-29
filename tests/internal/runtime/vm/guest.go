@@ -15,34 +15,34 @@ import (
 	"volume-drivers.test/internal/runtime/agent"
 )
 
-// Guest is a user's session in the guest, through the agent.
+// Guest is a session for a user in the guest, using the agent.
 type Guest struct {
 	m    *Machine
 	User string
 	pass string
-	// ToolDir is where the suite keeps its guest files (winluks.exe, test tools, logs).
+	// ToolDir is the directory in the guest for our files (winluks.exe, test tools, logs).
 	ToolDir string
 }
 
 // GuestToolDir is the default ToolDir.
 const GuestToolDir = `C:\winluks`
 
-// The administrator of the VM (vm/image/unattend.xml).
+// The administrator account in the VM, see vm/image/unattend.xml.
 const (
 	adminUser = "admin"
 	adminPass = "KvmTest123!"
 )
 
-// As returns a session of another user (a standard user, for access checks).
+// As returns a session for another user, e.g. a standard user for testing access rights.
 func (g *Guest) As(user, password string) *Guest {
 	return &Guest{m: g.m, User: user, pass: password, ToolDir: g.ToolDir}
 }
 
-// PSResult is a finished PowerShell script.
+// PSResult is the result of a PowerShell script.
 type PSResult = agent.PSResult
 
-// RunPS runs a PowerShell script; an error means it couldn't run or didn't finish in time.
-// A zero timeout means ten minutes.
+// RunPS runs a PowerShell script. It returns an error if the script couldn't be run or didn't
+// finish in time. A timeout of zero means ten minutes.
 func (g *Guest) RunPS(script string, timeout time.Duration) (PSResult, error) {
 	if timeout <= 0 {
 		timeout = 10 * time.Minute
@@ -57,7 +57,7 @@ func (g *Guest) RunPS(script string, timeout time.Duration) (PSResult, error) {
 	return r, err
 }
 
-// MustRunPS runs a script and fails unless it exits with 0; returns its output.
+// MustRunPS runs a script and returns its output. It returns an error if the exit code isn't 0.
 func (g *Guest) MustRunPS(script string, timeout time.Duration) (string, error) {
 	r, err := g.RunPS(script, timeout)
 
@@ -75,8 +75,8 @@ func (g *Guest) MustRunPS(script string, timeout time.Duration) (string, error) 
 
 var exitLine = regexp.MustCompile(`(?m)^RC=(-?\d*)\s*\z`)
 
-// Run runs a command line, in PowerShell's syntax, and returns the exit code of the last program in
-// it and what it printed. The code is -1 if no program ran; PowerShell's errors are in the output then.
+// Run runs a command using PowerShell syntax. It returns the exit code of the last program and the
+// output. If no program was run the exit code is -1, and the output contains PowerShell's errors.
 func (g *Guest) Run(command string, timeout time.Duration) (int, string, error) {
 	r, err := g.RunPS(command+"\n\"RC=$LASTEXITCODE\"", timeout)
 
@@ -102,28 +102,28 @@ func cutExitCode(out string) (int, string) {
 
 	code, err := strconv.Atoi(out[found[2]:found[3]])
 
-	if err != nil { // (no program ran)
+	if err != nil { // no program was run
 		code = -1
 	}
 
 	return code, out[:found[0]]
 }
 
-// ReadOutput runs a script and returns its output (empty on failure; for queries whose absence of
-// output is an answer).
+// ReadOutput runs a script and returns its output, or "" on failure. This is for queries where no
+// output is a valid result.
 func (g *Guest) ReadOutput(script string, timeout time.Duration) string {
 	r, _ := g.RunPS(script, timeout)
 
 	return r.Stdout
 }
 
-// Quote makes s a single-quoted PowerShell string literal.
+// Quote converts s to a PowerShell string literal with single quotes.
 func Quote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
 }
 
-// PurgeStandbyList writes out modified pages and drops the Windows standby list so
-// cached file objects from recently closed/unplugged volumes release their device refs.
+// PurgeStandbyList writes modified pages and empties Windows' standby list. This way, cached files
+// on volumes that have just been closed or unplugged release their references to the device.
 func (g *Guest) PurgeStandbyList() {
 	const script = `
 Add-Type -TypeDefinition @'

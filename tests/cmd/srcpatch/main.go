@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Command srcpatch adapts third-party test sources that tests/thirdparty/fetch-fstests.sh
-// downloads, so they build with MinGW-w64 and run on Python 3:
+// Command srcpatch changes the third-party test sources downloaded by
+// tests/thirdparty/fetch-fstests.sh, so that they can be built with MinGW-w64 and run with Python
+// 3:
 //
-//	srcpatch winfstest DIR WINERROR_H   winfstest (secfs.tar.gz's winfstest/): MSVC-only
-//	                                    constructs, error names MinGW lacks, Python 2 -> 3
+//	srcpatch winfstest DIR WINERROR_H   winfstest (winfstest/ in secfs.tar.gz): code that only works with MSVC, error names
+//	                                    missing from MinGW, Python 2 to 3
 //	srcpatch fsx FSX_C                  WinFsp's fsx: MinGW-w64's signal type and errno mapping
 package main
 
@@ -50,7 +51,8 @@ func editFile(path string, edit func(string) (string, error)) error {
 	return os.WriteFile(path, []byte(edited), 0o644)
 }
 
-// replaceOnce replaces old, which must occur exactly once (else upstream changed).
+// replaceOnce replaces old, and returns an error unless it's there exactly once, as upstream must
+// have changed.
 func replaceOnce(text, old, new string) (string, error) {
 	if n := strings.Count(text, old); n != 1 {
 		return text, fmt.Errorf("%q occurs %d times, expected once", old, n)

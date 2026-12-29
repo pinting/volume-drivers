@@ -25,8 +25,9 @@ func init() {
 	})
 }
 
-// testPowerCut cuts the power three times, on one volume. What programs were told is safe has to be there, and what
-// nobody flushed but is older than WinBtrfs' commit interval of 30 s.
+// testPowerCut cuts the power three times on the same volume. Everything that programs have flushed
+// has to be there, as well as anything that hasn't been flushed but is older than WinBtrfs' commit
+// interval of 30 s.
 func testPowerCut(c *harness.Ctx) {
 	tree := c.PushTree()
 	v := c.NewVolume(harness.VolumeSpec{ID: "b9", Size: 4 << 30, Cached: true})
@@ -47,7 +48,7 @@ func checkPowerCut(c *harness.Ctx, v *harness.Volume, tree image.Tree, number in
 	seed := c.Seed + uint64(number)
 
 	c.MustRunPS("New-Item -ItemType Directory "+v.Path(dir)+" | Out-Null", time.Minute)
-	time.Sleep(40 * time.Second) // (longer than the commit interval)
+	time.Sleep(40 * time.Second) // longer than the commit interval
 
 	journal := fs.StartJournal(c, v, mode, dir+"f", seed)
 

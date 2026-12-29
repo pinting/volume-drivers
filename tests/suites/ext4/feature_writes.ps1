@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # Copyright (C) 2026 Dénes Tornyi
 
-# E2: writes to a volume that mke2fs made with one of its features. Prints "ERR ..." for each operation that failed, and
-# their count.
+# E2: writes to a volume that was created by mke2fs with one of its features. Prints "ERR ..." for each
+# operation that has failed, and how many there were.
 $ErrorActionPreference = 'Stop'
 $volume = '{{letter}}:\'
 $folder = "${volume}win"
@@ -25,7 +25,7 @@ function Write-Random($size) {
     [IO.File]::WriteAllBytes("$folder\f$size.bin", $bytes)
 }
 
-# (not mklink /H, which refuses every file system but NTFS, ReFS and CSVFS by its name)
+# mklink /H only works on NTFS, ReFS and CSVFS, as it checks the filesystem's name
 function Add-Links {
     fsutil.exe hardlink create "$folder\hard.bin" "$folder\f4096.bin"
 
@@ -52,9 +52,10 @@ function Remove-NewFolder {
     Remove-Item -Recurse "$folder\gone"
 }
 
-# Which file is first depends on the volume's random hash seed: it may be the one whose name ends in dots, which only a
-# \\?\ path keeps (Remove-Item fails on it on NTFS too), or a device node of debugfs', which has no permissions at all
-# and is read-only thus, and like any read-only file isn't deleted as such.
+# Which file comes first depends on the volume's random hash seed. It can be the one with a name ending in
+# dots, which only works using a \\?\ path (Remove-Item also fails for this on NTFS). It can also be a device
+# node created by debugfs, which has no permissions at all. This makes it read-only, and so it can't be
+# deleted without removing that attribute first.
 function Remove-FirstFile {
     $name = (Get-ChildItem $volume -File -Force | Select-Object -First 1).Name
     $path = "\\?\$volume$name"

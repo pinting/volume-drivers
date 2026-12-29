@@ -13,17 +13,18 @@ import (
 	"volume-drivers.test/internal/common/image"
 )
 
-// Quota limits: e2fsprogs can't set limits, so the test writes them into the user quota
-// file's entry itself (the v2r1 tree: 1 KiB blocks, four levels on the id's bytes, then
-// 72-byte entries after a 16-byte data block header), and the core must refuse what
-// would pass them, keeping usage right (e2fsck checks it).
+// Tests for quota limits. e2fsprogs can't set these, so we write them directly to the entry in the
+// user quota file. In the v2r1 format this is a tree with blocks of 1 KiB and four levels, one for
+// each byte of the ID. The leaves have a header of 16 bytes followed by entries of 72 bytes. The
+// core has to refuse anything that would exceed the limits, and keep the usage correct, which is
+// checked by e2fsck.
 
 const quotaBlock = 1024
 
-// quotaFile is the user quota file of an image.
+// quotaFile is an image's quota file for users.
 type quotaFile struct {
 	img       string
-	blocks    []int64 // of the file, in order
+	blocks    []int64 // blocks of the file in order
 	blockSize int64
 }
 
@@ -51,7 +52,7 @@ func openQuotaFile(t *testing.T, img string) *quotaFile {
 	return &quotaFile{img: img, blocks: blocks, blockSize: blockSize}
 }
 
-// getOffset returns where in the image a quota block is.
+// getOffset returns the offset in the image of a block of the quota file.
 func (q *quotaFile) getOffset(number uint32) int64 {
 	position := int64(number) * quotaBlock
 
@@ -70,7 +71,8 @@ func (q *quotaFile) readBlock(t *testing.T, number uint32) []byte {
 	return block
 }
 
-// setQuotaLimits sets the hard limits of a user id, of blocks (1 KiB units) and inodes.
+// setQuotaLimits sets the hard limits for a user ID, i.e. the number of blocks (of 1 KiB) and of
+// inodes.
 func setQuotaLimits(t *testing.T, img string, id uint32, blockLimit, inodeLimit uint64) {
 	t.Helper()
 
@@ -107,10 +109,10 @@ func TestQuotaLimits(t *testing.T) {
 	walker := buildWalker(t)
 	img := createImage(t, "64M", "-O", "quota")
 
-	runEntries(t, walker, img, "mkdir d 755", "commit") // uid 1000 gets its entry
+	runEntries(t, walker, img, "mkdir d 755", "commit") // this creates the entry for uid 1000
 	checkImage(t, img, "the first files")
 
-	// 1 MiB, 6 inodes: the directory is one of them
+	// 1 MiB and 6 inodes, of which the directory is one
 	setQuotaLimits(t, img, 1000, 1024, 6)
 	checkImage(t, img, "setting the limits")
 	runEntries(t, walker, img,
@@ -126,12 +128,12 @@ func TestQuotaLimits(t *testing.T) {
 		"create d/g 644",
 		"expect DQUOT",
 		"mkdir d/h 755",
-		// freeing makes room again
+		// freeing space makes it possible to write again
 		"trunc d/a 0",
 		"unlink d/b",
 		"create d/g 644",
 		"write d/g 0 900000 3",
-		// root isn't limited
+		// there are no limits for root
 		"chown d/g 0 0",
 		"write d/g 900000 3000000 4",
 	)

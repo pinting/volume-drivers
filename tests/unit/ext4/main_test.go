@@ -10,9 +10,9 @@ import (
 	"testing"
 )
 
-// TestMain keeps the tests' memory small, as they run next to the VM: no more than four at a time (each has images
-// on the tmpfs and runs the core with the address sanitizer) unless -parallel says otherwise, and garbage
-// is collected before the heap gets large.
+// TestMain limits the memory used by the tests, as they run alongside the VM. Unless -parallel is
+// specified it runs at most four at the same time, as each of them has images on tmpfs and runs the
+// core with AddressSanitizer. It also makes the garbage collector run before the heap gets large.
 func TestMain(m *testing.M) {
 	flag.Parse()
 

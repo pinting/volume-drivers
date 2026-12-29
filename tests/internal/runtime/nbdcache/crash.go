@@ -13,36 +13,36 @@ import (
 	"time"
 )
 
-// CrashResult summarizes a power cut.
+// CrashResult contains statistics about a power cut.
 type CrashResult struct {
-	Applied      int    // pending atoms that reached the medium (some version)
-	Dropped      int    // pending atoms lost
-	OlderVersion int    // applied atoms that got an older version than the last one written
-	K            string // the write request the cut happened before ("idle": no write came)
+	Applied      int    // number of pending atoms of which some version reached the medium
+	Dropped      int    // number of pending atoms that were lost
+	OlderVersion int    // number of applied atoms for which this wasn't the last version written
+	K            string // number of the write request before which the power was cut ("idle" if there wasn't one)
 }
 
 func (r CrashResult) String() string {
 	return fmt.Sprintf("{applied %d, dropped %d, older version %d, cut before write %s}", r.Applied, r.Dropped, r.OlderVersion, r.K)
 }
 
-// armedCrash is a power cut that waits for a write request.
+// armedCrash is a power cut that's waiting for a write request.
 type armedCrash struct {
 	seed uint64
 	p    float64
-	left int // write requests until then
+	left int // number of write requests until it happens
 	done chan CrashResult
 }
 
-// Crash cuts the power: each pending atom reaches the medium with probability p (in a
-// random one of its versions), the rest are lost, and every request fails from then on.
-// The cut happens just before the k-th write request that arrives after the call (k random
-// in 1..1000), so it lands inside a write burst rather than in the quiet moment after a
-// flush; if no write comes within 5 seconds it happens then.
+// Crash cuts the power. Each pending atom reaches the medium with probability p, in a random one of
+// its versions, and the others are lost. All further requests fail. This happens just before the
+// k-th write request after the call, with k random from 1 to 1000. So it's in the middle of a burst
+// of writes, rather than in the quiet period after a flush. If there are no writes for 5 seconds it
+// happens then.
 func (s *Server) Crash(seed uint64, p float64) CrashResult {
 	return s.CrashWithin(1000, seed, p)
 }
 
-// CrashWithin is Crash with k in 1..most, for a short burst of writes.
+// CrashWithin does the same as Crash with k from 1 to most, for short bursts of writes.
 func (s *Server) CrashWithin(most int, seed uint64, p float64) CrashResult {
 	r := rand.New(rand.NewPCG(seed^0x5eed, 0))
 	k := 1 + r.IntN(most)
@@ -83,7 +83,7 @@ func (s *Server) arm(cut *armedCrash) {
 	s.armed = cut
 }
 
-// fire cuts the power now. It returns whether a write request hasn't done so before.
+// fire cuts the power now. It returns false if a write request has already done so.
 func (s *Server) fire(cut *armedCrash) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -99,7 +99,7 @@ func (s *Server) fire(cut *armedCrash) bool {
 	return true
 }
 
-// countDown cuts the power if a write request is the one that an armed crash waits for.
+// countDown cuts the power if this is the write request that an armed crash is waiting for.
 func (s *Server) countDown() {
 	if s.armed == nil {
 		return
@@ -117,8 +117,8 @@ func (s *Server) countDown() {
 	cut.done <- s.cutPower(cut.seed, cut.p)
 }
 
-// CopyAfterCut copies the disk to dst as a power cut at this moment might leave it (see Crash); the disk itself goes
-// on.
+// CopyAfterCut copies the disk to dst in the state that a power cut could leave it in, see Crash.
+// The disk itself carries on.
 func (s *Server) CopyAfterCut(dst string, seed uint64, p float64) (CrashResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -147,7 +147,8 @@ func (s *Server) CopyAfterCut(dst string, seed uint64, p float64) (CrashResult, 
 }
 
 func (s *Server) cutPower(seed uint64, p float64) CrashResult {
-	result := s.pickSurvivors(seed, p, func(atom int64, data []byte) { _ = s.store(atom, data) }) // (Err tells)
+	// errors get returned by Err
+	result := s.pickSurvivors(seed, p, func(atom int64, data []byte) { _ = s.store(atom, data) })
 
 	s.clear()
 
@@ -157,7 +158,7 @@ func (s *Server) cutPower(seed uint64, p float64) CrashResult {
 	return result
 }
 
-// pickSurvivors picks what of the cache reaches the medium in a power cut, and stores it.
+// pickSurvivors chooses which parts of the cache reach the medium in a power cut, and stores them.
 func (s *Server) pickSurvivors(seed uint64, p float64, store func(atom int64, data []byte)) CrashResult {
 	var result CrashResult
 

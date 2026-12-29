@@ -26,12 +26,12 @@ func init() {
 const (
 	luksInstall   = `C:\inst\luks\install.bat`
 	ext4Install   = `C:\inst\ext4\install.bat`
-	otherInstall  = `C:\inst\other\install.bat` // of another winext4.sys
+	otherInstall  = `C:\inst\other\install.bat` // installs a different winext4.sys
 	luksUninstall = `C:\opt\bin\uninstall-winluks.bat`
 	ext4Uninstall = `C:\opt\bin\uninstall-winext4.bat`
 )
 
-// machineStateScript prints what the installers leave on the machine, one line per item.
+// machineStateScript prints everything that the installers leave behind, with one line per item.
 const machineStateScript = `
 foreach ($s in 'winluks','winext4') { $v = Get-Service $s -ErrorAction SilentlyContinue; "service $s " + $(if ($v) { 'yes' } else { 'no' }) }
 foreach ($f in 'winluks','winext4') { "driver $f " + $(if (Test-Path "$env:SystemRoot\System32\drivers\$f.sys") { (Get-FileHash "$env:SystemRoot\System32\drivers\$f.sys").Hash.ToLower() } else { 'no' }) }
@@ -44,12 +44,12 @@ if ($t -and ($t.Settings.DisallowStartIfOnBatteries -or $t.Settings.StopIfGoingO
 // installers is the state of E19.
 type installers struct {
 	c            *harness.Ctx
-	hashes       map[string]string // of the files in luks/dist and ext4/dist
-	userPassword string            // lockUser's
+	hashes       map[string]string // hashes of the files in luks/dist and ext4/dist
+	userPassword string            // password of lockUser
 }
 
-// ext4Settings are WinExt4's, as the installer sets them: the user and the permissions of new files, and whether to
-// mount removable disks.
+// ext4Settings contains the settings for WinExt4 made by the installer, i.e. the owner and
+// permissions of new files, and whether removable disks get mounted.
 type ext4Settings struct {
 	user      int
 	fileMode  int
@@ -70,11 +70,11 @@ func testInstallers(c *harness.Ctx) {
 	t.useContainer()
 }
 
-// push puts the folders a user would download into the guest.
+// push copies the directories that a user would download to the guest.
 func (t *installers) push() {
 	c := t.c
 
-	// WinBtrfs' files in C:\opt\bin would keep it in the PATH
+	// if WinBtrfs' files were in C:\opt\bin it would stay in the PATH
 	c.MustRunPS(`[void](New-Item -ItemType Directory -Force C:\e19)
 Get-Item C:\opt\bin\btrfs.exe, C:\opt\bin\uninstall-winbtrfs.bat -ErrorAction SilentlyContinue |
     Move-Item -Destination C:\e19 -Force
@@ -141,8 +141,8 @@ func (t *installers) hasTestSigning() bool {
 	return strings.Contains(options, "TESTSIGNING")
 }
 
-// installOverRunning installs over the drivers that are installed and running, another winext4.sys first: the one in
-// System32 has to be replaced each time.
+// installOverRunning installs over drivers that are already installed and running, starting with a
+// different winext4.sys. The one in System32 has to be replaced each time.
 func (t *installers) installOverRunning() {
 	c := t.c
 
@@ -153,7 +153,7 @@ Add-Content C:\inst\other\winext4.sys 'another'`, 2*time.Minute)
 	checkInstallerRefuses(c, "not a Linux user id", otherInstall, "--uid", "12x")
 	checkInstallerRefuses(c, "not permissions", otherInstall, "--uid", "1234", "--file-mode", "689")
 
-	// (as an installation from before the settings for removable disks and permissions)
+	// as after installing a version without the settings for removable disks and permissions
 	c.MustRunPS(`$k = 'HKLM:\SYSTEM\CurrentControlSet\Services\winext4\Parameters'
 foreach ($v in 'AllowRemovable','DefaultFileMode','DefaultDirMode') { Remove-ItemProperty $k $v -ErrorAction SilentlyContinue }`, time.Minute)
 
@@ -177,7 +177,8 @@ foreach ($v in 'AllowRemovable','DefaultFileMode','DefaultDirMode') { Remove-Ite
 	checkLocked(c, "after installing over running drivers", t.userPassword, `C:\opt\bin`, "winlukstray.exe")
 }
 
-// checkForeignFile: a file somebody else put into the folder (a DLL the tray would load first) is refused.
+// checkForeignFile checks that the installer refuses if somebody else has put a file in the
+// directory. This could be a DLL that the tray program would load.
 func (t *installers) checkForeignFile() {
 	t.c.MustRunPS(`New-Item -ItemType File -Force C:\opt\bin\version.dll | Out-Null
 icacls C:\opt\bin\version.dll /setowner `+lockUser+` /Q | Out-Null
@@ -187,7 +188,7 @@ if ($LASTEXITCODE -ne 0) { throw 'icacls /setowner failed' }`, time.Minute)
 	t.c.MustRunPS(`Remove-Item -Force C:\opt\bin\version.dll`, time.Minute)
 }
 
-// checkSettings: what isn't chosen stays as it was.
+// checkSettings checks that settings keep their values unless they're specified.
 func (t *installers) checkSettings() {
 	chosen := ext4Settings{
 		user:      1234,
@@ -202,7 +203,7 @@ func (t *installers) checkSettings() {
 	t.checkExt4Settings("after install.bat and Enter, over an installation with other settings", chosen)
 }
 
-// remove runs both uninstallers and restarts, as the README says.
+// remove runs both uninstallers and restarts, as described in the README.
 func (t *installers) remove() {
 	c := t.c
 
@@ -216,8 +217,9 @@ func (t *installers) remove() {
 	c.Expect(!t.hasTestSigning(), "E19: test signing is still on")
 }
 
-// checkOldRights leaves the folders' rights as earlier installers did: inherited from C:\, which lets every user write.
-// The probe must notice, or it would prove nothing.
+// checkOldRights sets the access rights of the directories as older installers did, i.e. inherited
+// from C:\, which allows all users to write. lock_probe.ps1 has to notice this, as otherwise it
+// would be useless.
 func (t *installers) checkOldRights() {
 	c := t.c
 
@@ -234,7 +236,7 @@ New-Item -ItemType File -Force C:\opt\bin\probe.txt | Out-Null`, 2*time.Minute)
 	c.MustRunPS(`Remove-Item -Force C:\opt\bin\probe.txt`, time.Minute)
 }
 
-// installFresh installs both, then restarts.
+// installFresh installs both and restarts.
 func (t *installers) installFresh() {
 	c := t.c
 	settings := ext4Settings{user: 1000, fileMode: 0o644, dirMode: 0o755}

@@ -8,14 +8,15 @@ import (
 	"strings"
 )
 
-// comparison finds the differences of two subvolumes.
+// comparison is for finding the differences between two subvolumes.
 type comparison struct {
-	got      map[*Node]*Node // by what they should be
+	got      map[*Node]*Node // maps an expected node to the actual one
 	want     map[*Node]*Node // the other way round
 	problems []string
 }
 
-// Compare says how got differs from s: names, which names are the same file, contents and metadata.
+// Compare returns the differences between s and got, i.e. names, which names are hard links to the
+// same file, contents and metadata.
 func (s *Subvolume) Compare(got *Subvolume) []string {
 	c := &comparison{got: map[*Node]*Node{}, want: map[*Node]*Node{}}
 
@@ -81,7 +82,7 @@ func (c *comparison) compareNodes(path string, want, got *Node) {
 		c.report(path, "device %d:%d, should be %d:%d", got.Major, got.Minor, want.Major, want.Minor)
 	}
 
-	if want.Mode != got.Mode && want.Type != 'l' { // (a symlink's can't be set)
+	if want.Mode != got.Mode && want.Type != 'l' { // the mode of a symlink can't be set
 		c.report(path, "mode %o, should be %o", got.Mode, want.Mode)
 	}
 

@@ -10,7 +10,7 @@ import (
 	"os"
 )
 
-// HashRegion hashes length bytes at off (fewer if the file ends first).
+// HashRegion returns the hash of length bytes at off, or fewer if the file ends before that.
 func HashRegion(path string, off, length int64) (string, error) {
 	f, err := os.Open(path)
 
@@ -29,7 +29,7 @@ func HashRegion(path string, off, length int64) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// HashFile hashes a whole file.
+// HashFile returns the hash of a whole file.
 func HashFile(path string) (string, error) {
 	st, err := os.Stat(path)
 
@@ -40,7 +40,7 @@ func HashFile(path string) (string, error) {
 	return HashRegion(path, 0, st.Size())
 }
 
-// HashBytes hashes data (hex).
+// HashBytes returns the hash of data in hex.
 func HashBytes(b []byte) string {
 	h := sha256.Sum256(b)
 

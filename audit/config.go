@@ -19,8 +19,8 @@ const (
 	ScannerMaxLineSize    = 4 * 1024 * 1024
 )
 
-// ProjectConfig defines a project directory and its project-level SPDX license.
-// Paths are relative to the audit/ working directory with no absolute path fallback.
+// ProjectConfig is a project's directory and license (as an SPDX identifier). Paths are relative to
+// audit/.
 type ProjectConfig struct {
 	Name     string
 	License  string
@@ -29,24 +29,24 @@ type ProjectConfig struct {
 	Optional bool
 }
 
-// PairException skips a directed (Target <- Ref) audit pair where documented provenance
-// establishes that shared code flowed in the opposite (compatible) direction.
+// PairException skips a directed pair (Target <- Ref), for cases where we know from the history
+// that the shared code went in the opposite direction, which is compatible.
 type PairException struct {
 	Target string
 	Ref    string
 	Reason string
 }
 
-// ExceptionRule excludes well-known vendored or public-domain components from scanning.
+// ExceptionRule excludes third-party and public domain code from the scan.
 type ExceptionRule struct {
 	Name        string
 	Description string
 	Keywords    []string
 }
 
-// Matches reports whether a slash-normalized relative file path matches this exception rule.
-// A keyword matches if it equals a path segment (e.g. "lib/argon2/...") or appears in the
-// base filename (e.g. "common/sha256.c"), case-insensitively.
+// Matches returns whether a relative path (with slashes) is covered by this rule. A keyword matches
+// either a whole part of the path (e.g. "lib/argon2/...") or any part of the filename (e.g.
+// "common/sha256.c"), ignoring case.
 func (r ExceptionRule) Matches(relPath string) bool {
 	norm := strings.ToLower(strings.TrimPrefix(path.Clean(strings.ReplaceAll(relPath, "\\", "/")), "./"))
 	segments := strings.Split(norm, "/")
@@ -66,7 +66,7 @@ func (r ExceptionRule) Matches(relPath string) bool {
 	return false
 }
 
-// DefaultProjects lists the default scan targets and reference projects using relative paths.
+// DefaultProjects contains the projects to scan and those to compare them with.
 var DefaultProjects = []ProjectConfig{
 	{
 		Name:     "WinLUKS",
@@ -100,7 +100,7 @@ var DefaultProjects = []ProjectConfig{
 	},
 }
 
-// DefaultPairExceptions lists directed pairs skipped due to established git provenance.
+// DefaultPairExceptions contains the pairs that are skipped because of their git history.
 var DefaultPairExceptions = []PairException{
 	{
 		Target: "WinLUKS",
@@ -109,7 +109,7 @@ var DefaultPairExceptions = []PairException{
 	},
 }
 
-// DefaultExceptions excludes vendored Argon2 (CC0-1.0 / Apache-2.0) and public-domain SHA-256.
+// DefaultExceptions excludes Argon2 (CC0-1.0 / Apache-2.0) and the public domain SHA-256.
 var DefaultExceptions = []ExceptionRule{
 	{
 		Name:        "argon2",
@@ -123,7 +123,7 @@ var DefaultExceptions = []ExceptionRule{
 	},
 }
 
-// MatchException returns the first exception rule matching relPath, if any.
+// MatchException returns the first rule that matches relPath, if there is one.
 func MatchException(relPath string, rules []ExceptionRule) (ExceptionRule, bool) {
 	for _, rule := range rules {
 		if rule.Matches(relPath) {
@@ -133,7 +133,7 @@ func MatchException(relPath string, rules []ExceptionRule) (ExceptionRule, bool)
 	return ExceptionRule{}, false
 }
 
-// MatchPairException returns the first pair exception matching (target, ref), if any.
+// MatchPairException returns the first exception for this pair, if there is one.
 func MatchPairException(target, ref string, rules []PairException) (PairException, bool) {
 	for _, rule := range rules {
 		if strings.EqualFold(rule.Target, target) && strings.EqualFold(rule.Ref, ref) {

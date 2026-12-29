@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Volumes that get full (tests B6 and B10).
+// Tests volumes that become full (tests B6 and B10).
 
 #include "btrtest.h"
 
@@ -14,7 +14,7 @@ int run_fill(int argc, wchar_t** argv) {
     DWORD ret, err = 0;
 
     for (;; total += ret) {
-        for (DWORD i = 0; i < sz; i++) // (not to be compressed away)
+        for (DWORD i = 0; i < sz; i++) // this can't be compressed
             buf[i] = (uint8_t)(rand() >> 4);
 
         if (!WriteFile(h, buf, sz, &ret, NULL)) {
@@ -23,7 +23,9 @@ int run_fill(int argc, wchar_t** argv) {
             break;
         }
 
-        if (total > 8ULL << 30) // (more than any test's volume holds: writes that are lost are reported as done)
+        // This is larger than any of the test volumes, so writes must be getting lost without an
+        // error.
+        if (total > 8ULL << 30)
             break;
     }
 
@@ -43,14 +45,15 @@ int run_fill(int argc, wchar_t** argv) {
 typedef struct {
     int id;
     int files;
-    uint32_t sizes[FILES]; // of each file, in MiB, or DELETED
+    uint32_t sizes[FILES]; // size of each file in MiB, or DELETED
     DWORD error;
     uint8_t* buf;
     uint8_t* read_buf;
 } writer;
 
 static const wchar_t* dir;
-static bool half_zeros; // half of every MiB is zeros: it compresses, so a compressed file stays compressed
+// Fill half of every MiB with zeroes. This can be compressed, so compressed files stay that way.
+static bool half_zeros;
 static writer writers[WRITERS];
 
 static void make_path(wchar_t* out, const writer* w, int i) {
@@ -84,7 +87,7 @@ static bool write_file(writer* w, HANDLE h, int i) {
     return true;
 }
 
-// What was written must be kept: the flush may not fail now.
+// Everything that was written has to be kept, so flushing mustn't fail at this point.
 static void flush_when_full(writer* w, HANDLE h, const wchar_t* path) {
     IO_STATUS_BLOCK iosb;
     NTSTATUS status = NtFlushBuffersFile(h, &iosb);
@@ -161,7 +164,7 @@ static bool check_contents(writer* w, int i, HANDLE h, const wchar_t* path) {
         return false;
     }
 
-    // a write that failed may have left part of itself
+    // a write that failed might have been partially done
     if ((uint64_t)size.QuadPart < (uint64_t)mib_count * MIB ||
         (uint64_t)size.QuadPart > (uint64_t)(mib_count + 1) * MIB) {
         fprintf(stderr, "FULLSTRESS FAIL: %ls: %lld bytes, %lu MiB written\n", path, (long long)size.QuadPart,

@@ -24,7 +24,8 @@ static NTSTATUS set_case_sensitive(HANDLE dir, ULONG flags) {
     return NtSetInformationFile(dir, &iosb, &flags, sizeof(flags), INFO_CASE_SENSITIVE);
 }
 
-// A directory that Linux made with +F: names are found in any case, and none differs only by it.
+// Checks a directory created on Linux with +F. Names can be found in any case, and there can't be
+// two that only differ in case.
 static void check_linux_made(const wchar_t* dir) {
     wchar_t path[PATH_SIZE];
     HANDLE h;
@@ -44,7 +45,7 @@ static void check_linux_made(const wchar_t* dir) {
     CloseHandle(h);
 }
 
-// A new directory can be made one that ignores case, as long as it's empty.
+// Checks that a new directory can be made case-insensitive as long as it's empty.
 static void check_own(const wchar_t* dir) {
     wchar_t path[PATH_SIZE];
     HANDLE h;

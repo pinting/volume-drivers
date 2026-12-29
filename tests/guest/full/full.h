@@ -37,18 +37,19 @@ typedef struct {
 extern const wchar_t* directory;
 extern volatile LONG failed;
 
-void fail(const char* format, ...); // prints FULL_BAD and the text, and goes on
+void fail(const char* format, ...); // prints FULL_BAD and the text, and carries on
 bool is_disk_full(DWORD error);
-uint64_t round_up(uint64_t size); // to whole pages
-void make_content(uint8_t* p, uint64_t id, uint64_t offset, size_t size); // follows from the file and the offset
+uint64_t round_up(uint64_t size); // rounds up to whole pages
+// the contents only depend on the file and the offset
+void make_content(uint8_t* p, uint64_t id, uint64_t offset, size_t size);
 
-// files.c: what the threads do
+// files.c: the threads
 void init_writer(writer* w, int number, uint64_t seed);
 DWORD WINAPI fill_disk(void* w);
 DWORD WINAPI check_files(void* w);
 DWORD WINAPI check_and_delete(void* w);
 
-// own.c: the file that has its space
+// own.c: the file that has been allocated in advance
 void create_own(void);
 void write_own(uint8_t* buf, int round, int rounds);
 void check_own(uint8_t* want, uint8_t* got);

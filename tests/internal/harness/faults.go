@@ -13,9 +13,9 @@ import (
 
 var failedAllocsRE = regexp.MustCompile(`(?i)allocations failed deliberately\s*:\s*(\d+)`)
 
-// WaitFaults waits until Driver Verifier makes allocations fail: it starts a minute after the boot. (It isn't asked how
-// many have failed: in a Windows without programs that look at every volume, nothing may be allocated until the test
-// begins.)
+// WaitFaults waits until Driver Verifier starts to make allocations fail, which is a minute after
+// booting. We don't ask it how many have failed. If there are no programs that look at every
+// volume, there might not be any allocations until the test begins.
 func (c *Ctx) WaitFaults() {
 	started := wait.Until(3*time.Minute, time.Second, func() bool {
 		uptime, err := c.VM.GetUptime()
@@ -26,7 +26,7 @@ func (c *Ctx) WaitFaults() {
 	c.Expect(started, "the guest doesn't say how long it has been running")
 }
 
-// ExpectFaults checks that the low-resources simulation did fail allocations; returns how many.
+// ExpectFaults checks that Driver Verifier did make allocations fail, and returns how many.
 func (c *Ctx) ExpectFaults() int {
 	n := c.countFaults()
 

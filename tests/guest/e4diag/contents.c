@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Checksums of files' contents and extended attributes.
+// Checksums of the contents of files and of their extended attributes.
 
 #include "e4diag.h"
 #include <winternl.h>
@@ -15,7 +15,7 @@ typedef struct {
     UCHAR flags;
     UCHAR name_length;
     USHORT value_length;
-    CHAR name[1]; // a 0 and the value come behind it
+    CHAR name[1]; // followed by a null and the value
 } attribute;
 
 static uint32_t update_crc32c(uint32_t crc, const void* data, size_t size) {
@@ -39,7 +39,7 @@ static uint32_t update_crc32c(uint32_t crc, const void* data, size_t size) {
     return crc;
 }
 
-// Writes the contents' checksum, or !ERROR.
+// Writes the checksum of the contents, or !ERROR.
 void describe_contents(const wchar_t* path, char* out, size_t size) {
     static uint8_t data[1 << 20];
     HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
@@ -79,7 +79,7 @@ static char* describe_attribute(const attribute* a) {
     return text;
 }
 
-// Writes user.NAME=size:crc;... sorted, or -.
+// Writes a sorted list user.NAME=size:crc;..., or - if there aren't any.
 void describe_attributes(HANDLE h, char* out, size_t size) {
     static _Alignas(8) uint8_t buffer[256 * 1024];
     const attribute* a = (const attribute*)buffer;

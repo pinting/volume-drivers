@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Changes through both paths to a folder, which either has to show.
+// Makes changes through both paths to a directory, which have to be visible through both of them.
 
 #include "lan.h"
 
@@ -11,10 +11,10 @@
 typedef struct {
     int number;
     bool exists;
-    uint8_t* data; // what it should have
+    uint8_t* data; // expected contents
     uint32_t size;
-    HANDLE kept[2]; // by side
-    char last[160]; // the last change, for failure reports
+    HANDLE kept[2]; // one for each side
+    char last[160]; // last change, for reporting failures
 } file;
 
 typedef struct {
@@ -53,7 +53,7 @@ static HANDLE open_file(const file* f, int side, DWORD disposition) {
 
     make_path(f, side, path);
 
-    // the client remembers for some seconds that a file wasn't there
+    // the client caches for several seconds that a file didn't exist
     for (int i = 0;; i++) {
         HANDLE h = CreateFileW(path, GENERIC_READ | GENERIC_WRITE | DELETE, SHARE_ALL, NULL, disposition, 0, NULL);
 
@@ -67,7 +67,7 @@ static HANDLE open_file(const file* f, int side, DWORD disposition) {
     }
 }
 
-// Gives the handle for a step: one that stays open, or a new one.
+// Returns the handle for a step, which is either one that stays open or a new one.
 static HANDLE take_handle(file* f, int side, bool* fresh) {
     *fresh = below(3) == 0;
 
@@ -100,7 +100,7 @@ static uint32_t choose_length(void) {
     return 1 + below(below(4) ? 5000 : 70000);
 }
 
-// Compares a part of the file with what it should have.
+// Compares part of the file with its expected contents.
 static bool is_same(const file* f, HANDLE h, int side, span at, char* why) {
     OVERLAPPED o = { .Offset = at.offset };
     DWORD got = 0, want = at.offset >= f->size ? 0 : min(at.length, f->size - at.offset);
@@ -143,7 +143,7 @@ static void check_part(const file* f, HANDLE h, int side, span at) {
     if (is_same(f, h, side, at, why))
         return;
 
-    // only the client may be told late, and not much
+    // only the client is allowed to notice changes late, and not by much
     while (side == 1 && waited < 3000) {
         Sleep(2);
 
@@ -173,7 +173,8 @@ static void create_file(file* f, int side) {
 }
 
 static void write_part(file* f, int side) {
-    span at = { .offset = below(3) ? below(f->size + 1) : f->size, .length = choose_length() }; // often at the end
+    // often at the end of the file
+    span at = { .offset = below(3) ? below(f->size + 1) : f->size, .length = choose_length() };
     OVERLAPPED o = { .Offset = at.offset };
     bool fresh;
     DWORD done;
@@ -235,7 +236,7 @@ static void delete_file(file* f, int side) {
     f->exists = false;
 }
 
-// Saves the file as a new one that takes the old one's place.
+// Saves the file by writing a new one and replacing the old one with it.
 static void replace_file(file* f, int side) {
     uint32_t size = below(60000);
     wchar_t path[MAX_PATH], new_path[MAX_PATH];
@@ -321,7 +322,7 @@ int run_coherent(uint64_t seed, DWORD seconds) {
             die(&files[i], "allocating memory", 0);
 
         make_path(&files[i], 0, path);
-        DeleteFileW(path); // an earlier round's
+        DeleteFileW(path); // from a previous round
     }
 
     for (; GetTickCount64() < end; steps++)

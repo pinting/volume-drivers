@@ -40,16 +40,16 @@ func init() {
 	})
 }
 
-// Every file the rounds make checks itself, whatever failed while it was made or changed:
-//   - o<k>.ok (and its hard links h<k>.ok): written whole as a .tmp, flushed, then renamed: its
-//     first 32 bytes are the SHA-256 of the rest. A .ok that doesn't check out was renamed
-//     before its data was whole, or reads back another file's data.
-//   - t<k>.bin and the .ok files' stream "s": written, truncated, extended and zeroed at random;
-//     byte i is either the pattern's byte for i, never 0, or 0 (a hole, an extension, a zeroed
-//     range). Anything else is stale data or another file's.
+// lowresMetaScript does one round. The files that it creates can be checked on their own, regardless of what has failed
+// while they were being created or changed:
+//   - o<k>.ok and its hard links h<k>.ok are written completely as a .tmp, flushed, and then renamed. The first 32 bytes
+//     are the SHA-256 of the rest. If this is wrong, the file was either renamed before all of its data had been written,
+//     or it contains the data of another file.
+//   - t<k>.bin and the stream "s" of the .ok files are randomly written, truncated, extended and zeroed. Byte i is either
+//     the pattern's byte for i, which is never 0, or 0 for a hole, an extension or a zeroed range. Anything else is stale
+//     data or that of another file.
 //
-// Each round checks every file once the volume is mounted (what the last mount left), changes
-// them, and checks them again.
+// Each round checks all files after the volume has been mounted, then changes them, and checks them again.
 //
 //go:embed lowres_meta.ps1
 var lowresMetaScript string
@@ -85,13 +85,13 @@ func testLowresMeta(c *harness.Ctx) {
 	l.finish("lowresmeta", func() { r.run(1000) })
 }
 
-// metaRounds runs lowresMetaPS on a mounted volume and judges what it printed.
+// metaRounds runs lowresMetaPS on a mounted volume and evaluates its output.
 type metaRounds struct {
 	c        *harness.Ctx
 	letter   string
 	failures failureCounts
-	done     int // rounds that got to their end
-	checked  int // file checks done
+	done     int // number of rounds that were completed
+	checked  int // number of times that a file was checked
 }
 
 func newMetaRounds(c *harness.Ctx, letter string) *metaRounds {
@@ -110,7 +110,7 @@ func (r *metaRounds) renderScript(seed int) string {
 	})
 }
 
-// run does a round and judges it.
+// run does one round and evaluates it.
 func (r *metaRounds) run(round int) {
 	r.judge(round, r.c.RunPS(r.renderScript(round), 10*time.Minute).Stdout)
 }
@@ -134,7 +134,8 @@ func (r *metaRounds) judge(round int, out string) {
 	}
 }
 
-// summary logs what the rounds did, and fails the test if that is too little to prove anything.
+// summary logs what the rounds have done, and fails the test if this is too little to be
+// meaningful.
 func (r *metaRounds) summary(mounts, rounds int) {
 	r.failures.log(r.c)
 	r.c.Logf("low resources: %d/%d mounts, %d rounds done, %d file checks, %d allocations failed",
@@ -144,13 +145,12 @@ func (r *metaRounds) summary(mounts, rounds int) {
 		"too few mounts (%d), finished rounds (%d) or checks (%d)", mounts, r.done, r.checked)
 }
 
-// testLowresMetaPlain is F21 on a plain disk: the file system's driver is the only one Driver
-// Verifier fails allocations for, and the harness mounts and dismounts the volume between rounds
-// (taking the disk offline and online) where F21 opens and closes a container.
+// testLowresMetaPlain is the version of F21 for a plain disk. The filesystem's driver is the only
+// one for which Driver Verifier makes allocations fail. Between rounds, where F21 opens and closes
+// a container, the harness mounts and dismounts the volume by taking the disk online and offline.
 func testLowresMetaPlain(c *harness.Ctx) {
 	const rounds = 40
-	// the volume is made and mounted first: the simulation starts failing allocations a minute
-	// after the boot that turned it on
+	// Create and mount the volume first, as allocations start failing one minute after booting.
 	v := c.NewVolume(harness.VolumeSpec{ID: "lowresplain", Size: 160 * MiB})
 
 	c.WaitFaults()
@@ -172,7 +172,8 @@ func testLowresMetaPlain(c *harness.Ctx) {
 
 	r.summary(mounts, rounds)
 
-	// at the end: what the failures left checks out once more, after a mount (allocations still fail)
+	// At the end, mount the volume and check once more what's left after the failures. Allocations are
+	// still failing.
 	mounted := wait.Until(5*time.Minute, 0, func() bool { return r.mount(1000) })
 
 	c.Expect(mounted, "the volume could not be mounted at the end")
@@ -181,13 +182,13 @@ func testLowresMetaPlain(c *harness.Ctx) {
 	v.HostCheck()
 }
 
-// plainRounds are the rounds on a plain disk, whose mounts and dismounts may fail too.
+// plainRounds are the rounds on a plain disk, for which mounting and dismounting can also fail.
 type plainRounds struct {
 	*metaRounds
 	v *harness.Volume
 }
 
-// view is what Windows shows of the volume, after a failed mount or dismount.
+// view returns what Windows shows for the volume after a mount or dismount has failed.
 func (r *plainRounds) view() string {
 	return r.c.RunPS(fmt.Sprintf(`
 Add-Type -Namespace LRM -Name Dev -MemberDefinition '[DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern uint QueryDosDevice(string name, System.Text.StringBuilder target, int max);'
@@ -208,8 +209,8 @@ func (r *plainRounds) mount(round int) bool {
 
 	r.failures.add("mount", err.Error())
 	r.c.Logf("round %d: mount failed (%s); the guest shows:\n%s", round, report.Head(err.Error(), 1500), r.view())
-	// a mount that failed leaves the disk online, maybe without a drive letter: the disk goes offline
-	// by its number (a user's eject), so the next mount is the disk's arrival again
+	// If a mount fails the disk stays online, perhaps without a drive letter. So take it offline using
+	// its number, like when a user ejects it, so that for the next mount it's a new disk again.
 	r.c.RunPS(fmt.Sprintf("Set-Disk -Number %d -IsOffline $true", r.v.Disk), 5*time.Minute)
 
 	return false

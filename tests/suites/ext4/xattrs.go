@@ -26,8 +26,8 @@ func init() {
 }
 
 func testXattrs(c *harness.Ctx) {
-	// 128-byte inodes force xattrs into external xattr blocks so we can construct a true
-	// shared xattr block (h_refcount=2) to exercise copy-on-write from Windows.
+	// With 128-byte inodes all xattrs are in external blocks. So we can create one that's actually
+	// shared (h_refcount=2), to test copy-on-write from Windows.
 	part := makePartition(c, "e7", "", 128, "-O", "ea_inode", "-I", "128")
 
 	changeWithWalker(c, part.image, "e7_shared",
@@ -42,10 +42,11 @@ func testXattrs(c *harness.Ctx) {
 
 	shareXattrBlock(c, part.image)
 
-	// Only links and devices keep their streams there: a volume that has this is damaged, but e2fsck doesn't mind.
+	// Only links and devices keep their streams there. So a volume with this is damaged, although
+	// e2fsck doesn't mind.
 	changeWithDebugfs(c, part.image, "ea_set /odd trusted.DosStream.odd:$DATA x")
 
-	// (the format's version, then what is no descriptor)
+	// version of the format, followed by something that isn't a descriptor
 	rights := c.Path("e7_rights.bin")
 
 	c.Must(os.WriteFile(rights, append([]byte{1, 0, 1, 0, 0, 0, 2, 0}, make([]byte, 60)...), 0o644), "writing %s", rights)
@@ -60,8 +61,8 @@ func testXattrs(c *harness.Ctx) {
 	d.finish(d.readTree())
 }
 
-// overwriteOddFile overwrites the file with an attribute that looks like a stream but isn't one: the driver once looked for
-// streams to remove for ever.
+// overwriteOddFile overwrites a file with an attribute that looks like a stream but isn't one. This
+// used to send the driver into an infinite loop while looking for streams to remove.
 func overwriteOddFile(c *harness.Ctx, d *testDisk) {
 	streams := strings.TrimSpace(d.mustRunPS(`
 [IO.File]::WriteAllText('{{l}}:\odd', 'new')
@@ -70,8 +71,9 @@ func overwriteOddFile(c *harness.Ctx, d *testDisk) {
 	c.Expect(streams == ":$DATA", "the file with a stream in the wrong namespace has these streams: %s", streams)
 }
 
-// repairRights checks that an administrator can give a file other access rights if those on the disk are damaged: once
-// nobody could do anything with it any more. (icacls adds what the root hands down, too.)
+// repairRights checks that an administrator can set new access rights for a file if those on the
+// disk are damaged. Previously nobody could do anything with a file like this. icacls also adds the
+// ones inherited from the root.
 func repairRights(c *harness.Ctx, d *testDisk) {
 	got := strings.TrimSpace(d.mustRunPS(`
 $f = '{{l}}:\locked'
@@ -84,7 +86,7 @@ Test-Path -LiteralPath $f`, time.Minute))
 	c.Expect(strings.Join(strings.Fields(got), " ") == "1 3 False", "a file with damaged access rights: %s", got)
 }
 
-// shareXattrBlock gives shared2 the block of attributes that shared1 has.
+// shareXattrBlock makes shared2 use the xattr block of shared1.
 func shareXattrBlock(c *harness.Ctx, img string) {
 	first, second := findXattrBlock(c, img, "/shared1"), findXattrBlock(c, img, "/shared2")
 
@@ -116,7 +118,7 @@ func findXattrBlock(c *harness.Ctx, img, file string) int64 {
 	return block
 }
 
-// setReferences sets how many files use a block of attributes (h_refcount).
+// setReferences sets the number of files using an xattr block (h_refcount).
 func setReferences(c *harness.Ctx, img string, block int64, count uint32) {
 	file, err := os.OpenFile(img, os.O_RDWR, 0)
 

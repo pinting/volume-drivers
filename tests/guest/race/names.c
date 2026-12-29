@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// A file is asked for its name (virus scanners do that all the time) while others rename, overwrite and delete it.
+// Queries the name of a file while others are renaming, overwriting and deleting it. Virus scanners
+// do this all the time.
 
 #include "race.h"
 
-// (with the terminating zero, which Windows doesn't write)
+// this includes the terminating null, which Windows doesn't write
 typedef struct {
     FILE_NAME_INFO info;
     wchar_t rest[MAX_PATH];
@@ -14,7 +15,7 @@ typedef struct {
 static wchar_t paths[2][MAX_PATH];
 static volatile LONG asked;
 
-// Gives the file a stream, and empties it: the stream goes.
+// Creates a stream and then overwrites the file, which deletes the stream again.
 static void overwrite(void) {
     wchar_t stream[MAX_PATH + 4];
     DWORD size;
@@ -36,13 +37,13 @@ static void overwrite(void) {
 }
 
 static bool is_name(const long_name* name, const wchar_t* path) {
-    const wchar_t* want = path + 2; // (without the drive's letter and colon)
+    const wchar_t* want = path + 2; // skip the drive letter and colon
 
     return name->info.FileNameLength == wcslen(want) * sizeof(wchar_t) &&
            !memcmp(name->info.FileName, want, name->info.FileNameLength);
 }
 
-// Asks a file for its name until it's deleted.
+// Queries the name of a file until it gets deleted.
 static void ask(HANDLE h) {
     for (int i = 0; i < 50; i++) {
         long_name name = { 0 };
@@ -53,7 +54,7 @@ static void ask(HANDLE h) {
         InterlockedIncrement(&asked);
 
         if (!wcsncmp(name.info.FileName, L"\\$Extend\\$Deleted\\", 18))
-            return; // (NTFS' name for it then)
+            return; // this is the name that NTFS returns after that
 
         if (is_name(&name, paths[0]) || is_name(&name, paths[1]))
             continue;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Files of 4 MiB until the volume is full.
+// Writes 4 MiB files until the volume is full.
 
 #include "fsx.h"
 
@@ -61,7 +61,7 @@ static int count_bad(uint64_t files) {
     return bad;
 }
 
-// Writes file i, and returns the error that it ended with. A file that was written in part goes.
+// Writes file i and returns the resulting error. If it was only partly written, deletes the file.
 static DWORD write_file(uint64_t i) {
     HANDLE h = CreateFileW(make_path(i), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
     DWORD done, error = 0;

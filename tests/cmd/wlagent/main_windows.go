@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Command wlagent is the service that runs the tests' commands in the test VM's Windows, and takes and
-// gives files (the protocol: internal/runtime/agent). It starts with Windows, as LocalSystem, and needs
-// neither PowerShell remoting nor anybody logged on. It is part of the VM's base image (vm/image).
+// Command wlagent is the service in the test VM that runs commands and transfers files for the
+// tests. See internal/runtime/agent for the protocol. It's started along with Windows and runs as
+// LocalSystem. It needs neither PowerShell remoting nor for anybody to be logged on. It's part of
+// the VM's base image (vm/image).
 package main
 
 import (
@@ -23,7 +24,7 @@ func main() {
 		return
 	}
 
-	if err := serve(); err != nil { // (by hand, to try it out)
+	if err := serve(); err != nil { // started manually, for trying it out
 		fmt.Fprintln(os.Stderr, "wlagent:", err)
 		os.Exit(1)
 	}
@@ -47,7 +48,7 @@ func (program) Execute(_ []string, requests <-chan svc.ChangeRequest, status cha
 		case err := <-failed:
 			logSerial("failed: " + err.Error())
 
-			return true, 1 // (the service manager starts it again)
+			return true, 1 // makes the service manager restart it
 		case request := <-requests:
 			if request.Cmd == svc.Interrogate {
 				status <- request.CurrentStatus
@@ -64,8 +65,8 @@ func (program) Execute(_ []string, requests <-chan svc.ChangeRequest, status cha
 	}
 }
 
-// logSerial writes a line to the first serial port, which QEMU logs: it tells how far Windows came even if
-// the network doesn't work.
+// logSerial writes a line to the first serial port, which QEMU writes to a file. This shows how far
+// Windows got even if the network isn't working.
 func logSerial(line string) {
 	f, err := os.OpenFile(`\\.\COM1`, os.O_WRONLY, 0)
 

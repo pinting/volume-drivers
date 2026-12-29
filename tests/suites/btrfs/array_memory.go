@@ -22,7 +22,7 @@ func init() {
 	})
 }
 
-// leakTimes is how often each request is made: what it leaves behind each time shows.
+// leakTimes is how often each request is repeated, so that a leak becomes noticeable.
 const leakTimes = 300
 
 func testArrayMemory(c *harness.Ctx) {
@@ -47,8 +47,8 @@ func checkArrayMemory(c *harness.Ctx, r raid) {
 	a.finish()
 }
 
-// checkRepairs has disk i (and the next ones, if more may fail) read nothing any more, not even what was repaired: each
-// read that goes there has to be answered by the others.
+// checkRepairs makes all reads fail on disk i, and on the following ones if more are allowed to,
+// including for what has been repaired. So all reads have to use the other disks.
 func (a *array) checkRepairs(i, faulty int) {
 	before := a.countFailedReads()
 
@@ -65,7 +65,7 @@ func (a *array) checkRepairs(i, faulty int) {
 	a.c.Expect(failed > leakTimes, "B35 %s, disk %d unreadable: only %d reads failed", a.profile, i, failed)
 }
 
-// expectNoLeaks makes the requests with word in their names (all, if it's empty).
+// expectNoLeaks makes the requests with word in their names, or all of them if it's empty.
 func (a *array) expectNoLeaks(when, word string) {
 	command := fmt.Sprintf(`%s %s:\pool %d %s 2>&1 | Out-String -Width 400`, a.c.Tool("pool.exe"), a.letter, leakTimes, word)
 	out := a.c.RunPS(command, 20*time.Minute).Stdout

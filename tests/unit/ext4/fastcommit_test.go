@@ -17,11 +17,11 @@ import (
 	"testing"
 )
 
-// Fast commits are Linux's alone to replay: a journal that holds fast commits of the
-// transaction running at the crash (changes acknowledged to fsync after the last full
-// commit) is recovered in memory only and the volume mounted read-only, leaving the disk
-// for Linux or e2fsck; stale fast commits, of an older transaction, are ignored as Linux
-// ignores them.
+// Only Linux can replay fast commits, which contain changes that were acknowledged by fsync after
+// the last full commit. If there are any for the transaction that was running at the time of the
+// crash, the core recovers the journal in memory only and mounts the volume read-only. This leaves
+// the disk for Linux or e2fsck to repair. Fast commits for older transactions are ignored, as Linux
+// does.
 
 var (
 	commitRE           = regexp.MustCompile(`Found expected sequence (\d+), type 2 \(commit block\)`)
@@ -66,7 +66,7 @@ func TestFastCommitPending(t *testing.T) {
 	}
 }
 
-// findLastCommit returns the number of the last transaction in the journal.
+// findLastCommit returns the ID of the last transaction in the journal.
 func findLastCommit(t *testing.T, img string) uint32 {
 	t.Helper()
 
@@ -81,7 +81,7 @@ func findLastCommit(t *testing.T, img string) uint32 {
 	return uint32(last)
 }
 
-// findFastCommits returns the offsets of the journal's superblock and of its area for fast commits.
+// findFastCommits returns the offsets of the journal's superblock and its area for fast commits.
 func findFastCommits(t *testing.T, img string) (int64, int64) {
 	t.Helper()
 
@@ -114,8 +114,8 @@ func findJournalBlock(t *testing.T, img string, number int) int64 {
 	return block * 4096
 }
 
-// checkFastCommit mounts an image: with a pending fast commit it has to be read-only and stay as it is, else its
-// journal is recovered on the disk.
+// checkFastCommit mounts an image. If there's a pending fast commit it has to be mounted read-only
+// without any changes to it. Otherwise the journal has to be recovered on disk.
 func checkFastCommit(t *testing.T, walker string, content []byte, readOnly bool) {
 	t.Helper()
 
@@ -154,9 +154,9 @@ func checkFastCommit(t *testing.T, walker string, content []byte, readOnly bool)
 	}
 }
 
-// plantFastCommit leaves what a Linux crash during fast commits leaves: the journal's
-// fast-commit feature set, and a fast commit (a head and a tail tag) of transaction tid at
-// the start of the fast-commit area.
+// plantFastCommit creates the state in which a crash of Linux during fast commits would leave the
+// journal. The feature flag for fast commits is set, and there's a fast commit (a head and a tail
+// tag) for transaction tid at the start of the area for these.
 func plantFastCommit(img []byte, jsb, fc int64, tid uint32) {
 	s := img[jsb : jsb+1024]
 
@@ -176,6 +176,6 @@ func plantFastCommit(img []byte, jsb, fc int64, tid uint32) {
 	le.PutUint16(b[12:], 8) // EXT4_FC_TAG_TAIL: tid, crc
 	le.PutUint16(b[14:], 8)
 	le.PutUint32(b[16:], tid)
-	le.PutUint16(b[24:], 7) // EXT4_FC_TAG_PAD: the rest of the block
+	le.PutUint16(b[24:], 7) // EXT4_FC_TAG_PAD for the rest of the block
 	le.PutUint16(b[26:], uint16(4096-28))
 }

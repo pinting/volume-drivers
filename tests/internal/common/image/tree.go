@@ -14,10 +14,10 @@ import (
 	"volume-drivers.test/internal/common/pattern"
 )
 
-// Tree is a set of files: relative slash-separated path -> sha256 (hex).
+// Tree is a set of files. It maps the relative path (with slashes) to the SHA-256 in hex.
 type Tree map[string]string
 
-// AddPrefix returns the tree with every path under dir/.
+// AddPrefix returns the tree with dir/ added to all paths.
 func (t Tree) AddPrefix(dir string) Tree {
 	out := Tree{}
 
@@ -28,7 +28,7 @@ func (t Tree) AddPrefix(dir string) Tree {
 	return out
 }
 
-// MergeTrees returns the union of the trees (later ones win).
+// MergeTrees combines trees, with later ones overriding earlier ones.
 func MergeTrees(trees ...Tree) Tree {
 	out := Tree{}
 
@@ -41,7 +41,7 @@ func MergeTrees(trees ...Tree) Tree {
 	return out
 }
 
-// Files is a set of files with their content, keyed by name.
+// Files is a set of files, mapping names to contents.
 type Files map[string][]byte
 
 // Hash returns the hashes of the files.
@@ -55,7 +55,7 @@ func (f Files) Hash() Tree {
 	return t
 }
 
-// Write puts the files under dir (names with / are in subdirectories).
+// Write writes the files to dir. Names containing slashes go into subdirectories.
 func (f Files) Write(dir string) error {
 	for name, data := range f {
 		p := filepath.Join(dir, filepath.FromSlash(name))
@@ -72,7 +72,7 @@ func (f Files) Write(dir string) error {
 	return nil
 }
 
-// WriteTemp puts the files into a new directory under parent, which the caller deletes.
+// WriteTemp writes the files to a new directory in parent, which the caller has to delete.
 func (f Files) WriteTemp(parent string) (string, error) {
 	dir, err := os.MkdirTemp(parent, "files-")
 
@@ -89,8 +89,8 @@ func (f Files) WriteTemp(parent string) (string, error) {
 	return dir, nil
 }
 
-// ReadTree hashes the files under root on the host. Symlinks appear as "symlink:" + their target
-// instead of a hash; top-level directories in skip (any case) are left out.
+// ReadTree returns the hashes of all files below root on the host. For symlinks this is "symlink:"
+// and the target instead. It leaves out the top-level directories in skip, ignoring case.
 func ReadTree(root string, skip ...string) (Tree, error) {
 	tree := Tree{}
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
@@ -128,7 +128,7 @@ func ReadTree(root string, skip ...string) (Tree, error) {
 	return tree, err
 }
 
-// hashEntry returns what stands for a file in a tree; nothing for one that is neither a file nor a symlink.
+// hashEntry returns the value for a file in a tree, or "" if it's neither a file nor a symlink.
 func hashEntry(path string, entry fs.DirEntry) (string, error) {
 	if entry.Type().IsRegular() {
 		return HashFile(path)
@@ -143,12 +143,13 @@ func hashEntry(path string, entry fs.DirEntry) (string, error) {
 	return "symlink:" + target, err
 }
 
-// WindowsDirs are the directories Windows makes in a volume's root by itself: comparisons
-// of trees leave them out.
+// WindowsDirs contains the directories that Windows creates itself in the root of a volume. These
+// are ignored when comparing trees.
 var WindowsDirs = []string{"System Volume Information", "$RECYCLE.BIN"}
 
-// CreateTree writes a deterministic file tree under root (replacing it): sizes around sector
-// and page boundaries, unicode and long names, and four directories of small files.
+// CreateTree replaces root with a tree of files, which is always the same for a given seed. It has
+// sizes close to multiples of sectors and pages, Unicode and long names, and four directories of
+// small files.
 func CreateTree(root string, seed uint64) (Tree, error) {
 	if err := os.RemoveAll(root); err != nil {
 		return nil, err
@@ -205,8 +206,8 @@ func listTreeFiles(seed uint64) []treeFile {
 	return files
 }
 
-// CompareTrees lists how got differs from expected; paths in got starting with one of ignore
-// are allowed extras, as are those in WindowsDirs.
+// CompareTrees returns the differences between the trees. Paths in got are allowed to be missing
+// from expected if they start with one of ignore, or are in WindowsDirs.
 func CompareTrees(expected, got Tree, ignore ...string) []string {
 	var problems []string
 

@@ -13,8 +13,8 @@ import (
 	"strings"
 )
 
-// The model of "fsx journal" (must match fsx/journal.c): a deterministic sequence of durable file
-// operations, each acknowledged in a log only once it is durable.
+// The model for "fsx journal", which has to match fsx/journal.c. This is a predetermined sequence
+// of durable operations on files. Each is only added to a log once it's durable.
 
 type journalOp struct {
 	op byte
@@ -34,7 +34,7 @@ func journalSize(seed uint64, k int) int {
 	return int(1 + U64(seed, uint64(2000000+k))%limit)
 }
 
-// journalConfig is what operation k makes of config.dat.
+// journalConfig returns the contents of config.dat after operation k.
 func journalConfig(seed uint64, k int) []byte {
 	size := 300 + k%40*100
 
@@ -45,7 +45,7 @@ func journalConfig(seed uint64, k int) []byte {
 	return Bytes(seed, uint64(4000000+k), size)
 }
 
-// scheduleStep lists the operations of step k in order.
+// scheduleStep returns the operations of step k in order.
 func scheduleStep(k int) []journalOp {
 	ops := []journalOp{{op: 'F', k: k}}
 
@@ -78,7 +78,7 @@ func hash(b []byte) string {
 	return hex.EncodeToString(h[:])
 }
 
-// parseAcks reads an ack log. (A line without its terminator wasn't completely written.)
+// parseAcks parses a log. If a line has no terminator it wasn't completely written.
 func parseAcks(text string) []journalOp {
 	var acks []journalOp
 
@@ -99,7 +99,7 @@ func parseAcks(text string) []journalOp {
 	return acks
 }
 
-// findNext returns the operation that follows the acknowledged ones, which must be as scheduled.
+// findNext returns the operation after the ones in the log, which have to match the schedule.
 func findNext(acks []journalOp) (journalOp, error) {
 	i := 0
 
@@ -118,7 +118,7 @@ func findNext(acks []journalOp) (journalOp, error) {
 	}
 }
 
-// target is the file an operation changes.
+// target returns the file that an operation changes.
 func (o journalOp) target() string {
 	switch o.op {
 	case 'O':
@@ -134,11 +134,12 @@ func (o journalOp) target() string {
 	}
 }
 
-// CheckJournal replays the acknowledged operations of a journal run (ackText: the ack log,
-// CRLF line ends) and compares the directory's files (got: name -> sha256). Only the operation
-// after them may have been done, or half done. splitReplace: the file system may leave a replace
-// that a power cut interrupted halfway (config.dat gone, config.tmp complete). It returns the
-// problems and the number of acknowledged operations.
+// CheckJournal replays the operations in the log of a journal run (ackText, with CRLF) and compares
+// the result with the files in the directory (got, which maps names to SHA-256). The operation
+// after these is the only one which can have been done, wholly or partly. splitReplace means that
+// the filesystem is allowed to leave a replacement half done after a power cut, i.e. with
+// config.dat gone but config.tmp complete. It returns the problems and the number of operations in
+// the log.
 func CheckJournal(seed uint64, ackText string, got map[string]string, splitReplace bool) ([]string, int, error) {
 	acks := parseAcks(ackText)
 	next, err := findNext(acks)
@@ -184,7 +185,7 @@ func findLostFiles(files, got map[string]string, next journalOp) []string {
 func findExtraFiles(files, got map[string]string, next journalOp) []string {
 	var problems []string
 
-	allowed := []string{next.target(), "config.dat", "config.tmp"} // (a leftover temporary file is fine)
+	allowed := []string{next.target(), "config.dat", "config.tmp"} // a leftover temporary file is fine
 
 	for _, name := range slices.Sorted(maps.Keys(got)) {
 		if files[name] == "" && !slices.Contains(allowed, name) {
@@ -195,10 +196,10 @@ func findExtraFiles(files, got map[string]string, next journalOp) []string {
 	return problems
 }
 
-// isConfigAllowed says whether config.dat is as the last acknowledged replace left it (last; nil: there was none),
-// or as the one that comes next may.
+// isConfigAllowed returns whether config.dat contains the result of the last replacement in the log
+// (last, or nil if there wasn't one), or that of the next operation.
 func isConfigAllowed(seed uint64, last []byte, next journalOp, got map[string]string, splitReplace bool) bool {
-	is := got["config.dat"] // ("": it's missing)
+	is := got["config.dat"] // "" if it's missing
 
 	if last == nil && is == "" || last != nil && is == hash(last) {
 		return true
@@ -210,18 +211,18 @@ func isConfigAllowed(seed uint64, last []byte, next journalOp, got map[string]st
 
 	pending := hash(journalConfig(seed, next.k))
 
-	// (or the new version is whole, under its temporary name)
+	// or the new version is complete but still has its temporary name
 	return is == pending || is == "" && splitReplace && got["config.tmp"] == pending
 }
 
-// replayJournal returns the SHA-256 of the files, and config.dat's contents, that the acknowledged
-// operations leave. Step k changes no file older than k-10, so only the last few are kept in memory:
-// a run writes gigabytes.
+// replayJournal returns the SHA-256 of all files and the contents of config.dat after the
+// operations in the log. Step k never changes a file older than k-10. We only keep these in memory,
+// as a run writes several gigabytes.
 func replayJournal(seed uint64, acks []journalOp) (map[string]string, []byte) {
 	var config []byte
 
 	hashes := map[string]string{}
-	files := map[int][]byte{} // those that may still change, by their step
+	files := map[int][]byte{} // the files that could still change, by step
 
 	for _, ack := range acks {
 		k := ack.k
@@ -257,7 +258,8 @@ func replayJournal(seed uint64, acks []journalOp) (map[string]string, []byte) {
 	return hashes, config
 }
 
-// overwrite does the 'O' of step k to the contents of its file, which may have been cut in half since it was written.
+// overwrite does the overwriting ('O') of step k to the contents of its file, which might have been
+// truncated to half its size since it was written.
 func overwrite(data []byte, seed uint64, k int) {
 	size := journalSize(seed, k-3)
 	off := int(U64(seed, uint64(3000000+k)) % uint64(size))

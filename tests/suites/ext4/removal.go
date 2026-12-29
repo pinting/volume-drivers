@@ -39,7 +39,8 @@ func testRemoval(c *harness.Ctx) {
 	checkPulledAfterCopy(c)
 }
 
-// checkSafeRemoval: safe removal is vetoed while a file is open, then succeeds once it is closed.
+// checkSafeRemoval checks that safely removing a disk is vetoed while a file is open, and works
+// once it's closed.
 func checkSafeRemoval(c *harness.Ctx, d *testDisk) {
 	holder := c.HoldFile(d.letter + `:\big5m`)
 	out := c.Eject(d.id)
@@ -53,7 +54,7 @@ func checkSafeRemoval(c *harness.Ctx, d *testDisk) {
 	checkDisk(c, d.path, "E15 after safe removal", true)
 }
 
-// openAllScript opens a file, a view of another one, and a watch on the volume.
+// openAllScript opens a file, maps a view of another one, and watches the volume for changes.
 const openAllScript = `
 $f = [IO.File]::OpenRead('{{l}}:\big5m')
 $w = New-Object IO.FileSystemWatcher '{{l}}:\'
@@ -84,8 +85,8 @@ const (
 	fatType = 0x0c
 )
 
-// checkVetoes asks for the safe removal of a disk that also has a FAT volume with a file
-// open: Windows cancels the removal, and the ext4 volume, which had agreed to it, is still there.
+// checkVetoes tries to safely remove a disk that also has a FAT volume with an open file. Windows
+// cancels this, and the ext4 volume has to carry on working although it had already agreed.
 func checkVetoes(c *harness.Ctx) {
 	fat := c.Path("e15_fat.img")
 
@@ -95,7 +96,8 @@ func checkVetoes(c *harness.Ctx) {
 
 	c.Must(err, "mkfs.vfat")
 
-	// type 0x83: a volume of WinExt4's own; 0x07: one of Windows', on which WinExt4 mounts
+	// Type 0x83 is one of WinExt4's own volumes, and 0x07 is one of Windows' that gets mounted by
+	// WinExt4.
 	for _, mbrType := range []byte{0x83, 0x07} {
 		for _, ext4First := range []bool{true, false} {
 			checkVeto(c, fat, mbrType, ext4First)
@@ -114,7 +116,7 @@ func checkVeto(c *harness.Ctx, fat string, mbrType byte, ext4First bool) {
 		path: createSharedDisk(c, fat, mbrType, ext4First),
 	}
 
-	// (not only WinExt4's volumes have to be there)
+	// testDisk.attach isn't suitable here, as WinExt4's volume isn't the only one on the disk
 	d.number = c.Attach(d.id, d.path, harness.DiskOpts{})
 	d.letter = ext4fs.WaitLetter(c.Guest, d.number, time.Minute)
 
@@ -156,7 +158,7 @@ func checkVeto(c *harness.Ctx, fat string, mbrType byte, ext4First bool) {
 	d.remove(img)
 }
 
-// createSharedDisk makes a disk with an ext4 and a FAT partition.
+// createSharedDisk creates a disk with an ext4 and a FAT partition.
 func createSharedDisk(c *harness.Ctx, fat string, mbrType byte, ext4First bool) string {
 	disk := c.Path("e15v.disk")
 	part := makePartition(c, "e15v", "", 64)
@@ -182,7 +184,8 @@ func createSharedDisk(c *harness.Ctx, fat string, mbrType byte, ext4First bool) 
 	return disk
 }
 
-// writeToFAT waits for a disk's FAT volume, makes open.txt on it, and returns its letter.
+// writeToFAT waits for the FAT volume on a disk, creates open.txt on it, and returns its drive
+// letter.
 func writeToFAT(c *harness.Ctx, disk int) string {
 	return strings.TrimSpace(c.MustRunPS(fmt.Sprintf(`
 for ($i = 0; $i -lt 30; $i++) {
@@ -205,8 +208,9 @@ for ($i = 0; $i -lt {{n}}; $i++) { [IO.File]::WriteAllText("$v\copy\f$i.txt", "f
 [IO.File]::Move("$v\before.txt", "$v\after.txt")
 Start-Sleep 1`
 
-// checkPulledAfterCopy pulls a USB disk out ("quick removal": Windows says nothing has to be ejected)
-// a second after files were copied to it, renamed and deleted: all of it is there.
+// checkPulledAfterCopy unplugs a USB disk one second after files on it were copied, renamed and
+// deleted. Everything has to be there, as with "quick removal" Windows says that there's no need to
+// eject the disk.
 func checkPulledAfterCopy(c *harness.Ctx) {
 	const files = 300
 
@@ -221,7 +225,7 @@ func checkPulledAfterCopy(c *harness.Ctx) {
 
 	img := d.extract()
 
-	repair(c, img, "-p") // replays the journal, as mounting it would
+	repair(c, img, "-p") // replays the journal, as mounting it would do
 	checkClean(c, img, d.what)
 
 	tree := readHostTree(c, img, 512)

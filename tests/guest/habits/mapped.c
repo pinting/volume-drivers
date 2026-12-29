@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Files that a program has mapped.
+// Checks for files that are mapped.
 
 #include "habits.h"
 
@@ -20,7 +20,8 @@ static volatile char* map_file(HANDLE h, HANDLE* map) {
     return view;
 }
 
-// Written past the cache while somebody has the file mapped: who opens it that way and maps it later sees the new data.
+// Does an unbuffered write to a file while somebody else has it mapped. Opening it like that and
+// then mapping it has to show the new data.
 void check_unbuffered_write_to_a_mapped_file(void) {
     char* page = VirtualAlloc(NULL, PAGE, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     HANDLE h = open_file(L"mapped too", GENERIC_READ | GENERIC_WRITE, SHARE_ALL, CREATE_ALWAYS, 0), map;
@@ -41,7 +42,7 @@ void check_unbuffered_write_to_a_mapped_file(void) {
     memset(page, 'c', PAGE);
     write_at(h, 8 * PAGE, page, PAGE);
 
-    // the end of the file moves while it's mapped
+    // this changes the end of the file while it's mapped
     write_at(h, PAGES * PAGE, page, PAGE);
 
     UnmapViewOfFile((const void*)view);
@@ -93,7 +94,8 @@ static DWORD open_without_writers(const wchar_t* name) {
     return error;
 }
 
-// A backup program that wants nobody to write to a file while it reads it. The handles are closed, but the view is there.
+// A backup program opens a file in a way that nobody can write to it. The previous handles have
+// been closed, but there's still a view.
 void check_sharing_with_who_has_it_mapped(void) {
     void* view;
     DWORD error;

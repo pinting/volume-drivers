@@ -18,12 +18,13 @@ import (
 	"volume-drivers.test/internal/targets/luks"
 )
 
-// The low-resources tests (F17, F21, F24, F25) allow any step to fail, and log how often each did.
+// The tests for low resources (F17, F21, F24, F25) allow any step to fail, and log how often each
+// of them did.
 
-// failureCounts counts the failures the simulation caused, by what failed and why.
+// failureCounts contains the number of failures caused by the simulation, by step and reason.
 type failureCounts map[string]int
 
-// add counts a failure of a step, by the last line of what it said.
+// add counts a failure of a step, using the last line of its output as the reason.
 func (a failureCounts) add(step, text string) {
 	lines := strings.Split(strings.TrimSpace(text), "\n")
 	a[step+": "+report.Head(strings.TrimSpace(lines[len(lines)-1]), 260)]++
@@ -39,11 +40,11 @@ func (a failureCounts) log(c *harness.Ctx) {
 	}
 }
 
-// lowresContainer is a container that is opened and closed while allocations fail.
+// lowresContainer is a container that gets opened and closed while allocations fail.
 type lowresContainer struct {
 	c        *harness.Ctx
 	ct       *luks.Container
-	dev      string // in winluks.exe's syntax
+	dev      string // name as used by winluks.exe
 	letter   string
 	failures failureCounts
 }
@@ -73,7 +74,7 @@ func (l *lowresContainer) close() error {
 	return l.winluks("close "+l.letter+":", vm.WinluksOpts{})
 }
 
-// forceClose closes the container even with files open, in 30 attempts at most.
+// forceClose closes the container even if there are open files. It tries this up to 30 times.
 func (l *lowresContainer) forceClose(round int) {
 	err := wait.Tries(30, 0, func() error {
 		err := l.winluks("close "+l.letter+": --force", vm.WinluksOpts{})
@@ -92,8 +93,9 @@ func (l *lowresContainer) forceClose(round int) {
 	l.c.Expect(err == nil, "round %d: container could not be closed in 30 attempts:\n%v", round, err)
 }
 
-// finish checks at the end that what the failures left is mounted (check looks at the volume),
-// closed clean and whole. Allocations still fail, so opening and closing may take a few tries.
+// finish checks at the end that what's left after the failures can be mounted, and is closed
+// cleanly and without errors. check does the checks for the mounted volume. As allocations still
+// fail, opening and closing can take a few attempts.
 func (l *lowresContainer) finish(name string, check func()) {
 	c := l.c
 	err := wait.Tries(20, 0, l.open)

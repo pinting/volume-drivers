@@ -1,13 +1,15 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # Copyright (C) 2026 Dénes Tornyi
 
-# S1: four jobs at once on the volume $V ("P:"), for $Minutes. Each prints "SOAK JOB rounds=N errors=N".
+# S1: runs four jobs at the same time on the volume $V ("P:") for $Minutes. Each of them prints "SOAK JOB
+# rounds=N errors=N".
 $ErrorActionPreference = 'Stop'
 $source = 'C:\soak_src'
 $bigFile = 'C:\soak_big.bin'
 $deadline = (Get-Date).AddMinutes($Minutes)
 
-# 1,500 files of 1 KiB to 512 KiB (log-uniform) in 30 folders, and one of 256 MiB; their contents are always the same.
+# 1,500 files of 1 KiB to 512 KiB (log-uniform) in 30 directories, and one of 256 MiB. The contents are always
+# the same.
 function New-Source {
     $random = New-Object System.Random 1234
     $block = New-Object byte[] 1MB
@@ -33,7 +35,7 @@ function New-Source {
     $file.Close()
 }
 
-# What the jobs have in common. Each calls Invoke-Rounds with its name and what one round, number $round, does.
+# Functions for all jobs. Each calls Invoke-Rounds with its name and a block that does round number $round.
 $common = {
     $ErrorActionPreference = 'Stop'
     $script:errors = 0
@@ -132,7 +134,7 @@ $appendToLog = {
     Remove-Item $path -ErrorAction SilentlyContinue
 
     Invoke-Rounds 'append' {
-        # (with names for the options, PowerShell doesn't know which constructor is meant)
+        # use the names of the options, as otherwise PowerShell can't work out which constructor to call
         $file = [IO.FileStream]::new($path, [IO.FileMode]::Append, [IO.FileAccess]::Write, [IO.FileShare]::Read, 4096,
             [IO.FileOptions]::WriteThrough)
 

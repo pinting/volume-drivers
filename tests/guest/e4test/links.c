@@ -61,7 +61,7 @@ static void make_symlink(const wchar_t* dir, const wchar_t* name, const wchar_t*
         fail("CreateSymbolicLinkW %ls: win32=%lu", name, GetLastError());
 }
 
-// Makes a symlink as WSL does.
+// Creates a symlink in the same way as WSL.
 static void make_lx_symlink(const wchar_t* path, const char* target) {
     struct {
         ULONG tag;
@@ -91,8 +91,8 @@ int run_links(int argc, wchar_t** argv) {
     check_hard_links(dir);
     make_symlink(dir, L"sym_rel", L"hard1.txt");
     expect_text(join(path, dir, L"sym_rel"), "base-content", 0);
-    make_symlink(dir, L"sym_drv", L"C:\\Windows\\win.ini"); // (/mnt/c/Windows/win.ini in Linux)
-    // over 60 bytes, a target gets a block of its own
+    make_symlink(dir, L"sym_drv", L"C:\\Windows\\win.ini"); // /mnt/c/Windows/win.ini on Linux
+    // targets of more than 60 bytes are stored in a block of their own
     make_symlink(dir, L"sym_slow",
                  L"a\\b\\c\\d\\e\\f\\g\\h\\i\\j\\k\\l\\m\\n\\o\\p\\q\\r\\s\\t\\u\\v\\w\\x\\y\\z\\"
                  L"long_target_name_beyond_60_bytes.txt");

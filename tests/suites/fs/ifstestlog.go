@@ -10,14 +10,16 @@ import (
 	"volume-drivers.test/internal/common/report"
 )
 
-// An entry of ntlog's: "+TEST+KIND : text", then lines "Name : value" until the next one or "WDKTUID".
+// An entry in ntlog's format is "+TEST+KIND : text", followed by lines "Name : value" until the
+// next entry or "WDKTUID".
 var (
 	ifsEntryRE  = regexp.MustCompile(`\+TEST\+(\w+)\s*:`)
 	ifsStatusRE = regexp.MustCompile(`Status-Test: (\w+):(\w+)`)
 	ifsFieldRE  = regexp.MustCompile(`^(\w[\w ]*?)\s*:(.*)$`)
 )
 
-// ifsStates are the states that ntlog's kinds of entries mean, and ifsRanks how bad each is.
+// ifsStates maps the types of entries in ntlog to states, and ifsRanks says how bad each of these
+// is.
 var (
 	ifsStates = map[string]string{
 		"SEV1":  "FAIL",
@@ -31,18 +33,19 @@ var (
 	ifsRanks = map[string]int{"PASS": 0, "WARN": 1, "BLOCK": 2, "FAIL": 3}
 )
 
-// ifsWholeGroup stands for a test's name in the outcome of a group that couldn't begin.
+// ifsWholeGroup is used instead of a test's name for the result of a group that couldn't be
+// started.
 const ifsWholeGroup = "*"
 
-// ifsLog reads IfsTest's log.
+// ifsLog parses IfsTest's log.
 type ifsLog struct {
 	outcomes Outcomes
-	current  string   // the test that the last status named, as "Group:Test"
-	state    string   // that the entry being read means; "": none is
-	entry    []string // its lines
+	current  string   // the test in the last status message, as "Group:Test"
+	state    string   // state for the current entry, or "" if there isn't one
+	entry    []string // lines of the current entry
 }
 
-// parseIfsTest returns the worst state that each test had.
+// parseIfsTest returns the worst state of each test.
 func parseIfsTest(text string) Outcomes {
 	log := &ifsLog{outcomes: Outcomes{}}
 
@@ -82,7 +85,7 @@ func (l *ifsLog) readLine(line string) {
 	l.entry = []string{strings.TrimSpace(line[found[1]:])}
 }
 
-// endEntry notes the entry that was being read, if one was.
+// endEntry records the current entry, if there is one.
 func (l *ifsLog) endEntry() {
 	if l.state == "" {
 		return
@@ -100,8 +103,8 @@ func (l *ifsLog) endEntry() {
 	group, name := fields["Group"], fields["Test"]
 
 	if group != "" && name != "" {
-		// (A group that couldn't begin is blocked under its own name: none of its tests ran, and the last
-		// one that did has nothing to do with it.)
+		// If a group can't be started it's reported as blocked under its own name. None of its tests have
+		// been run, and this has nothing to do with the last test that was.
 		if group != name {
 			test = group + ":" + name
 		} else if l.state == "BLOCK" {
@@ -132,7 +135,7 @@ func (l *ifsLog) note(test, state, detail string) {
 	}
 }
 
-// findLastStarted returns the last test that a log names, or nothing.
+// findLastStarted returns the last test mentioned in a log, or "".
 func findLastStarted(text string) string {
 	found := ifsStatusRE.FindAllStringSubmatch(text, -1)
 

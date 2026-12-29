@@ -14,8 +14,8 @@ import (
 	"time"
 )
 
-// qemuIO runs qemu-io commands against the server, as QEMU's NBD client.
-// cache: writethrough (every write FUA), writeback (flushes when it closes), unsafe (never flushes).
+// qemuIO runs qemu-io commands on the server, using QEMU's NBD client. cache is writethrough (all
+// writes use FUA), writeback (flushes when closing), or unsafe (never flushes).
 func qemuIO(t *testing.T, sock, cache string, cmds ...string) string {
 	args := []string{"-f", "raw", "-t", cache}
 
@@ -33,8 +33,8 @@ func qemuIO(t *testing.T, sock, cache string, cmds ...string) string {
 	return string(out)
 }
 
-// connected runs qemu-io commands in a session that stays connected (with cache=unsafe; QEMU
-// still flushes when it disconnects), waits until the server has seen each write, and returns
+// connected runs qemu-io commands in a session that stays connected, and waits until the server has
+// received each write. It uses cache=unsafe, but QEMU still flushes when it disconnects. It returns
 // a function that ends the session.
 func connected(t *testing.T, s *Server, sock string, writes ...string) func() {
 	cmd := exec.Command("qemu-io", "-f", "raw", "-t", "unsafe", "nbd+unix:///?socket="+sock)
@@ -101,8 +101,9 @@ func region(t *testing.T, img string, off, n int) []byte {
 	return b[off : off+n]
 }
 
-// Unflushed writes are read back but aren't durable; a flush makes them durable; a power
-// cut loses what wasn't flushed (p=0) or applies it (p=1); FUA writes are durable at once.
+// TestCacheSemantics checks that writes can be read back before they're durable, and that a flush
+// makes them durable. A power cut loses anything that wasn't flushed (p=0) or writes it (p=1).
+// Writes with FUA are durable immediately.
 func TestCacheSemantics(t *testing.T) {
 	img, s := setup(t)
 	sock := filepath.Join(filepath.Dir(img), "nbd.sock")
@@ -158,7 +159,8 @@ func TestCacheSemantics(t *testing.T) {
 	}
 }
 
-// A write the host can't store is an I/O error for the guest, and Err tells.
+// TestImageFailure checks that the guest gets an I/O error if the host can't store a write, and
+// that Err returns it.
 func TestImageFailure(t *testing.T) {
 	img, s := setup(t)
 
@@ -166,7 +168,7 @@ func TestImageFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ro, err := os.Open(img) // writes to it fail
+	ro, err := os.Open(img) // opened read-only so that writes fail
 
 	if err != nil {
 		t.Fatal(err)
@@ -240,7 +242,8 @@ func TestCutCopy(t *testing.T) {
 	}
 }
 
-// Refused writes fail and change nothing; what was there can be read, and later writes work.
+// TestRefuseWrites checks that writes fail without changing anything, that the old data can still
+// be read, and that later writes work.
 func TestRefuseWrites(t *testing.T) {
 	_, s := setup(t)
 

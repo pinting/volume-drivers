@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Sizes of files, and space allocated for them.
+// Checks for the sizes of files and their allocation.
 
 #include "habits.h"
 
@@ -39,13 +39,15 @@ static void check_with_space(LONGLONG space) {
     DeleteFileW(get_path(L"allocated"));
 }
 
-// Space allocated for a file says nothing about its size, and what's behind its small beginning stays zeros.
+// Allocating space for a file doesn't change its size. Beyond its small beginning the file has to
+// be zeroes.
 void check_space_allocated(void) {
     check_with_space(100);
     check_with_space(1 << 20);
 }
 
-// The space that the folder's listing shows for a file; -1: it isn't listed.
+// Returns the allocation size of a file according to the directory listing, or -1 if it isn't
+// listed.
 static LONGLONG get_listed_space(const wchar_t* name) {
     static __attribute__((aligned(8))) BYTE list[65536];
     HANDLE h = open_file(L"", FILE_LIST_DIRECTORY, SHARE_ALL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS);
@@ -71,7 +73,7 @@ static LONGLONG get_listed_space(const wchar_t* name) {
     return space;
 }
 
-// What a handle is told of the space that a file has, after each thing that changes it.
+// Checks the allocation size returned for a handle after everything that changes it.
 void check_space_told(void) {
     enum { ALLOCATE, CUT, WRITE, FLUSH, REOPEN, OTHER };
     static const struct {
@@ -150,7 +152,8 @@ void check_space_told(void) {
     DeleteFileW(get_path(L"told"));
 }
 
-// A small file that's on the disk, made longer, and cut to a size in between before that's there too.
+// Extends a small file that's already on disk, and truncates it to a size in between before this
+// gets written.
 void check_cut_after_growing(void) {
     static const struct { DWORD small, longer, cut; } sizes[] = {
         { 1000, 3858, 2452 }, { 2000, 4096, 2049 }, { 100, 1500, 700 }, { 1500, 9000, 3000 }, { 3000, 6000, 5000 }
@@ -177,7 +180,7 @@ void check_cut_after_growing(void) {
         else if (!has_at(h, 0, data, sizes[i].cut))
             report("cut to %lu bytes it has other contents", sizes[i].cut);
 
-        // what was cut off doesn't come back
+        // the part that was cut off mustn't reappear
         set_size(h, 9000);
         memset(data + sizes[i].cut, 0, 9000 - sizes[i].cut);
 
@@ -189,7 +192,7 @@ void check_cut_after_growing(void) {
     }
 }
 
-// Space allocated for a stream, as above for a file.
+// The same as above for allocating space for a stream.
 void check_space_allocated_for_a_stream(void) {
     static const ULONG dispositions[] = { FILE_CREATE, FILE_OVERWRITE_IF };
     FILE_ALLOCATION_INFO more = { .AllocationSize.QuadPart = 5000 };
@@ -223,7 +226,7 @@ void check_space_allocated_for_a_stream(void) {
     DeleteFileW(get_path(L"has space"));
 }
 
-// The right to add files to a folder is the one to write to a file.
+// For a directory, the right to add files is the same as the right to write data to a file.
 void check_size_of_a_folder(void) {
     static const ULONG classes[] = { 19, 20, 39 }; // FileAllocation-, FileEndOfFile- and FileValidDataLengthInformation
     LARGE_INTEGER size = { 0 };

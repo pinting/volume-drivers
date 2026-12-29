@@ -1,23 +1,25 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Requests as no sensible program would make them, for test F45: any program may, and Windows has to survive it.
+// Sends requests that no sensible program would, for test F45. Any program is able to do this, and
+// Windows has to survive it.
 //
-//   anyreq <directory> <seed> <seconds> [\Device\Name of a control device]...
-//   anyreq colon <directory>    makes a subvolume in it that Windows can't open by its name
-//   anyreq remove <directory>   deletes it, with what is in it, also such names
+//     anyreq <directory> <seed> <seconds> [\Device\Name of a control device]...
+//     anyreq colon <directory>    creates a subvolume in it that Windows can't open by name
+//     anyreq remove <directory>   deletes it and its contents, including names like these
 //
-// Threads open files, streams and folders in the directory, its volume and the control devices, and send them random
-// requests: control codes, information of every class, EAs, security, listings, locks, reads, writes. Their buffers are
-// good ones, none at all, too short, not writable, the kernel's, or taken away by another thread in the middle of the
-// request; what is in them is random, too.
+// Several threads open files, streams and directories in the directory, as well as its volume and
+// the control devices. They send random requests to these, i.e. control codes, information of all
+// classes, EAs, security, directory queries, locks, reads and writes. The buffers can be valid,
+// missing, too short, read-only, in kernel memory, or get unmapped by another thread during the
+// request. Their contents are random as well.
 //
-// Prints "STUCK <request>" for one that doesn't end, although it was cancelled, how long each thread's slowest one took
-// and ANYREQ_DONE in the end.
+// If a request doesn't end despite being cancelled, this prints "STUCK <request>". When finished it
+// prints how long the slowest request of each thread took, followed by ANYREQ_DONE.
 
 #include "anyreq.h"
 
-#define PATIENCE 20 // seconds without a request ending
+#define PATIENCE 20 // number of seconds without any request ending
 
 const wchar_t* dir;
 wchar_t** devices;
@@ -39,7 +41,8 @@ static void count_done(worker* w, LONG requests) {
     InterlockedExchange64(&w->since, now);
 }
 
-// Deletes a file that nobody may open any more, by our own doing: makes room for a new one.
+// Deletes a file that nobody can open any more because of what we did to it, to make room for a new
+// one.
 static void make_room(const worker* w) {
     if (wcsncmp(w->path, L"\\??\\", 4))
         return;
@@ -110,7 +113,7 @@ static void check_stuck(HANDLE* threads) {
     }
 
     if (stuck)
-        Sleep(INFINITE); // the test looks at what it does
+        Sleep(INFINITE); // the test looks at what it's doing
 }
 
 static void print_results(void) {
@@ -170,7 +173,7 @@ int wmain(int argc, wchar_t** argv) {
         check_stuck(threads);
 
     print_results();
-    TerminateProcess(GetCurrentProcess(), 0); // (nothing is to be cleaned up)
+    TerminateProcess(GetCurrentProcess(), 0); // don't do any cleanup
 
     return 0;
 }

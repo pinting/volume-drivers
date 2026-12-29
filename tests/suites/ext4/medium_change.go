@@ -32,7 +32,7 @@ func testCardSwap(c *harness.Ctx) {
 	checkOtherCard(c, "E21 with partitions", true)
 }
 
-// checkOtherCard: card 0, which has the folder only0, is swapped for card 1, which has only1.
+// checkOtherCard replaces card 0, which has a directory only0, with card 1, which has only1.
 func checkOtherCard(c *harness.Ctx, what string, partitioned bool) {
 	var cards [2]string
 
@@ -49,7 +49,7 @@ func checkOtherCard(c *harness.Ctx, what string, partitioned bool) {
 {{flush}}
 [IO.File]::WriteAllBytes('{{l}}:\late.bin', (New-Object byte[] 3000000))`)
 
-	// a handle that stays open over the swap, and data nobody flushed
+	// keep a handle open during the swap, and write data without flushing it
 	holder := c.HoldFile(letter + `:\big5m`)
 
 	run(`[IO.File]::WriteAllBytes('{{l}}:\later.bin', (New-Object byte[] 3000000)); mkdir {{l}}:\late | Out-Null`)
@@ -93,7 +93,7 @@ func makeCard(c *harness.Ctx, number int, partitioned bool) string {
 	return disk
 }
 
-// attachCard puts a card into the reader, and returns the drive letter.
+// attachCard inserts a card into the reader and returns its drive letter.
 func attachCard(c *harness.Ctx, card string) string {
 	disk := c.Attach("e21", card, harness.DiskOpts{Removable: true})
 	letter := ext4fs.WaitLetter(c.Guest, disk, time.Minute)
@@ -103,7 +103,7 @@ func attachCard(c *harness.Ctx, card string) string {
 	return letter
 }
 
-// checkCard checks that a card is consistent and has its own files only.
+// checkCard checks that a card is consistent and only has its own files.
 func checkCard(c *harness.Ctx, what, card string, number int, partitioned bool) {
 	img := card
 
@@ -123,9 +123,9 @@ func checkCard(c *harness.Ctx, what, card string, number int, partitioned bool) 
 	os.Remove(card)
 }
 
-// checkSameCard has the disk want its medium verified under writes, as Windows' disk driver does
-// after a request to a USB stick timed out: the volume stays, and loses nothing. Then the card is
-// taken out and put back.
+// checkSameCard makes the disk report that its medium has to be verified while files are being
+// written. Windows' disk driver does this if a request to a USB stick has timed out. The volume has
+// to stay mounted and mustn't lose anything. After this the card is taken out and inserted again.
 func checkSameCard(c *harness.Ctx) {
 	card := makePartition(c, "e21s", "", 128).image
 	letter := attachCard(c, card)

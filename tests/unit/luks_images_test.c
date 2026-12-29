@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// libluks (luks/src/lib) on real headers: every image listed in the manifest that tests/cmd/unitgen makes with
-// cryptsetup. A line of the manifest has NAME=VALUE pairs: the file, what to expect (ok, nokey, format, unsupported),
-// the passphrase, and what is known of the header, the key and the data.
+// Tests libluks (luks/src/lib) with real headers, using all images in the manifest that
+// tests/cmd/unitgen has created with cryptsetup. A line in the manifest consists of NAME=VALUE
+// pairs, which are the file, the expected result (ok, nokey, format, unsupported), the passphrase,
+// and what we know about the header, the key and the data.
 
 #include <inttypes.h>
 #include <stdlib.h>
@@ -15,7 +16,7 @@
 #define VALUE_SIZE 2048
 
 typedef struct {
-    const char* line; // of the manifest
+    const char* line; // current line of the manifest
     const char* name;
     FILE* file;
     uint64_t size;
@@ -37,7 +38,7 @@ static int read_image(void* context, uint64_t offset, void* out, size_t size) {
     return fread(out, 1, size, i->file) == size ? 0 : -1;
 }
 
-// Finds a value in a line. Returns whether it is there.
+// Finds a value in a line. Returns false if it isn't there.
 static bool find_value(const char* line, const char* name, char* out, size_t size) {
     size_t length = strlen(name);
 

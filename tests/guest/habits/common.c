@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// What the checks have in common.
+// Functions shared by the checks.
 
 #include "habits.h"
 
@@ -123,7 +123,7 @@ bool rename_to(HANDLE h, const wchar_t* name, DWORD flags) {
 
     ri.FileNameLength = (DWORD)(wcslen(ri.FileName) * sizeof(WCHAR));
 
-    // (FAT and exFAT know only the old way, without flags)
+    // FAT and exFAT only support the old version without flags
     return SetFileInformationByHandle(h, flags ? INFO_RENAME_EX : FileRenameInfo, &ri, sizeof(ri));
 }
 
@@ -161,7 +161,7 @@ NTSTATUS set_name(HANDLE h, ULONG class, const wchar_t* name, bool replace) {
     rename_request ri = { .Flags = replace };
     IO_STATUS_BLOCK iosb;
 
-    // a stream's name goes as it is
+    // names of streams are used as they are
     if (name[0] != L':')
         wcscpy(ri.FileName, L"\\??\\");
 

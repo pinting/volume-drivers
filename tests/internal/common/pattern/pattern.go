@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Package pattern holds the deterministic content shared with the guest tools
-// (tests/guest: blktest and fsx): the generators must stay bit-for-bit identical, since
-// the host recomputes what the guest wrote and compares it with what it finds on the disk.
+// Package pattern generates the same data as the guest tools blktest and fsx in tests/guest. The
+// host uses it to work out what the guest has written, and compares this with what's on the disk.
+// So the generators have to match exactly.
 package pattern
 
 import "encoding/binary"
 
-// Rng is xorshift64* (as in guest/rng.h).
+// Rng is xorshift64*, as in guest/rng.h.
 type Rng struct{ x uint64 }
 
-// NewRng seeds a generator for one stream.
+// NewRng returns a generator for one stream.
 func NewRng(seed, stream uint64) *Rng {
 	x := seed*0x9E3779B97F4A7C15 + (stream+1)*0xD1B54A32D192ED03
 
@@ -33,7 +33,8 @@ func (r *Rng) Next() uint64 {
 	return x * 0x2545F4914F6CDD1D
 }
 
-// Bytes is the content fsx writes for (seed, stream): little-endian words of the stream.
+// Bytes returns what fsx writes for this seed and stream, i.e. the numbers of the stream in
+// little-endian.
 func Bytes(seed, stream uint64, length int) []byte {
 	if length <= 0 {
 		return []byte{}
@@ -49,20 +50,21 @@ func Bytes(seed, stream uint64, length int) []byte {
 	return b[:length]
 }
 
-// U64 is the first number of a stream.
+// U64 returns the first number of a stream.
 func U64(seed, stream uint64) uint64 {
 	return NewRng(seed, stream).Next()
 }
 
-// UnitSize is the granule of blktest's content: every 512-byte unit is a function of the
-// seed, its number and its generation.
+// UnitSize is the size of the units used by blktest. The contents of each depend on the seed, its
+// number and its generation.
 const UnitSize = 512
 
-// Trimmed marks a unit whose content is undefined (TRIMmed) in a generation map.
+// Trimmed is used instead of a generation for units that have been trimmed, whose contents are
+// undefined.
 const Trimmed = 0xFFFFFFFF
 
-// FillUnit writes the content of unit u at generation g into dst (512 bytes): word w is
-// splitmix64(seed*K1 + u*K2 + g*K3 + w), as guest/blktest writes it.
+// FillUnit writes the contents of unit u at generation g to dst (512 bytes). As in guest/blktest,
+// word w is splitmix64(seed*K1 + u*K2 + g*K3 + w).
 func FillUnit(dst []byte, seed, u, g uint64) {
 	base := seed*0x9E3779B97F4A7C15 + u*0xD1B54A32D192ED03 + g*0x94D049BB133111EB
 
@@ -78,7 +80,7 @@ func FillUnit(dst []byte, seed, u, g uint64) {
 	}
 }
 
-// Block is the content of len(gens) consecutive units starting at firstUnit, unit i at
+// Block returns the contents of len(gens) consecutive units starting at firstUnit, with unit i at
 // generation gens[i].
 func Block(seed, firstUnit uint64, gens []uint64) []byte {
 	b := make([]byte, len(gens)*UnitSize)
@@ -90,7 +92,7 @@ func Block(seed, firstUnit uint64, gens []uint64) []byte {
 	return b
 }
 
-// Uniform is the content of n units starting at firstUnit, all at generation g.
+// Uniform returns the contents of n units starting at firstUnit, all at generation g.
 func Uniform(seed, firstUnit uint64, n int, g uint64) []byte {
 	b := make([]byte, n*UnitSize)
 

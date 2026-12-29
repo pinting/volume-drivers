@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// One extent that a file refers to in hundreds of places, four of which have the same hash (test B31).
+// Tests an extent with hundreds of references from the same file, of which four have the same hash
+// (test B31).
 
 #include "btrtest.h"
 
 #define PIECE (64u << 10)
-#define PLACES 200 // so many references don't fit into the extent's item, also not after a balance
+#define PLACES 200 // so many references don't fit into the extent's item, even after a balance
 
-// A reference's hash is the CRC-32C of the inode and the offset. Two offsets have the same one if what differs between
-// them is a multiple of the CRC's polynomial.
+// The hash of a reference is the CRC-32C of the inode and the offset. Two offsets have the same
+// hash if they differ by a multiple of the CRC's polynomial.
 #define POLYNOMIAL 0x105EC76F1ull
 #define FIRST (1ull << 30)
 
@@ -85,8 +86,8 @@ static void make_files(same_hash_test* t) {
     commit(t->letter);
 }
 
-// The first two of the four come in one commit, each of the others in one of its own. One of them counts twice: an
-// extent whose middle has been written over is two extents of the file.
+// The first two of the four are added in one commit, and the others in a commit each. One of them
+// counts twice, as overwriting the middle of an extent splits it into two extents of the file.
 static void add_references(same_hash_test* t) {
     make_files(t);
 
@@ -114,7 +115,8 @@ static void add_references(same_hash_test* t) {
     expect_data(t, t->to, same_hash[3], t->data, PIECE);
 }
 
-// The first and the third go, and the first comes back, when what has the same hash isn't in a row any more.
+// Removes the first and the third, and adds the first one again. By then the ones with the same
+// hash are no longer next to each other.
 static void change_references(same_hash_test* t) {
     FILE_ZERO_DATA_INFORMATION zero = { .FileOffset.QuadPart = (LONGLONG)same_hash[0],
                                         .BeyondFinalZero.QuadPart = (LONGLONG)same_hash[0] + PIECE };

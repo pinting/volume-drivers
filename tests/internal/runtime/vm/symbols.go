@@ -17,13 +17,14 @@ import (
 
 var ourAddress = regexp.MustCompile(`\b(btrfs|winext4|winluks)\+(?:0x)?([0-9a-f]{2,8})\b`)
 
-// function is one of a driver's.
+// function is a function in a driver.
 type function struct {
-	at   uint32 // from the start of the image
+	at   uint32 // offset from the start of the image
 	name string
 }
 
-// readFunctions reads the symbol table that MinGW leaves in a driver; nothing if there's none.
+// readFunctions reads the symbol table that MinGW adds to a driver. It returns nil if there isn't
+// one.
 func readFunctions(path string) []function {
 	file, err := pe.Open(path)
 
@@ -52,15 +53,16 @@ func readFunctions(path string) []function {
 	return functions
 }
 
-// driverFiles are where the drivers are in dist, by the names that the debugger has for them.
+// driverFiles maps the debugger's names for the drivers to their paths in dist.
 var driverFiles = map[string]string{
 	"btrfs":   "btrfs/btrfs.sys",
 	"winext4": "ext4/winext4.sys",
 	"winluks": "luks/winluks.sys",
 }
 
-// nameFunctions puts the functions' names where the debugger, which can't read our drivers' symbols, has written an
-// offset in one of them: "btrfs+0x35f27" becomes "btrfs!set_information+0x17".
+// nameFunctions adds the names of functions to the debugger's output, as it can't read our drivers'
+// symbols and only prints offsets. For example, "btrfs+0x35f27" becomes
+// "btrfs!set_information+0x17".
 func nameFunctions(analysis, dist string) string {
 	functions := map[string][]function{}
 

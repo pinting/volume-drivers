@@ -14,7 +14,7 @@ import (
 	"volume-drivers.test/internal/harness"
 )
 
-// tryTool runs the guest tool, and says whether it succeeded.
+// tryTool runs the guest tool, and returns its output and whether it was successful.
 func tryTool(c *harness.Ctx, command, args string) (string, bool) {
 	line := fmt.Sprintf(`cmd /c "%s %s %s 2>&1"
 if ($LASTEXITCODE) { 'exit code 0x{0:x}' -f $LASTEXITCODE }`, c.Tool("btrtest.exe"), command, args)
@@ -23,7 +23,7 @@ if ($LASTEXITCODE) { 'exit code 0x{0:x}' -f $LASTEXITCODE }`, c.Tool("btrtest.ex
 	return out, strings.Contains(out, strings.ToUpper(command)+"_OK")
 }
 
-// runTool runs the guest tool, which has to succeed, and returns its output.
+// runTool runs the guest tool and returns its output. The test fails if this isn't successful.
 func runTool(c *harness.Ctx, command, args string) string {
 	out, ok := tryTool(c, command, args)
 
@@ -34,7 +34,7 @@ func runTool(c *harness.Ctx, command, args string) string {
 
 var scrubRE = regexp.MustCompile(`SCRUB errors=(\d+) recovered=(\d+)`)
 
-// scrub runs a scrub and returns how many errors it found and repaired.
+// scrub runs a scrub, and returns how many errors were found and how many were repaired.
 func scrub(c *harness.Ctx, letter string) (int, int) {
 	out := runTool(c, "scrub", letter)
 	found := scrubRE.FindStringSubmatch(out)
@@ -47,20 +47,20 @@ func scrub(c *harness.Ctx, letter string) (int, int) {
 	return errors, recovered
 }
 
-// checkClean runs a scrub that has to find nothing.
+// checkClean checks that a scrub doesn't find any errors.
 func checkClean(c *harness.Ctx, letter, when string) {
 	errors, recovered := scrub(c, letter)
 
 	c.Expect(errors == 0, "%s, %s: a scrub finds %d errors (%d repaired)", c.Test.ID, when, errors, recovered)
 }
 
-// waitVolumeScript waits until the volume of a letter ({{l}}) can be used.
+// waitVolumeScript waits until the volume with this drive letter ({{l}}) can be used.
 const waitVolumeScript = `
 for ($i = 0; $i -lt 30 -and -not (Test-Path {{l}}:\); $i++) { Start-Sleep 1 }
 if (-not (Test-Path {{l}}:\)) { throw 'the volume {{l}}: is not there' }
 `
 
-// renderPS puts a volume's letter into a script, for {{l}}, and other values.
+// renderPS replaces {{l}} in a script with a volume's drive letter, and fills in any other values.
 func renderPS(script, letter string, values ...any) string {
 	vars := map[string]string{"l": letter}
 

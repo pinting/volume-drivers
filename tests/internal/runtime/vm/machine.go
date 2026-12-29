@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Package vm drives the Windows 11 test VM: its system disk's layers, QEMU, hot-plugged test disks, power
-// events (reboots, power cuts, sleep, hibernation), and the guest through its agent.
+// Package vm controls the Windows 11 test VM. This includes the layers of its system disk, QEMU,
+// hot-plugging test disks, power events (reboots, power cuts, sleep, hibernation), and using the
+// guest through its agent.
 package vm
 
 import (
@@ -24,31 +25,32 @@ import (
 	"volume-drivers.test/internal/runtime/qmp"
 )
 
-// DefaultRAM is where the VM's layers and state are, unless .env says otherwise.
+// DefaultRAM is the default directory for the VM's layers and state, which can be changed in .env.
 const DefaultRAM = "/tmp/volume-drivers"
 
 const defaultCPUs = 6
 
-// Machine is the VM: QEMU, its test disks and the guest.
+// Machine is the VM, i.e. QEMU, its test disks and the guest.
 type Machine struct {
-	Base   string // the image of the system disk that is never written to
-	Dir    string // the running VM's files
-	Dist   string // the drivers as they're installed, for their symbols
-	Work   string // where screenshots and the like go
-	Memory int    // MiB
+	Base   string // base image of the system disk, which never gets written to
+	Dir    string // directory for the files of the running VM
+	Dist   string // the drivers as installed, used for symbols
+	Work   string // directory for screenshots etc.
+	Memory int    // in MiB
 	CPUs   int
-	Guest  *Guest // the administrator's session
+	Guest  *Guest // session for the administrator
 
-	q      *qemu            // nil: no QEMU
-	layers []Layer          // the system disk above Base, but for its top
-	disks  map[string]*Disk // attached test disks, plugged in again after a reboot
+	q      *qemu            // nil if it's not running
+	layers []Layer          // layers of the system disk between Base and the top
+	disks  map[string]*Disk // test disks that are attached, which get attached again after a reboot
 
-	crashes []string    // bugchecks since Crashes was called
-	stuck   atomic.Bool // a process can't be ended: Windows hangs, although its agent answers
-	Events  []string    // what had to be done to get Windows to boot; the harness reports and empties it
+	crashes []string    // bugchecks since the last call of TakeCrashes
+	stuck   atomic.Bool // there's a process that can't be killed, so Windows counts as hung although the agent responds
+	Events  []string    // anything unusual needed for booting Windows, which the harness reports and then clears
 }
 
-// New describes the VM of the repository at root; ram is the directory for its layers ("": DefaultRAM).
+// New returns the VM of the repository at root. ram is the directory for its layers, or "" for
+// DefaultRAM.
 func New(root, ram, work string) *Machine {
 	if ram == "" {
 		ram = DefaultRAM
@@ -74,7 +76,7 @@ func New(root, ram, work string) *Machine {
 	return m
 }
 
-// countCPUs reads WLTEST_CPUS, for computers with fewer CPUs than the VM usually has.
+// countCPUs returns WLTEST_CPUS if set, for computers with fewer CPUs than the VM normally uses.
 func countCPUs() int {
 	count, err := strconv.Atoi(os.Getenv("WLTEST_CPUS"))
 
@@ -85,7 +87,7 @@ func countCPUs() int {
 	return count
 }
 
-// Lock keeps every other harness away from the VM until this process ends.
+// Lock prevents all other harnesses from using the VM until this process exits.
 func (m *Machine) Lock() error {
 	if err := os.MkdirAll(m.Dir, 0o755); err != nil {
 		return err
@@ -112,11 +114,11 @@ func (m *Machine) Lock() error {
 	return nil
 }
 
-var lock *os.File // (open as long as the process runs)
+var lock *os.File // stays open for as long as the process is running
 
 var errOff = errors.New("the VM is off")
 
-// off is the context of a guest that isn't there.
+// off is the context of a guest that isn't running.
 var off = func() context.Context {
 	ctx, cancel := context.WithCancelCause(context.Background())
 
@@ -133,7 +135,7 @@ func (m *Machine) agent() *agent.Client {
 	return agent.NewClient(m.q.up, AgentAddress)
 }
 
-// QMP runs one QMP command and decodes its result into out (may be nil).
+// QMP executes a QMP command and decodes its result into out if this isn't nil.
 func (m *Machine) QMP(name string, args qmp.Args, out any) error {
 	if m.q == nil {
 		return errOff
@@ -142,7 +144,7 @@ func (m *Machine) QMP(name string, args qmp.Args, out any) error {
 	return m.q.mon.Call(name, args, out)
 }
 
-// Up says whether Windows runs, as far as QEMU knows; if not, why.
+// Up returns an error if Windows isn't running according to QEMU.
 func (m *Machine) Up() error {
 	if m.q == nil {
 		return errOff
@@ -151,7 +153,8 @@ func (m *Machine) Up() error {
 	return context.Cause(m.q.up)
 }
 
-// Status is QEMU's run state ("running", "shutdown", "suspended", ...; "?" if it doesn't answer).
+// Status returns the state according to QEMU, i.e. "running", "shutdown", "suspended" etc., or "?"
+// if it doesn't respond.
 func (m *Machine) Status() string {
 	if m.q == nil {
 		return "off"
@@ -167,8 +170,8 @@ func (m *Machine) GetUptime() (time.Duration, error) {
 	return status.Uptime, err
 }
 
-// Responds checks that Windows runs, its agent answers within limit and no process is stuck; else it says what is
-// wrong.
+// Responds returns an error unless Windows is running, its agent responds within limit, and there
+// are no processes that are stuck.
 func (m *Machine) Responds(limit time.Duration) error {
 	if m.stuck.Load() && m.Up() == nil {
 		return agent.ErrStuck
@@ -193,7 +196,7 @@ func (m *Machine) Responds(limit time.Duration) error {
 	return err
 }
 
-// DescribeAgent describes what the guest's agent says of itself.
+// DescribeAgent returns a description of the agent's status.
 func (m *Machine) DescribeAgent() string {
 	st, err := m.agent().Status()
 
@@ -204,7 +207,7 @@ func (m *Machine) DescribeAgent() string {
 	return fmt.Sprintf("%+v", st)
 }
 
-// Connect takes over the VM that runs already, for tools (another process owns it).
+// Connect connects to a VM owned by another process, for tools.
 func (m *Machine) Connect() error {
 	if _, ok := findQEMU(m.Dir); !ok {
 		return errOff
@@ -221,7 +224,7 @@ func (m *Machine) Connect() error {
 	return nil
 }
 
-// LogSetup says how the VM is set up.
+// LogSetup logs the configuration of the VM.
 func (m *Machine) LogSetup() {
 	var names []string
 

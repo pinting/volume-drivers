@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # Copyright (C) 2026 Dénes Tornyi
 
-# F42: prints a line for each rename or link of an entry over another in $root, such as "posix folder over empty: STATUS
-# replaced" (or kept).
+# F42: prints a line for each way of renaming or linking something over an existing entry in $root, such as
+# "posix folder over empty: STATUS replaced" (or kept).
 $ErrorActionPreference = 'Stop'
 
 Add-Type -TypeDefinition @'
@@ -12,7 +12,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 
 public static class Native {
-    const uint ReadAndDelete = 0x110000; // SYNCHRONIZE too
+    const uint ReadAndDelete = 0x110000; // includes SYNCHRONIZE
     const int BackupSemantics = 0x02000000;
     const int OpenExisting = 3;
     const int FileRenameInformationEx = 65;
@@ -37,7 +37,7 @@ public static class Native {
         return file;
     }
 
-    // Returns the status of renaming or linking a file or folder to a name that is taken.
+    // Returns the status of renaming or linking a file or directory to a name that already exists.
     public static string Replace(string from, string to, uint flags, bool link) {
         byte[] name = Encoding.Unicode.GetBytes("\\??\\" + to);
         byte[] info = new byte[24 + name.Length];
@@ -80,7 +80,7 @@ function New-Victim($kind, $path) {
     switch ($kind) {
         'full' { [IO.File]::WriteAllText("$path\old", 'old') }
         'readonly' { (Get-Item $path).Attributes = 'Directory, ReadOnly' }
-        'stream' { try { [IO.File]::WriteAllText("\\?\${path}:s", 's') } catch { } } # (ext4 has none)
+        'stream' { try { [IO.File]::WriteAllText("\\?\${path}:s", 's') } catch { } } # this isn't possible on ext4
     }
 }
 

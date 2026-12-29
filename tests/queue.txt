@@ -1,5 +1,5 @@
-# What build/wlqueue runs in the VM, in this order (make test-loop). Read again before each part.
-# name | about, minutes | what | arguments of wltest run
+# What build/wlqueue runs in the VM, in this order (make test-loop). It reads this file again before each part.
+# name | duration in minutes (approx.) | description | arguments for wltest run
 ext4_luks | 62 | ext4 inside LUKS: everything | --enc luks --fs ext4
 ext4_none | 83 | Plain ext4: everything, and the installers | --enc none --fs ext4
 luks_raw | 8 | LUKS alone: everything | --enc luks --fs none

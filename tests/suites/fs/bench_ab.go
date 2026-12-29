@@ -33,22 +33,24 @@ func init() {
 	})
 }
 
-// benchDisk is the size of the benchmarks' disks, which take all of it in memory: a file of 384 MiB is written over.
+// benchDisk is the size of the disks for benchmarks, which are completely in memory. One of the
+// benchmarks overwrites a file of 384 MiB.
 const benchDisk = 960 * MiB
 
-// slowest is the part of plain NTFS' speed below which testBenchAB takes something for broken.
+// slowest is the speed relative to plain NTFS below which testBenchAB assumes that something is
+// broken.
 const slowest = 0.1
 
-// comparison is a metric's median on both file systems.
+// comparison contains the median of a metric for both filesystems.
 type comparison struct {
 	Plain float64 `json:"plain_ntfs"`
 	This  float64 `json:"this"`
 	Ratio float64 `json:"ratio"`
 }
 
-// testBenchAB compares a file system / encryption combination with plain NTFS, interleaving the
-// runs: P1's columns are measured one after the other, and the buffered rows move with the
-// guest's memory state between them by more than the drivers differ.
+// testBenchAB compares a filesystem and encryption layer with plain NTFS, alternating between the
+// two. P1 measures its columns one after another, and between them the state of the guest's memory
+// changes the buffered results by more than the difference between the drivers.
 func testBenchAB(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{
 		ID:          "p2v",
@@ -86,7 +88,8 @@ func testBenchAB(c *harness.Ctx) {
 	writeResults(c, "bench_ab_"+c.FS.Name()+"_"+c.Enc.Name()+".json", results)
 
 	for metric, result := range results {
-		// slower is one thing, unusable another: random writes on Btrfs once were at 0.03, getting slower with each
+		// It's fine to be slower, but not to be unusable. Random writes on Btrfs were once at 0.03, and
+		// got slower with each one.
 		c.Expect(result.Ratio >= slowest, "%s is at %.3f of plain NTFS", metric, result.Ratio)
 	}
 
@@ -96,7 +99,7 @@ func testBenchAB(c *harness.Ctx) {
 	v.Done()
 }
 
-// createPlainNTFS makes the volume to compare with, and returns its image and its letter.
+// createPlainNTFS creates the volume to compare with, and returns its image and drive letter.
 func createPlainNTFS(c *harness.Ctx) (string, string) {
 	path := c.Path("p2p.img")
 
@@ -136,7 +139,7 @@ func compareRuns(c *harness.Ctx, plain, this map[string][]float64) map[string]co
 	return results
 }
 
-// getMedian returns 0 if there are no numbers.
+// getMedian returns the median, or 0 if there are no numbers.
 func getMedian(numbers []float64) float64 {
 	if len(numbers) == 0 {
 		return 0

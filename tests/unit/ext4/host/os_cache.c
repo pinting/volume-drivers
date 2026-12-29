@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// A disk with a volatile write cache that loses its power: E4_CRASH_AFTER_WRITES=n cuts it during the write after n
-// (exit code 99). Until then writes stay in the cache until a flush, durable ones are on the disk at once. At the cut a
-// random subset of what's in the cache (E4_CRASH_SEED) reaches the image, and of the write under way, each whole or
-// only some of its sectors. E4_REPORT_WRITES prints the number of writes at exit.
+// Simulates a disk with a volatile write cache that loses power. E4_CRASH_AFTER_WRITES=n does this
+// during the write after the first n (with exit code 99). Until then writes stay in the cache until
+// there's a flush, and durable ones go to the disk immediately. When the power is cut, a random
+// subset of the cache (depending on E4_CRASH_SEED) and of the current write reaches the image. For
+// each of these it's either all of it or only some of the sectors. E4_REPORT_WRITES prints the
+// number of writes when exiting.
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -48,7 +50,7 @@ static void report_writes(void) {
     fprintf(stderr, "writes %ld\n", writes_done);
 }
 
-// Returns the number of writes until the cut, or -1: there won't be one.
+// Returns the number of writes before the power gets cut, or -1 if this isn't going to happen.
 static long get_cut(void) {
     static long cut = -2;
 
@@ -70,7 +72,7 @@ static unsigned get_random(unsigned* seed) {
     return *seed >> 16;
 }
 
-// Writes what a cut leaves of a write: all of it, nothing, or some of its sectors.
+// Writes what a power cut leaves of a write, which is all of it, nothing, or some of its sectors.
 static void tear(const struct e4h_dev* device, uint64_t offset, const uint8_t* data, size_t size, unsigned* seed) {
     unsigned how = get_random(seed) & 3;
 
@@ -103,7 +105,7 @@ static void cut_power(const struct e4h_dev* device, uint64_t offset, const void*
     _exit(CUT_CODE);
 }
 
-// Finds what a cached write and a range have in common.
+// Finds the overlap between a cached write and a range.
 static bool find_overlap(const cached_write* w, uint64_t offset, size_t size, uint64_t* start, size_t* length) {
     uint64_t end = w->offset + w->size < offset + size ? w->offset + w->size : offset + size;
 
@@ -127,7 +129,7 @@ void e4h_cache_read(uint64_t offset, void* data, size_t size) {
     }
 }
 
-// Older cached writes of the same sectors must not bring back what was there before.
+// Updates older cached writes to the same sectors, as these mustn't restore the previous contents.
 static void update_cache(uint64_t offset, const void* data, size_t size) {
     for (size_t i = 0; i < cache_count; i++) {
         uint64_t start;
@@ -174,7 +176,8 @@ int e4h_cache_write(struct e4h_dev* device, uint64_t offset, const void* data, s
 }
 
 int e4h_cache_flush(struct e4h_dev* device) {
-    // (many threads flush at once when no cut is to come, and the cache isn't used)
+    // without a power cut the cache isn't used, and there can be several threads flushing at the
+    // same time
     if (get_cut() < 0)
         return 0;
 

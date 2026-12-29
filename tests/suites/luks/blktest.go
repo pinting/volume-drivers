@@ -24,14 +24,16 @@ func runBlktest(c *harness.Ctx, args string, timeout time.Duration) string {
 	return out
 }
 
-// mustRunBlktest runs blktest's random writes on a volume and fails unless they end cleanly.
+// mustRunBlktest runs blktest's random writes on a volume, and fails the test if there are any
+// errors.
 func mustRunBlktest(c *harness.Ctx, what string, run guesttools.BlkRun) {
 	out := runBlktest(c, run.PSArgs(), time.Hour)
 
 	c.Expect(run.Passed(out), "%s: blktest failed:\n%s", what, report.Tail(out, 3000))
 }
 
-// checkEdges tries what lies at and beyond a device's end, bad alignments, odd buffers and big transfers.
+// checkEdges tests access at and beyond the end of a device, incorrect alignment, unusual buffers
+// and large transfers.
 func checkEdges(c *harness.Ctx, what, device string) string {
 	out := runBlktest(c, guesttools.EdgeArgs(device), 10*time.Minute)
 
@@ -40,13 +42,13 @@ func checkEdges(c *harness.Ctx, what, device string) string {
 	return out
 }
 
-// region is a part of a device.
+// region is a range on a device.
 type region struct {
 	offset int64
 	size   int64
 }
 
-// patternSource says which of blktest's data a region holds.
+// patternSource describes which of blktest's data is in a region.
 type patternSource struct {
 	seed       uint64
 	generation int
@@ -72,16 +74,17 @@ func runRegion(c *harness.Ctx, what, device string, source patternSource, verb s
 		what, verb, r.size, r.offset, report.Tail(out, 1500))
 }
 
-// checkContent checks that a volume reads the pattern its container was made with at a few places:
-// the right key decrypts it, and the payload starts where it should.
+// checkContent checks several places on a volume for the pattern with which its container was
+// created. This shows that it's decrypted using the correct key, and that the payload starts at the
+// right offset.
 func checkContent(c *harness.Ctx, what, device string, seed uint64, size int64) {
 	for _, offset := range []int64{0, size / 2, size - 64<<10} {
 		checkRegion(c, what+": the container's data", device, patternSource{seed: seed}, region{offset: offset, size: 64 << 10})
 	}
 }
 
-// checkOnHost decrypts a container with cryptsetup and checks its payload against the
-// replayed schedule of a blktest run, and against blktest's own final map.
+// checkOnHost decrypts a container using cryptsetup, and compares the payload with what a blktest
+// run should have written, and with blktest's own map of the result.
 func checkOnHost(c *harness.Ctx, container *luks.Container, schedule *pattern.Schedule, epochs int, mapText string) {
 	generations, err := pattern.ParseGenMap(mapText)
 
@@ -98,13 +101,13 @@ func checkOnHost(c *harness.Ctx, container *luks.Container, schedule *pattern.Sc
 	c.Expect(len(problems) == 0, "%s: the decrypted payload differs from the model: %v", container.Name, cut(problems))
 }
 
-// cut keeps the first few problems, for a message.
+// cut returns the first few problems, for use in a message.
 func cut(problems []string) []string {
 	return problems[:min(len(problems), 10)]
 }
 
-// holdDevice starts a process that keeps the raw device open for reading and writing (blktest
-// hold) and returns its pid once the handle is open.
+// holdDevice starts a program that keeps the raw device open for reading and writing (blktest
+// hold), and returns its PID once the handle is open.
 func holdDevice(c *harness.Ctx, device, name string) int {
 	file := c.Tool(name + "_hold.txt")
 	pid := c.Spawn(fmt.Sprintf("%s hold %s 600", c.Tool("blktest.exe"), device), file)

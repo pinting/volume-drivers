@@ -20,8 +20,8 @@ const pieceSize = 16
 
 var keyDump = regexp.MustCompile(`(?:MK|Volume key) dump:\s*((?:[0-9a-f]{2}\s+)+)`)
 
-// DumpVolumeKey returns the container's volume key as cryptsetup recovers it with a passphrase
-// (header: a detached header, or "").
+// DumpVolumeKey returns the container's volume key, which cryptsetup recovers using the passphrase.
+// header is the path of a detached header, or "".
 func DumpVolumeKey(path string, pass []byte, header string) ([]byte, error) {
 	args := []string{"cryptsetup", "luksDump", "--dump-volume-key", "--batch-mode", "--key-file", "-"}
 
@@ -44,19 +44,21 @@ func DumpVolumeKey(path string, pass []byte, header string) ([]byte, error) {
 	return hex.DecodeString(strings.Join(strings.Fields(found[1]), ""))
 }
 
-// KeyFind is where a 16-byte piece of a key was found in a memory dump.
+// KeyFind is a location in a memory dump where 16 bytes of a key were found.
 type KeyFind struct {
 	Piece  int
 	Offset int64
 }
 
-// FindKeys searches a memory dump for the 16-byte pieces of each key (an AES key schedule
-// starts with the key itself, so schedules are found too). It returns the finds per key name
-// and hex dumps around the first few. The dump may be a stream (a guest's memory straight from QEMU, through a pipe: an
-// 8 GiB guest's memory needn't be in a file); it is read to its end.
+// FindKeys searches a memory dump for each 16-byte piece of these keys. As an AES key schedule
+// starts with the key itself this finds schedules as well. It returns the locations by name of the
+// key, and hex dumps for the first few of them. The dump is read to the end. It can be a stream,
+// for instance the guest's memory from QEMU through a pipe, so that we don't need a file for 8 GiB.
 func FindKeys(dump io.Reader, keys map[string][]byte) (map[string][]KeyFind, []string, error) {
 	const chunk = 64 << 20
-	const keep = 1024 // kept from the chunk before: a piece across the boundary, and context
+	// number of bytes to keep from the previous chunk, for finding pieces that cross the boundary and
+	// for context
+	const keep = 1024
 
 	search := &keySearch{keys: keys, found: map[string][]KeyFind{}}
 	buffer := make([]byte, keep+chunk)
@@ -88,8 +90,8 @@ type keySearch struct {
 	keys     map[string][]byte
 	found    map[string][]KeyFind
 	context  []string
-	base     int64 // the dump's offset of the data that is scanned
-	searched int   // pieces that start in this part of it have been searched for last time
+	base     int64 // offset in the dump of the data being scanned
+	searched int   // number of bytes in which we've already searched for the start of a piece last time
 }
 
 func (s *keySearch) scan(data []byte) {
@@ -134,7 +136,7 @@ func (s *keySearch) dumpAround(data []byte, at int) string {
 	return strings.Join(rows, "\n")
 }
 
-// The parts of a KTRAP_FRAME, in which Windows saves the registers of what an interrupt has stopped.
+// Offsets in struct KTRAP_FRAME, in which Windows saves the registers when there's an interrupt.
 const (
 	trapMXCSR = 0x2c
 	trapXMM0  = 0x70
@@ -143,11 +145,12 @@ const (
 	trapRSP   = 0x180
 	trapSize  = 0x190
 	savedXMMs = 6
-	usualCSR  = 0x1f80 // what Windows runs with
+	usualCSR  = 0x1f80 // value normally used by Windows
 )
 
-// describeTrapFrame says which register a find is, if it is where a trap frame of the kernel's would have it: the frame's
-// MXCSR fits. The other registers are right only if nothing has used that part of the stack since (cs has to be 0x10).
+// describeTrapFrame returns the register that contains a piece of the key, if this location is
+// within a kernel trap frame with a plausible MXCSR. The other registers are only correct if this
+// part of the stack hasn't been used for anything else since. cs has to be 0x10.
 func describeTrapFrame(data []byte, at int) string {
 	for register := range savedXMMs {
 		frame := at - trapXMM0 - 16*register

@@ -40,8 +40,8 @@ var ifsDevices = map[string]string{
 	"btrfs": `\Btrfs`,
 }
 
-// ifsHangs are the tests that hang on a file system of Windows' own each time, on a plain disk, too. They are left out
-// from the start: each would cost ifsStall.
+// ifsHangs lists the tests that always hang on one of Windows' own filesystems, including on a
+// plain disk. We leave these out from the start, as each of them would take as long as ifsStall.
 var ifsHangs = map[string][]string{
 	"exfat": {"ChangeNotification:NotificationSecurityTest"},
 }
@@ -54,7 +54,8 @@ func testIfsTest(c *harness.Ctx) {
 
 	c.Must(c.Guest.PushTree(filepath.Dir(kit), ifsGuest), "pushing IfsTest kit")
 
-	// Prepare test user, group, privileges, and case-sensitive kernel object names (requires reboot).
+	// Set up the test user, the group, the privileges, and case-sensitive names for kernel objects,
+	// which needs a reboot.
 	c.MustRunPS(harness.RenderPS(`
 Set-Location '{{dir}}'
 & .\ifscfg.exe
@@ -70,8 +71,9 @@ Set-Location '{{dir}}'
 		c.Enc.Name(), c.Work, strings.Join(regressions[:min(40, len(regressions))], "\n"))
 }
 
-// runIfsTest runs all of IfsTest on a volume. A test that hangs is left out of another run, on a new volume: the
-// deletions of an IfsTest that was killed can stay pending (exFAT), and no group can make its folder again then.
+// runIfsTest runs all of IfsTest on a volume. If a test hangs it's left out and the tests are run
+// again on a new volume. On exFAT the deletions of an IfsTest that was killed can stay pending, and
+// then no group can create its directory again.
 func runIfsTest(c *harness.Ctx, v *harness.Volume, device string) Outcomes {
 	started := time.Now()
 
@@ -110,8 +112,8 @@ func runIfsTest(c *harness.Ctx, v *harness.Volume, device string) Outcomes {
 	return outcomes
 }
 
-// runIfsTestWithout runs the tests but for some ("Group:Test"). It returns the results and the test that hung, if one
-// did.
+// runIfsTestWithout runs all tests except for those in the list ("Group:Test"). It returns the
+// results, and the test that hung if there was one.
 func runIfsTestWithout(c *harness.Ctx, v *harness.Volume, device string, excluded []string) (Outcomes, string) {
 	var options []string
 

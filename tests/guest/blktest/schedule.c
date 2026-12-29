@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// What an epoch writes and trims. It depends only on the seed and the device's geometry: Schedule.Replay() in
-// tests/internal/common/pattern recomputes it, and has to stay in sync.
+// Chooses what each epoch writes and trims. This only depends on the seed and the device's
+// geometry. Schedule.Replay() in tests/internal/common/pattern does the same calculation and has to
+// be kept in sync.
 
 #include "blktest.h"
 
@@ -34,7 +35,8 @@ bool is_busy(const schedule* s, extent sectors) {
     return false;
 }
 
-// Chooses extents that nothing else in this epoch touches. Returns how many of the tries gave one.
+// Chooses extents not used by anything else in this epoch. Returns how many it found in the given
+// number of tries.
 static LONG choose_extents(schedule* s, rng_t* random, LONG tries, uint32_t max_sectors, uint8_t mark, extent* out) {
     LONG count = 0;
 

@@ -23,7 +23,7 @@ func init() {
 	})
 }
 
-// linuxProfile is a way for Linux to make a file system.
+// linuxProfile is a set of options for creating a filesystem on Linux.
 type linuxProfile struct {
 	name    string
 	options []string
@@ -36,7 +36,8 @@ var linuxProfiles = []linuxProfile{
 	{name: "plain", options: []string{"--csum", "blake2", "-n", "65536"}},
 }
 
-// changeLinuxFilesScript changes the middle of (compressed) files, in the root and in the subvolumes.
+// changeLinuxFilesScript changes the middle of files, some of which are compressed, in the root and
+// in the subvolumes.
 const changeLinuxFilesScript = `
 $ErrorActionPreference = 'Stop'
 foreach ($n in 'text.txt', 'home\text.txt', 'home\random.bin') {
@@ -84,7 +85,7 @@ func createLinuxFiles(c *harness.Ctx, seed uint64) image.Files {
 	}
 }
 
-// changeLinuxFiles does to the files what changeLinuxFilesScript does.
+// changeLinuxFiles makes the same changes to files as changeLinuxFilesScript.
 func changeLinuxFiles(files image.Files) {
 	for _, name := range []string{"text.txt", "home/text.txt", "home/random.bin"} {
 		changed := bytes.Clone(files[name])

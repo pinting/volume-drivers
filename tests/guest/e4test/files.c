@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Holes, truncation, deep extent trees, more than 4 GiB with blocks of 1 KiB, up to 16 TiB (test E5).
+// Tests holes, truncation, deep extent trees, and files of more than 4 GiB with 1 KiB blocks and of
+// up to 16 TiB (test E5).
 
 #include "e4test.h"
 
@@ -25,7 +26,7 @@ static void control(HANDLE h, DWORD code, void* in, DWORD inlen, void* out, DWOR
         die(what);
 }
 
-// the allocated ranges of the first size bytes; returns how many
+// Gets the allocated ranges within the first size bytes. Returns the number of ranges.
 static int allocated(HANDLE h, LONGLONG size, FILE_ALLOCATED_RANGE_BUFFER* ranges, int max) {
     FILE_ALLOCATED_RANGE_BUFFER q = { .FileOffset.QuadPart = 0, .Length.QuadPart = size };
     DWORD ret;
@@ -62,7 +63,7 @@ static void check_holes(HANDLE h) {
     static const struct { uint64_t from, to; } holes[] = {
         { 64 << 10, 512 << 10 },
         { (1 << 20) + 4096, (2 << 20) - 4096 },
-        { (3 << 20) + 123, (3 << 20) + 131072 + 777 }, // unaligned edges
+        { (3 << 20) + 123, (3 << 20) + 131072 + 777 }, // unaligned at both ends
     };
 
     FILE_ALLOCATED_RANGE_BUFFER ranges[32];
@@ -97,7 +98,7 @@ static void check_holes(HANDLE h) {
     printf("FILES_HOLES_OK ranges=%d extents=%lu\n", count, extents);
 }
 
-// A file can't be cut off where it is mapped.
+// Checks that a file can't be truncated to less than what is mapped.
 static void check_mapped(HANDLE h) {
     HANDLE mapping = CreateFileMappingW(h, NULL, PAGE_READWRITE, 0, 0, NULL);
     void* view = mapping ? MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0) : NULL;
@@ -155,7 +156,7 @@ static void check_frag(HANDLE h) {
     printf("FILES_FRAG_OK\n");
 }
 
-// data written into a hole and still in the cache is allocated for whoever asks
+// Checks that data written to a hole is reported as allocated even while it's only in the cache.
 static void check_ranges(HANDLE h) {
     enum { at = 1 << 20, len = 65536 };
     FILE_ALLOCATED_RANGE_BUFFER r[8];
@@ -178,7 +179,7 @@ static void check_ranges(HANDLE h) {
     printf("FILES_RANGES_OK\n");
 }
 
-// a little text at a few places of a big file, holes between them
+// Writes some text to a few places in a large file, with holes in between.
 static void check_far(HANDLE h, const uint64_t* off, const char* const* text, int n) {
     for (int i = 0; i < n; i++)
         write_at(h, off[i], text[i], (DWORD)strlen(text[i]), "write far");

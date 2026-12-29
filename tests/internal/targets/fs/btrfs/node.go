@@ -9,7 +9,8 @@ import (
 	"volume-drivers.test/internal/common/image"
 )
 
-// Node is a file, a directory, ... of a subvolume: as Linux's tools find it on the disk, or as a send stream makes it.
+// Node is a file, directory etc. in a subvolume. It's either read from the disk using Linux's
+// tools, or created by a send stream.
 type Node struct {
 	Type    byte // 'f', 'd', 'l' (symlink), 'c', 'b', 'p' (FIFO), 's' (socket)
 	Mode    uint32
@@ -17,9 +18,9 @@ type Node struct {
 	GID     uint64
 	Major   uint64
 	Minor   uint64
-	Mtime   string // seconds.nanoseconds; in a stream, "" until it's sent after the last change
+	Mtime   string // seconds.nanoseconds; for a stream this is "" until it's sent after the last change
 	Size    int64
-	Hash    string // of a file's content
+	Hash    string // hash of the file's contents
 	Target  string
 	Xattrs  map[string]string
 	Entries map[string]*Node
@@ -27,7 +28,7 @@ type Node struct {
 	data []byte
 }
 
-// maxFile is the size a file may have here: its contents are in memory.
+// maxFile is the maximum size of a file, as we keep the contents in memory.
 const maxFile = 1 << 30
 
 func (n *Node) contains(other *Node) bool {
@@ -44,7 +45,7 @@ func (n *Node) contains(other *Node) bool {
 	return false
 }
 
-// resize cuts a file off, or puts zeros after its end.
+// resize truncates a file, or extends it with zeroes.
 func (n *Node) resize(size uint64) error {
 	if size > maxFile {
 		return fmt.Errorf("to %d bytes", size)
@@ -61,7 +62,7 @@ func (n *Node) resize(size uint64) error {
 	return nil
 }
 
-// write puts data into a file.
+// write writes data to a file.
 func (n *Node) write(off uint64, data []byte) error {
 	if off > maxFile {
 		return fmt.Errorf("data at %d", off)
@@ -76,7 +77,7 @@ func (n *Node) write(off uint64, data []byte) error {
 	return nil
 }
 
-// hash fills in the size and the hash of every file from here on.
+// hash sets the size and hash of this file, or of all files below this directory.
 func (n *Node) hash() {
 	if n.Type == 'f' {
 		n.Size = int64(len(n.data))

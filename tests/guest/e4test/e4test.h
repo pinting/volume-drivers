@@ -17,7 +17,7 @@
 #define PATH_SIZE 1024
 #define SHARE_ALL (FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
 
-// of FILE_INFORMATION_CLASS, which winternl.h doesn't have in full
+// members of FILE_INFORMATION_CLASS missing from winternl.h
 #define INFO_BASIC 4
 #define INFO_DISPOSITION_EX 64
 #define INFO_CASE_SENSITIVE 71
@@ -27,7 +27,7 @@ NTSTATUS NTAPI NtSetInformationFile(HANDLE, PIO_STATUS_BLOCK, PVOID, ULONG, FILE
 NTSTATUS NTAPI NtQueryEaFile(HANDLE, PIO_STATUS_BLOCK, PVOID, ULONG, BOOLEAN, PVOID, ULONG, PULONG, BOOLEAN);
 NTSTATUS NTAPI NtSetEaFile(HANDLE, PIO_STATUS_BLOCK, PVOID, ULONG);
 
-// common.c: everything that fails ends the program, with a line that begins with FAIL
+// common.c: any failure prints a line starting with FAIL and ends the program
 void fail(const char* format, ...);
 void die(const char* what);
 void check(NTSTATUS status, const char* what);
@@ -44,7 +44,7 @@ void fill_pattern(uint8_t* buf, size_t len, uint64_t seed);
 // xattrs.c
 void set_ea(HANDLE h, const char* name, const void* value, USHORT len);
 
-// the commands (main.c lists them); argv begins with a command's first argument
+// The commands, which are listed in main.c. argv[0] is the first argument of the command.
 int run_names(int argc, wchar_t** argv);
 int run_dirs(int argc, wchar_t** argv);
 int run_files(int argc, wchar_t** argv);

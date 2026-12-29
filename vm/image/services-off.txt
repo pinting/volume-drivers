@@ -1,7 +1,7 @@
-# Services the test VM does without (apply.cmd turns them off): memory, writes to C:, and programs that wake up
-# in the middle of a test. File system filters stay as they are on a user's machine: they sit on our volumes.
-# (TextInputManagementService has to be on: the logon screen waits for it forever. See trim.ps1.)
-# "wltest run --desktop" turns those marked "desktop" on again.
+# Services that apply.cmd disables, as the tests don't need them. They use memory, write to C:, or start doing
+# something in the middle of a test. Filesystem filters stay enabled like on a user's machine, as they attach
+# to our volumes. TextInputManagementService also has to stay enabled, as otherwise the logon screen waits for
+# it forever, see trim.ps1. "wltest run --desktop" enables the ones marked "desktop" again.
 WinDefend                       desktop
 WdFilter                        desktop
 WdBoot                          desktop

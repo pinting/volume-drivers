@@ -10,7 +10,7 @@ import (
 	"sync"
 )
 
-// SourceFile represents a single C/C++ source or header file discovered in a project.
+// SourceFile is a C/C++ source or header file in a project.
 type SourceFile struct {
 	Path    string
 	RelPath string
@@ -19,13 +19,13 @@ type SourceFile struct {
 	SPDXRaw string
 }
 
-// ExcludedFile records a source file skipped by an exception rule.
+// ExcludedFile is a source file that was skipped because of an exception.
 type ExcludedFile struct {
 	RelPath string
 	Rule    string
 }
 
-// Project holds metadata, active source files, and exception records for one codebase.
+// Project is a project with its source files and exceptions.
 type Project struct {
 	Name       string
 	Root       string
@@ -47,8 +47,7 @@ func isCSourceExt(name string) bool {
 	}
 }
 
-// LoadProject scans cfg.Path (using the given path directly, without fallback) for C/C++
-// source files, applying any configured exception rules.
+// LoadProject finds the C/C++ source files in cfg.Path, leaving out those covered by an exception.
 func LoadProject(cfg ProjectConfig, exceptions []ExceptionRule) (*Project, error) {
 	root := filepath.Clean(cfg.Path)
 	info, err := os.Stat(root)

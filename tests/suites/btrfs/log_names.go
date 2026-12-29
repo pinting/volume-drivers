@@ -64,7 +64,7 @@ func testNewFiles(c *harness.Ctx) {
 	c.Guest.Kill(pid)
 	v.Eject()
 
-	v.Cache = nil // from here on the disk is the image file
+	v.Cache = nil // from now on use the image file directly
 	var bad []string
 	logs := 0
 

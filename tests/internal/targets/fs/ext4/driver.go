@@ -22,11 +22,12 @@ var _ fs.Driver = Ext4{}
 var (
 	ext4LogProblems = regexp.MustCompile(`(?i)corrupt|bugcheck|assert`)
 
-	// why a volume went read-only by itself, in brackets
+	// the part in brackets is the reason why the driver has made a volume read-only
 	ext4GivenUp = regexp.MustCompile(`failed \((.*)\): the volume is read-only from now on`)
 )
 
-// CheckInstalled checks that the driver runs and passed the tests it makes when it starts.
+// CheckInstalled checks that the driver is running and has passed the tests that it does when
+// starting.
 func (Ext4) CheckInstalled(g *vm.Guest) error {
 	stats := ReadStats(g)
 
@@ -37,8 +38,8 @@ func (Ext4) CheckInstalled(g *vm.Guest) error {
 	return nil
 }
 
-// Cleanup verifies WinExt4 holds no mounted volumes, volume devices, or leaked pool
-// allocations once all test disks are unplugged, and scans its debug log for errors.
+// Cleanup checks that WinExt4 has no mounted volumes, volume devices or leaked pool memory after
+// all test disks have been unplugged, and looks for errors in its log.
 func (Ext4) Cleanup(g *vm.Guest, expectCorruption bool) (string, []string) {
 	stats := ReadStats(g)
 
@@ -55,7 +56,8 @@ func (Ext4) Cleanup(g *vm.Guest, expectCorruption bool) (string, []string) {
 	clean := wait.Until(15*time.Second, 250*time.Millisecond, isIdle)
 
 	if !clean {
-		// Cached file pages of an unplugged volume hold file/volume refs until purged.
+		// Cached pages of files on an unplugged volume keep references to the file and the volume until
+		// they're purged.
 		g.PurgeStandbyList()
 
 		clean = wait.Until(15*time.Second, 250*time.Millisecond, isIdle)
@@ -83,7 +85,8 @@ func findLogProblems(log string) []string {
 	var problems []string
 
 	for _, line := range strings.Split(log, "\n") {
-		// (tests take the disk or the memory away, or use the disk elsewhere; anything else is the driver's own fault)
+		// tests cause these by removing the disk, making memory allocations fail, or using the disk
+		// elsewhere, but any other reason is the driver's fault
 		givenUp := ext4GivenUp.FindStringSubmatch(line)
 		isOwnFault := givenUp != nil && !slices.Contains([]string{"I/O error", "out of memory", "busy"}, givenUp[1])
 
@@ -95,8 +98,8 @@ func findLogProblems(log string) []string {
 	return problems
 }
 
-// MountOwnVolume brings the disk online, waits for WinExt4's volume provider to mount
-// partition part, and reassigns its drive letter to letter.
+// MountOwnVolume brings the disk online, waits for WinExt4's volume provider to mount the
+// partition, and changes its drive letter to letter.
 func (Ext4) MountOwnVolume(g *vm.Guest, disk, part int, letter string) error {
 	online := fmt.Sprintf("Set-Disk -Number %d -IsOffline $false -ErrorAction SilentlyContinue", disk)
 
@@ -132,7 +135,8 @@ func (Ext4) MountOwnVolume(g *vm.Guest, disk, part int, letter string) error {
 	return nil
 }
 
-// moveLetter takes a volume's letters and folders away and gives it the letter; returns what mountvol said.
+// moveLetter removes a volume's drive letters and mount points and assigns this letter instead. It
+// returns the output of mountvol.
 func moveLetter(g *vm.Guest, volume Volume, letter string) (string, error) {
 	var script strings.Builder
 
@@ -147,8 +151,8 @@ func moveLetter(g *vm.Guest, volume Volume, letter string) (string, error) {
 	return r.Stdout, err
 }
 
-// UnmountOwnVolume cleanly locks/dismounts letter:, takes disk offline, and waits until
-// WinExt4 tears down the volume device.
+// UnmountOwnVolume locks and dismounts the volume normally, takes the disk offline, and waits until
+// WinExt4 has removed the volume device.
 func (Ext4) UnmountOwnVolume(g *vm.Guest, disk int, letter string) error {
 	return fs.TakeOffline(g, disk, letter)
 }

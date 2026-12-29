@@ -10,14 +10,14 @@ import (
 	"volume-drivers.test/internal/runtime/agent"
 )
 
-// powerShell is how PowerShell is started: it reads the script from its standard input, in base64, so neither its
-// length nor its characters matter.
+// powerShell is the command for starting PowerShell. It reads the script as base64 from its
+// standard input, so that there are no restrictions on its length or characters.
 var powerShell = "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " +
 	agent.EncodedCommand("$s = [Console]::In.ReadToEnd(); "+
 		"Invoke-Expression ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($s.Trim())))")
 
-// spare is a PowerShell that has started already and waits for its script: that takes most of the time of a
-// short one. Each is used once.
+// spare is a PowerShell process that has already been started and is waiting for a script. For
+// short scripts most of the time is spent on starting PowerShell. Each process is only used once.
 type spare struct {
 	process *process
 	user    string
@@ -36,7 +36,8 @@ func encodeScript(script string) []byte {
 	return []byte(base64.StdEncoding.EncodeToString([]byte(text)) + "\r\n")
 }
 
-// startPowerShell returns a PowerShell for a script of r, which the caller writes to its input.
+// startPowerShell returns a PowerShell process for running a script as described by r. The caller
+// then writes the script to its input.
 func (s *server) startPowerShell(r agent.Run) (*process, error) {
 	who, err := logOn(r.User, r.Pass)
 
@@ -58,7 +59,7 @@ func (s *server) startPowerShell(r agent.Run) (*process, error) {
 		return start(who, powerShell, env, false, true)
 	}
 
-	// (an installer may have changed the PATH since it was started)
+	// the PATH might have been changed by an installer since it was started
 	ended, _ := ready.process.wait(0)
 
 	if !ended && ready.user == r.User && ready.pass == r.Pass && slices.Equal(ready.env, env) {

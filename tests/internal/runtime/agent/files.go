@@ -15,7 +15,7 @@ import (
 	"path/filepath"
 )
 
-// PutFile copies a file of the host into the guest, which checks that it arrived whole.
+// PutFile copies a file from the host to the guest, which checks that it's complete.
 func (c *Client) PutFile(path, dest string) error {
 	file, err := os.Open(path)
 
@@ -49,7 +49,7 @@ func (c *Client) PutFile(path, dest string) error {
 	return answer.Close()
 }
 
-// GetFile writes a file of the guest to w; fs.ErrNotExist if there is none.
+// GetFile copies a file from the guest to w. It returns fs.ErrNotExist if it doesn't exist.
 func (c *Client) GetFile(path string, w io.Writer) error {
 	content, err := c.send(c.up, "GET", "/file", url.Values{"path": {path}}, nil)
 
@@ -66,7 +66,7 @@ func (c *Client) GetFile(path string, w io.Writer) error {
 	return nil
 }
 
-// PutTree replaces a folder of the guest by a copy of the host's folder root.
+// PutTree replaces a directory in the guest with a copy of root on the host.
 func (c *Client) PutTree(root, dest string) error {
 	reader, writer := io.Pipe()
 
@@ -83,7 +83,7 @@ func (c *Client) PutTree(root, dest string) error {
 	return answer.Close()
 }
 
-// writeTree sends the files below root as a tar stream.
+// writeTree writes the files below root as a tar stream.
 func writeTree(w io.Writer, root string) error {
 	archive := tar.NewWriter(w)
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// What the host's test programs have in common.
+// Common functions for the test programs that run on the host.
 
 #pragma once
 

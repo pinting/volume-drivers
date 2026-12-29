@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// What files are filled with, and how that is written and read.
+// Generates the contents of files, and reads and writes them.
 
 #include "btrtest.h"
 
-// 4 KiB blocks: random ones, and ones of a repeated random byte - about half compressible
+// Fills the buffer with 4 KiB blocks. These are either random or a random byte repeated, so that
+// about half can be compressed.
 void fill_blocks(uint8_t* p, uint32_t n, uint64_t seed, bool random) {
     for (uint32_t b = 0; b < n; b += SECTOR) {
         uint64_t x = (seed * 0x100000001b3ULL + b) | 1;
@@ -48,7 +49,7 @@ bool write_at(HANDLE h, uint64_t offset, const uint8_t* p, uint32_t n) {
     return WriteFile(h, p, n, &done, &o) && done == n;
 }
 
-// At the end of the file it succeeds with nothing got.
+// At the end of the file this succeeds and reads 0 bytes.
 bool read_at(HANDLE h, uint64_t offset, uint8_t* p, uint32_t n, DWORD* got) {
     OVERLAPPED o = { .Offset = (DWORD)offset, .OffsetHigh = (DWORD)(offset >> 32) };
 

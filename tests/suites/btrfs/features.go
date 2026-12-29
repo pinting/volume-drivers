@@ -23,11 +23,11 @@ func init() {
 	})
 }
 
-// featuresTest is the volume that B4 uses, and what should be on it.
+// featuresTest is the volume used by B4, along with what should be on it.
 type featuresTest struct {
 	c     *harness.Ctx
 	v     *harness.Volume
-	files image.Files // that Linux made
+	files image.Files // files created by Linux
 	want  image.Tree
 }
 
@@ -53,12 +53,12 @@ func testFeatures(c *harness.Ctx) {
 	verifyVolume(c, f.v, f.want, "B4")
 }
 
-// mustRunPS runs a script, in which {{l}} is the volume's letter.
+// mustRunPS runs a script in which {{l}} is replaced by the volume's drive letter.
 func (f *featuresTest) mustRunPS(script string) string {
 	return f.c.MustRunPS(renderPS(script, f.v.Letter), 5*time.Minute)
 }
 
-// runTool runs btrtest.exe, for whose arguments the same goes.
+// runTool runs btrtest.exe, also replacing {{l}} in its arguments.
 func (f *featuresTest) runTool(command, args string) string {
 	return runTool(f.c, command, renderPS(args, f.v.Letter))
 }
@@ -70,7 +70,8 @@ Remove-Item {{l}}:\work\b.txt
 try { [IO.File]::WriteAllText('{{l}}:\frozen\c.txt', 'x'); 'WROTE' } catch { 'REFUSED' }
 try { [IO.File]::Delete('{{l}}:\frozen\b.txt'); 'DELETED' } catch { 'REFUSED' }`
 
-// checkSnapshots makes a subvolume, and a writable and a read-only snapshot of it: each keeps its own files.
+// checkSnapshots creates a subvolume, with a writable and a read-only snapshot of it, and checks
+// that each keeps its own files.
 func (f *featuresTest) checkSnapshots() {
 	f.runTool("subvol", `{{l}}:\ work`)
 	f.mustRunPS(`Copy-Item {{l}}:\big.bin {{l}}:\work\a.bin; Copy-Item {{l}}:\text.txt {{l}}:\work\b.txt`)
@@ -89,7 +90,7 @@ func (f *featuresTest) checkSnapshots() {
 	f.want["frozen/b.txt"] = f.want["text.txt"]
 }
 
-// checkClone changes a clone: the file it was made from doesn't change with it.
+// checkClone checks that changing a clone doesn't change the original file.
 func (f *featuresTest) checkClone() {
 	f.runTool("reflink", `{{l}}:\big.bin {{l}}:\clone.bin`)
 	f.c.Expect(f.c.HashFile(f.v.Path("clone.bin")) == f.want["big.bin"], "B4: the clone differs")
@@ -105,8 +106,8 @@ $f.Close()`)
 	f.want["clone.bin"] = image.HashBytes(clone)
 }
 
-// checkCompression: a file in a folder with compression takes less space. (It isn't copied: Windows 11 shares the
-// original's extents.)
+// checkCompression checks that a file in a directory with compression takes up less space. We can't
+// use a copy of the file for this, as Windows 11 would share the original's extents.
 func (f *featuresTest) checkCompression() {
 	f.mustRunPS(`New-Item -ItemType Directory {{l}}:\packed | Out-Null`)
 	f.runTool("compress", `{{l}}:\packed`)

@@ -15,7 +15,8 @@ import (
 	"volume-drivers.test/internal/runtime/vm"
 )
 
-// Encrypted volume lifecycle tests with a mounted file system (WinLUKS-specific).
+// Tests for the lifecycle of encrypted volumes with a mounted filesystem, which are specific to
+// WinLUKS.
 
 func init() {
 	harness.Register(harness.Test{
@@ -34,7 +35,7 @@ func init() {
 		Desktop:    true,
 		OnlyEnc:    "luks",
 		OnlyEncWhy: "tests WinLUKS PnP USB removal",
-		KeepsNTFS:  true, // (it pulls the disk ten times while files are in use)
+		KeepsNTFS:  true, // this unplugs the disk ten times while files are in use
 		Title:      "USB removal with mounted FS: safe removal vetoed when open and succeeds with Explorer showing drive; surprise removal tears down cleanly, also during a forced close; replug works",
 	})
 
@@ -109,7 +110,7 @@ func checkCloseUnderWrites(c *harness.Ctx, v *harness.Volume, keepHash string) {
 	defer c.Guest.Kill(writer)
 
 	c.WaitText(wlog, "ok", time.Minute)
-	time.Sleep(2 * time.Second) // (some of its writes)
+	time.Sleep(2 * time.Second) // give it time to write something
 	c.ForceClose(v.Letter + ":")
 
 	text := c.WaitText(wlog, "ERR", time.Minute)
@@ -178,7 +179,7 @@ func testRemoval(c *harness.Ctx) {
 
 	copyFiles(c, v, files)
 
-	// Safe removal vetoed while a file is open.
+	// Safe removal should be vetoed while a file is open.
 	holder := c.HoldOpen(v.Path("held.txt"))
 	out := c.Eject("f6")
 
@@ -187,14 +188,14 @@ func testRemoval(c *harness.Ctx) {
 	c.Expect(c.HashFile(v.Path("a.bin")) == hashA, "volume unreadable after vetoed removal")
 	c.Guest.Kill(holder)
 
-	// Safe removal succeeds even with Explorer showing the drive.
+	// Safe removal should work even if Explorer is showing the drive.
 	openExplorer(c, v.Letter, "f6")
 	c.EjectIdle("f6")
 	c.WaitNoneOpen(30*time.Second, "volume survived safe removal")
 	v.Unplug()
 	v.HostCheck()
 
-	// Surprise removal with an open handle, then replug and verify data intact.
+	// Unplug the disk with an open handle, attach it again, and check that the data is intact.
 	v.Insert()
 
 	holder = c.HoldOpen(v.Path("held2.txt"))
@@ -211,9 +212,9 @@ func testRemoval(c *harness.Ctx) {
 	v.Done()
 }
 
-// checkRemovalRacingClose pulls the disk out while a forced close is under way and
-// programs write: the file system may be unable to dismount then, and must let go of the
-// deleted volume all the same (the runner checks that the driver unloads afterwards).
+// checkRemovalRacingClose unplugs the disk while the volume is being force-closed and programs are
+// writing to it. The filesystem might not be able to dismount in this case, but it still has to
+// release the deleted volume. The harness checks afterwards that the driver can be unloaded.
 func checkRemovalRacingClose(c *harness.Ctx, v *harness.Volume) {
 	for round := 0; round < 9; round++ {
 		v.Insert()
@@ -227,7 +228,7 @@ func checkRemovalRacingClose(c *harness.Ctx, v *harness.Volume) {
 
 		closer := 0
 
-		if round%3 != 0 { // every third time the disk goes without a close
+		if round%3 != 0 { // every third time just unplug the disk
 
 			command := fmt.Sprintf("%s close %s: --force", c.Tool("winluks.exe"), v.Letter)
 			closer = c.Spawn(command, c.Tool("f6_close.txt"))
@@ -248,7 +249,7 @@ func checkRemovalRacingClose(c *harness.Ctx, v *harness.Volume) {
 func testExplorerClose(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "f11", Size: 64 * MiB})
 
-	// Closing from Session 0 while Explorer displays the drive.
+	// Close the volume from session 0 while Explorer is showing the drive.
 	openExplorer(c, v.Letter, "service")
 
 	rc, out := c.Winluks("close "+v.Letter+":", vm.WinluksOpts{})
@@ -259,7 +260,7 @@ func testExplorerClose(c *harness.Ctx) {
 
 	c.Expect(held == 0, "Explorer still holds %d handle(s) on closed drive (-1: unknown)", held)
 
-	// Closing from the interactive user desktop.
+	// Close the volume from the user's desktop.
 	v.Mount()
 	openExplorer(c, v.Letter, "desktop")
 

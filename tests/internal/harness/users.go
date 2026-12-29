@@ -11,13 +11,14 @@ import (
 	"volume-drivers.test/internal/runtime/vm"
 )
 
-// stdUser is the unprivileged account the access tests use (made on demand).
+// stdUser is an account without administrator rights for the tests of access rights, created when
+// needed.
 const (
 	stdUser = "wltest"
 	stdPass = "WlTest-12345!"
 )
 
-// CreateStandardUser makes the standard user and returns its session.
+// CreateStandardUser creates the standard user and returns a session for it.
 func (c *Ctx) CreateStandardUser() *vm.Guest {
 	c.RunPS(fmt.Sprintf("net user %s '%s' /add /y 2>&1 | Out-Null", stdUser, stdPass), 2*time.Minute)
 	c.Defer(func() { c.RunPS("net user "+stdUser+" /delete", time.Minute) })
@@ -32,7 +33,8 @@ func (c *Ctx) CreateStandardUser() *vm.Guest {
 	return u
 }
 
-// TryOpen opens a path as g for access (Read or ReadWrite) and reads 4 KiB; "OPENED" or "DENIED ...".
+// TryOpen opens a path as g with the given access (Read or ReadWrite) and reads 4 KiB. It returns
+// "OPENED" or "DENIED ...".
 func (c *Ctx) TryOpen(g *vm.Guest, path, access string) string {
 	r, err := g.RunPS(fmt.Sprintf("try { $f = [IO.File]::Open('%s', 'Open', '%s', 'ReadWrite'); $b = New-Object byte[] 4096; "+
 		"[void]$f.Read($b, 0, 4096); $f.Close(); 'OPENED' } catch { 'DENIED ' + $_.Exception.Message }", path, access), 2*time.Minute)

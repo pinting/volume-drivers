@@ -13,7 +13,7 @@ import (
 	"unicode/utf16"
 )
 
-// Push copies host files into a guest directory, checking their hashes there.
+// Push copies files from the host to a directory in the guest, and checks their hashes there.
 func (g *Guest) Push(dest string, paths ...string) error {
 	for _, p := range paths {
 		if err := g.m.agent().PutFile(p, dest+`\`+filepath.Base(p)); err != nil {
@@ -24,12 +24,12 @@ func (g *Guest) Push(dest string, paths ...string) error {
 	return nil
 }
 
-// PushTree replaces a guest directory with a copy of a host directory tree.
+// PushTree replaces a directory in the guest with a copy of one on the host.
 func (g *Guest) PushTree(root, dest string) error {
 	return g.m.agent().PutTree(root, dest)
 }
 
-// Fetch reads a guest file.
+// Fetch returns the contents of a file in the guest.
 func (g *Guest) Fetch(path string) ([]byte, error) {
 	var b bytes.Buffer
 	err := g.m.agent().GetFile(path, &b)
@@ -37,7 +37,8 @@ func (g *Guest) Fetch(path string) ([]byte, error) {
 	return b.Bytes(), err
 }
 
-// ReadText returns a guest text file's content ("" if there is none, or it can't be read).
+// ReadText returns the contents of a text file in the guest, or "" if it doesn't exist or can't be
+// read.
 func (g *Guest) ReadText(path string) string {
 	b, err := g.Fetch(path)
 
@@ -48,8 +49,8 @@ func (g *Guest) ReadText(path string) string {
 	return decodeText(b)
 }
 
-// decodeText turns the bytes of a text file into a string: UTF-16 with a byte order mark, as PowerShell's
-// redirections write it, or UTF-8.
+// decodeText converts the contents of a text file to a string. This is either UTF-16 with a byte
+// order mark, as written by PowerShell's redirections, or UTF-8.
 func decodeText(b []byte) string {
 	switch {
 	case bytes.HasPrefix(b, []byte{0xff, 0xfe}):
@@ -67,7 +68,8 @@ func decodeText(b []byte) string {
 	return strings.ToValidUTF8(string(b), "�")
 }
 
-// HashFile hashes a guest file (opened sharing everything, so files in use can be hashed).
+// HashFile returns the hash of a file in the guest. The file is opened with all sharing flags, so
+// this works for files that are in use.
 func (g *Guest) HashFile(path string) (string, error) {
 	r, err := g.RunPS(fmt.Sprintf("$f = [IO.File]::Open(%s, 'Open', 'Read', 'ReadWrite, Delete')\n", Quote(path))+
 		"try { $h = [Security.Cryptography.SHA256]::Create().ComputeHash($f); -join ($h | ForEach-Object { $_.ToString('x2') }) }"+
@@ -93,7 +95,8 @@ Get-ChildItem -LiteralPath $root -Recurse -File -Force |
         "H $hash " + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($path))
     }`
 
-// HashTree hashes every file under a guest directory: relative slash path -> sha256.
+// HashTree returns the hashes of all files below a directory in the guest. It maps the relative
+// path (with slashes) to the SHA-256.
 func (g *Guest) HashTree(root string) (map[string]string, error) {
 	r, err := g.RunPS(fmt.Sprintf(hashTreeScript, Quote(root)), time.Hour)
 

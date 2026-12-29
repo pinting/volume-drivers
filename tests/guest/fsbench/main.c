@@ -1,24 +1,26 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// fsbench <dir> [runs [phase]]: a file system benchmark for comparing NTFS, ext4 (WinExt4), WinLUKS and
-// BitLocker volumes. Every workload runs `runs` times (default 3); the median is reported.
+// fsbench <dir> [runs [phase]] is a filesystem benchmark for comparing volumes with NTFS, ext4
+// (WinExt4), WinLUKS and BitLocker. It runs every workload several times (3 by default) and prints
+// the median.
 //
-//   large file (384 MiB), unbuffered: sequential 1 MiB QD8 write and read, random 4 KiB QD1 and
-//   QD32 read and write (overlapped I/O on an I/O completion port)
-//   large file, buffered: 1 MiB sequential write (+ FlushFileBuffers) and read
-//   small files (2,000 x 4 KiB in one directory): create + write + close, enumerate
-//   (FindFirstFile), stat (GetFileAttributesEx), unbuffered open + read + close, rename, delete
+// - Large file (384 MiB), unbuffered: sequential 1 MiB writes and reads at QD8, and random 4 KiB
+//   reads and writes at QD1 and QD32, using overlapped I/O with a completion port.
+// - Large file, buffered: sequential 1 MiB writes with FlushFileBuffers at the end, and reads.
+// - Small files (2,000 of 4 KiB in one directory): create + write + close, enumerate
+//   (FindFirstFile), stat (GetFileAttributesEx), unbuffered open + read + close, rename, delete.
 //
-// A phase (create, enum, stat, read, rename, delete) runs only that step of the small-file
-// workload once, on the files an earlier "create" left (for profiling, e.g. e4diag perf).
+// If a phase is given (create, enum, stat, read, rename, delete), it only runs this step of the
+// small files workload once, using the files left by a previous "create". This is for profiling,
+// e.g. with e4diag perf.
 //
-// Prints one line: RESULT key=value ... (MB/s are MiB per second, *_iops operations per second,
-// small-file numbers files per second).
+// Prints a single line, RESULT key=value ..., with MB/s in MiB per second, *_iops in operations per
+// second, and the numbers for small files in files per second.
 
 #include "fsbench.h"
 
-#define SMALL_BLOCK 4096u // of random I/O
+#define SMALL_BLOCK 4096u // for random I/O
 #define MAX_RUNS 9
 #define LIST_PASSES 5
 
@@ -81,7 +83,7 @@ static void delete_large(const wchar_t* path) {
         fail("DeleteFile");
 }
 
-// Measures unbuffered I/O; returns MiB or requests per second.
+// Measures unbuffered I/O. Returns MiB or requests per second.
 static double measure_direct(const wchar_t* path, direct_load load, uint64_t seed) {
     double seconds = run_direct(path, &load, seed);
 

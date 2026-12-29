@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Changes of the metadata until the power is cut (test E8). Only what has been flushed goes into the log: all of that
-// has to be there afterwards.
+// Changes metadata until the power is cut (test E8). We only log what has been flushed, and all of
+// that has to be there afterwards.
 
 #include "e4test.h"
 
 static const wchar_t* dir;
 static HANDLE acknowledged;
 
-// The paths of a name with a number in the folder.
+// Returns the path of a name with a number in the directory.
 static const wchar_t* number(wchar_t* path, const wchar_t* prefix, int k) {
     swprintf(path, PATH_SIZE, L"%ls\\%ls_%d", dir, prefix, k);
 
@@ -52,7 +52,7 @@ static void flush_and_close(HANDLE h) {
     CloseHandle(h);
 }
 
-// The folder's flush is what makes a new name durable.
+// Flushes the directory, which is what makes a new name permanent.
 static void flush_folder(void) {
     flush_and_close(open_file(dir, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, OPEN_EXISTING,
                               FILE_FLAG_BACKUP_SEMANTICS));

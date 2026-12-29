@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// The requests.
+// Sends the requests.
 
 #include "anyreq.h"
 
@@ -31,7 +31,7 @@ NTSTATUS NTAPI NtFsControlFile(HANDLE, HANDLE, PIO_APC_ROUTINE, PVOID, PIO_STATU
 NTSTATUS NTAPI NtCancelIoFile(HANDLE, PIO_STATUS_BLOCK);
 NTSTATUS NTAPI NtFlushBuffersFile(HANDLE, PIO_STATUS_BLOCK);
 
-// The file systems' control codes that do something; the others are tried with random numbers.
+// Control codes that the filesystems implement. All others are only covered by random numbers.
 static const ULONG fs_codes[] = {
     FSCTL_REQUEST_OPLOCK_LEVEL_1, FSCTL_REQUEST_OPLOCK_LEVEL_2, FSCTL_REQUEST_BATCH_OPLOCK,
     FSCTL_OPLOCK_BREAK_ACKNOWLEDGE, FSCTL_OPBATCH_ACK_CLOSE_PENDING, FSCTL_OPLOCK_BREAK_NOTIFY, FSCTL_LOCK_VOLUME,
@@ -54,7 +54,7 @@ static const ULONG fs_codes[] = {
     0x903d3, // FSCTL_GET_RETRIEVAL_POINTERS_AND_REFCOUNT
 };
 
-// What is asked of volumes and disks.
+// Control codes for volumes and disks.
 static const ULONG io_codes[] = {
     IOCTL_DISK_IS_WRITABLE, IOCTL_DISK_GET_DRIVE_GEOMETRY, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX,
     IOCTL_DISK_GET_LENGTH_INFO, IOCTL_DISK_GET_PARTITION_INFO, IOCTL_DISK_GET_PARTITION_INFO_EX,
@@ -75,12 +75,12 @@ typedef struct {
     worker* w;
     HANDLE h;
     target what;
-    ULONG in, out; // sizes
+    ULONG in, out; // sizes of the buffers
     ULONG code;
     LARGE_INTEGER at, length;
 } request;
 
-// Notes what the thread is about to do, for reports.
+// Records what the thread is about to do, so that it can be reported.
 static void note(const request* r, const char* what) {
     worker* w = r->w;
 
@@ -90,11 +90,11 @@ static void note(const request* r, const char* what) {
 
 static ULONG choose_fs_code(worker* w) {
     switch (below(w, 8)) {
-        case 0: // any at all
+        case 0: // completely random
             return CTL_CODE(below(w, 2) ? FILE_DEVICE_FILE_SYSTEM : FILE_DEVICE_UNKNOWN, below(w, 0x200), below(w, 4),
                             below(w, 4));
         case 1:
-        case 2: // WinBtrfs' own: the methods they have, and others
+        case 2: // WinBtrfs' own codes, with both the correct method and other ones
             return CTL_CODE(FILE_DEVICE_UNKNOWN, 0x829 + below(w, 0x24), below(w, 4),
                             below(w, 4) ? 0 : FILE_READ_ACCESS);
         default:
@@ -109,8 +109,8 @@ static NTSTATUS send_fs_control(request* r) {
     r->code = choose_fs_code(w);
     in = choose_buffer(w, r->in);
 
-    // only requests, no acknowledgements: some of those crash Windows' own FsRtlpAcknowledgeOplockBreakByCacheFlags, on
-    // NTFS, too
+    // Only request oplocks and don't acknowledge any, as some of these crash
+    // FsRtlpAcknowledgeOplockBreakByCacheFlags in Windows. This happens with NTFS as well.
     if (r->code == FSCTL_REQUEST_OPLOCK) {
         w->oplock = (REQUEST_OPLOCK_INPUT_BUFFER){
             .StructureVersion = 1,
@@ -157,7 +157,8 @@ static bool has_name(ULONG class) {
     return class == INFO_RENAME || class == INFO_LINK || class == INFO_RENAME_EX || class == INFO_LINK_EX;
 }
 
-// Makes a FILE_RENAME_INFORMATION or FILE_LINK_INFORMATION that makes sense, but perhaps for its name's length.
+// Fills in a FILE_RENAME_INFORMATION or FILE_LINK_INFORMATION that is valid, except perhaps for the
+// length of the name.
 static uint8_t* make_new_name(worker* w, ULONG* size) {
     FILE_RENAME_INFORMATION* info = (FILE_RENAME_INFORMATION*)w->good;
     ULONG length;
@@ -167,7 +168,7 @@ static uint8_t* make_new_name(worker* w, ULONG* size) {
 
     memset(info, 0, offsetof(FILE_RENAME_INFORMATION, FileName));
 
-    *(ULONG*)info = below(w, 2) ? 1 : below(w, 0x80); // flags, the first of which is "replace"
+    *(ULONG*)info = below(w, 2) ? 1 : below(w, 0x80); // flags, the lowest of which is "replace"
     info->FileNameLength = below(w, 4) ? length : (ULONG)choose_number(w);
     *size = below(w, 8) ? 24 + length : below(w, 24 + length);
 
@@ -222,7 +223,7 @@ static NTSTATUS use_attributes(request* r) {
                          below(w, 2) ? NULL : (ULONG*)w->good, below(w, 2));
 }
 
-// These have no status block, and are never pending.
+// These functions don't have a status block and never return STATUS_PENDING.
 static NTSTATUS use_security(request* r) {
     worker* w = r->w;
     NTSTATUS status;
@@ -235,7 +236,7 @@ static NTSTATUS use_security(request* r) {
     if (below(w, 2) || r->what == THE_FOLDER)
         return NtQuerySecurityObject(r->h, r->code, choose_buffer(w, r->out), r->out, &needed);
 
-    // a real descriptor, with random damage
+    // a real security descriptor with random damage
     status = NtQuerySecurityObject(r->h, 7, w->good, ROOM, &needed);
 
     if (!NT_SUCCESS(status) || needed == 0 || needed > ROOM)
@@ -373,7 +374,7 @@ void send_request(worker* w, HANDLE h, target what) {
         if (WaitForSingleObject(w->event, below(w, 20)) == WAIT_TIMEOUT) {
             IO_STATUS_BLOCK iosb;
 
-            NtCancelIoFile(h, &iosb); // waits until it has ended
+            NtCancelIoFile(h, &iosb); // this waits until the request has ended
             WaitForSingleObject(w->event, INFINITE);
         }
 

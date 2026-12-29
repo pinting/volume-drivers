@@ -15,14 +15,15 @@ import (
 	btrfsfs "volume-drivers.test/internal/targets/fs/btrfs"
 )
 
-// raid is a profile that keeps everything readable while some of its disks fail.
+// raid is a profile with which everything can still be read if some of the disks fail.
 type raid struct {
 	profile string
 	disks   int
-	faulty  int // of the disks, so many may fail at once
+	faulty  int // number of disks that can fail at the same time
 }
 
-// redundant are those profiles; with dup, one of the two copies on the only disk may fail.
+// redundant contains all of these profiles. For dup there's only one disk, but one of the two
+// copies can fail.
 var redundant = []raid{
 	{profile: "dup", disks: 1, faulty: 1},
 	{profile: "raid1", disks: 2, faulty: 1},
@@ -31,12 +32,12 @@ var redundant = []raid{
 	{profile: "raid6", disks: 4, faulty: 2},
 }
 
-// getID makes a short name for an array of the profile: b16dup, b165.
+// getID returns a short name for an array with this profile, e.g. b16dup or b165.
 func (r raid) getID(test string) string {
 	return test + strings.TrimPrefix(r.profile, "raid")
 }
 
-// array is one file system on several disks, each behind a server that can make it fail.
+// array is a filesystem on several disks. Each of them uses an NBD server that can make it fail.
 type array struct {
 	c       *harness.Ctx
 	id      string
@@ -47,11 +48,11 @@ type array struct {
 }
 
 const (
-	arrayDisk = 512 * mib // of each disk's partition
-	partOf    = mib       // where the file system starts on each disk
+	arrayDisk = 512 * mib // size of each disk's partition
+	partOf    = mib       // offset of the filesystem on each disk
 )
 
-// newArray makes an array whose disks are behind servers, plugs them in and mounts it.
+// newArray creates an array using NBD servers, attaches its disks and mounts it.
 func newArray(c *harness.Ctx, id, profile string, disks int) *array {
 	a := createArray(c, id, profile, disks)
 
@@ -67,7 +68,7 @@ func newArray(c *harness.Ctx, id, profile string, disks int) *array {
 	return a
 }
 
-// createArray makes the images of its disks only.
+// createArray only creates the images of the disks.
 func createArray(c *harness.Ctx, id, profile string, disks int) *array {
 	a := &array{c: c, id: id, profile: profile, letter: c.NextLetter()}
 
@@ -104,13 +105,14 @@ fsutil volume dismount {{l}}: | Out-Null
 if ($LASTEXITCODE) { throw "dismounting: $LASTEXITCODE" }
 ` + waitVolumeScript
 
-// remount has the driver read everything from the disks again: the volume is dismounted, and mounted by the next
-// access.
+// remount makes the driver read everything from the disks again. It dismounts the volume, which
+// gets mounted again by the next access.
 func (a *array) remount() {
 	a.c.MustRunPS(renderPS(remountScript, a.letter), 5*time.Minute)
 }
 
-// remountFailed is forget for a volume that has turned read-only, which can't be flushed.
+// remountFailed does the same as remount for a volume that has become read-only, and so can't be
+// flushed.
 func (a *array) remountFailed() {
 	a.c.RunPS(renderPS(`fsutil volume dismount {{l}}:`, a.letter), 2*time.Minute)
 	waitVolume(a.c, a.letter)
@@ -122,7 +124,7 @@ fsutil volume dismount {{l}}: | Out-Null
 mountvol {{l}}: /D`, a.letter), 5*time.Minute)
 }
 
-// removeDisk unplugs one of the disks for good and deletes its image.
+// removeDisk permanently unplugs one of the disks and deletes its image.
 func (a *array) removeDisk(i int) {
 	a.c.Detach(a.getDiskID(i))
 
@@ -141,8 +143,8 @@ func (a *array) finish() {
 	}
 }
 
-// copyMedium copies the file system that a disk itself holds, whatever Windows has in its memory. The caller deletes
-// it.
+// copyMedium copies the filesystem as it is on the disk itself, without what Windows still has in
+// memory. The caller has to delete the copy.
 func (a *array) copyMedium(i int) string {
 	disk, fs := a.c.Path(a.id+"_medium.img"), a.c.Path(fmt.Sprintf("%s_fs%d.img", a.id, i))
 
@@ -167,8 +169,9 @@ func (a *array) readChunks() []btrfsfs.Chunk {
 	return readChunks(a.c, devices...)
 }
 
-// findCopies returns, for a file system on one disk with one or two copies of everything, where on the disk the first
-// ones and the second ones are: those of the chunks whose type (METADATA|DUP, say) contains kind.
+// findCopies returns where the first and the second copies are on the disk, for a filesystem on one
+// disk with one or two copies of everything. It only includes chunks whose type (e.g. METADATA|DUP)
+// contains kind.
 func (a *array) findCopies(kind string) [2][]nbdcache.Range {
 	var sides [2][]nbdcache.Range
 
@@ -190,15 +193,18 @@ func (a *array) findCopies(kind string) [2][]nbdcache.Range {
 	return sides
 }
 
-// failDisks has as many disks as may fail at once refuse all reads, the first of them disk i.
+// failDisks makes all reads fail on as many disks as are allowed to at the same time, starting with
+// disk i.
 func (a *array) failDisks(i, faulty int) {
 	for k := range faulty {
 		a.disks[(i+k)%len(a.disks)].FailReads(listUnreadable()...)
 	}
 }
 
-// listUnreadable is what an unreadable disk can't read: all but its first MiB, with the superblock, and that one's
-// copy, with no more than the 64 KiB that Btrfs keeps free there: a file's data in a wider gap could be read.
+// listUnreadable returns the ranges that fail on an unreadable disk. This is everything except for
+// the first MiB, which contains the superblock, and the copy of the superblock. For the latter it
+// leaves only the 64 KiB that Btrfs keeps free there, as otherwise parts of files could still be
+// read.
 func listUnreadable() []nbdcache.Range {
 	return []nbdcache.Range{
 		{Start: partOf + mib, End: partOf + superblock2},
@@ -206,7 +212,7 @@ func listUnreadable() []nbdcache.Range {
 	}
 }
 
-// repairDisks has all disks read again.
+// repairDisks makes reads work again on all disks.
 func (a *array) repairDisks() {
 	for _, d := range a.disks {
 		d.FailReads()
@@ -223,7 +229,7 @@ func (a *array) countFailedReads() int {
 	return count
 }
 
-// createNoCOW makes a folder for files without copy on write and without checksums.
+// createNoCOW creates a directory for files without copy on write and checksums.
 func (a *array) createNoCOW(name string) {
 	script := renderPS(`New-Item -ItemType Directory '{{l}}:\{{name}}' | Out-Null`, a.letter, "name", name)
 

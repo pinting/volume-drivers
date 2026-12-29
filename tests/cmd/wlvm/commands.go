@@ -19,12 +19,14 @@ import (
 	"volume-drivers.test/internal/runtime/vm"
 )
 
-// command is one of wlvm's.
+// command is a command of wlvm.
 type command struct {
-	min     int
-	max     int    // arguments (-1: any number)
-	needs   string // what they are
-	connect bool   // it talks to the VM that runs; the others start, end or make one, or need none
+	min   int
+	max   int    // number of arguments, or -1 for any
+	needs string // description of the arguments
+	// Whether it needs a connection to the running VM. The other commands start, stop or create one,
+	// or don't need one.
+	connect bool
 	run     func(m *vm.Machine, args []string) error
 }
 
@@ -54,7 +56,7 @@ func listCommands(root string) map[string]command {
 	}
 }
 
-// parseFlags reads a command's own flags, after which there must be n arguments.
+// parseFlags parses the flags of a command, which have to be followed by n arguments.
 func parseFlags(flags *flag.FlagSet, args []string, n int) error {
 	if err := flags.Parse(args); err != nil {
 		return usageError(err.Error())

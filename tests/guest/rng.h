@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// The generator (xorshift64*) of what blktest and fsx write. The host recomputes that: it must stay as Rng in
-// tests/internal/common/pattern is.
+// The random number generator (xorshift64*) for what blktest and fsx write. The host does the same
+// calculation, so this has to be kept in sync with Rng in tests/internal/common/pattern.
 
 #pragma once
 

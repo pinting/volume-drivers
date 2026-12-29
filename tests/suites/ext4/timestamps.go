@@ -24,7 +24,8 @@ func testTimestamps(c *harness.Ctx) {
 	large.runTool("TIMES_OK", `times {{l}}:\`, 5*time.Minute)
 	large.finish(large.readTree())
 
-	// 128-byte inodes have 32-bit signed seconds (1901..2038) and no crtime/nsec.
+	// Inodes with 128 bytes have 32-bit signed seconds (1901 to 2038), and no creation time or
+	// nanoseconds.
 	small := attachDisk(c, "e10_128", "E10 128-byte inodes", makePartition(c, "e10_128", "", 64, "-I", "128"), harness.DiskOpts{})
 
 	small.mustRunPS(`

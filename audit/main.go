@@ -162,8 +162,8 @@ func loadDefaultProjects(exceptions []ExceptionRule) (targets, refs []*Project, 
 		if spec.IsTarget {
 			targets = append(targets, p)
 		}
-		// Every configured project is also available as a reference so targets
-		// are cross-checked against each other in stronger -> weaker directions.
+		// Also use all targets as references, so that they're compared with each other in the directions
+		// where copying isn't allowed.
 		refs = append(refs, p)
 	}
 	return targets, refs, nil

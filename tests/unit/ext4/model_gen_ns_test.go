@@ -13,8 +13,8 @@ import (
 	"testing"
 )
 
-// tryOp records an operation whose outcome depends on remaining space and is settled
-// from e4walk's output.
+// tryOp is an operation whose result depends on the remaining space, and is only known from
+// e4walk's output.
 type tryOp struct {
 	line  int
 	apply func(ok bool)
@@ -36,8 +36,8 @@ func (m *model) pickFolder(base string) (string, *node) {
 	return p, d
 }
 
-// generate appends one random operation to the script, updating the model when its outcome is
-// certain (try lines are settled in settle).
+// generate appends a random operation to the script. If the result is certain it also updates the
+// model. Otherwise it's a try line, which gets applied by settleTries.
 func (m *model) generate(script *[]string, tries *[]tryOp, base string) {
 	add := func(entry string) {
 		*script = append(*script, entry)
@@ -77,7 +77,7 @@ func (m *model) generate(script *[]string, tries *[]tryOp, base string) {
 		m.addRelease(add)
 	case k < 97:
 		add("commit")
-	default: // errors the model knows
+	default: // errors that the model can predict
 		m.addExpectedError(add, base)
 	}
 }
@@ -113,7 +113,8 @@ func (m *model) addRelease(add func(string)) {
 	m.release(path)
 }
 
-// addSymlink makes a symlink, or (viaFile, as Windows' mklink) an empty file that becomes one.
+// addSymlink creates a symlink. If viaFile is set it first creates an empty file and then converts
+// it, as Windows' mklink does.
 func (m *model) addSymlink(add func(string), base string, viaFile bool) {
 	path, folder := m.pickFolder(base)
 	name := m.findName(folder)
@@ -183,7 +184,7 @@ func (m *model) addLink(add func(string), base string) {
 		add(fmt.Sprintf("link %s %s replace", source, joinPath(path, victim)))
 
 		if folder.children[victim] == n {
-			return // two names of one inode: nothing happens
+			return // if these are two names of the same inode nothing happens
 		}
 
 		m.dropName(folder.children[victim])
@@ -195,7 +196,7 @@ func (m *model) addLink(add func(string), base string) {
 	n.names++
 }
 
-// pickVictim picks a name in d that n may replace ("": there's none).
+// pickVictim returns a name in d that can be replaced by n, or "" if there isn't one.
 func (m *model) pickVictim(d, n *node) string {
 	var cands []string
 
@@ -216,7 +217,7 @@ func (m *model) pickVictim(d, n *node) string {
 	return cands[m.random.Intn(len(cands))]
 }
 
-// dropName takes one name from n.
+// dropName removes one of the names of n.
 func (m *model) dropName(n *node) {
 	n.names--
 
@@ -284,7 +285,7 @@ func (m *model) addRename(add func(string), base string) {
 	add(fmt.Sprintf("rename %s %s", src, joinPath(p, name)))
 
 	if victim != nil && victim == sn {
-		return // two names of one inode: nothing happens
+		return // if these are two names of the same inode nothing happens
 	}
 
 	delete(sdir.children, sname)
@@ -321,7 +322,7 @@ func (m *model) addExpectedError(add func(string), base string) {
 	}
 }
 
-// countLines gives the last line of each entry of a script, both counted from 1.
+// countLines returns the number of the last line of each entry in a script. Both start at 1.
 func countLines(sc []string) []int {
 	lineOf := []int{0}
 
@@ -332,7 +333,7 @@ func countLines(sc []string) []int {
 	return lineOf
 }
 
-// settleTries applies try outcomes from a run's output to the model.
+// settleTries applies the results of try lines in the output to the model.
 func settleTries(t *testing.T, sc []string, tries []tryOp, out string) {
 	t.Helper()
 

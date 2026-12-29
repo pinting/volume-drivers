@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Epochs of random writes and TRIMs.
+// The run command, which does random writes and TRIMs in epochs.
 
 #include "blktest.h"
 
@@ -10,7 +10,7 @@ typedef struct {
     uint32_t max_sectors;
     uint8_t* written;
     uint8_t* read;
-    HANDLE event; // of its I/O
+    HANDLE event; // for its I/O
     HANDLE start;
     HANDLE done;
 } worker;
@@ -30,7 +30,7 @@ static void write_extent(worker* w, const extent* e) {
         InterlockedAdd64(&bytes_written, size);
 }
 
-// Reads back an extent that this epoch doesn't touch, and checks it against the model.
+// Reads an extent that isn't used by this epoch, and compares it with the model.
 static void check_extent(worker* w, rng_t* random) {
     extent e = choose_extent(random, w->max_sectors);
     DWORD size = e.count * device.sector_size;
@@ -49,7 +49,7 @@ static DWORD WINAPI run_worker(void* p) {
     worker* w = p;
     rng_t random;
 
-    rng_init(&random, seed, 1000000 + (uint64_t)w->number); // (no epoch has that stream)
+    rng_init(&random, seed, 1000000 + (uint64_t)w->number); // use a stream that's different from those of the epochs
 
     for (;;) {
         LONG i;
@@ -115,7 +115,8 @@ static void trim_extents(void) {
     for (LONG i = 0; i < plan.trim_count; i++) {
         const extent* e = &plan.trims[i];
 
-        // It may be refused (discards not allowed): the content is undefined either way, and no zeros are needed.
+        // This can fail if discards aren't allowed. Either way the contents are undefined, so we
+        // don't ask for zeroes.
         trim_range(device.handle, e->start * device.sector_size, (uint64_t)e->count * device.sector_size,
                    DEVICE_DSM_FLAG_TRIM_BYPASS_RZAT);
 
@@ -123,7 +124,7 @@ static void trim_extents(void) {
     }
 }
 
-// Returns whether all went well.
+// Returns whether there were no errors.
 static bool run_epoch(worker* workers, const run_options* options) {
     HANDLE done[MAXIMUM_WAIT_OBJECTS];
     LONG before = get_failures();
@@ -139,7 +140,7 @@ static bool run_epoch(worker* workers, const run_options* options) {
 
     WaitForMultipleObjects(options->threads, done, TRUE, INFINITE);
 
-    // the model moves on only after every write of the epoch has completed
+    // only update the model once all writes of the epoch have completed
     for (LONG i = 0; i < plan.write_count; i++)
         set_generation(&plan.writes[i], epoch);
 
@@ -166,7 +167,7 @@ static void run_epochs(const run_options* options) {
         threads[i] = start_worker(&workers[i], i, options->max_sectors);
 
     for (epoch = 1; epoch <= options->epochs; epoch++) {
-        // an epoch with any error is never acknowledged, and nothing after it is attempted
+        // if there was an error, don't acknowledge the epoch and stop
         if (!run_epoch(workers, options)) {
             report("EPOCH %u FAILED: stopping\n", epoch);
 

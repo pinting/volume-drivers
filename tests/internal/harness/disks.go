@@ -13,10 +13,10 @@ import (
 	"volume-drivers.test/internal/runtime/vm"
 )
 
-// DiskOpts re-exports VM disk attachment options.
+// DiskOpts contains the options for attaching a disk to the VM.
 type DiskOpts = vm.DiskOpts
 
-// Attach hot-plugs img into the VM as test disk id and returns its Windows disk number.
+// Attach hot-plugs img into the VM as test disk id, and returns its disk number in Windows.
 func (c *Ctx) Attach(id, img string, o DiskOpts) int {
 	o.Serial = vm.GetSerial(id)
 
@@ -25,10 +25,11 @@ func (c *Ctx) Attach(id, img string, o DiskOpts) int {
 	diskNum, err := c.Guest.WaitDisk(o.Serial, time.Minute)
 
 	c.Must(err, "attaching %s", id)
-	// Windows remembers the Offline state for reused PCIe hotplug NVMe ports and USB serials.
+	// If a PCIe port or USB serial number has been used before, Windows remembers whether the disk was
+	// offline.
 	c.RunPS(fmt.Sprintf("Set-Disk -Number %d -IsOffline $false -ErrorAction SilentlyContinue", diskNum), time.Minute)
 
-	if o.Cache != nil && !o.NVMe { // (Windows has the cache of an NVMe disk on, unless it's told otherwise)
+	if o.Cache != nil && !o.NVMe { // Windows enables the cache of NVMe disks by default
 		c.Must(c.Guest.EnableWriteCache(o.Serial), "enabling write cache on %s", id)
 
 		diskNum, err = c.Guest.WaitDisk(o.Serial, time.Minute)
@@ -39,7 +40,7 @@ func (c *Ctx) Attach(id, img string, o DiskOpts) int {
 	return diskNum
 }
 
-// Detach unplugs test disk id from the VM.
+// Detach unplugs a test disk from the VM.
 func (c *Ctx) Detach(id string) {
 	c.Must(c.VM.Detach(id), "detaching %s", id)
 }
@@ -49,7 +50,8 @@ func (c *Ctx) DetachAll() {
 	c.Must(c.VM.DetachAll(), "detaching test disks")
 }
 
-// DiskNumber waits for test disk id (e.g. after a reboot) and returns its Windows disk number.
+// DiskNumber waits for a test disk to appear, for instance after a reboot, and returns its disk
+// number in Windows.
 func (c *Ctx) DiskNumber(id string) int {
 	n, err := c.Guest.WaitDisk(vm.GetSerial(id), time.Minute)
 
@@ -58,7 +60,7 @@ func (c *Ctx) DiskNumber(id string) int {
 	return n
 }
 
-// CacheDisk starts an in-process NBD volatile write cache in front of img.
+// CacheDisk starts an NBD server in this process that provides a volatile write cache for img.
 func (c *Ctx) CacheDisk(id, img string, atom int) *nbdcache.Server {
 	s, err := nbdcache.Start(img, c.Path("nbd_"+id+".sock"), atom)
 
@@ -69,14 +71,14 @@ func (c *Ctx) CacheDisk(id, img string, atom int) *nbdcache.Server {
 	return s
 }
 
-// Eject asks for the safe removal of a test disk, as the tray icon does; returns ejector.exe's
-// output: EJECT_OK, or EJECT_VETOED and by whom.
+// Eject safely removes a test disk, like the icon in the notification area. It returns the output
+// of ejector.exe, i.e. EJECT_OK, or EJECT_VETOED and what refused it.
 func (c *Ctx) Eject(id string) string {
 	return c.RunPS(c.Tool("ejector.exe")+" "+vm.GetSerial(id), 0).Stdout
 }
 
-// EjectIdle safely removes a disk that nothing uses. Explorer, Defender or the indexer may look at
-// a new volume just then and veto it: a user tries again, as this does.
+// EjectIdle safely removes a disk that nobody is using. Explorer, Defender or the indexer might be
+// looking at a new volume at that moment and refuse, so this tries again like a user would.
 func (c *Ctx) EjectIdle(id string) {
 	var out string
 	ok := wait.Until(20*time.Second, time.Second, func() bool {

@@ -28,13 +28,14 @@ func init() {
 	})
 }
 
-// databaseProgram commits transactions to a database, and writes down (on the system disk) how many.
+// databaseProgram is a program that commits transactions to a database, and records on the system
+// disk how many there have been.
 type databaseProgram struct {
 	c        *harness.Ctx
-	mode     string // of SQLite's journal
+	mode     string // journal mode of SQLite
 	database string
 	pid      int
-	log      string // its files in the guest
+	log      string // path in the guest, as for the other files
 	output   string
 }
 
@@ -54,7 +55,7 @@ func startDatabase(c *harness.Ctx, v *harness.Volume, mode string) *databaseProg
 	return p
 }
 
-// readCommitted returns how many transactions the program was told are committed.
+// readCommitted returns how many transactions have been committed according to SQLite.
 func (p *databaseProgram) readCommitted() int {
 	count, _ := strconv.Atoi(strings.TrimSpace(p.c.ReadText(p.log)))
 
@@ -68,10 +69,12 @@ func (p *databaseProgram) stop() {
 	p.c.Guest.Kill(p.pid)
 }
 
-// check returns what is wrong with the database, which has to hold a number of transactions at least.
+// check returns what's wrong with the database, which has to contain at least this number of
+// transactions.
 func (p *databaseProgram) check(committed int) string {
 	if p.mode == "delete" {
-		// the commit is the journal's deletion, which SQLite doesn't flush on Windows: the last one can be undone
+		// In this mode a transaction is committed by deleting the journal, which SQLite doesn't flush on
+		// Windows. So the last one can be lost.
 		committed--
 	}
 
@@ -87,13 +90,14 @@ func (p *databaseProgram) check(committed int) string {
 	return p.mode + ": " + out
 }
 
-// diskCopy is what a power cut would have left of the disk.
+// diskCopy is the state in which a power cut would have left the disk.
 type diskCopy struct {
 	path      string
-	committed []int // before it, by program
+	committed []int // number of transactions committed before this, for each program
 }
 
-// testDatabaseCut: Windows goes on while the disk is copied as a power cut would have left it, again and again.
+// testDatabaseCut repeatedly copies the disk in the state that a power cut would have left it in,
+// while Windows carries on.
 func testDatabaseCut(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "f40", Size: 256 * MiB, Cached: true})
 	var programs []*databaseProgram
@@ -116,7 +120,7 @@ func testDatabaseCut(c *harness.Ctx) {
 
 	v.Eject()
 
-	v.Cache = nil // from here on the disk is the image file
+	v.Cache = nil // from now on use the image file directly
 	var bad []string
 
 	for i, copied := range copies {
@@ -140,7 +144,7 @@ func copyDisks(c *harness.Ctx, v *harness.Volume, programs []*databaseProgram) [
 	const cuts = 10
 
 	random := rand.New(rand.NewPCG(c.Seed, 40))
-	kept := []float64{0, 0.5, 0.9} // of what is in the disk's cache
+	kept := []float64{0, 0.5, 0.9} // proportion of the disk's cache that gets written
 	copies := make([]diskCopy, cuts)
 
 	for i := range copies {

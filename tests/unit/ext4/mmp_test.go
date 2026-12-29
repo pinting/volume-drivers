@@ -20,17 +20,18 @@ const (
 	mmpFsck  = 0xe24d4d50
 )
 
-// mmpCase is how the multiple-mount protection of a volume looks when it is mounted.
+// mmpCase is the state of a volume's multiple mount protection when it gets mounted.
 type mmpCase struct {
 	name     string
-	sequence uint32 // 0: as the crash left it
-	updated  bool   // another system goes on updating it
+	sequence uint32 // 0 means as left by the crash
+	updated  bool   // another system is still updating it
 	readOnly bool
 }
 
-// TestMMPJournal mounts a volume whose journal is to be recovered, as that of every volume that's mounted elsewhere
-// seems to be. If multiple-mount protection finds another user, nothing may be written; if it finds none, the journal
-// is recovered and the volume left as nobody's.
+// TestMMPJournal mounts a volume with a journal that needs recovery, which is what a volume that's
+// mounted elsewhere looks like. If multiple mount protection finds another user nothing may be
+// written. Otherwise the journal has to be recovered, and the volume has to be marked as unused at
+// the end.
 func TestMMPJournal(t *testing.T) {
 	t.Parallel()
 
@@ -124,7 +125,8 @@ func (tc mmpCase) check(t *testing.T, walker string, before []byte, at int64) {
 	checkImage(t, img, "the mount")
 }
 
-// updateMMP does what another system that has the volume mounted does, until the function that it returns is called.
+// updateMMP simulates another system that has the volume mounted, until the function that it
+// returns is called.
 func updateMMP(t *testing.T, img string, at int64) func() {
 	t.Helper()
 

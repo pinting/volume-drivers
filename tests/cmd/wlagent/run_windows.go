@@ -14,11 +14,11 @@ import (
 	"volume-drivers.test/internal/runtime/agent"
 )
 
-// endLimit is how long the processes of a command that was ended may take to go away.
+// endLimit is how long to wait for the processes of a command that has been killed.
 const endLimit = 30 * time.Second
 
-// frameWriter sends the frames of a reply. Nothing is written any more once it is closed: a program that can't be
-// ended may still have output when its request is long over.
+// frameWriter sends the frames of a reply. After it's closed nothing gets written, as a program
+// that can't be killed might still produce output long after the request has ended.
 type frameWriter struct {
 	w http.ResponseWriter
 
@@ -61,7 +61,7 @@ func (f *frameWriter) sendAlive(ctx context.Context) {
 	}
 }
 
-// sendOutput sends what comes from a pipe until its other end is closed.
+// sendOutput sends everything read from a pipe until the other end is closed.
 func (f *frameWriter) sendOutput(kind byte, pipe *os.File) {
 	buffer := make([]byte, 64<<10)
 
@@ -95,7 +95,7 @@ func (s *server) run(w http.ResponseWriter, req *http.Request) {
 
 	defer cancel()
 
-	// (from here on, and while the process is being started, the host hears from us)
+	// let the host know that we're alive, starting now as creating the process can take some time
 	go frames.sendAlive(ctx)
 
 	exit, _ := json.Marshal(s.runCommand(ctx, r, frames))
@@ -123,7 +123,7 @@ func (s *server) runCommand(ctx context.Context, r agent.Run, frames *frameWrite
 
 	exit := p.waitForExit(ctx, r.Timeout)
 
-	p.kill() // what it left behind, which also closes the pipes
+	p.kill() // kill any children left behind, which also closes the pipes
 
 	done := make(chan struct{})
 
@@ -141,7 +141,8 @@ func (s *server) runCommand(ctx context.Context, r agent.Run, frames *frameWrite
 	return exit
 }
 
-// waitForExit waits until the process has ended, its time is over or the host has hung up.
+// waitForExit waits until the process has ended, there's a timeout, or the host has closed the
+// connection.
 func (p *process) waitForExit(ctx context.Context, timeout time.Duration) agent.Exit {
 	deadline := time.Now().Add(timeout)
 

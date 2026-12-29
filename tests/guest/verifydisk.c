@@ -1,21 +1,22 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// A filter driver for the test VM only (test F20). Started, it attaches itself to the disk its service key's "Device"
-// value names. Told to, it has the disk want its medium verified, as Windows' disk driver does when a removable disk
-// lets a request time out (seen with event 153 and SRB_STATUS_TIMEOUT).
+// A filter driver which is only for the test VM (test F20). When started, it attaches itself to the
+// disk specified by the value "Device" in its service key. It can then make the disk ask for its
+// medium to be verified, as Windows' disk driver does if a request to a removable disk times out
+// (event 153 with SRB_STATUS_TIMEOUT).
 //
-//   opening \\.\wlverify\same    the disk driver's flag for it is set (until somebody clears it, it answers requests
-//                                that don't override it with STATUS_VERIFY_REQUIRED), and the next two flushes get
-//                                that too
-//   opening \\.\wlverify\other   all requests get it from now on, and reads that override it find zeros: another
-//                                medium is in the drive (no write gets to the disk any more: as after a power cut)
+//     opening \\.\wlverify\same    sets the disk driver's flag for this. Until somebody clears it, requests fail with
+//                                  STATUS_VERIFY_REQUIRED unless they override it. The next two flushes also fail like this.
+//     opening \\.\wlverify\other   makes all further requests fail like this, and reads that override it return zeroes, as if
+//                                  there were a different medium in the drive. No more writes reach the disk, as after a power
+//                                  cut.
 
 #include <ntddk.h>
 #include <stdbool.h>
 
 typedef struct {
-    PDEVICE_OBJECT lower; // NULL: the control device
+    PDEVICE_OBJECT lower; // NULL for the control device
     PDEVICE_OBJECT disk;
 } extension;
 
@@ -96,7 +97,7 @@ static bool wants_verification(UCHAR major) {
     return major == IRP_MJ_FLUSH_BUFFERS && flushes_to_refuse > 0 && InterlockedDecrement(&flushes_to_refuse) >= 0;
 }
 
-// Answers a read, write or flush if the disk isn't to see it. Returns whether it did.
+// Completes a read, write or flush if the disk isn't supposed to see it. Returns whether it did.
 static bool answer(PDEVICE_OBJECT disk, PIRP irp, PIO_STACK_LOCATION location, NTSTATUS* status) {
     UCHAR major = location->MajorFunction;
     bool overrides = major != IRP_MJ_FLUSH_BUFFERS && (location->Flags & SL_OVERRIDE_VERIFY_VOLUME);
@@ -107,7 +108,7 @@ static bool answer(PDEVICE_OBJECT disk, PIRP irp, PIO_STACK_LOCATION location, N
         return true;
     }
 
-    // (written to the other medium)
+    // pretend that it was written to the other medium
     if (other_medium && major == IRP_MJ_WRITE && overrides) {
         *status = complete(irp, STATUS_SUCCESS, location->Parameters.Write.Length);
 
@@ -181,7 +182,7 @@ static void detach_filter(void) {
 
     IoDetachDevice(((extension*)device->DeviceExtension)->lower);
 
-    // for the requests on their way through
+    // wait for requests that are still going through us
     KeDelayExecutionThread(KernelMode, FALSE, &second);
     IoDeleteDevice(device);
 }

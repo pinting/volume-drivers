@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Extended attributes, ACLs and streams, as btrfs receive and Windows make them (test B26).
+// Extended attributes, ACLs and streams, both as created by btrfs receive and by Windows (test
+// B26).
 
 #include "btrtest.h"
 
-// Whether what path belongs to has the xattr, with that value.
+// Whether the file or directory has this xattr with the given value.
 static bool has_xattr(const wchar_t* path, const char* name, const char* value) {
     static char buf[1 << 16];
     btrfs_set_xattr* x = (btrfs_set_xattr*)buf;
@@ -32,7 +33,7 @@ static HANDLE open_stream(const wchar_t* path) {
     return h;
 }
 
-// The files whose streams and data change places.
+// Names of the files for which we swap streams and data.
 static wchar_t to_data[24], to_data_first[32], to_data_second[32];
 static wchar_t to_stream[24], to_stream_first[32], to_stream_second[32];
 static wchar_t gone[24], gone_first[32];
@@ -48,7 +49,7 @@ static void name_files(wchar_t letter) {
     swprintf(gone_first, 32, L"%ls:first", gone);
 }
 
-// btrfs check takes a longer name for damage, as Linux knows none of more than 255 bytes.
+// btrfs check reports longer names as damage, as Linux only supports up to 255 bytes.
 static void check_length_of_names(HANDLE h) {
     char name[257] = "trusted.";
     NTSTATUS status;
@@ -121,8 +122,8 @@ static void check_places(void) {
     expect(GetFileAttributesW(gone) == INVALID_FILE_ATTRIBUTES, "the deleted file", 0);
 }
 
-// The streams of a file with several names belong to all of them: they stay when the name is deleted by which they were
-// opened first, also if someone has them open by it.
+// If a file has several names, its streams belong to all of them. They have to remain if the name
+// with which they were first opened gets deleted, even if somebody has them open with that name.
 static void check_streams_of_links(wchar_t letter, bool open) {
     wchar_t first[24], second[24], stream_of_first[32], stream_of_second[32];
     HANDLE h = INVALID_HANDLE_VALUE;
@@ -155,8 +156,8 @@ static void check_streams_of_links(wchar_t letter, bool open) {
         CloseHandle(h);
 }
 
-// A stream that becomes the file's data, and data that become a stream. What else the file has stays: its name, its
-// other streams, its attributes.
+// Turns a stream into the file's data, and the data into a stream. The rest of the file mustn't
+// change, i.e. its name, other streams and attributes.
 int run_streams(int argc, wchar_t** argv) {
     name_files(argv[0][0]);
     change_places(argv[0]);
@@ -172,7 +173,7 @@ int run_streams(int argc, wchar_t** argv) {
     return 0;
 }
 
-// The same after the volume has been mounted again.
+// Checks the same after the volume has been mounted again.
 int run_streamsagain(int argc, wchar_t** argv) {
     name_files(argv[0][0]);
     check_places();

@@ -11,7 +11,8 @@ import (
 	"hash/crc32"
 )
 
-// The commands and attributes of a stream, version 1 (btrfs-progs' kernel-shared/send.h names them alike).
+// Commands and attributes in version 1 of the stream format, using the same names as
+// kernel-shared/send.h in btrfs-progs.
 const (
 	cmdSubvol = iota + 1
 	cmdSnapshot
@@ -64,19 +65,19 @@ const (
 
 const (
 	streamMagic = "btrfs-stream\x00\x01\x00\x00\x00"
-	maxCommand  = 64 << 10 // the buffer of btrfs receive
+	maxCommand  = 64 << 10 // size of the buffer in btrfs receive
 	cloneBlock  = 4096
-	modeUnset   = 1 << 16 // what the receiver makes has no mode before it's sent one
+	modeUnset   = 1 << 16 // new files don't have a mode until one has been sent
 )
 
 var castagnoli = crc32.MakeTable(crc32.Castagnoli)
 
-// crc32c is Btrfs' way: from 0, and not inverted.
+// crc32c is the variant used by Btrfs, which starts at 0 and doesn't invert the result.
 func crc32c(p []byte) uint32 {
 	return ^crc32.Update(^uint32(0), castagnoli, p)
 }
 
-// Commands is how many commands of each kind a stream had.
+// Commands contains the number of commands of each type in a stream.
 type Commands map[string]int
 
 var commandNames = [...]string{
@@ -103,14 +104,15 @@ var commandNames = [...]string{
 	cmdEnd:         "end",
 }
 
-// command is one of a stream, with its attributes.
+// command is a command in a stream with its attributes.
 type command struct {
 	id    int
 	attrs map[int][]byte
-	err   error // the first attribute missing or of the wrong size
+	err   error // set to the first attribute that's missing or has the wrong size
 }
 
-// parseCommand reads the command at the start of a stream, and returns what follows it.
+// parseCommand parses the command at the start of a stream, and also returns the rest of the
+// stream.
 func parseCommand(stream []byte) (*command, []byte, error) {
 	if len(stream) < 10 {
 		return nil, nil, errors.New("the stream ends without an end command")
@@ -129,7 +131,7 @@ func parseCommand(stream []byte) (*command, []byte, error) {
 
 	whole := bytes.Clone(stream[:size])
 
-	clear(whole[6:10]) // the checksum's own place
+	clear(whole[6:10]) // the field for the checksum itself
 
 	if sum := le.Uint32(stream[6:]); sum != crc32c(whole) {
 		return nil, nil, fmt.Errorf("checksum %08x, should be %08x", sum, crc32c(whole))
@@ -193,7 +195,7 @@ func (c *command) getNumber(id int) uint64 {
 	return le.Uint64(c.getSized(id, 8))
 }
 
-// getSource returns the key of the subvolume that a clone or a snapshot is from.
+// getSource returns the key of the subvolume that's the source of a clone or snapshot.
 func (c *command) getSource() string {
 	source := Subvolume{
 		UUID:     hex.EncodeToString(c.getSized(attrCloneUUID, 16)),

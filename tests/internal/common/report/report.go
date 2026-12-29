@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Package report writes the suite's progress log: one timestamped line per event.
+// Package report writes the log of a test run, with one timestamped line per event.
 package report
 
 import (
@@ -21,7 +21,7 @@ func Logf(format string, args ...any) {
 	fmt.Fprintf(os.Stdout, "%s %s\n", time.Now().Format("15:04:05"), fmt.Sprintf(format, args...))
 }
 
-// Tail returns at most the last n bytes of s (for error messages that quote long output).
+// Tail returns up to the last n bytes of s, for quoting long output in error messages.
 func Tail(s string, n int) string {
 	if len(s) <= n {
 		return s
@@ -30,7 +30,7 @@ func Tail(s string, n int) string {
 	return s[len(s)-n:]
 }
 
-// Head returns at most the first n bytes of s.
+// Head returns up to the first n bytes of s.
 func Head(s string, n int) string {
 	if len(s) <= n {
 		return s

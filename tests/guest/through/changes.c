@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// The changes, each with a look at whether it is there.
+// The changes, and how to check whether each has been done.
 
 #include "through.h"
 
@@ -68,7 +68,7 @@ static state look_overwrite(void) {
     return look_changed(L"overwrite", holds(L"overwrite", L"overwrite", 0, OLD_SIZE, 4000, 104000));
 }
 
-// Nothing but the data changes, so no commit of the metadata brings it to the disk by chance.
+// Only changes the data, so that it can't accidentally reach the disk as part of a metadata commit.
 static void make_in_place(void) {
     HANDLE h = open_file(L"in_place", GENERIC_WRITE, OPEN_EXISTING, FILE_FLAG_WRITE_THROUGH | FILE_FLAG_NO_BUFFERING);
 

@@ -28,8 +28,9 @@ func init() {
 	})
 }
 
-// testCardSwap swaps cards once with somebody who looks at the volume at once, which has the driver check the medium;
-// once with nobody who does before the commit that is due within 30 s.
+// testCardSwap swaps cards twice. The first time the volume is accessed immediately afterwards,
+// which makes the driver check the medium. The second time nobody accesses it before the next
+// commit, which happens within 30 s.
 func testCardSwap(c *harness.Ctx) {
 	checkSameCard(c)
 	checkSwap(c, "looked at at once", 0)
@@ -77,8 +78,8 @@ func checkSwap(c *harness.Ctx, what string, quiet time.Duration) {
 	checkCard(c, second, 1, what)
 }
 
-// swapCard puts another card in, with a handle that stays open over the swap, and data and metadata nobody flushed. It
-// returns what Windows lists then.
+// swapCard replaces the card while there's an open handle, along with data and metadata that hasn't
+// been flushed. It returns the directory listing in Windows after this.
 func swapCard(c *harness.Ctx, v *harness.Volume, second string, quiet time.Duration) string {
 	holder := c.HoldFile(v.Path("big.bin"))
 
@@ -102,13 +103,14 @@ mkdir {{l}}:\late | Out-Null`, v.Letter), time.Minute)
 	return list
 }
 
-// unplugCard dismounts the volume first. (Removable media can't be taken offline, as Unmount does.)
+// unplugCard dismounts the volume first. Unmount can't be used for this, as removable media can't
+// be taken offline.
 func unplugCard(c *harness.Ctx, v *harness.Volume) {
 	c.RunPS(renderPS(`fsutil volume dismount {{l}}: 2>&1 | Out-String`, v.Letter), time.Minute)
 	v.Unplug()
 }
 
-// checkCard: a card has its own files only.
+// checkCard checks that a card only has its own files.
 func checkCard(c *harness.Ctx, disk *enc.PreparedDisk, number int, what string) {
 	what = fmt.Sprintf("B12, %s: card %d", what, number)
 	img := c.Path(fmt.Sprintf("B12_%d_fs.img", number))
@@ -125,8 +127,9 @@ func checkCard(c *harness.Ctx, disk *enc.PreparedDisk, number int, what string) 
 	c.DoneWith(disk.Image)
 }
 
-// checkSameCard has the disk want its medium verified under writes, as Windows' disk driver does after a request to a
-// USB stick timed out, or after a sleep: the volume stays writable, and loses nothing.
+// checkSameCard makes the disk report that its medium has to be verified while files are being
+// written. Windows' disk driver does this if a request to a USB stick has timed out, or after
+// sleep. The volume has to stay writable and mustn't lose anything.
 func checkSameCard(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{
 		ID:        "b12s",
@@ -160,7 +163,7 @@ func checkVerifiedCard(c *harness.Ctx, v *harness.Volume) {
 
 	for i := range 12 {
 		fs.RequestVerify(c, "same")
-		// (some of them meet a commit)
+		// some of these happen during a commit
 		c.RunPS(renderPS(`try { {{flush}} } catch { }`, v.Letter), time.Minute)
 		time.Sleep(time.Second)
 		c.Expect(c.Guest.Alive(writer), "B12: fsx stopped (medium check %d): %s", i, fs.FindVerdict(c.ReadText(out)))

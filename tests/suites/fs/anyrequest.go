@@ -16,7 +16,8 @@ func init() {
 	harness.Register(harness.Test{
 		ID:   "F45",
 		Name: "any-request",
-		// (without them the disk is anyone's: exFAT lets any user dismount the volume under the others all the time)
+		// without ACLs any user can do anything to the disk, and on exFAT they would keep dismounting the
+		// volume
 		Needs:     hasACLs,
 		NeedsWhat: "permissions",
 		Run:       testAnyRequest,
@@ -25,8 +26,8 @@ func init() {
 	})
 }
 
-// lockAndDismount tries to lock and to dismount a volume through every handle that a user gets, and to read its blocks,
-// and prints the errors.
+// lockAndDismount tries to lock and dismount a volume and to read its blocks using every type of
+// handle that a user can get, and prints the errors.
 const lockAndDismount = `
 Add-Type -Namespace W -Name K -MemberDefinition '
 [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string name, uint access, int share, IntPtr sa, int disposition, int flags, IntPtr template);
@@ -54,7 +55,8 @@ foreach ($name in '\\.\{{l}}:', '{{l}}:\any', '{{l}}:\any\locked') {
     }
 }`
 
-// prepareFolders makes a folder where users may do anything, and one with files that they may only read.
+// prepareFolders creates a directory where users are allowed to do anything, and one with files
+// that they're only allowed to read.
 const prepareFolders = `
 New-Item -ItemType Directory '{{l}}:\any', '{{l}}:\kept' | Out-Null
 $r = New-Object Random 45
@@ -63,8 +65,9 @@ icacls '{{l}}:\any' /grant 'Users:(OI)(CI)F' | Out-Null
 icacls '{{l}}:\kept' /inheritance:r /grant 'Administrators:(OI)(CI)F' 'SYSTEM:(OI)(CI)F' 'Users:(OI)(CI)RX' | Out-Null
 `
 
-// deleteUsers deletes what the user made (in the root, too, by a rename to half a name), and prints what is left. It
-// may have any owner, permissions and reparse points by now, and on Btrfs names that only an ID opens.
+// deleteUsers deletes what the user has created, and prints what's left. This can also be in the
+// root, because of renames to half of a name. By now these files can have any owner, permissions
+// and reparse points, and on Btrfs also names that can only be opened by ID.
 const deleteUsers = `
 foreach ($i in Get-ChildItem -Force '{{l}}:\' | Where-Object Name -notin 'kept', 'System Volume Information', '$RECYCLE.BIN') {
     takeown /f $i.FullName /r /d y 2>&1 | Out-Null
@@ -80,7 +83,8 @@ foreach ($i in Get-ChildItem -Force '{{l}}:\' | Where-Object Name -notin 'kept',
 }
 Get-ChildItem -Force -Name '{{l}}:\' | Where-Object { $_ -notin 'kept', 'System Volume Information', '$RECYCLE.BIN' }`
 
-// lockVolume asks for the volume as an administrator, and prints the error (0: it can be locked).
+// lockVolume tries to lock the volume as an administrator, and prints the error, with 0 meaning
+// that this worked.
 const lockVolume = `
 Add-Type -Namespace W -Name L -MemberDefinition '
 [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string name, uint access, int share, IntPtr sa, int disposition, int flags, IntPtr template);
@@ -108,7 +112,8 @@ func testAnyRequest(c *harness.Ctx) {
 	c.Expect(strings.Count(tried, "\n") == 17 && !strings.Contains(tried, "done") && !strings.Contains(tried, "read 4096"),
 		"F45: a user may lock, dismount or read the volume:\n%s", tried)
 
-	// (fsutil's handle has few rights, and in an elevated prompt the privilege to manage volumes is off)
+	// fsutil opens the volume with few access rights, and the privilege for managing volumes isn't
+	// enabled in an elevated prompt
 	code, dismounted := c.Run(fmt.Sprintf("fsutil volume dismount %s: 2>&1 | Out-String", v.Letter), 2*time.Minute)
 
 	c.Expect(code == 0, "F45: an administrator can't dismount the volume: %s", dismounted)
@@ -119,12 +124,12 @@ func testAnyRequest(c *harness.Ctx) {
 	c.Expect(strings.Contains(out, "ANYREQ_DONE"), "F45: %s", out)
 	checkTree(c, v.Path("kept"), kept, "F45: what the user may only read")
 
-	if c.FS.Name() == "btrfs" { // (the random requests make such a name now and then)
+	if c.FS.Name() == "btrfs" { // the random requests occasionally create a name like this
 		code, out := c.Run(fmt.Sprintf("%s colon %s", c.Tool("anyreq.exe"), v.Path("any")), time.Minute)
 
 		c.Expect(code == 0, "F45: %s", out)
 
-		// (what the driver still has in memory, it finds without the name)
+		// the driver can find what's still in memory without using the name
 		code, out = c.Run(fmt.Sprintf("fsutil volume dismount %s: 2>&1 | Out-String", v.Letter), 2*time.Minute)
 		c.Expect(code == 0, "F45: dismounting the volume with such a name on it: %s", out)
 	}
@@ -142,8 +147,8 @@ func testAnyRequest(c *harness.Ctx) {
 	checkSettled(c, v)
 }
 
-// sendRequests runs the program as the user and returns its output, which is watched: a request that doesn't end has to
-// be looked at while it is there.
+// sendRequests runs the program as the user and returns its output. We watch this while it's
+// running, as a request that doesn't end has to be examined while it's still there.
 func sendRequests(c *harness.Ctx, user *vm.Guest, folder string) string {
 	const log = `C:\Users\Public\anyreq.txt`
 

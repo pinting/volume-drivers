@@ -32,7 +32,7 @@ func testRefusedBlocks(c *harness.Ctx) {
 	checkOneCopy(c)
 }
 
-// refusingArray is an array on one disk that refuses writes, and what should be on it.
+// refusingArray is an array on one disk that can refuse writes, along with what should be on it.
 type refusingArray struct {
 	*array
 	want image.Tree
@@ -49,7 +49,7 @@ Remove-Item -Recurse -Force C:\wltree21
 {{tool}} flush {{l}} | Select-Object -First 1
 try { [IO.File]::WriteAllText('{{l}}:\{{name}}.txt', 'x'); "writable=True" } catch { "writable=False: $_" }`
 
-// tryWrite writes files, which may fail: what they are, and how it went.
+// tryWrite writes files, which is allowed to fail. It returns the files and the output.
 func (a *refusingArray) tryWrite(name string, seed uint64) (image.Tree, string) {
 	files := image.Files{name + ".bin": pattern.Bytes(a.c.Seed, seed, 3*mib)}
 
@@ -72,7 +72,7 @@ func (a *refusingArray) tryWrite(name string, seed uint64) (image.Tree, string) 
 	return files.Hash(), joinLines(out)
 }
 
-// writeFiles is tryWrite where nothing may fail.
+// writeFiles does the same as tryWrite, but it isn't allowed to fail.
 func (a *refusingArray) writeFiles(name string, seed uint64) {
 	files, out := a.tryWrite(name, seed)
 
@@ -80,14 +80,14 @@ func (a *refusingArray) writeFiles(name string, seed uint64) {
 	maps.Copy(a.want, files)
 }
 
-// checkReread expects all files, before and after a new mount.
+// checkReread checks all files, both before and after mounting the volume again.
 func (a *refusingArray) checkReread(when string) {
 	a.checkFiles(a.want, when)
 	a.remount()
 	a.checkFiles(a.want, when+", mounted again")
 }
 
-// checkMedium has Linux look at what the disk itself holds.
+// checkMedium makes Linux check what's on the disk itself.
 func (a *refusingArray) checkMedium(when string) {
 	fs := a.copyMedium(0)
 
@@ -111,7 +111,7 @@ func checkTwoCopies(c *harness.Ctx) {
 	a.removeDisk(0)
 }
 
-// checkRefusedSide has the disk refuse to write one copy of everything for a while.
+// checkRefusedSide makes the disk refuse writes to one copy of everything for a while.
 func (a *refusingArray) checkRefusedSide(side []nbdcache.Range, name string, seed uint64) {
 	a.disks[0].FailWrites(cutSuperblocks(side)...)
 	a.writeFiles(name, seed)

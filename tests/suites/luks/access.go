@@ -39,7 +39,8 @@ func testAccess(c *harness.Ctx) {
 
 	c.Expect(strings.Contains(out, "OPENED"), "an administrator can't read the decrypted volume: %s", out)
 
-	// the ciphertext disk is exclusive while unlocked: nobody writes under the volume's feet
+	// While the volume is unlocked the encrypted disk is opened exclusively, so nobody else can write
+	// to it.
 	drive := fmt.Sprintf(`\\.\PhysicalDrive%d`, disk)
 	out = c.TryOpen(c.Guest, drive, "ReadWrite")
 

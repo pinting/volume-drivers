@@ -18,7 +18,7 @@ var (
 	blockCountRE = regexp.MustCompile(`Blockcount: (\d+)`)
 )
 
-// readSizes returns a file's size and how many sectors it has.
+// readSizes returns the size of a file and its number of sectors.
 func readSizes(t *testing.T, img, path string) (int, int) {
 	t.Helper()
 
@@ -35,8 +35,8 @@ func readSizes(t *testing.T, img, path string) (int, int) {
 	return sizeNumber, sectorNumber
 }
 
-// TestTruncateToSameSize: blocks that were allocated past a file's end (for data that's still in the cache, say) go
-// when the file is cut to the size that it has, as on Linux.
+// TestTruncateToSameSize checks that truncating a file to its current size frees any blocks
+// allocated beyond the end, for example for data that's still in the cache. Linux does the same.
 func TestTruncateToSameSize(t *testing.T) {
 	walker := buildWalker(t)
 	img := createImage(t, "32M", "-b", "4096", "-I", "256", "-O", "^inline_data")
@@ -68,8 +68,8 @@ func TestTruncateToSameSize(t *testing.T) {
 	}
 }
 
-// TestBlockMapZeros: a file with a block map that was made longer gets its blocks, as zeros, for a mapping that is
-// written through; past its end it gets none.
+// TestBlockMapZeros checks that a file with a block map which has been extended gets zeroed blocks
+// when they're needed for writing through a mapping, but not beyond the end of the file.
 func TestBlockMapZeros(t *testing.T) {
 	const size = 3000000
 
@@ -103,9 +103,10 @@ func TestBlockMapZeros(t *testing.T) {
 	}
 }
 
-// TestEmptyPointerBlocks: on a full volume, a block map gets a block for its pointers (they may use what is held back)
-// and then none for the data. The pointer block has to go again, at once or, where it was left behind, with the file:
-// without a pointer in it, it looks like a hole.
+// TestEmptyPointerBlocks tests a full volume where a block map gets a block for its pointers, which
+// can use the reserved space, but then there isn't one for the data. The pointer block has to be
+// freed again, either immediately or, if it was left behind, along with the file. As it doesn't
+// contain any pointers it looks like a hole.
 func TestEmptyPointerBlocks(t *testing.T) {
 	walker := buildWalker(t)
 
@@ -115,7 +116,8 @@ func TestEmptyPointerBlocks(t *testing.T) {
 
 			writeOnFull(t, walker, img, blockSize)
 
-			// what an older driver left: an empty indirect block, and one in the double indirect block
+			// Older versions of the driver left behind an empty indirect block, and one in the double
+			// indirect block.
 			plantPointerBlocks(t, img, blockSize)
 
 			_, sectors := readSizes(t, img, "/b")
@@ -130,7 +132,8 @@ func TestEmptyPointerBlocks(t *testing.T) {
 	}
 }
 
-// writeOnFull fills the volume and tries to write to file a, which must get no blocks. It leaves an empty file b.
+// writeOnFull fills the volume and tries to write to file a, which mustn't get any blocks. It also
+// creates an empty file b.
 func writeOnFull(t *testing.T, walker, img string, blockSize int) {
 	t.Helper()
 
@@ -165,7 +168,8 @@ func writeOnFull(t *testing.T, walker, img string, blockSize int) {
 	runEntries(t, walker, img, "unlink fill", "unlink a", "commit")
 }
 
-// plantPointerBlocks gives file b an empty indirect block, and a double indirect block with an empty one in it.
+// plantPointerBlocks adds an empty indirect block to file b, and a double indirect block that
+// contains an empty one.
 func plantPointerBlocks(t *testing.T, img string, blockSize int) {
 	t.Helper()
 
@@ -191,6 +195,6 @@ func plantPointerBlocks(t *testing.T, img string, blockSize int) {
 	writeAt(t, img, blocks[2]*int64(blockSize), make([]byte, blockSize))
 	runCommand(t, "debugfs", "-w", "-R", fmt.Sprintf("sif /b block[IND] %d", blocks[0]), img)
 	runCommand(t, "debugfs", "-w", "-R", fmt.Sprintf("sif /b block[DIND] %d", blocks[1]), img)
-	exec.Command("e2fsck", "-fy", img).Run() // (the bitmap and the counts)
+	exec.Command("e2fsck", "-fy", img).Run() // fix the bitmap and the counters
 	checkImage(t, img, "with empty pointer blocks")
 }

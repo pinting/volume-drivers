@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// SQLite databases, with Windows' own winsqlite3.dll.
+// SQLite databases, using Windows' own winsqlite3.dll.
 
 #include "shared.h"
 
-#define KEPT 300 // rows that each process leaves in the table
+#define KEPT 300 // number of rows that each process keeps in the table
 
 typedef struct sqlite3 sqlite3;
 typedef int (*row_callback)(void*, int, char**, char**);
@@ -64,7 +64,7 @@ static sqlite3* open_database(const wchar_t* path) {
     return db;
 }
 
-// Runs a statement. out gets the first column of its first row.
+// Runs a statement. out is set to the first column of the first row.
 static bool run_sql(sqlite3* db, const char* text, char* out) {
     if (out)
         *out = 0;
@@ -108,7 +108,7 @@ static bool do_transaction(sqlite3* db, uint32_t process, int n) {
     return run_sql(db, text, NULL);
 }
 
-// Makes a new database with its tables, in that journal mode.
+// Creates a new database and its tables, using this journal mode.
 static sqlite3* create_database(const wchar_t* path, const wchar_t* mode) {
     char text[300], got[200], want[20];
     sqlite3* db = open_database(path);
@@ -137,7 +137,7 @@ static sqlite3* create_database(const wchar_t* path, const wchar_t* mode) {
     return db;
 }
 
-// Exit code: the transactions committed; -1 after a failure.
+// The exit code is the number of transactions committed, or -1 on failure.
 int run_sqlite_worker(int argc, wchar_t** argv) {
     sqlite3* db = open_database(argv[0]);
     uint32_t process = wcstoul(argv[1], NULL, 10);

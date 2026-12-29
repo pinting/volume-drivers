@@ -31,8 +31,9 @@ func testDismount(c *harness.Ctx) {
 	}
 }
 
-// checkDismountWithUnlinked: a deleted file is still open when the volume is dismounted. Its blocks are free and the
-// volume clean afterwards, and the program that has it open only gets errors.
+// checkDismountWithUnlinked dismounts a volume while there's still a handle open for a deleted
+// file. After this the file's blocks have to be free and the volume clean, and the program with the
+// handle should only get errors.
 func checkDismountWithUnlinked(c *harness.Ctx, feature string) {
 	part := makePartition(c, "e17", "", 64, "-O", feature)
 	d := attachDisk(c, "e17", "E17 "+feature, part, harness.DiskOpts{})
@@ -40,20 +41,20 @@ func checkDismountWithUnlinked(c *harness.Ctx, feature string) {
 	rc, out := c.Run(d.render(`fsutil volume dismount {{l}}: 2>&1 | Out-String`), time.Minute)
 
 	c.Expect(rc == 0, "%s: fsutil volume dismount: %s", d.what, out)
-	d.pull() // before anything mounts the volume again and tidies up
+	d.pull() // before the volume gets mounted again, which would clean it up
 	c.Guest.Kill(holder)
 	checkDisk(c, d.path, d.what, false)
 	d.remove()
 }
 
-// checkRawWrite: what a formatter writes isn't overwritten by the file system
-// when the volume is dismounted or unlocked.
+// checkRawWrite checks that when the volume is dismounted or unlocked the filesystem doesn't
+// overwrite what a program for formatting has written.
 func checkRawWrite(c *harness.Ctx, how string) {
 	const written = 0x5a
 
 	d := attachDisk(c, "e17raw", "E17 raw write, "+how, makePartition(c, "e17raw", "", 64), harness.DiskOpts{})
 
-	// changes for the file system to write back
+	// make some changes that the filesystem has to write back
 	d.mustRunPS(`1..200 | % { [IO.File]::WriteAllText("{{l}}:\f$_.txt", "x" * 5000) }`, time.Minute)
 	d.runTool("RAW_OK", "rawwrite {{l}}: "+how, 2*time.Minute)
 	d.pull()

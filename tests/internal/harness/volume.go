@@ -16,48 +16,49 @@ import (
 	"volume-drivers.test/internal/targets/luks"
 )
 
-// VolumeSpec describes a file system volume to create on the active encryption layer.
+// VolumeSpec describes a volume to create on the current encryption layer.
 type VolumeSpec struct {
-	ID         string      // unique disk identifier within the test
-	Size       int64       // file system payload size in bytes
-	Format     luks.Format // encryption format when Enc is LUKS (zero = luks.Default())
-	DiskSector int         // disk logical sector size (default 512)
-	NVMe       bool        // attach as NVMe (TRIM, internal disk) instead of USB storage
-	Removable  bool        // set USB removable-media bit
-	Cached     bool        // serve through volatile-cache NBD server (power-cut tests)
-	FUA        bool        // with Cached: the disk honours FUA; without it every power cut is as on a disk that ignores FUA
-	HostMade   bool        // format the file system on the host via FS.Mkfs
-	HostFiles  image.Files // initial files populated during host-side Mkfs
-	Label      string      // volume label (truncated to 11 chars)
-	Enc        enc.Layer   // optional override (e.g. differential tests create an enc.None baseline)
-	// Preallocate: the image takes its full size in the work directory and TRIM leaves it
-	// allocated, so no write lands in a hole of the host's tmpfs (benchmarks)
+	ID         string      // ID of the disk, unique within the test
+	Size       int64       // size of the filesystem in bytes
+	Format     luks.Format // LUKS format, defaults to luks.Default()
+	DiskSector int         // logical sector size of the disk, defaults to 512
+	NVMe       bool        // attach it as an NVMe disk (internal, with TRIM) rather than a USB one
+	Removable  bool        // set the removable bit of the USB disk
+	Cached     bool        // use an NBD server with a volatile cache, for tests that cut the power
+	FUA        bool        // with Cached: the disk supports FUA; otherwise a power cut is as for a disk that ignores it
+	HostMade   bool        // format it on the host using FS.Mkfs
+	HostFiles  image.Files // files to add when formatting on the host
+	Label      string      // volume label, truncated to 11 characters
+	Enc        enc.Layer   // overrides the layer, e.g. for a baseline without encryption
+	// Preallocate allocates all of the image, and keeps it allocated after a TRIM. This is for
+	// benchmarks, so that writes never go to a hole in the host's tmpfs.
 	Preallocate bool
 }
 
-// Volume is a mounted (or mountable) file system volume backed by any enc.Layer.
+// Volume is a volume with a filesystem on any encryption layer, whether it's mounted or not.
 type Volume struct {
 	c         *Ctx
 	Spec      VolumeSpec
 	Enc       enc.Layer
 	FS        fs.FileSystem
 	Prepared  *enc.PreparedDisk
-	Image     string           // host path to the backing disk image
-	Container *luks.Container  // non-nil when backed by LUKS
-	Cache     *nbdcache.Server // non-nil when Spec.Cached is true
-	Disk      int              // guest disk number
-	Letter    string           // assigned drive letter (e.g. "P")
-	Number    int              // encryption-driver volume number (if applicable)
-	Output    string           // last mount/open command output
+	Image     string           // path of the disk image on the host
+	Container *luks.Container  // nil if it doesn't use LUKS
+	Cache     *nbdcache.Server // nil unless Spec.Cached is set
+	Disk      int              // disk number in the guest
+	Letter    string           // drive letter, e.g. "P"
+	Number    int              // volume number in the encryption driver, if there is one
+	Output    string           // output of the last command for mounting or opening it
 }
 
-// Encrypted reports whether the volume sits on an encrypted block layer.
+// Encrypted returns whether the volume is encrypted.
 func (v *Volume) Encrypted() bool {
 	return v.Enc.IsEncrypted()
 }
 
-// NewVolume prepares a disk on the selected encryption layer, attaches it to the VM,
-// and mounts (and formats, if Windows-made) the file system at a fresh drive letter.
+// NewVolume creates a disk with the selected encryption layer, attaches it to the VM, and mounts
+// the filesystem at a new drive letter. Unless this was done on the host it also formats the
+// volume.
 func (c *Ctx) NewVolume(spec VolumeSpec) *Volume {
 	c.Expect(c.FS != nil, "NewVolume requires a file system under test")
 
@@ -88,7 +89,7 @@ func (c *Ctx) NewVolume(spec VolumeSpec) *Volume {
 	return v
 }
 
-// completeSpec fills in what the test has left open.
+// completeSpec fills in the defaults for anything that the test hasn't specified.
 func (c *Ctx) completeSpec(spec VolumeSpec) VolumeSpec {
 	if spec.DiskSector == 0 {
 		spec.DiskSector = 512
@@ -105,7 +106,7 @@ func (c *Ctx) completeSpec(spec VolumeSpec) VolumeSpec {
 	caps := c.FS.Caps()
 	spec.Label = fs.CutLabel(spec.Label)
 	spec.Size = max(spec.Size, caps.MinSize)
-	spec.HostMade = spec.HostMade || caps.HostOnly // (Windows can't format these)
+	spec.HostMade = spec.HostMade || caps.HostOnly // Windows can't format these
 
 	return spec
 }
@@ -132,7 +133,7 @@ func (c *Ctx) prepareDisk(spec VolumeSpec) *enc.PreparedDisk {
 	return prepared
 }
 
-// atom is the size of the pieces that a power cut leaves whole on the disk.
+// atom returns the size of the pieces that are always written completely when the power is cut.
 func (v *Volume) atom() int {
 	if v.Container == nil {
 		return v.Spec.DiskSector
@@ -180,72 +181,73 @@ func (v *Volume) must(err error, doing string) {
 	v.c.Must(err, "%s %s (%s@%s)", doing, v.Spec.ID, v.FS.Name(), v.Enc.Name())
 }
 
-// Plug attaches the volume's disk to the guest VM.
+// Plug attaches the volume's disk to the VM.
 func (v *Volume) Plug() {
 	v.Disk = v.c.Attach(v.Spec.ID, v.Image, v.diskOpts())
 }
 
-// Unplug detaches the volume's disk from the guest VM (surprise removal if mounted).
+// Unplug detaches the volume's disk from the VM. If it's still mounted this is a surprise removal.
 func (v *Volume) Unplug() {
 	v.c.Detach(v.Spec.ID)
 }
 
-// Insert plugs the volume's disk in and mounts it.
+// Insert attaches the volume's disk and mounts it.
 func (v *Volume) Insert() {
 	v.Plug()
 	v.Mount()
 }
 
-// Eject dismounts the volume and unplugs its disk.
+// Eject dismounts the volume and detaches its disk.
 func (v *Volume) Eject() {
 	v.Unmount()
 	v.Unplug()
 }
 
-// Rediscover locates the volume's disk number again after a VM reboot or power cut.
+// Rediscover gets the volume's disk number again after the VM has been restarted or had its power
+// cut.
 func (v *Volume) Rediscover() {
 	v.Disk = v.c.DiskNumber(v.Spec.ID)
 }
 
-// Device returns the guest disk device identifier in winluks.exe syntax (e.g. "disk2").
+// Device returns the name of the disk in the guest as used by winluks.exe, e.g. "disk2".
 func (v *Volume) Device() string {
 	return fmt.Sprintf("disk%d", v.Disk)
 }
 
-// Mount makes the file system available at v.Letter.
+// Mount mounts the filesystem at v.Letter.
 func (v *Volume) Mount() {
 	v.must(v.TryMount(), "mounting")
 }
 
-// TryMount is Mount that returns its error instead of failing the test (for mounts that may
-// fail by design: the low-resources simulation).
+// TryMount is like Mount, but returns an error rather than failing the test. This is for mounts
+// that are allowed to fail, such as when simulating low resources.
 func (v *Volume) TryMount() error {
 	return v.mount(false)
 }
 
-// Unmount cleanly flushes and dismounts the file system from the guest.
+// Unmount flushes and dismounts the filesystem normally.
 func (v *Volume) Unmount() {
 	v.must(v.TryUnmount(), "unmounting")
 }
 
-// TryUnmount is Unmount that returns its error instead of failing the test (for a volume
-// that a probe of a known bug has corrupted: the caller unplugs it then).
+// TryUnmount is like Unmount, but returns an error rather than failing the test. This is for
+// volumes corrupted by a known bug, which the caller then unplugs.
 func (v *Volume) TryUnmount() error {
 	return v.Enc.Unmount(v.c.Guest, v.mountTarget(false))
 }
 
-// Remount unmounts and mounts the volume again so cached data is re-read from disk.
+// Remount unmounts the volume and mounts it again, so that cached data gets read from disk.
 func (v *Volume) Remount() {
 	v.Unmount()
 	v.Mount()
 }
 
-// Path builds an absolute guest path on the volume (e.g. `P:\dir\file.txt`).
+// Path returns the absolute path in the guest of a file on the volume, e.g. `P:\dir\file.txt`.
 func (v *Volume) Path(rel string) string {
 	return v.Letter + `:\` + rel
 }
 
-// Size returns the file system's usable byte size.
+// Size returns the size of the filesystem in bytes.
 func (v *Volume) Size() int64 {
 	n, err := v.Enc.ReadFSSize(v.Prepared)
 
@@ -254,8 +256,8 @@ func (v *Volume) Size() int64 {
 	return n
 }
 
-// ExtractImage extracts/decrypts the plaintext file system image to a scratch file on the host.
-// The caller is responsible for removing the returned file.
+// ExtractImage copies the filesystem to a file on the host, decrypting it if necessary. The caller
+// has to delete the file.
 func (v *Volume) ExtractImage() string {
 	return v.extractImage(false)
 }
@@ -268,12 +270,13 @@ func (v *Volume) extractImage(move bool) string {
 	return out
 }
 
-// ReadOnHost reads n plaintext bytes at offset off directly on the host (for multi-TiB volumes).
+// ReadOnHost reads n bytes of plaintext at off on the host, without copying the volume (for ones of
+// several TiB).
 func (v *Volume) ReadOnHost(off, n int64) ([]byte, error) {
 	return v.Enc.ReadFSRegion(v.Prepared, off, n)
 }
 
-// HostCheck extracts the file system image and verifies consistency with the host checker.
+// HostCheck extracts the filesystem and checks it on the host.
 func (v *Volume) HostCheck() {
 	img := v.ExtractImage()
 
@@ -282,7 +285,7 @@ func (v *Volume) HostCheck() {
 	v.c.HostCheckFS(img, v.Spec.ID)
 }
 
-// HostCheckResult runs the host checker like HostCheck, but only returns what it found, for a known bug.
+// HostCheckResult does the same as HostCheck but returns the result, for known bugs.
 func (v *Volume) HostCheckResult() (bool, string) {
 	img := v.ExtractImage()
 
@@ -295,7 +298,8 @@ func (v *Volume) HostCheckResult() (bool, string) {
 	return ok, out
 }
 
-// HostVerify runs the host checker and compares every file against expected (ignoring prefixes in ignore).
+// HostVerify does the same as HostCheck, and also compares all files with expected, ignoring those
+// with the prefixes in ignore.
 func (v *Volume) HostVerify(expected image.Tree, ignore ...string) {
 	img := v.ExtractImage()
 
@@ -314,8 +318,9 @@ func (v *Volume) hostVerify(img string, expected image.Tree, ignore ...string) {
 		v.Spec.ID, report.Head(strings.Join(diffs, "; "), 1500))
 }
 
-// LastCheck is HostCheck, then Done. The disk's data isn't copied for the check but moved, so that it
-// isn't in memory twice. If the check fails, the file system's image is left in the work directory.
+// LastCheck does the same as HostCheck followed by Done. It moves the disk's data rather than
+// copying it, so that it's not in memory twice. If the check fails the filesystem's image is left
+// in the work directory.
 func (v *Volume) LastCheck() {
 	img := v.extractImage(true)
 
@@ -326,7 +331,7 @@ func (v *Volume) LastCheck() {
 	v.Done()
 }
 
-// LastVerify is HostVerify, then Done, as LastCheck does it.
+// LastVerify does the same as HostVerify followed by Done, moving the data like LastCheck.
 func (v *Volume) LastVerify(expected image.Tree, ignore ...string) {
 	img := v.extractImage(true)
 
@@ -337,8 +342,8 @@ func (v *Volume) LastVerify(expected image.Tree, ignore ...string) {
 	v.Done()
 }
 
-// CheckOut has chkdsk (in the guest) and the host's checker look at the file system, which is dismounted
-// and its disk unplugged in between.
+// CheckOut checks the filesystem using chkdsk in the guest, dismounts it and unplugs the disk, and
+// then checks it on the host.
 func (v *Volume) CheckOut() {
 	v.putAway()
 	v.HostCheck()
@@ -349,19 +354,21 @@ func (v *Volume) putAway() {
 	v.Eject()
 }
 
-// Finish is how most tests end: CheckOut and Done, with the data moved as in LastCheck.
+// Finish does the same as CheckOut followed by Done, moving the data like LastCheck. Most tests end
+// with this.
 func (v *Volume) Finish() {
 	v.putAway()
 	v.LastCheck()
 }
 
-// FinishWith is Finish, and the host has to find exactly the files of want.
+// FinishWith does the same as Finish, and also checks that the files are exactly those in want.
 func (v *Volume) FinishWith(want image.Tree) {
 	v.putAway()
 	v.LastVerify(want)
 }
 
-// Replace checks the volume and goes on with a new one of the same kind, under another letter.
+// Replace checks the volume and replaces it with a new one of the same type, which has a different
+// drive letter.
 func (v *Volume) Replace() {
 	v.CheckOut()
 	v.Done()
@@ -369,7 +376,8 @@ func (v *Volume) Replace() {
 	*v = *v.c.NewVolume(v.Spec)
 }
 
-// Done verifies encryption-layer metadata integrity and deletes the disk image.
+// Done checks that the metadata of the encryption layer hasn't been damaged, and deletes the disk
+// image.
 func (v *Volume) Done() {
 	err := v.Enc.CheckIntegrity(v.Prepared)
 

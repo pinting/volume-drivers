@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Named streams.
+// Checks for named streams.
 
 #include "habits.h"
 
@@ -53,7 +53,7 @@ void check_streams_of_a_file(void) {
     DeleteFileW(get_path(L"str")); // the host wouldn't know what to compare the streams with
 }
 
-// Names that a driver may want for itself: refused, or a stream like any other.
+// Names that a driver might use internally are either refused, or are streams like any other.
 void check_stream_names(void) {
     static const wchar_t* const names[] = { L"DOSATTRIB", L"EA", L"reparse", L"casesensitive" };
 
@@ -88,7 +88,7 @@ void check_stream_names(void) {
     }
 }
 
-// A stream that is deleted while it's open, and another one by its name.
+// A stream gets deleted while it's open, and then another one is created with the same name.
 void check_stream_deleted_and_made_again(void) {
     HANDLE h, again, vol;
     wchar_t root[] = L"\\\\.\\X:";
@@ -103,7 +103,7 @@ void check_stream_deleted_and_made_again(void) {
 
     again = CreateFileW(get_path(L"has one:stream"), GENERIC_WRITE, SHARE_ALL, NULL, CREATE_NEW, 0, NULL);
 
-    if (again == INVALID_HANDLE_VALUE) { // NTFS keeps the name until the stream is closed
+    if (again == INVALID_HANDLE_VALUE) { // NTFS keeps the name until the stream has been closed
         if (GetLastError() != ERROR_ACCESS_DENIED && GetLastError() != ERROR_FILE_EXISTS)
             report("making it again: error %lu", GetLastError());
 
@@ -116,7 +116,7 @@ void check_stream_deleted_and_made_again(void) {
     write_at(again, 0, "the second one", 14);
     CloseHandle(again);
 
-    // the driver forgets the new one, once it's on the disk and nobody has it open
+    // the driver frees the new one once it's on disk and nobody has it open
     root[4] = dir[0];
     vol = CreateFileW(root, GENERIC_READ | GENERIC_WRITE, SHARE_ALL, NULL, OPEN_EXISTING, 0, NULL);
 
@@ -141,7 +141,8 @@ void check_stream_deleted_and_made_again(void) {
     DeleteFileW(get_path(L"has one"));
 }
 
-// The file is made for the stream: that it's read-only from then on doesn't keep the stream from being written.
+// A new file is created by opening a stream. Making it read-only doesn't prevent this handle from
+// writing to the stream.
 void check_read_only_from_the_start(void) {
     HANDLE h = CreateFileW(get_path(L"born read-only:stream"), GENERIC_WRITE, SHARE_ALL, NULL, CREATE_NEW,
                            FILE_ATTRIBUTE_READONLY, NULL);
@@ -163,7 +164,7 @@ void check_read_only_from_the_start(void) {
     DeleteFileW(get_path(L"born read-only"));
 }
 
-// A stream isn't a folder: nothing is in it, or can be created there.
+// A stream isn't a directory, so you can't list it or create anything in it.
 static void check_not_a_folder(HANDLE h) {
     OBJECT_ATTRIBUTES attributes;
     UNICODE_STRING name;
@@ -184,7 +185,7 @@ static void check_not_a_folder(HANDLE h) {
         report("it could be listed");
 }
 
-// A folder's stream is data like a file's.
+// A stream of a directory contains data, in the same way as that of a file.
 void check_stream_of_a_folder(void) {
     HANDLE h;
 

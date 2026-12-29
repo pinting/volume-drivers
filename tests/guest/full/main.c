@@ -1,19 +1,23 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Writers on a volume that gets full, for test F38.
+// Tests writing to a volume until it's full, for test F38.
 //
-//   full <directory> <rounds> <seed>
+//     full <directory> <rounds> <seed>
 //
-// In each round, threads write files of all sizes (cached, unbuffered, preallocated, through a mapped view) until
-// the disk is full. What a call has accepted has to be stored: a flush may not fail afterwards, and every file
-// reads back what was written. The only error allowed is "disk full", and only where data is added. At "disk full",
-// files can still be renamed, cut short and deleted, and the space of deleted files can be used again.
+// In each round, threads write files of all sizes until the disk is full. They do this with cached
+// and unbuffered writes, preallocated files, and mapped views. If a call has succeeded the data has
+// to be stored, so a flush mustn't fail afterwards, and each file has to contain what was written
+// to it. The only error allowed is "disk full", and only when adding data. When the disk is full it
+// still has to be possible to rename, truncate and delete files, and to reuse the space of deleted
+// ones.
 //
-// One more file gets its space before all that; at "disk full", pages here and there in it are written: it has the
-// space for them, but the file system may need some of its own (extents are split).
+// Another file gets allocated before all of this. When the disk is full we write to some of its
+// pages. There's space for the data, but the filesystem might need some more for itself, as extents
+// get split.
 //
-// Prints a line for each round, how many of those pages were written and refused, and FULL_OK or what went wrong.
+// Prints a line for each round, the number of these pages that were written and refused, and either
+// FULL_OK or what went wrong.
 
 #include "full.h"
 
@@ -83,7 +87,8 @@ static void run_writers(LPTHREAD_START_ROUTINE run) {
         CloseHandle(threads[i]);
 }
 
-// The writers give up with some blocks left, or give back some: these go to a file as well, which goes with its handle.
+// The writers give up while there are still some blocks left, or free some of theirs. This uses
+// these for another file, which is deleted when its handle is closed.
 static HANDLE take_last_blocks(uint8_t* buf) {
     wchar_t path[MAX_PATH];
     int refused = 0;
@@ -94,7 +99,7 @@ static HANDLE take_last_blocks(uint8_t* buf) {
     h = CreateFileW(path, GENERIC_WRITE | DELETE, 0, NULL, CREATE_NEW, FILE_FLAG_DELETE_ON_CLOSE, NULL);
 
     if (h == INVALID_HANDLE_VALUE)
-        return NULL; // (not even that)
+        return NULL; // there isn't even enough space for this
 
     memset(buf, 0x77, ALIGN);
 
@@ -119,7 +124,8 @@ static HANDLE take_last_blocks(uint8_t* buf) {
     return h;
 }
 
-// Freed space can be used at once: by a file of half of it.
+// Checks that space that was freed can be used again immediately, by writing a file of half that
+// size.
 static void use_again(uint8_t* buf, uint64_t bytes) {
     wchar_t path[MAX_PATH];
     HANDLE h;
@@ -153,7 +159,7 @@ static void use_again(uint8_t* buf, uint64_t bytes) {
     CloseHandle(h);
 }
 
-// What a round did: free space, and what the files have, in bytes.
+// The free space and the total size of the files during a round, in bytes.
 typedef struct {
     uint64_t before, full, freed;
     uint64_t written, kept;
@@ -170,7 +176,8 @@ static void check_totals(const totals* t, uint64_t empty) {
     if (t->freed <= t->full)
         fail("deleting half of the files freed nothing");
 
-    // Some is for the metadata. What was overwritten or deleted just now is free after the next commit.
+    // Some of the space is used for metadata. Space from overwritten or deleted files only becomes
+    // free after the next commit.
     uint64_t allowed = t->kept + t->kept / 16 + (16 << 20), taken = empty - t->freed;
 
     for (int i = 0; i < 30 && taken > allowed; i++) {
@@ -250,7 +257,7 @@ int wmain(int argc, wchar_t** argv) {
     for (int i = 0; i < rounds && !failed; i++)
         do_round(i, rounds, empty);
 
-    run_writers(check_files); // what's left is still right
+    run_writers(check_files); // the remaining files have to be intact
     check_own(writers[0].buf, writers[0].back);
 
     if (failed)

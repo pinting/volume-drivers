@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Reparse points.
+// Checks for reparse points.
 
 #include "habits.h"
 
-#define REPARSE_HEADER 8 // of the tags that are Microsoft's own
+#define REPARSE_HEADER 8 // for Microsoft's own tags
 
-// Whoever asks for a reparse point's removal on something that isn't one is told so, and nothing is lost.
+// Trying to delete the reparse point of something that isn't one returns an error, and doesn't lose
+// anything.
 void check_not_a_reparse_point(void) {
     static const wchar_t* const names[] = { L"plain file", L"plain folder" };
     REPARSE_GUID_DATA_BUFFER none = { .ReparseTag = IO_REPARSE_TAG_SYMLINK };
@@ -33,7 +34,8 @@ void check_not_a_reparse_point(void) {
         report("the plain file's contents are gone");
 }
 
-// A WSL symlink whose data is too short for one: refused, or kept as it is (NTFS doesn't look into it)
+// A WSL symlink with too little data either gets refused or stored as it is (NTFS doesn't check
+// it).
 void check_short_symlink(void) {
     REPARSE_GUID_DATA_BUFFER link = { .ReparseTag = 0xA000001D };
     LARGE_INTEGER size = { .QuadPart = 0 };
@@ -62,7 +64,8 @@ void check_short_symlink(void) {
     }
 }
 
-// A reparse point set through a handle to a stream: refused, or it's the file's. The stream keeps its data either way.
+// Setting a reparse point using a handle for a stream either gets refused or applies to the file.
+// The stream has to keep its data in both cases.
 void check_reparse_through_a_stream(void) {
     REPARSE_GUID_DATA_BUFFER link = { .ReparseTag = 0xA000001D, .ReparseDataLength = 10 };
     char got[16] = { 0 };
@@ -72,7 +75,7 @@ void check_reparse_through_a_stream(void) {
 
     make_file(L"has a stream", "contents");
     make_file(L"has a stream:s", "in a stream");
-    memcpy(&link.ReparseGuid, "\2\0\0\0target", 10); // (a tag of Microsoft's has no GUID: the data is there)
+    memcpy(&link.ReparseGuid, "\2\0\0\0target", 10); // Microsoft's tags don't have a GUID, so this is where the data goes
 
     h = open_file(L"has a stream:s", GENERIC_READ | GENERIC_WRITE, SHARE_ALL, OPEN_EXISTING,
                   FILE_FLAG_OPEN_REPARSE_POINT);
@@ -91,7 +94,7 @@ void check_reparse_through_a_stream(void) {
     if (set && !(GetFileAttributesW(get_path(L"has a stream")) & FILE_ATTRIBUTE_REPARSE_POINT))
         report("a reparse point set through a stream isn't there");
 
-    if (set) { // (Btrfs gives a symlink of Linux as one of Windows)
+    if (set) { // Btrfs returns a Linux symlink as a Windows one
         BYTE through[2][512] = { 0 };
 
         for (int i = 0; i < 2; i++) {
@@ -114,7 +117,8 @@ void check_reparse_through_a_stream(void) {
     DeleteFileW(get_path(L"has a stream"));
 }
 
-// A link may lead to a file that isn't there yet: a new one is made there, and not where the link is.
+// If a symlink points to a file that doesn't exist yet, creating it does so there rather than at
+// the link.
 void check_new_file_through_a_link(void) {
     HANDLE h;
 
@@ -150,7 +154,7 @@ void check_new_file_through_a_link(void) {
     DeleteFileW(get_path(L"there"));
 }
 
-// The right to write a file's data is enough to make it sparse or to remove its reparse point.
+// You only need the right to write data to make a file sparse or to delete its reparse point.
 void check_who_may_write_data(void) {
     REPARSE_GUID_DATA_BUFFER none = { .ReparseTag = IO_REPARSE_TAG_SYMLINK };
     HANDLE h;
@@ -183,7 +187,8 @@ static void flush_volume(void) {
     CloseHandle(volume);
 }
 
-// Who still has a deleted link open may write to it, or be refused. Nothing happens to the file that has its name by then.
+// If you still have a deleted symlink open, writing to it can either work or fail. But it mustn't
+// change the file that now has its name.
 void check_write_to_a_deleted_link(void) {
     LARGE_INTEGER size = { .QuadPart = 3 };
     DWORD written;
@@ -206,7 +211,7 @@ void check_write_to_a_deleted_link(void) {
     make_file(L"deleted link", "another file");
     flush_volume();
 
-    // (the answers may be anything)
+    // it doesn't matter whether these succeed
     WriteFile(h, "text", 4, &written, NULL);
     SetFilePointerEx(h, size, NULL, FILE_BEGIN);
     SetEndOfFile(h);

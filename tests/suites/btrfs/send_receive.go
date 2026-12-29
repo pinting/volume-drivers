@@ -18,7 +18,8 @@ import (
 	btrfsfs "volume-drivers.test/internal/targets/fs/btrfs"
 )
 
-// readSnapshots ejects a volume and reads its snapshots, and restores its files into a folder of the host.
+// readSnapshots ejects a volume, reads its snapshots, and extracts its files to a directory on the
+// host.
 func readSnapshots(c *harness.Ctx, v *harness.Volume, names []string) (string, map[string]*btrfsfs.Subvolume) {
 	v.Eject()
 
@@ -40,8 +41,8 @@ func readSnapshots(c *harness.Ctx, v *harness.Volume, names []string) (string, m
 	return restored, snapshots
 }
 
-// checkStreams receives the streams here, and compares what they make with the snapshots. It returns the files for the
-// disk that Windows is to receive them on.
+// checkStreams receives the streams on the host and compares the results with the snapshots. It
+// returns the files for the disk on which Windows is going to receive them.
 func (s *sendTest) checkStreams() image.Files {
 	var names []string
 
@@ -83,7 +84,8 @@ func (s *sendTest) checkStreams() image.Files {
 	return files
 }
 
-// checkSnapshotRead: the comparisons would be empty if Linux's tools hadn't found these.
+// checkSnapshotRead checks that Linux's tools have found these, as otherwise we would be comparing
+// nothing.
 func (s *sendTest) checkSnapshotRead() {
 	for name, there := range map[string]bool{
 		"big.bin":        true,
@@ -96,8 +98,8 @@ func (s *sendTest) checkSnapshotRead() {
 	}
 }
 
-// checkStream receives one stream, which is in a file, and compares it with the snapshot it was made of. It returns
-// what is wrong.
+// checkStream receives a stream from a file, compares the result with the original snapshot, and
+// returns the problems.
 func (s *sendTest) checkStream(receiver *btrfsfs.Receiver, of, path string, stream []byte) []string {
 	got, commands, err := receiver.Receive(stream)
 
@@ -131,7 +133,7 @@ func (s *sendTest) checkStream(receiver *btrfsfs.Receiver, of, path string, stre
 	return append(problems, describeDifferences(want.Compare(got))...)
 }
 
-// describeDifferences makes one problem of them all, or none.
+// describeDifferences combines all differences into a single problem, if there are any.
 func describeDifferences(differences []string) []string {
 	if len(differences) == 0 {
 		return nil
@@ -148,7 +150,7 @@ Start-Process rundll32.exe -ArgumentList 'shellbtrfs.dll,RecvSubvol {{l}}:\strea
 Get-Content $e -Raw
 Remove-Item $e`
 
-// receive has Windows receive a stream, and returns what it complains about.
+// receive makes Windows receive a stream, and returns any errors.
 func receive(c *harness.Ctx, v *harness.Volume, file string) string {
 	return strings.TrimSpace(c.MustRunPS(renderPS(receiveScript, v.Letter, "file", file), 20*time.Minute))
 }
@@ -189,7 +191,7 @@ func (s *sendTest) checkReceivedByWindows(files image.Files) {
 	target.Done()
 }
 
-// checkCutStream receives a stream that's cut short, which leaves nothing behind.
+// checkCutStream checks that receiving a truncated stream doesn't leave anything behind.
 func checkCutStream(c *harness.Ctx, v *harness.Volume) {
 	out := receive(c, v, "cut")
 	left := strings.TrimSpace(c.MustRunPS(renderPS(`@(Get-ChildItem {{l}}:\ -Force -Name |
@@ -202,7 +204,7 @@ func checkCutStream(c *harness.Ctx, v *harness.Volume) {
 func (s *sendTest) compareReceived(name string, received *btrfsfs.Subvolume) []string {
 	want := s.want[name]
 
-	// (what Linux made has no ACL; made in Windows, it gets one)
+	// files created by Linux don't have an ACL, but get one when they're created by Windows
 	differences := slices.DeleteFunc(want.Compare(received), func(difference string) bool {
 		return strings.HasSuffix(difference, `unexpected xattr "security.NTACL"`)
 	})

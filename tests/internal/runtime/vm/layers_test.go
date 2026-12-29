@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-// No layer stays when the one it was made on goes.
+// TestRemoveLayer checks that removing a layer also removes the ones based on it.
 func TestRemoveLayer(t *testing.T) {
 	m := &Machine{Dir: filepath.Join(t.TempDir(), "vm")}
 	desktop, drivers, verifier := Layer{Name: "desktop"}, Layer{Name: "drivers"}, Layer{Name: "verifier"}
@@ -59,7 +59,8 @@ func TestRemoveLayer(t *testing.T) {
 	check(stacks[0])
 }
 
-// The layers on top are the first to go: those below are of use to others.
+// TestTouchLayers checks that the top layers get deleted first, as those below can be used by
+// others.
 func TestTouchLayers(t *testing.T) {
 	m := &Machine{Dir: filepath.Join(t.TempDir(), "vm")}
 	stack := []Layer{{Name: "desktop"}, {Name: "drivers"}, {Name: "verifier"}}

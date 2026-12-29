@@ -20,8 +20,8 @@ func init() {
 		Run:        testSafeRemoval,
 		OnlyEnc:    "none",
 		OnlyEncWhy: "plain USB disks (F6 covers WinLUKS's)",
-		// The harness can't set NTFS or exFAT up on a removable plain disk (Initialize-Disk: "already
-		// initialized"), nor take one offline; ext4's own volumes are ejected in E8 and E12.
+		// The harness can't set up NTFS or exFAT on a plain removable disk (Initialize-Disk: "already
+		// initialized"), or take one offline. For ext4, E8 and E12 test ejecting its own volumes.
 		OnlyFS: "btrfs",
 		Title: "\"Safely remove\" of a plain USB disk with the FS mounted: vetoed while a file is open, " +
 			"allowed when idle; what was written just before is on the disk; replug reads it back",
@@ -46,7 +46,7 @@ func testSafeRemoval(c *harness.Ctx) {
 
 	copyFiles(c, v, files)
 
-	// vetoed while a file is open; the volume stays as it was
+	// This should be vetoed while a file is open, without any effect on the volume.
 	holder := c.HoldOpen(v.Path("held.txt"))
 	out := c.Eject("f22")
 
@@ -54,26 +54,29 @@ func testSafeRemoval(c *harness.Ctx) {
 	c.Expect(c.HashFile(v.Path("a.bin")) == files.Hash()["a.bin"], "a.bin unreadable or wrong after the vetoed removal")
 	c.Guest.Kill(holder)
 
-	// idle: allowed, and a file written just before (not flushed) is on the disk
+	// This should work if nobody is using the volume, and a file written just before without flushing
+	// it should be on the disk.
 	want := writeLate(c, v, files)
 
 	c.EjectIdle("f22")
 	v.Unplug()
 	v.HostVerify(want, "held.txt")
 
-	// replugged, it mounts and reads back
+	// After attaching the disk again it should be mounted with the same contents.
 	v.Insert()
 	checkReadBack(c, v, want, "after the replug")
 
-	// and is safely removed again (removable media can't be taken offline, the harness's unmount)
+	// Safely remove it again. The harness can't unmount it normally, as removable media can't be taken
+	// offline.
 	c.EjectIdle("f22")
 	v.Unplug()
 	v.HostCheck()
 }
 
-// WinBtrfs mounts an internal disk's Btrfs on a volume device of its own and reads the partition through a
-// handle of its own, which PnP asks it to close when the disk is to go. QEMU's NVMe unplug is a PCIe
-// hot-unplug that Windows may refuse (it then stays, and Detach gives up after 30 s).
+// testPoliteUnplug tests removing an internal disk. For these, WinBtrfs mounts Btrfs on its own
+// volume device, and has a handle for the partition that PnP asks it to close before the disk is
+// removed. For NVMe QEMU does a PCIe hot-unplug, which Windows can refuse. In that case the disk
+// stays, and Detach gives up after 30 s.
 func testPoliteUnplug(c *harness.Ctx) {
 	files := image.Files{"a.bin": pattern.Bytes(c.Seed, 23, 555555)}
 	v := c.NewVolume(harness.VolumeSpec{ID: "f23", Size: 256 * MiB, NVMe: true})
@@ -82,7 +85,8 @@ func testPoliteUnplug(c *harness.Ctx) {
 
 	want := writeLate(c, v, files)
 
-	// Explorer showing a folder doesn't stand in the way: told that the disk is to go, it closes its handles
+	// Explorer showing a directory shouldn't prevent this, as it closes its handles when told that the
+	// disk is about to be removed.
 	c.MustRunPS(fmt.Sprintf(`New-Item -ItemType Directory %s | Out-Null`, v.Path("shown")), time.Minute)
 	openExplorer(c, v.Letter, "shown")
 
@@ -99,8 +103,8 @@ func testPoliteUnplug(c *harness.Ctx) {
 	v.Unmount()
 }
 
-// writeLate writes late.txt just before the disk goes (nobody flushes it); returns what the volume
-// has to hold then: it and files.
+// writeLate writes late.txt just before the disk is removed, without flushing it. It returns what
+// the volume should then contain, i.e. this and files.
 func writeLate(c *harness.Ctx, v *harness.Volume, files image.Files) image.Tree {
 	late := strings.Repeat("written just before the disk goes. ", 300)
 
@@ -109,7 +113,8 @@ func writeLate(c *harness.Ctx, v *harness.Volume, files image.Files) image.Tree 
 	return image.MergeTrees(files.Hash(), image.Files{"late.txt": []byte(late)}.Hash())
 }
 
-// checkReadBack hashes the files on the volume; on a mismatch it says what was read, and reads again.
+// checkReadBack checks the hashes of the files on the volume. If one is wrong it logs what was read
+// and tries again.
 func checkReadBack(c *harness.Ctx, v *harness.Volume, want image.Tree, when string) {
 	for _, name := range []string{"a.bin", "late.txt"} {
 		got := c.HashFile(v.Path(name))

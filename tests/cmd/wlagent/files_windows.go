@@ -26,7 +26,7 @@ func putFile(w http.ResponseWriter, req *http.Request) {
 	}
 }
 
-// receiveFile writes a file, whole or not at all.
+// receiveFile writes a file, either completely or not at all.
 func receiveFile(content io.Reader, path, expected string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
@@ -81,7 +81,7 @@ func getFile(w http.ResponseWriter, req *http.Request) {
 	_, _ = io.Copy(w, file)
 }
 
-// openShared opens also a file that a program still writes, or that is to be deleted.
+// openShared opens a file even if a program is still writing to it, or if it's about to be deleted.
 func openShared(path string) (*os.File, error) {
 	name, err := windows.UTF16PtrFromString(path)
 
@@ -105,7 +105,7 @@ func putTree(w http.ResponseWriter, req *http.Request) {
 	}
 }
 
-// extract replaces a folder by the files of a tar stream.
+// extract replaces a directory with the files in a tar stream.
 func extract(stream io.Reader, root string) error {
 	if err := os.RemoveAll(root); err != nil {
 		return err
@@ -132,7 +132,7 @@ func extract(stream io.Reader, root string) error {
 			return fmt.Errorf("%q isn't a file of the folder", header.Name)
 		}
 
-		// (\\?\: names as they are, of any length)
+		// with \\?\ Windows doesn't change the names or limit their length
 		path := `\\?\` + root + `\` + strings.ReplaceAll(header.Name, "/", `\`)
 
 		if err := os.MkdirAll(path[:strings.LastIndexByte(path, '\\')], 0o755); err != nil {

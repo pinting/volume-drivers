@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Threads that list a directory through the same handle, each with a pattern of its own. What a listing returns is
-// anyone's guess then, but the pattern belongs to the handle: a driver that lets two threads replace it at once frees it
-// twice, which stops Windows.
+// Threads that list a directory using the same handle, each with its own pattern. There's no
+// telling what these return. But as the pattern belongs to the handle, a driver that lets two
+// threads replace it at the same time frees it twice, which crashes Windows.
 
 #include "race.h"
 #include <winternl.h>
@@ -56,7 +56,7 @@ void check_listed(DWORD milliseconds) {
         CloseHandle(CreateFileW(path, GENERIC_WRITE, SHARE_ALL, NULL, CREATE_ALWAYS, 0, NULL));
     }
 
-    // Windows lets the calls for a handle in one after another, unless it's for asynchronous I/O.
+    // Windows serializes calls for the same handle, unless it was opened for asynchronous I/O.
     listed = CreateFileW(folder, FILE_LIST_DIRECTORY, SHARE_ALL, NULL, OPEN_EXISTING,
                          FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, NULL);
 

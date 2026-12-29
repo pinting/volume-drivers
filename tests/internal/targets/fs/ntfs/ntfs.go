@@ -25,8 +25,8 @@ const signature = "NTFS    "
 
 var le = binary.LittleEndian
 
-// NTFS: made by ntfs-3g's mkntfs/ntfscp, checked by ntfsfix, read by 7-Zip (an NTFS reader
-// independent of ntfs-3g).
+// NTFS is NTFS, created using mkntfs and ntfscp from ntfs-3g and checked using ntfsfix. Files are
+// read using 7-Zip, which has an implementation of NTFS that's independent of ntfs-3g.
 type NTFS struct{}
 
 func init() {
@@ -138,7 +138,8 @@ func (NTFS) ReadFiles(img, work string) (image.Tree, error) {
 	return image.ReadTree(out)
 }
 
-// removeSystemFiles drops NTFS's own files, which 7-Zip shows as [SYSTEM] and $-files, and Windows'.
+// removeSystemFiles deletes the files that belong to NTFS itself, which 7-Zip extracts as [SYSTEM]
+// and with names starting with $, and those created by Windows.
 func removeSystemFiles(dir string) error {
 	entries, err := os.ReadDir(dir)
 
@@ -161,10 +162,10 @@ func removeSystemFiles(dir string) error {
 	return nil
 }
 
-// convertTo512 gives 7-Zip, which only reads NTFS with 512-byte sectors, a copy of a large-sector
-// image whose boot sector describes the same layout in 512-byte units (everything else in
-// NTFS is addressed in clusters or bytes, and fixups always use a 512-byte stride). An image that has
-// such sectors is returned as it is.
+// convertTo512 returns a copy of an image with large sectors that 7-Zip can read, as it only
+// supports 512-byte ones. The boot sector of the copy describes the same layout in units of 512
+// bytes. Everything else in NTFS uses clusters or bytes, and fixups are always for 512 bytes. If
+// the image already uses 512-byte sectors it's returned unchanged.
 func convertTo512(img string) (string, error) {
 	boot, err := image.ReadAt(img, 0, 512)
 
@@ -186,7 +187,7 @@ func convertTo512(img string) (string, error) {
 
 	boot[13] = encodeClusterSize(decodeClusterSize(boot[13]) * factor)
 
-	le.PutUint64(boot[40:], le.Uint64(boot[40:])*uint64(factor)) // the volume's sectors
+	le.PutUint64(boot[40:], le.Uint64(boot[40:])*uint64(factor)) // number of sectors in the volume
 
 	converted := img + ".512"
 
@@ -197,7 +198,8 @@ func convertTo512(img string) (string, error) {
 	return converted, image.WriteAt(converted, 0, boot)
 }
 
-// decodeClusterSize returns the sectors of a cluster: above 0x80 the boot sector has the negative of its logarithm.
+// decodeClusterSize returns the number of sectors per cluster. Values above 0x80 in the boot sector
+// are the negative of its logarithm.
 func decodeClusterSize(b byte) int {
 	if b > 0x80 {
 		return 1 << (256 - int(b))
@@ -225,7 +227,7 @@ func (NTFS) VerifyLayout(read func(off, n int64) ([]byte, error), size int64, se
 		return errors.New("no NTFS boot sector at the start")
 	}
 
-	// NTFS keeps a copy of its boot sector in the volume's last sector
+	// NTFS has a copy of the boot sector in the last sector of the volume.
 	backup, err := read(size-int64(sector), int64(sector))
 
 	if err != nil {
@@ -243,7 +245,7 @@ const ntfsLogResize = "CHKDSK is adjusting the size of the log file."
 
 var ntfsChkdskNormal = []*regexp.Regexp{
 	regexp.MustCompile(`^The specified object was not found\.$`),
-	// no VSS on our volumes
+	// there's no VSS on our volumes
 	regexp.MustCompile(`^The shadow copy provider had an unexpected error while trying to process the specified operation\.$`),
 	regexp.MustCompile(`^Stage \d: Examining (basic file system structure|file name linkage|security descriptors) \.\.\.$`),
 	regexp.MustCompile(`^\d+ (file records|large file records|bad file records|index entries|unindexed files|reparse records|data files) (processed|scanned|recovered to lost and found)\.$`),
@@ -257,9 +259,9 @@ var ntfsChkdskNormal = []*regexp.Regexp{
 	regexp.MustCompile(`^\d+ (total )?allocation units (on disk|available on disk)\.$`),
 }
 
-// ToleratesChkdsk: mkntfs (ntfs-3g) makes a smaller $LogFile than Windows wants; a read-only
-// chkdsk reports the resize it would do as a problem. Accept it only if every other line is
-// a normal one.
+// ToleratesChkdsk allows for mkntfs (ntfs-3g) creating a $LogFile that's smaller than Windows would
+// like. A read-only chkdsk reports as a problem that it would resize this. We only accept it if all
+// other lines are normal ones.
 func (NTFS) ToleratesChkdsk(out string) (bool, string) {
 	if !strings.Contains(out, ntfsLogResize) || !strings.Contains(out, "CHKDSK_RC=3") {
 		return false, ""

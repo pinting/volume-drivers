@@ -10,14 +10,14 @@ import (
 	"volume-drivers.test/internal/targets/fs"
 )
 
-// Instance is one concrete test execution for a specific (Test, Enc, FS) tuple.
+// Instance is a test with a specific encryption layer and filesystem.
 type Instance struct {
 	Test *Test
 	Enc  enc.Layer     // never nil
 	FS   fs.FileSystem // nil for RawBlock tests
 }
 
-// Name formats the instance identifier: e.g. "L3", "F1[ext4@none]", "F2[ntfs@luks]".
+// Name returns the name of the instance, e.g. "L3", "F1[ext4@none]" or "F2[ntfs@luks]".
 func (i Instance) Name() string {
 	if i.FS == nil {
 		if i.Test.OnlyEnc != "" {
@@ -30,7 +30,7 @@ func (i Instance) Name() string {
 	return fmt.Sprintf("%s[%s@%s]", i.Test.ID, i.FS.Name(), i.Enc.Name())
 }
 
-// LayerLabel returns a short display label for listings ("block" or "fs").
+// LayerLabel returns a short label for lists ("block" or "fs").
 func (i Instance) LayerLabel() string {
 	if i.FS == nil {
 		return "block"
@@ -39,7 +39,7 @@ func (i Instance) LayerLabel() string {
 	return "fs"
 }
 
-// findSkipReason says why the test can't run in this combination ("": it can).
+// findSkipReason returns why the test can't be run in this combination, or "" if it can.
 func (i Instance) findSkipReason() string {
 	test := i.Test
 
@@ -63,7 +63,8 @@ func (i Instance) findSkipReason() string {
 	}
 }
 
-// isOwnDriver reports whether a file system's driver is one of ours (one the harness deploys).
+// isOwnDriver returns whether the driver for a filesystem is one of ours, i.e. installed by the
+// harness.
 func isOwnDriver(f fs.FileSystem) bool {
 	_, ok := f.(fs.Driver)
 

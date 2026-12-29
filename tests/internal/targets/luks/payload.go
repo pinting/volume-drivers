@@ -13,27 +13,29 @@ import (
 	"volume-drivers.test/internal/common/image"
 )
 
-// cryptChunk is the granule of the sparse payload conversions: what lies in one is converted
-// whole if any of it holds data.
+// cryptChunk is the unit for converting sparse payloads. If a chunk contains any data all of it is
+// converted.
 const cryptChunk = 64 << 10
 
-// DecryptTo decrypts the payload into plain, a sparse image; disk/base: where the container
-// sits ("" and 0: its own image). It decrypts with the volume key it knows (the cipher code
-// that crypt_test checks against cryptsetup) and leaves out what was never written (an
-// all-zero chunk of ciphertext, which no written data encrypts to), so a mostly empty
-// volume costs little tmpfs; ciphers that code lacks go through cryptsetup.
+// DecryptTo decrypts the payload to plain, which is a sparse image. disk is the image containing
+// the container at offset base, or "" and 0 for its own one. We decrypt using the volume key, which
+// we know, and our own code, which crypt_test compares with cryptsetup. Chunks that have never been
+// written are left out, so that an almost empty volume only takes up a little space in the tmpfs.
+// These are all zeroes, which is never the result of encrypting data. If our code doesn't support
+// the cipher we use cryptsetup.
 func (c *Container) DecryptTo(plain, disk string, base int64) error {
 	return c.decryptTo(plain, disk, base, false)
 }
 
-// MoveTo is DecryptTo that frees the container's data as it goes, so that it isn't in memory twice;
-// the header stays. (Not for the ciphers that go through cryptsetup: those are copied.)
+// MoveTo does the same as DecryptTo, but frees the container's data at the same time so that it's
+// not in memory twice. The header is kept. If the cipher requires cryptsetup the data is copied
+// instead.
 func (c *Container) MoveTo(plain string) error {
 	return c.decryptTo(plain, "", 0, true)
 }
 
-// DecryptWithCryptsetup is DecryptTo by cryptsetup (offline reencrypt --decrypt): an image
-// copy, a dense decrypted one and the result.
+// DecryptWithCryptsetup does the same as DecryptTo using cryptsetup (offline reencrypt --decrypt).
+// This needs space for a copy of the image, a decrypted one that isn't sparse, and the result.
 func (c *Container) DecryptWithCryptsetup(plain, disk string, base int64) error {
 	copied, header := plain+".container", plain+".hdr"
 	_ = os.Remove(copied)
@@ -46,7 +48,9 @@ func (c *Container) DecryptWithCryptsetup(plain, disk string, base int64) error 
 		return err
 	}
 
-	if c.IsLUKS1() { // offline LUKS1 reencryption needs a loop device: convert (metadata only)
+	// offline reencryption of LUKS1 needs a loop device, so convert it to LUKS2, which only changes
+	// the metadata
+	if c.IsLUKS1() {
 		if _, err := hostexec.Must(nil, cryptsetupArgs("convert", "--type", "luks2", copied)...); err != nil {
 			return err
 		}
@@ -58,12 +62,12 @@ func (c *Container) DecryptWithCryptsetup(plain, disk string, base int64) error 
 		return err
 	}
 
-	// cryptsetup moves the plaintext to the start of the device
+	// cryptsetup has moved the plaintext to the start of the device
 	return image.CopyRegion(copied, 0, plain, 0, c.PayloadSize, true)
 }
 
-// DecryptRegion reads and decrypts length bytes at payload offset off of the container as it
-// sits in disk at base ("" and 0: its own image).
+// DecryptRegion decrypts length bytes at offset off of the payload. disk is the image containing
+// the container at offset base, or "" and 0 for its own one.
 func (c *Container) DecryptRegion(off, length int64, disk string, base int64) ([]byte, error) {
 	crypter, err := c.NewCrypter()
 
@@ -71,7 +75,7 @@ func (c *Container) DecryptRegion(off, length int64, disk string, base int64) ([
 		return nil, err
 	}
 
-	// whole encryption sectors around the region (a file system's superblock is 1 KiB in)
+	// round to whole encryption sectors, as for instance the superblock of ext4 is at 1 KiB
 	sector := int64(crypter.sector)
 	start, end := off/sector*sector, (off+length+sector-1)/sector*sector
 	encrypted, err := image.ReadAt(cmp.Or(disk, c.Path), base+c.DataOffset+start, end-start)
@@ -89,7 +93,8 @@ func (c *Container) DecryptRegion(off, length int64, disk string, base int64) ([
 	return decrypted[off-start : off-start+length], nil
 }
 
-// EncryptRegion encrypts plaintext into the payload at off (the inverse of DecryptRegion).
+// EncryptRegion encrypts plaintext and writes it at offset off of the payload, i.e. the opposite of
+// DecryptRegion.
 func (c *Container) EncryptRegion(off int64, plaintext []byte) error {
 	crypter, err := c.NewCrypter()
 
@@ -129,11 +134,12 @@ func (c *Container) decryptTo(plain, disk string, base int64, move bool) error {
 	return job.run()
 }
 
-// encryptPayload encrypts the plaintext into the container with the volume key, the parts of
-// it that hold data only: a hole stays a hole, which reads back as noise through the cipher,
-// as the unwritten parts of a fresh LUKS device do (luksFormat doesn't wipe), so a mostly
-// empty multi-TiB volume costs only its data in tmpfs. File systems are made without
-// assuming zeros (mkfs.ext4 -E nodiscard). Ciphers our code lacks go through cryptsetup.
+// encryptPayload encrypts the plaintext and writes it to the container, using the volume key. It
+// only does this for the parts that contain data. A hole stays a hole, which decrypts to random
+// data, like the unused parts of a new LUKS device (luksFormat doesn't wipe it). This way, an
+// almost empty volume of several TiB only takes up as much space in the tmpfs as its data. For this
+// reason filesystems have to be created without relying on zeroes (mkfs.ext4 -E nodiscard). If our
+// code doesn't support the cipher we use cryptsetup.
 func (c *Container) encryptPayload(plain, keyFile string) error {
 	crypter, err := c.NewCrypter()
 
@@ -153,9 +159,9 @@ func (c *Container) encryptPayload(plain, keyFile string) error {
 	return job.run()
 }
 
-// encryptWithCryptsetup has cryptsetup encrypt a scratch copy of the plaintext with the same
-// volume key, then moves only the ciphertext into the container (all of the payload: the
-// scratch copy is dense).
+// encryptWithCryptsetup makes cryptsetup encrypt a temporary copy of the plaintext with the same
+// volume key, and then moves only the ciphertext to the container. As the copy isn't sparse this is
+// all of the payload.
 func (c *Container) encryptWithCryptsetup(plain, keyFile string) error {
 	scratch := c.Path + ".scratch"
 

@@ -12,19 +12,20 @@ import (
 	"strconv"
 )
 
-// (a pass under Driver Verifier has a label: "F1[ext4@luks]+verifier"; LUKS' own tests have no file system: "L1")
+// If a test was run with Driver Verifier its name has a label, e.g. "F1[ext4@luks]+verifier". LUKS'
+// own tests don't have a filesystem, e.g. "L1".
 var (
 	resultRE = regexp.MustCompile(`(?m)^(\d\d:\d\d:\d\d) ===== (\w+(?:\[\S+?\])?)(\+\S+)?: (PASS|FAIL|ERROR) \((\d+) s`)
 	startRE  = regexp.MustCompile(`(?m)^(\d\d:\d\d:\d\d) ===== (\w+(?:\[\S+?\])?(?:\+\S+)?): (.*)$`)
 )
 
-// result is a test's last result in a log.
+// result is the last result of a test in a log.
 type result struct {
 	test     string
 	status   string
 	at       string
 	seconds  int
-	failedAt string // when it failed last, if it did
+	failedAt string // time of the last failure, if there was one
 }
 
 func (q queue) readResults(name string) []result {
@@ -79,7 +80,8 @@ func listPassed(results []result) []string {
 	return tests
 }
 
-// countHours adds up the tests of all logs, once each: some are here as copies.
+// countHours returns the total time of the tests in all logs. Some logs exist as copies, so each
+// test is only counted once.
 func (q queue) countHours() float64 {
 	seen := map[string]bool{}
 	_ = filepath.WalkDir(q.logs, func(path string, entry fs.DirEntry, err error) error {
@@ -105,7 +107,7 @@ func (q queue) countHours() float64 {
 	return float64(sum) / 3600
 }
 
-// sumSeconds adds up the time of every test in a log, repeated ones too.
+// sumSeconds returns the total time of all tests in a log, including repeated ones.
 func sumSeconds(log string) int {
 	sum := 0
 

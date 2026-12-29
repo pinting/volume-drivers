@@ -3,8 +3,9 @@
 
 //go:build linux
 
-// Package kvmaudit checks that the host can run the test VM and build WinLUKS: /dev/kvm
-// really executes guest code, and the virtualization and cross-build tools are installed.
+// Package kvmaudit checks whether the host can run the test VM and build WinLUKS, i.e. that
+// /dev/kvm can actually run guest code, and that the tools for virtualization and cross-compiling
+// are installed.
 package kvmaudit
 
 import (
@@ -26,7 +27,7 @@ var firmware = []string{
 	"/usr/share/OVMF/OVMF_VARS_4M.fd",
 }
 
-// Audit prints what it checks to w and returns the failures.
+// Audit prints the checks to w and returns the failures.
 func Audit(w io.Writer) []string {
 	fmt.Fprintln(w, "=== KVM & host tooling audit ===")
 

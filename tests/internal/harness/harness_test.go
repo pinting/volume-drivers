@@ -52,7 +52,7 @@ func TestSelectionOrthogonalMatrix(t *testing.T) {
 	ntfsFS := mustFS(t, "ntfs")
 	ext4FS := mustFS(t, "ext4")
 
-	// 1. Pure encryption without any FS (enc=luks, fs=none)
+	// 1. Encryption without a filesystem (enc=luks, fs=none)
 	sel := harness.Selection{Encs: []enc.Layer{luksEnc}, IncludeRaw: true}
 	run, _ := sel.Expand(false)
 	var names []string
@@ -69,7 +69,7 @@ func TestSelectionOrthogonalMatrix(t *testing.T) {
 		t.Fatalf("pure encryption verifier drivers: got %v", d)
 	}
 
-	// 2. FS without encryption (enc=none, fs=ext4)
+	// 2. Filesystem without encryption (enc=none, fs=ext4)
 	sel = harness.Selection{Encs: []enc.Layer{noneEnc}, FS: []fs.FileSystem{ext4FS}}
 	run, skipped := sel.Expand(false)
 	names = nil
@@ -90,7 +90,7 @@ func TestSelectionOrthogonalMatrix(t *testing.T) {
 		t.Fatalf("ext4@none verifier drivers: got %v", d)
 	}
 
-	// 3. Encryption + FS stacked (enc=luks, fs=ntfs,ext4)
+	// 3. Filesystem on top of encryption (enc=luks, fs=ntfs,ext4)
 	sel = harness.Selection{Encs: []enc.Layer{luksEnc}, FS: []fs.FileSystem{ntfsFS, ext4FS}}
 	run, _ = sel.Expand(false)
 	names = nil

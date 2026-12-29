@@ -1,44 +1,36 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Files used by several threads or programs at once, as real ones do (tests F27, F28, F31, F32, F36, F40 and F41).
+// Files used by several threads or programs at the same time, like real programs do (tests F27,
+// F28, F31, F32, F36, F40 and F41).
 //
-//   shared records <file> <threads> <seconds> <seed>
-//       Threads that write and read back records of their own in one file. The records are 700
-//       bytes, so that each page and sector is shared by several threads, and go through cached and
-//       write-through handles and a mapped view, while the file grows; a second kind, 4 KiB blocks
-//       further on, is written unbuffered. At the end, everything is read again through new handles.
-//       Prints SHARED_OK.
+//     shared records <file> <threads> <seconds> <seed>
+//         Threads write and read their own records in the same file. Each record is 700 bytes, so that several threads share
+//         each page and sector. They use cached and write-through handles as well as a mapped view, and the file grows during
+//         this. There are also blocks of 4 KiB further on, which use unbuffered writes. At the end this reads everything
+//         again using new handles. Prints SHARED_OK.
+//     shared sqlite <database> <processes> <seconds> <wal|delete|truncate>
+//         Processes insert into the same SQLite database using Windows' own winsqlite3.dll, and count the transactions that
+//         have been committed. At the end the database has to be intact and contain this many. Prints SQLITE_OK.
+//     shared sqlite-ack <database> <wal|truncate|delete> <file>
+//         A single process inserts into a new database until it gets killed, and writes the number of transactions committed
+//         to <file> (F40).
+//     shared sqlite-check <database> <transactions>
+//         Checks such a database after a power cut. It has to be intact and contain at least this many. Prints SQLITE_OK.
+//     shared mapped <directory>
+//         Deletes a mapped file or replaces it by renaming, and fills the free space with other files. The view still has to
+//         show the file's data (F31). Prints the result of each step, and MAPPED_DONE.
+//     shared pages <directory> <seconds> <seed>
+//         Does what a database does with its file and a virtual machine with its disk. It repeatedly writes 4 KiB pages in
+//         different places and then flushes the file, with some files growing and shrinking (F36). Checks every page at the
+//         end. Prints PAGES_OK.
+//     shared slow <directory> <MiB>
+//         Writes a large file to a slow disk using the cache, while another program uses small files on the same volume (F41).
+//         Checks everything at the end. Prints how long the operations on small files took, and SLOW_OK.
+//     shared readers <directory> <files> <threads> <seconds>
+//         Threads open, read and close the files <directory>\f<number>, whatever happens to these (F32).
 //
-//   shared sqlite <database> <processes> <seconds> <wal|delete|truncate>
-//       Processes that insert into one SQLite database (Windows' own winsqlite3.dll) and count what
-//       they were told is committed. At the end the database has to be sound and to hold that much.
-//       Prints SQLITE_OK.
-//
-//   shared sqlite-ack <database> <wal|truncate|delete> <file>
-//       One process that inserts into a new database until it's killed, and writes to <file> how many
-//       transactions it was told are committed (F40).
-//
-//   shared sqlite-check <database> <transactions>
-//       Such a database, after a power cut: it has to be sound, and to hold at least that many. Prints SQLITE_OK.
-//
-//   shared mapped <directory>
-//       A mapped file is deleted, or replaced by a rename, and other files take the free space: the
-//       view still has the file's data (F31). Prints what each step did, and MAPPED_DONE.
-//
-//   shared pages <directory> <seconds> <seed>
-//       What a database does to its file and a virtual machine to its disk: some 4 KiB pages here and there are
-//       written, then the file is flushed, again and again, in files that also grow and shrink (F36). Every page is
-//       checked at the end. Prints PAGES_OK.
-//
-//   shared slow <directory> <MiB>
-//       A big file is written to a slow disk, through the cache, while another program uses small files on the same
-//       volume (F41). Everything is checked at the end. Prints how long the small things took, and SLOW_OK.
-//
-//   shared readers <directory> <files> <threads> <seconds>
-//       Threads that open, read and close files <directory>\f<number>, whatever happens to them (F32).
-//
-// Exit code 0 means success; anything else is a failure, explained on stdout.
+// The exit code is 0 for success, and anything else is a failure which is described on stdout.
 
 #include "shared.h"
 

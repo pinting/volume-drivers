@@ -28,11 +28,11 @@ func init() {
 	})
 }
 
-// commandTest tries the btrfs command on an array.
+// commandTest tests the btrfs command on an array.
 type commandTest struct {
 	*array
-	files image.Files // pushed into the subvolume "one"
-	want  image.Tree  // what is on the volume in the end
+	files image.Files // copied to the subvolume "one"
+	want  image.Tree  // what should be on the volume at the end
 }
 
 func testCommand(c *harness.Ctx) {
@@ -48,7 +48,8 @@ func testCommand(c *harness.Ctx) {
 	t.checkOnLinux()
 }
 
-// run runs btrfs with args ("@" is the drive), and wants an exit code and a pattern in what it prints.
+// run runs btrfs, replacing "@" in args with the drive, and checks the exit code and that the
+// output matches a pattern.
 func (t *commandTest) run(code int, pat, args string) string {
 	args = strings.ReplaceAll(args, "@", t.letter+":")
 	rc, out := t.c.Run(fmt.Sprintf(`cmd /c '%s %s 2>&1'`, btrfsfs.ToolPath, args), 15*time.Minute)
@@ -64,7 +65,7 @@ func (t *commandTest) runPS(script string) string {
 	return strings.TrimSpace(t.c.MustRunPS(strings.ReplaceAll(script, "@", t.letter+":"), 5*time.Minute))
 }
 
-// checkMistakes tries what the command says of itself, and of checkMistakes.
+// checkMistakes tests the help and what happens for invalid arguments.
 func (t *commandTest) checkMistakes() {
 	t.run(0, `WinBtrfs v\d`, "--version")
 	t.run(0, `subvolume.*scrub`, "help")
@@ -77,7 +78,7 @@ func (t *commandTest) checkMistakes() {
 	t.run(1, `ERROR: `, `subvolume create @\no\such\folder`)
 }
 
-// checkSubvolumes makes subvolumes and snapshots, and sets properties.
+// checkSubvolumes creates subvolumes and snapshots, and sets properties.
 func (t *commandTest) checkSubvolumes() {
 	t.run(0, `Create subvolume`, `subvolume create @\one "@\with space"`)
 	t.run(0, `Create subvolume`, `su c -p @\a\b\nested`)
@@ -121,7 +122,7 @@ func (t *commandTest) checkProperties() {
 	t.run(0, `compression`, `property list @\one\d1`)
 }
 
-// checkSendReceive goes through files and through a pipe.
+// checkSendReceive tests sending and receiving using files and a pipe.
 func (t *commandTest) checkSendReceive() {
 	t.runPS(`[void](mkdir @\back, @\piped)`)
 	t.run(0, `At subvol`, `send -f C:\b25.1 @\snap1`)
@@ -137,7 +138,7 @@ func (t *commandTest) checkSendReceive() {
 
 var listedPathRE = regexp.MustCompile(`(?m)^ID \d+ .*?path (.+)$`)
 
-// listPaths returns the paths that "subvolume list" prints.
+// listPaths returns the paths printed by "subvolume list".
 func (t *commandTest) listPaths(args string) string {
 	var paths []string
 
@@ -148,7 +149,7 @@ func (t *commandTest) listPaths(args string) string {
 	return strings.Join(paths, "|")
 }
 
-// checkListing tries the options of "subvolume list".
+// checkListing tests the options of "subvolume list".
 func (t *commandTest) checkListing() {
 	const all = `one|with space|a\b\nested|snap1|snap2|writable|back\snap1|back\snap2|piped\snap2`
 
@@ -182,7 +183,8 @@ func (t *commandTest) checkListing() {
 	t.run(1, `ERROR: `, `subvolume list C:\`)
 }
 
-// checkDeleting removes subvolumes: not with a subvolume in it, unless that is asked for.
+// checkDeleting deletes subvolumes. If one contains another subvolume this should only work if it
+// was explicitly requested.
 func (t *commandTest) checkDeleting() {
 	c := t.c
 
@@ -201,7 +203,7 @@ func (t *commandTest) checkDeleting() {
 		"B25: deleted subvolumes are still there")
 }
 
-// buildExpected puts together what is on the volume after all that.
+// buildExpected works out what should be on the volume after all of this.
 func (t *commandTest) buildExpected() {
 	files := t.files.Hash()
 	t.want = image.Tree{"clone.bin": files["d3/f39.bin"], "writable/x": image.HashBytes([]byte("x"))}
@@ -219,7 +221,8 @@ func (t *commandTest) buildExpected() {
 	}
 }
 
-// checkDevices uses the commands of the file system and its devices; in the end it is on the second one alone.
+// checkDevices tests the commands for the filesystem and its devices. At the end the filesystem is
+// only on the second one.
 func (t *commandTest) checkDevices() {
 	t.run(0, ``, `filesystem label @\ "b25 label"`)
 	t.run(0, `^b25 label$`, `filesystem label @\`)
@@ -242,7 +245,8 @@ func (t *commandTest) checkDevices() {
 	t.run(1, `ERROR: `, `device remove 2 @\`)
 }
 
-// checkMaintenance looks at three devices, balances and scrubs them.
+// checkMaintenance tests the commands for showing devices, balancing and scrubbing, using three
+// devices.
 func (t *commandTest) checkMaintenance() {
 	t.run(0, `Unallocated:`, `filesystem usage @\`)
 	t.run(0, `, ID: 1.*, ID: 2.*, ID: 3`, `device usage @\`)
@@ -254,11 +258,12 @@ func (t *commandTest) checkMaintenance() {
 	t.run(0, `Status: +finished.*no errors found`, `scrub status @\`)
 	t.run(0, ``, `scrub start @\`)
 
-	// (it may have ended)
+	// it might have finished already
 	t.c.Run(fmt.Sprintf(`cmd /c '%s scrub cancel %s:\ 2>&1'`, btrfsfs.ToolPath, t.letter), time.Minute)
 }
 
-// checkOnLinux compares the volume, and what the list of subvolumes says, with what Linux' tools read from the disk.
+// checkOnLinux compares the volume and the output of "subvolume list" with what Linux's tools find
+// on the disk.
 func (t *commandTest) checkOnLinux() {
 	t.remount()
 	t.checkFiles(t.want, "after all commands")
@@ -285,7 +290,7 @@ func (t *commandTest) checkOnLinux() {
 var listedSubvolumeRE = regexp.MustCompile(`(?m)^ID (\d+) gen (\d+) cgen (\d+) top level (\d+) ` +
 	`parent_uuid (\S+) received_uuid (\S+) uuid (\S+) path (.+?)\r?$`)
 
-// checkListOnDisk compares what the list says of each subvolume with the tree of the roots.
+// checkListOnDisk compares each subvolume in the list with the root tree.
 func (t *commandTest) checkListOnDisk(list, disk string) {
 	dump, err := btrfsfs.DumpTree("root", disk)
 
@@ -312,7 +317,7 @@ func (t *commandTest) checkListOnDisk(list, disk string) {
 			6: "received_uuid",
 			7: "uuid",
 		} {
-			value := strings.TrimSuffix(field+" "+line[i], " -") // (dump-tree shows a UUID of zeros)
+			value := strings.TrimSuffix(field+" "+line[i], " -") // the list prints "-" if there's no UUID, for which dump-tree prints zeroes
 
 			t.c.Expect(regexp.MustCompile(`\b`+value+`\b`).MatchString(item),
 				"B25: %s: the disk has something else than %q:\n%s", line[0], value, item)

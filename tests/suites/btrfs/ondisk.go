@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	superblockAt = 64 << 10 // the first one; the second one is at 64 MiB
+	superblockAt = 64 << 10 // location of the first superblock; the second is at 64 MiB
 	superblock2  = 64 * mib
 	nodeSize     = 16384
 	headerSize   = 101 // struct btrfs_header
@@ -25,12 +25,13 @@ func computeCRC(p []byte) uint32 {
 	return crc32.Checksum(p, castagnoli)
 }
 
-// signBlock gives a block of metadata, or a superblock, the right checksum.
+// signBlock updates the checksum of a metadata block or superblock.
 func signBlock(block []byte) {
 	binary.LittleEndian.PutUint32(block, computeCRC(block[32:]))
 }
 
-// readChunks reads the chunks of a file system, whose devices are images, in the order of their addresses.
+// readChunks returns the chunks of a filesystem in order of address. devices are the paths of its
+// images.
 func readChunks(c *harness.Ctx, devices ...string) []btrfsfs.Chunk {
 	chunks, err := btrfsfs.ReadChunks(devices...)
 

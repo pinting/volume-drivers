@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # Copyright (C) 2026 Dénes Tornyi
 #
-# Runs once in the test VM's new Windows ("wlvm image"), before its disk becomes the base image: what can only be
-# changed, or only be found, while Windows runs.
+# Runs once in the test VM's new Windows ("wlvm image") before its disk becomes the base image. Makes those
+# changes that are only possible while Windows is running.
 $ErrorActionPreference = 'Continue'
 function Step($what) { "== $((Get-Date).ToString('HH:mm:ss')) $what" }
 
@@ -13,7 +13,8 @@ Set-ItemProperty $k AutoAdminLogon '1'
 Set-ItemProperty $k DefaultUserName 'admin'
 Set-ItemProperty $k DefaultPassword 'KvmTest123!'
 Remove-ItemProperty $k AutoLogonCount -ErrorAction SilentlyContinue
-# no desktop: the session is there for the programs that tests start in it, and Explorer is one of them
+# don't start the desktop, as the session is only for programs started by the tests, one of which can be
+# Explorer
 Set-ItemProperty $k Shell 'cmd.exe /c exit'
 Set-ItemProperty $k AutoRestartShell 0 -Type DWord
 Set-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\System' DisableLogonBackgroundImage 1 -Type DWord
@@ -23,7 +24,7 @@ powercfg /hibernate off
 foreach ($t in 'monitor', 'standby', 'disk', 'hibernate') { powercfg /change "$t-timeout-ac" 0 }
 
 Step 'apps'
-# (some belong to Windows and can't be removed)
+# some are part of Windows and can't be removed
 $ProgressPreference = 'SilentlyContinue'
 Get-AppxProvisionedPackage -Online | ForEach-Object { [void](Remove-AppxProvisionedPackage -Online -AllUsers -PackageName $_.PackageName -ErrorAction SilentlyContinue) }
 Get-AppxPackage -AllUsers | Where-Object { -not $_.NonRemovable -and -not $_.IsFramework } | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue
@@ -59,7 +60,7 @@ foreach ($l in Get-Content C:\wl\services-off.txt) {
     }
 }
 
-# the logon screen waits for this one forever if it's off
+# if this one is disabled the logon screen waits for it forever
 Set-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\TextInputManagementService Start 2 -Type DWord
 
 Step 'symbols, for the debugger to work without a network'
@@ -69,7 +70,7 @@ $files = @("$sys\ntoskrnl.exe", "$sys\hal.dll", "$sys\ntdll.dll", "$sys\ci.dll",
      'usbstor', 'uaspstor', 'usbxhci', 'vhdmp', 'crashdmp', 'srv2', 'srvnet', 'mrxsmb', 'mrxsmb20', 'rdbss', 'wcifs', 'bindflt', 'luafv', 'fileinfo',
      'wof', 'cldflt', 'bfs', 'acpi', 'pci', 'ksecdd', 'cng', 'tcpip', 'ndis', 'mup', 'wdfilter' | ForEach-Object { "$sys\drivers\$_.sys" })
 $have = @($files | Where-Object { Test-Path $_ })
-# (the debugger opens a driver's file like a dump, and fetches its symbols)
+# the debugger can open a driver's file like a dump, and then downloads the symbols for it
 foreach ($f in $have) {
     $o = & C:\wl\dbg\cdb.exe -z $f -y 'srv*C:\wl\sym*https://msdl.microsoft.com/download/symbols' -c '.reload /f; lm; q' 2>&1 | Out-String
     if ($o -notmatch 'pdb symbols') { "no symbols: $f" }

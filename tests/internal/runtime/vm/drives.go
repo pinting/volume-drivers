@@ -13,12 +13,12 @@ import (
 	"volume-drivers.test/internal/common/wait"
 )
 
-// WaitDrive waits until a file system answers at a drive letter.
+// WaitDrive waits until there's a filesystem at this drive letter.
 func (g *Guest) WaitDrive(letter string, timeout time.Duration) error {
 	return g.waitDrive(letter, timeout, "-not (Test-Path $d)", "no file system at "+letter+":")
 }
 
-// WaitDriveGone waits until nothing answers at a drive letter any more.
+// WaitDriveGone waits until there's nothing at this drive letter.
 func (g *Guest) WaitDriveGone(letter string, timeout time.Duration) error {
 	return g.waitDrive(letter, timeout, "Test-Path $d", letter+": is still there")
 }
@@ -39,7 +39,7 @@ if (%[3]s) { 'NO' } else { 'YES' }`, letter, int(timeout.Milliseconds()/100), wa
 	return nil
 }
 
-// WaitDisk waits for a disk with the serial number to show up; returns its disk number.
+// WaitDisk waits for the disk with this serial number, and returns its disk number.
 func (g *Guest) WaitDisk(serial string, timeout time.Duration) (int, error) {
 	number, found := 0, false
 
@@ -59,7 +59,7 @@ func (g *Guest) WaitDisk(serial string, timeout time.Duration) (int, error) {
 // WaitDiskGone waits for a disk to disappear.
 func (g *Guest) WaitDiskGone(serial string, timeout time.Duration) error {
 	gone := wait.Until(timeout, 250*time.Millisecond, func() bool {
-		// (an answer, not the lack of one: a guest that doesn't answer still has the disk)
+		// this checks the output, as a guest that doesn't respond still has the disk
 		return strings.TrimSpace(g.ReadOutput(fmt.Sprintf("@(Get-Disk | Where-Object SerialNumber -like '*%s*').Count", serial), time.Minute)) == "0"
 	})
 
@@ -77,9 +77,9 @@ func (g *Guest) findDisk(serial string) (int, bool) {
 	return n, err == nil
 }
 
-// EnableWriteCache: Windows turns the device write cache off on USB disks ("quick
-// removal"). This sets the "better performance" policy for the disk and restarts it, so
-// writes really sit in the (volatile-cache) disk's cache until flushed.
+// EnableWriteCache enables the write cache of a disk and restarts it. Windows disables this for USB
+// disks ("quick removal"). With the "better performance" policy, writes stay in the disk's volatile
+// cache until they're flushed.
 func (g *Guest) EnableWriteCache(serial string) error {
 	out, err := g.MustRunPS(fmt.Sprintf(`
 $ErrorActionPreference = 'Stop'

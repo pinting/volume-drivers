@@ -61,13 +61,13 @@ func readFull(c net.Conn, n int) ([]byte, error) {
 	return b, err
 }
 
-// request is one of the disk's I/O.
+// request is an I/O request for the disk.
 type request struct {
 	typ     uint16
 	fua     bool
 	handle  uint64
 	off, n  int64
-	payload []byte // of a write
+	payload []byte // for writes
 }
 
 func readRequest(conn net.Conn) (request, error) {
@@ -131,7 +131,7 @@ func (s *Server) serve(conn net.Conn) {
 	}
 }
 
-// perform does what a request wants and returns what it reads and the error number that the client gets.
+// perform executes a request. It returns the data for a read, and the error for the client.
 func (s *Server) perform(r request) ([]byte, uint32, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -187,7 +187,7 @@ func (s *Server) access(r request) ([]byte, error) {
 
 		return nil, s.write(r.off, make([]byte, r.n), r.fua)
 	case cmdTrim:
-		// a trimmed range may read back as anything: model it as zeroes, volatile
+		// A trimmed range can contain anything, so treat it as volatile zeroes.
 		s.stats.Trims++
 
 		return nil, s.write(r.off, make([]byte, r.n), false)

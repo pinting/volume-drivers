@@ -22,7 +22,8 @@ func init() {
 func testFlush(c *harness.Ctx) {
 	const epochs = 5
 
-	// a container that never held a file system, so nothing mounts and writes on dismount
+	// Use a container that never had a filesystem, so that nothing gets mounted and writes something
+	// when it's dismounted.
 	container := c.CreateContainer("l5", luks.Default(), 128*MiB, "")
 
 	c.ProtectHeader(container)

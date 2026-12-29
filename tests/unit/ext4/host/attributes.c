@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Extended attributes.
+// Functions for extended attributes.
 
 #define _GNU_SOURCE
 #include <stdlib.h>
@@ -50,7 +50,7 @@ static int add_attribute(void* context, int index, const char* name, unsigned le
         fail("xattr %s%.*s of inode %u: %s", get_prefix(index), (int)length, name, e4_ino(list->inode),
              e4_strerror(err));
     else if (index == E4_XATTR_INDEX_SYSTEM && length == 4 && !memcmp(name, "data", 4)) {
-        // "system.data" is the inline data, not an attribute that a user sees
+        // "system.data" is inline data rather than an attribute that's visible to users
     } else if (list->count < (int)COUNT(list->texts) &&
                asprintf(&text, "%s%.*s=%u:%08x", get_prefix(index), (int)length, name, size,
                         ~e4_crc32c(~0u, value, size)) > 0)
@@ -65,7 +65,7 @@ static int compare_texts(const void* a, const void* b) {
     return strcmp(*(char* const*)a, *(char* const*)b);
 }
 
-// Writes NAME=size:crc;... sorted, or -.
+// Writes NAME=size:crc;... in alphabetical order, or "-" if there aren't any.
 void describe_attributes(struct e4_inode* inode, const char* path, char* out, size_t size) {
     attribute_list list = { .inode = inode };
     size_t used = 0;

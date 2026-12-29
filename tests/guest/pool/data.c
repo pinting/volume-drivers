@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Requests that read, write and size files.
+// Requests that read and write files and change their size.
 
 #include "pool.h"
 
@@ -40,7 +40,7 @@ void use_unbuffered(int i) {
     WriteFile(h, b, sizeof(b), &n, NULL);
     SetFilePointer(h, 0, NULL, FILE_BEGIN);
     ReadFile(h, b, sizeof(b), &n, NULL);
-    ReadFile(h, b, sizeof(b), &n, NULL); // past the end
+    ReadFile(h, b, sizeof(b), &n, NULL); // beyond the end
     close(h);
 }
 
@@ -67,8 +67,8 @@ void read_overlapped(int i) {
     close(h);
 }
 
-// Reads a file that spans several stripes of an array, and twice, as its copies take turns: for each disk, some of the
-// reads go there.
+// Reads a file that spans several stripes of an array. This is done twice, as we alternate between
+// the copies, so that some of the reads go to each disk.
 void read_from_disk(int i) {
     static _Alignas(4096) char b[65536];
     HANDLE h = open_file(L"on disk", GENERIC_READ, SHARE_ALL, OPEN_EXISTING, FILE_FLAG_NO_BUFFERING);

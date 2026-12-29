@@ -37,9 +37,10 @@ $f.SetLength(17000)
 $f.SetLength(20480)
 $f.Close()`
 
-// checkStaleTail: a file that is cut short and grows again must read as zeros where it grew. And data written to a
-// symlink went into the symlink: btrfs check "inline file extent too large" (WinBtrfs' test reparse5; fixed in
-// WinBtrfs: it becomes a regular file first); the host's check finds it.
+// checkStaleTail checks that a file which gets truncated and then extended contains zeroes in the
+// new part. It also writes data to a symlink, which used to write to the symlink itself, for which
+// btrfs check reported "inline file extent too large" (test reparse5 of WinBtrfs). Since this was
+// fixed the symlink becomes a regular file first. This is found by the check on the host.
 func checkStaleTail(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "b8", Size: 200 * mib})
 
@@ -57,10 +58,11 @@ func checkStaleTail(c *harness.Ctx) {
 	v.LastCheck()
 }
 
-// stressVolume makes a volume with a subvolume and a folder for snapshots, and has btrtest's stress write to it. It
-// returns what that printed and whether it succeeded. QEMU shows Windows an NVMe disk (its image is in /tmp, as all are):
-// its USB storage loses a request now and then under this load, whatever the file system, and Windows repeats it after
-// 20 s in which nothing happens.
+// stressVolume creates a volume with a subvolume and a directory for snapshots, and runs btrtest's
+// stress test on it. It returns the output and whether this succeeded. We use an NVMe disk, as
+// QEMU's USB storage occasionally loses a request with a load like this, regardless of the
+// filesystem. Windows then does nothing for 20 s before repeating it. As for all tests, the image
+// is in /tmp.
 func stressVolume(c *harness.Ctx, id, options string) (*harness.Volume, string, bool) {
 	v := c.NewVolume(harness.VolumeSpec{ID: id, Size: 1 << 30, NVMe: true})
 
@@ -72,9 +74,10 @@ func stressVolume(c *harness.Ctx, id, options string) (*harness.Volume, string, 
 	return v, out, ok
 }
 
-// checkLeakedSpace: snapshots deleted while the files are written leaked space - the block groups counted more as used
-// than their extents took, about the data of each snapshot (btrfs check: "block group ... used ... but extent items
-// used"; fixed in WinBtrfs: a shared data ref turned normal stayed in the extent's count).
+// checkLeakedSpace deletes snapshots while files are being written. This used to leak space, with
+// block groups having a higher usage than the total of their extents, by about the size of each
+// snapshot's data (btrfs check: "block group ... used ... but extent items used"). When a shared
+// data ref was converted to a normal one it was still included in the extent's reference count.
 func checkLeakedSpace(c *harness.Ctx) {
 	v, out, ran := stressVolume(c, "b8s", "60 wvfs")
 
@@ -90,10 +93,10 @@ func checkLeakedSpace(c *harness.Ctx) {
 	v.Done()
 }
 
-// checkBalanceDuringWrites: a balance while files are written, in a subvolume with snapshots: the extent tree's
-// references went wrong ("refcount 1, trying to reduce by 2") and the volume turned read-only (fixed in WinBtrfs: the
-// relocated extent item counted a shared data ref as 1, and open files were pointed at the new addresses only after the
-// write).
+// checkBalanceDuringWrites runs a balance while files are being written in a subvolume with
+// snapshots. This used to corrupt the references in the extent tree ("refcount 1, trying to reduce
+// by 2"), after which the volume became read-only. When an extent was relocated a shared data ref
+// only counted as 1, and open files were only updated with the new addresses after the write.
 func checkBalanceDuringWrites(c *harness.Ctx) {
 	v, out, ran := stressVolume(c, "b8b", "60")
 

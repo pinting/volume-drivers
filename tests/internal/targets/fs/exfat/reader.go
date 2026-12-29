@@ -13,7 +13,7 @@ import (
 
 const signature = "EXFAT   "
 
-// The types of directory entries.
+// Types of directory entries.
 const (
 	fileEntry   = 0x85
 	streamEntry = 0xC0
@@ -24,7 +24,7 @@ const entrySize = 32
 
 var le = binary.LittleEndian
 
-// reader is a minimal read-only exFAT reader.
+// reader is a minimal read-only implementation of exFAT.
 type reader struct {
 	file        *os.File
 	fatOff      int64
@@ -34,14 +34,14 @@ type reader struct {
 	clusterSize int64
 }
 
-// entry is a file or directory, as its set of directory entries describes it.
+// entry is a file or directory, parsed from its set of directory entries.
 type entry struct {
 	name       string
 	dir        bool
-	first      uint32 // cluster
+	first      uint32 // first cluster
 	valid      uint64
 	size       uint64
-	contiguous bool // its clusters follow each other; the FAT has nothing of them
+	contiguous bool // the clusters are contiguous and not in the FAT
 }
 
 func openReader(path string) (*reader, error) {
@@ -71,7 +71,7 @@ func openReader(path string) (*reader, error) {
 	}, nil
 }
 
-// walkRoot visits all files.
+// walkRoot calls visit for all files.
 func (r *reader) walkRoot(visit func(path string, e entry) error) error {
 	data, err := r.readRoot()
 
@@ -82,7 +82,7 @@ func (r *reader) walkRoot(visit func(path string, e entry) error) error {
 	return r.walk(data, "", visit)
 }
 
-// walk visits the files below a directory with these contents.
+// walk calls visit for all files below the directory with these contents.
 func (r *reader) walk(data []byte, prefix string, visit func(path string, e entry) error) error {
 	for len(data) >= entrySize && data[0] != 0 {
 		if data[0] != fileEntry {
@@ -121,7 +121,8 @@ func (r *reader) visitEntry(e entry, prefix string, visit func(path string, e en
 	return r.walk(data, prefix+e.name+"/", visit)
 }
 
-// readRoot reads the root directory, which has no entry that tells its size: it goes on to the FAT's end mark.
+// readRoot reads the root directory. There's no entry containing its size, so this follows the FAT
+// until the end marker.
 func (r *reader) readRoot() ([]byte, error) {
 	var data []byte
 
@@ -143,7 +144,7 @@ func (r *reader) readRoot() ([]byte, error) {
 	return data, nil
 }
 
-// readChain reads what a file or directory has in its clusters.
+// readChain reads the clusters of a file or directory.
 func (r *reader) readChain(e entry) ([]byte, error) {
 	if e.first == 0 {
 		return []byte{}, nil
@@ -199,7 +200,8 @@ func (r *reader) readFAT(cluster uint32) (uint32, error) {
 	return le.Uint32(data), err
 }
 
-// parseEntrySet reads the set of entries that starts with the file entry at the start of data, and returns its length.
+// parseEntrySet parses the set of entries at the start of data, beginning with the file entry, and
+// also returns its length.
 func parseEntrySet(data []byte) (entry, int, error) {
 	length := entrySize * (int(data[1]) + 1)
 

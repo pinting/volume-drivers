@@ -17,23 +17,23 @@ const (
 	dumpFile = `C:\Windows\MEMORY.DMP`
 )
 
-// Handles is the command that lists open handles (Sysinternals), without its arguments.
+// Handles is the command for listing open handles (Sysinternals), without its arguments.
 const Handles = `& C:\wl\dbg\handle64.exe -accepteula -nobanner`
 
-// CrashDump is Machine.CrashDump.
+// CrashDump does the same as Machine.CrashDump.
 func (g *Guest) CrashDump(commands ...string) (string, error) {
 	return g.m.CrashDump(commands...)
 }
 
-// MarkStuck notes that a request in the guest doesn't end, as a test has found out: Responds says so from now on, and
-// whoever asks takes a dump, to see who holds what.
+// MarkStuck records that a test has found a request in the guest that doesn't end. From then on
+// Responds returns this, and callers take a dump to see who is holding what.
 func (g *Guest) MarkStuck() {
 	g.m.stuck.Store(true)
 }
 
-// AnalyzeDump runs the debugger's !analyze, and more commands, on the dump of the last crash.
+// AnalyzeDump runs the debugger's !analyze and any other commands on the dump of the last crash.
 func (g *Guest) AnalyzeDump(commands ...string) (string, error) {
-	// (Windows makes MEMORY.DMP of what the crash has written during the next start, some of it after the logon)
+	// Windows creates MEMORY.DMP during the next start, partly after the user has been logged on
 	r, err := g.RunPS(fmt.Sprintf(`
 for ($i = 0; $i -lt 120; $i++) {
     try { [IO.File]::Open('%[1]s', 'Open', 'Read', 'None').Close(); break } catch { Start-Sleep 1 }

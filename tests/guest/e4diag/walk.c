@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// The tree under a folder as the host's e4walk lists it.
+// Lists the tree below a directory in the same way as e4walk on the host.
 
 #include "e4diag.h"
 #include <winternl.h>
@@ -9,8 +9,8 @@
 #include <fcntl.h>
 
 #define FILE_STAT_LX_INFORMATION 70
-#define UNIX_EPOCH 116444736000000000LL // in Windows' time, which counts 100 ns since 1601
-#define TICKS 10000000 // a second
+#define UNIX_EPOCH 116444736000000000LL // in units of 100 ns since 1601, as used by Windows
+#define TICKS 10000000 // per second
 
 typedef struct {
     LARGE_INTEGER id;
@@ -180,7 +180,8 @@ int walk(const wchar_t* root) {
 
     _setmode(_fileno(stdout), _O_BINARY);
 
-    // \\?\ paths: names are passed as they are (trailing dots and spaces, no MAX_PATH)
+    // With \\?\ names are used as they are, including trailing dots and spaces, and can be longer
+    // than MAX_PATH.
     swprintf(path, length, L"\\\\?\\%ls", root);
 
     while (wcslen(path) > 4 && path[wcslen(path) - 1] == L'\\')

@@ -21,8 +21,8 @@ func init() {
 	})
 }
 
-// RunFullDisk fills a new volume of the file system c.FS several times. preallocates: a file that was
-// given its space can be written when nothing else can.
+// RunFullDisk creates a volume with c.FS and fills it several times. preallocates means that it's
+// possible to write to preallocated space in a file when the volume is otherwise full.
 func RunFullDisk(c *harness.Ctx, id string, preallocates bool) {
 	v := c.NewVolume(harness.VolumeSpec{ID: id, Size: 512 * MiB, NVMe: canUseNVMe(c)})
 	command := fmt.Sprintf("%s %s 4 %d 2>&1 | Out-String -Width 400", c.Tool("full.exe"), v.Path("full"), c.Seed)

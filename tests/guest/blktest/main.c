@@ -15,7 +15,7 @@
 //       Flags: --verify-start  check the whole device against generation 0 first
 //              --verify-end    check the whole device at the end
 //              --no-flush      don't flush after each epoch (acklog is then meaningless)
-//              --fresh         the initial content is unknown (e.g. a file system was there):
+//              --fresh         the initial content is unknown (e.g. there was a filesystem):
 //                              only units written by this run are checked
 //       map_out gets the final generation of every unit, run-length encoded: "start count gen"
 //       (gen 4294967295: trimmed, content undefined).
@@ -35,7 +35,7 @@
 //       Prints the size and sector size.
 //
 //   blktest trim <device> <offset> <length> <flags>
-//       One TRIM request (DSM flags in hex, e.g. 0 or 40000000 for "no zeros needed"); prints
+//       One TRIM request (DSM flags in hex, e.g. 0 or 40000000 if it doesn't have to return zeroes); prints
 //       TRIM_OK or TRIM_FAILED <error>.
 //
 //   blktest hold <device> <seconds> [ro]

@@ -36,8 +36,8 @@ const (
 type oracleConfig struct {
 	name       string
 	format     luks.Format
-	diskSector int    // 0: 512
-	layout     string // gpt, mbr or "": the container is the whole disk
+	diskSector int    // 0 means 512
+	layout     string // gpt, mbr, or "" if the container is the whole disk
 	maxSectors int
 	threads    int
 }
@@ -55,7 +55,8 @@ var oracleConfigs = []oracleConfig{
 		maxSectors: 4096,
 		threads:    16,
 	},
-	// AES-192: CBC (OpenSSL, which cryptsetup uses without AF_ALG, has no XTS-AES-192; the host vectors cover it)
+	// AES-192 is only tested with CBC. Without AF_ALG cryptsetup uses OpenSSL, which doesn't support
+	// XTS with AES-192. This is covered by the test vectors on the host.
 	{
 		name:       "l2-essiv192-4k-4kn",
 		format:     luks.LUKS2("aes-cbc-essiv:sha256", 192, 4096),
@@ -150,7 +151,7 @@ func runOracle(c *harness.Ctx, cfg oracleConfig, id string, seed uint64) {
 		c.Must(image.CopyRegion(disk, offset, container.Path, 0, container.TotalSize(), false), "copying the container out")
 	}
 
-	// checkEdges wrote and restored the last sector: the content is unchanged
+	// checkEdges has restored the last sector after writing to it, so the contents are unchanged.
 	schedule := pattern.NewSchedule(seed, oraclePayload, sector, oracleIOs, cfg.maxSectors, 0)
 
 	checkOnHost(c, container, schedule, oracleEpochs, mapText)
@@ -159,7 +160,8 @@ func runOracle(c *harness.Ctx, cfg oracleConfig, id string, seed uint64) {
 	_ = os.Remove(container.Path)
 }
 
-// layOut puts a container on a disk with the layout, and returns the disk and where the container is on it.
+// layOut copies a container to a disk with this layout, and returns the disk and the offset of the
+// container on it.
 func layOut(c *harness.Ctx, container *luks.Container, layout string) (string, int64) {
 	if layout == "" {
 		return container.Path, 0
@@ -184,7 +186,8 @@ func layOut(c *harness.Ctx, container *luks.Container, layout string) (string, i
 	return disk, offsets[0]
 }
 
-// writeAndCheck runs blktest on a volume and closes it. It returns blktest's map of what each unit holds now.
+// writeAndCheck runs blktest on a volume and closes it. It returns blktest's map of what's in each
+// unit.
 func writeAndCheck(c *harness.Ctx, cfg oracleConfig, volume openVolume, sector int, seed uint64) string {
 	status := c.ReadStatus()
 

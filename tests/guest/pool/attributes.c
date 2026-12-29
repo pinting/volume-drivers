@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Requests that query and set what is known about files.
+// Requests that query and set information about files.
 
 #include "pool.h"
 #include <aclapi.h>
@@ -41,14 +41,14 @@ void query_volume(int i) {
     close(h);
 }
 
-// What it sets is refused, as the buffer is too small.
+// These requests fail because the buffer is too small.
 void set_wrongly(int i) {
     HANDLE h = open_rw(L"a");
     IO_STATUS_BLOCK io;
 
     memset(buf, 0, 16);
 
-    // (but for 13 and 64, which delete the file)
+    // except for 13 and 64, which would delete the file
     for (ULONG c = 1; c < 80; c++)
         if (c != 13 && c != 64)
             NtSetInformationFile(h, &io, buf, 2, (FILE_INFORMATION_CLASS)c);
@@ -96,7 +96,7 @@ void use_eas(int i) {
     HANDLE h = open_rw(L"a");
     IO_STATUS_BLOCK io;
 
-    ea.value_len = i % 2 ? 5 : 0; // (0: removes it)
+    ea.value_len = i % 2 ? 5 : 0; // 0 removes it
 
     NtSetEaFile(h, &io, &ea, sizeof(ea));
     NtQueryEaFile(h, &io, buf, 4096, FALSE, NULL, 0, NULL, TRUE);
@@ -115,7 +115,7 @@ void use_reparse_points(int i) {
 
     r.ReparseTag++;
 
-    DeviceIoControl(h, FSCTL_DELETE_REPARSE_POINT, &r, REPARSE_HEADER, NULL, 0, &n, NULL); // another one's
+    DeviceIoControl(h, FSCTL_DELETE_REPARSE_POINT, &r, REPARSE_HEADER, NULL, 0, &n, NULL); // the wrong tag
 
     r.ReparseTag--;
 

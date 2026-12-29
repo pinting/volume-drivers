@@ -34,7 +34,7 @@ func getFileSize(c *harness.Ctx, path string) int64 {
 	return info.Size()
 }
 
-// findFSOffset is where in the disk image the file system starts.
+// findFSOffset returns the offset of the filesystem in the disk image.
 func findFSOffset(c *harness.Ctx, v *harness.Volume) int64 {
 	if v.Container != nil {
 		return v.Container.DataOffset
@@ -47,12 +47,12 @@ func findFSOffset(c *harness.Ctx, v *harness.Volume) int64 {
 	return off
 }
 
-// goodDisk is an ejected volume and a copy of it, to start from again after damage.
+// goodDisk is an ejected volume with a copy of it, for restoring it after it has been damaged.
 type goodDisk struct {
 	c      *harness.Ctx
 	v      *harness.Volume
 	copy   string
-	offset int64 // where in the image the file system starts
+	offset int64 // offset of the filesystem in the image
 }
 
 // keepGood copies the volume's disk. The copy is deleted at the end of the test.
@@ -69,7 +69,7 @@ func (g *goodDisk) restore() {
 	g.c.Must(image.CopyRegion(g.copy, 0, g.v.Image, 0, getFileSize(g.c, g.copy), true), "restoring the disk")
 }
 
-// readFS reads the whole file system, as it is without encryption.
+// readFS reads the whole filesystem, decrypting it if necessary.
 func (g *goodDisk) readFS() []byte {
 	p := g.v.ExtractImage()
 
@@ -82,13 +82,14 @@ func (g *goodDisk) readFS() []byte {
 	return b
 }
 
-// writeJunk writes 4 KiB blocks of random bytes to the disk itself, at a place in the file system.
+// writeJunk overwrites 4 KiB blocks on the disk itself with random bytes, at an offset in the
+// filesystem.
 func (g *goodDisk) writeJunk(rng *rand.Rand, at int64, blocks int) {
 	g.c.Must(image.WriteAt(g.v.Image, g.offset+at, pattern.Bytes(g.c.Seed, rng.Uint64()>>1, blocks*4096)),
 		"damaging the disk")
 }
 
-// findMetadataPairs returns the offsets of the metadata blocks of which the image holds two copies.
+// findMetadataPairs returns the offsets of the metadata blocks that have two copies in the image.
 func findMetadataPairs(img []byte) [][2]int64 {
 	var pairs [][2]int64
 
@@ -132,7 +133,8 @@ func testDamage(c *harness.Ctx) {
 	checkDamagedData(disk, rng, files)
 	checkDamagedMetadata(disk, rng, files.Hash())
 
-	// (the volume may not mount at all, which only WinLUKS' volumes show without failing)
+	// the volume might not mount at all, which only WinLUKS volumes can report without failing the
+	// test
 	if c.Enc.IsEncrypted() {
 		files["victim.bin"] = pattern.Bytes(c.Seed, 7401, 3*mib)
 
@@ -142,8 +144,8 @@ func testDamage(c *harness.Ctx) {
 	v.Done()
 }
 
-// checkDamagedData damages a block of a file's data, of which there is one copy only. In the end the file is written
-// again.
+// checkDamagedData damages a block of a file's data, which only has one copy. At the end it writes
+// the file again.
 func checkDamagedData(disk *goodDisk, rng *rand.Rand, files image.Files) {
 	c, v := disk.c, disk.v
 	at := bytes.Index(disk.readFS(), files["victim.bin"][1<<20:1<<20+4096])
@@ -174,7 +176,7 @@ func checkDamagedData(disk *goodDisk, rng *rand.Rand, files image.Files) {
 	v.HostVerify(files.Hash())
 }
 
-// rewriteDamaged writes the damaged file again, after which a scrub finds nothing.
+// rewriteDamaged writes the damaged file again, and checks that a scrub no longer finds any errors.
 func rewriteDamaged(c *harness.Ctx, v *harness.Volume) {
 	c.MustRunPS(renderPS(`[IO.File]::WriteAllText('{{l}}:\victim.bin', 'written again')
 {{flush}}`, v.Letter), time.Minute)
@@ -188,7 +190,8 @@ func rewriteDamaged(c *harness.Ctx, v *harness.Volume) {
 	}
 }
 
-// checkDamagedMetadata damages one copy of each metadata block: the other one is read, and a scrub repairs the first.
+// checkDamagedMetadata damages one copy of each metadata block. The driver has to use the other
+// one, and a scrub has to repair the first.
 func checkDamagedMetadata(disk *goodDisk, rng *rand.Rand, want image.Tree) {
 	c, v := disk.c, disk.v
 	pairs := findMetadataPairs(disk.readFS())
@@ -222,8 +225,8 @@ try {
     {{flush}}
 } catch { }`
 
-// checkDamagedAnywhere damages blocks at random, wherever the file system has written something: whatever still reads
-// is right.
+// checkDamagedAnywhere damages random blocks out of those that the filesystem has written. Anything
+// that can still be read has to be correct.
 func checkDamagedAnywhere(disk *goodDisk, rng *rand.Rand, want image.Tree) {
 	c, v := disk.c, disk.v
 
@@ -251,7 +254,8 @@ func checkDamagedAnywhere(disk *goodDisk, rng *rand.Rand, want image.Tree) {
 	}
 }
 
-// listUsedBlocks returns the offsets of the blocks of 4 KiB that aren't empty, without the superblock.
+// listUsedBlocks returns the offsets of the 4 KiB blocks that aren't empty, except for the
+// superblock.
 func listUsedBlocks(fs []byte) []int64 {
 	var used []int64
 

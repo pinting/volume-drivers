@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// libFuzzer targets: the input is the start of a device; libluks reads its header (fuzz_header, built with
-// -DPARSE_ONLY) and then tries to unlock it with the passphrase the seed images use (fuzz_unlock).
+// Two libFuzzer targets whose input is the start of a device. libluks reads its header
+// (fuzz_header, built with -DPARSE_ONLY), and then tries to unlock it with the passphrase of the
+// seed images (fuzz_unlock).
 //
-// - LUKS2 headers carry a checksum, which random mutations would almost always break, so the fuzzer would never get
-//   past it. In inputs of even length every LUKS2 binary header is signed again (with the checksum algorithm it names);
-//   inputs of odd length are left alone, so the checksum checks get fuzzed too.
-// - The device is the input followed by zeros, up to 64 MiB; reads beyond that fail.
-// - The costs a header claims (PBKDF2 iterations, Argon2 memory and passes) are capped before unlocking, so one input
-//   can't take seconds. The seed images' costs are below the caps for PBKDF2, so their unlocks still succeed and reach
-//   the digest check.
+// - LUKS2 headers have a checksum. Random mutations would nearly always break this, and the fuzzer
+//   would never get past it. So if the length of the input is even, we recalculate the checksum of
+//   every LUKS2 binary header, using the algorithm that it specifies. If the length is odd we leave
+//   them alone, which tests the checksum itself.
+// - The input is followed by zeroes up to a size of 64 MiB. Reads beyond this fail.
+// - We limit the costs in the header (iterations for PBKDF2, memory and passes for Argon2) before
+//   unlocking, so that a single input can't take several seconds. For PBKDF2 those of the seed
+//   images are below the limit, so they can still be unlocked and the digest gets checked.
 
 #include "luks_user.h"
 
@@ -21,7 +23,7 @@
 
 #define DEVICE_SIZE (64ull << 20)
 #define HEADER_MIN 4096
-#define SECOND_FIRST 0x4000 // where a second header may be: the powers of two
+#define SECOND_FIRST 0x4000 // the second header can be at any power of 2 from here
 #define SECOND_LAST 0x400000
 
 typedef struct {
@@ -52,7 +54,7 @@ static uint64_t read_big_endian(const uint8_t* p) {
     return value;
 }
 
-// Signs the LUKS2 binary header there again, if there is one.
+// Recalculates the checksum of the LUKS2 binary header at this address, if there is one.
 static void sign_header(uint8_t* header, size_t size) {
     uint8_t* checksum = header + 448;
     char algorithm[33] = { 0 };
@@ -122,7 +124,7 @@ static void unlock(luks_header* header, memory_device* device) {
                     &key_size, &slot))
         return;
 
-    // an unlock that succeeded must give a key that the header accepts
+    // if this unlocked the volume, the key has to match the header
     if (key_size == 0 || key_size > LUKS_MAX_KEY || luks_verify_key(header, key, key_size))
         abort();
 }

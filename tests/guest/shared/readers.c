@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Threads that open, read and close files, whatever happens to them.
+// Threads that open, read and close files, whatever happens to these.
 
 #include "shared.h"
 
@@ -12,12 +12,12 @@ typedef struct {
     uint32_t files;
     uint64_t random;
     ULONGLONG end;
-    // The eager threads read at once. The others wait until the disk goes: the first cached reads of these files, and
-    // maybe of the volume, then come while it's being removed.
+    // Eager threads read immediately. The others wait until the disk is gone. This way, the first
+    // cached reads for these files, and possibly for the volume, happen while it's being removed.
     bool eager;
 } reader;
 
-// Opens some of the files, the first of them unbuffered also, and returns how many are there.
+// Opens some of the files, the first of them also unbuffered. Returns how many of them exist.
 static uint32_t open_files(reader* r, HANDLE* handles, HANDLE* unbuffered) {
     uint32_t count = 0;
 
@@ -52,7 +52,7 @@ static void wait_for_removal(const reader* r, HANDLE unbuffered, void* buf) {
 
 static DWORD WINAPI run_reader(void* p) {
     reader* r = p;
-    void* buf = VirtualAlloc(NULL, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE); // (aligned)
+    void* buf = VirtualAlloc(NULL, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE); // this is aligned
 
     while (buf && GetTickCount64() < r->end) {
         HANDLE handles[AT_ONCE], unbuffered;
@@ -74,7 +74,7 @@ static DWORD WINAPI run_reader(void* p) {
             CloseHandle(unbuffered);
 
         if (!count)
-            Sleep(1); // the disk isn't there (yet, or any more)
+            Sleep(1); // the disk isn't there, either not yet or no longer
     }
 
     return 0;

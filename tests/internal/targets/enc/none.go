@@ -16,7 +16,7 @@ import (
 	"volume-drivers.test/internal/targets/fs"
 )
 
-// None is the pass-through block layer with no encryption: a plain MBR-partitioned disk.
+// None is the layer without any encryption, which is a plain disk with an MBR.
 type None struct{}
 
 func init() {
@@ -104,7 +104,7 @@ func (None) Mount(g *vm.Guest, target MountTarget) (*MountResult, error) {
 	return &MountResult{}, nil
 }
 
-// initializeDisk partitions an empty disk and has Windows format it.
+// initializeDisk partitions an empty disk and makes Windows format it.
 func initializeDisk(g *vm.Guest, target MountTarget) error {
 	script := fmt.Sprintf(`
 $ErrorActionPreference = 'Stop'
@@ -119,7 +119,7 @@ Get-Disk -Number %d | Initialize-Disk -PartitionStyle MBR -PassThru |
 	return FormatVolume(g, target.Letter, target.FS, target.Label)
 }
 
-// mountPartition gives the partition of a disk its letter.
+// mountPartition assigns a drive letter to the partition of a disk.
 func mountPartition(g *vm.Guest, target MountTarget) error {
 	script := fmt.Sprintf(`
 $ErrorActionPreference = 'Stop'
@@ -143,7 +143,7 @@ if ($part.DriveLetter -ne '%[2]s') {
 	return nil
 }
 
-// exfatTimer is how long exFAT needs after the last write until it has no timer any more.
+// exfatTimer is how long after the last write exFAT might still have a timer running.
 const exfatTimer = 7 * time.Second
 
 func (None) Unmount(g *vm.Guest, target MountTarget) error {
@@ -152,9 +152,10 @@ func (None) Unmount(g *vm.Guest, target MountTarget) error {
 	}
 
 	if target.FS != nil && target.FS.Name() == "exfat" && target.Letter != "" {
-		// Windows' exFAT driver sets a timer when it writes, to mark the volume clean a few seconds later, and doesn't
-		// cancel it when the volume goes: Windows crashes (0xA in nt!KiTimerExpiration, a timer in a freed block), also
-		// without any driver of ours. So let it go off first, then dismount the volume, as a user's "eject" does.
+		// When Windows' exFAT driver writes something, it sets a timer for marking the volume as clean a
+		// few seconds later. It doesn't cancel this if the volume is removed, and Windows crashes (0xA in
+		// nt!KiTimerExpiration because of a timer in freed memory). This also happens without any of our
+		// drivers. So wait for the timer first, and then dismount the volume like "Eject" does.
 		time.Sleep(exfatTimer)
 
 		if _, err := g.MustRunPS(fmt.Sprintf("fsutil volume dismount %s: | Out-Null", target.Letter), 5*time.Minute); err != nil {
@@ -197,7 +198,7 @@ func (None) ReadFSSize(disk *PreparedDisk) (int64, error) {
 	return size, err
 }
 
-// FormatVolume has Windows format letter: with a file system.
+// FormatVolume makes Windows format a volume.
 func FormatVolume(g *vm.Guest, letter string, fsys fs.FileSystem, label string) error {
 	command := fmt.Sprintf(`format %s: /FS:%s /Q /Y /V:%s 2>&1 | Out-String`, letter, fsys.Windows(), label)
 	code, out, err := g.Run(command, 30*time.Minute)
@@ -213,7 +214,8 @@ func FormatVolume(g *vm.Guest, letter string, fsys fs.FileSystem, label string) 
 	return nil
 }
 
-// getVolumeDriver returns the driver that makes a file system's volumes and gives them drive letters itself, or nil.
+// getVolumeDriver returns the driver if a filesystem's driver creates its own volumes and assigns
+// drive letters to them, or nil.
 func getVolumeDriver(f fs.FileSystem) fs.Driver {
 	if f == nil || !f.Caps().OwnVolumes {
 		return nil

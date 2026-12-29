@@ -13,17 +13,17 @@
 #include <string.h>
 
 #define MAX_THREADS 32
-#define MAX_FAILURES 20 // then it's enough
+#define MAX_FAILURES 20 // stop after this many
 #define SHARE_ALL (FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
 
 // main.c
 extern const wchar_t* directory;
 extern int thread_count;
-extern volatile bool done; // the threads are to end
+extern volatile bool done; // set when the threads should end
 extern volatile LONG failures;
 
-void fail(const char* format, ...); // prints FAIL and the text, and goes on
-void run_threads(LPTHREAD_START_ROUTINE run, DWORD milliseconds); // each gets its number
+void fail(const char* format, ...); // prints FAIL and the text, and carries on
+void run_threads(LPTHREAD_START_ROUTINE run, DWORD milliseconds); // each thread gets its number as the argument
 void make_path(wchar_t* path, const wchar_t* name);
 
 void race_rounds(DWORD abilities, DWORD milliseconds);

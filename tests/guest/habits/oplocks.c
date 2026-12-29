@@ -29,9 +29,10 @@ static bool ask(HANDLE h, DWORD code, void* in, DWORD in_len, void* out, DWORD o
     return !DeviceIoControl(h, code, in, in_len, out, out_len, NULL, ov) && GetLastError() == ERROR_IO_PENDING;
 }
 
-// Whoever waits for the holder of an oplock finds another one granted when it wakes up. Windows forgets its own lock on
-// the way there (bugcheck 0x162), unless the file system does the waiting. Whoever waits gets no processor before both
-// have happened, as the holder's thread is on the same one and goes first.
+// A thread is waiting for the holder of an oplock, and when it wakes up another oplock has already
+// been granted. Windows then loses track of its own lock (bugcheck 0x162), unless the filesystem
+// does the waiting. Both threads run on the same CPU and the holder's has a higher priority, so the
+// waiting thread doesn't get to run until both things have happened.
 static void check_next_oplock(DWORD first, LPTHREAD_START_ROUTINE by, const char* what) {
     REQUEST_OPLOCK_INPUT_BUFFER in = {
         .StructureVersion = REQUEST_OPLOCK_CURRENT_VERSION,
@@ -62,7 +63,7 @@ static void check_next_oplock(DWORD first, LPTHREAD_START_ROUTINE by, const char
     if (WaitForSingleObject(old.hEvent, 5000) != WAIT_OBJECT_0)
         report("%s: the holder isn't told", what);
 
-    Sleep(200); // (until it waits)
+    Sleep(200); // wait until it's blocked
 
     ask(h, FSCTL_OPLOCK_BREAK_ACK_NO_2, NULL, 0, NULL, 0, &answer);
 
@@ -99,7 +100,7 @@ void check_oplock_after_oplock(void) {
     SetThreadAffinityMask(GetCurrentThread(), all);
 }
 
-// Opens a file for writing at once, though the holder of its oplock hasn't answered yet.
+// Opens a file for writing without waiting for the holder of its oplock to acknowledge the break.
 static HANDLE open_without_waiting(const wchar_t* name) {
     HANDLE h = INVALID_HANDLE_VALUE;
     OBJECT_ATTRIBUTES attributes;
@@ -136,9 +137,11 @@ static DWORD WINAPI write_to_it(void* h) {
     return error;
 }
 
-// Who writes is killed while it waits for the holder of an oplock. The holder may still have changes of its own: the write
-// mustn't happen without its answer. (CancelIoEx is no test for that: Windows' filter manager keeps its APC from a thread that
-// waits in a driver, and it returns only when the holder has answered. NTFS doesn't wait in the thread.)
+// A program gets killed while its write is waiting for the holder of an oplock. The holder might
+// still have changes of its own, so the write mustn't happen until this has been acknowledged. We
+// can't use CancelIoEx to test this. Windows' filter manager prevents its APC from reaching a
+// thread that's waiting in a driver, so it only returns after the holder has acknowledged the
+// break. NTFS doesn't wait in the thread.
 void check_killed_while_waiting(void) {
     HANDLE holder, writer, thread;
     OVERLAPPED held;
@@ -183,7 +186,7 @@ static DWORD WINAPI open_unreported(void* unused) {
     return ERROR_SUCCESS;
 }
 
-// Whoever gives up an open that waits needn't wait for the holder either.
+// If you cancel an open that's waiting, you don't have to wait for the holder either.
 void check_open_cancelled_while_waiting(void) {
     DWORD error = ERROR_SUCCESS;
     HANDLE holder, thread;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// The files, and what they hold: version 0 before the change, version 1 after it.
+// The files and their contents, which are version 0 before the change and version 1 after it.
 
 #include "through.h"
 
@@ -28,7 +28,7 @@ void fail(const char* what) {
     exit(1);
 }
 
-// (aligned for unbuffered writes)
+// aligned for unbuffered writes
 static uint8_t* get_buffer(void) {
     static uint8_t* buffer;
 
@@ -70,8 +70,8 @@ bool exists(const wchar_t* name) {
     return GetFileAttributesW(get_path(name)) != INVALID_FILE_ATTRIBUTES;
 }
 
-// Reports whether the file at path has the content of the one called name: size bytes of the version, but for those
-// from start to end, which are of version 1.
+// Whether path has the contents of the file called name, i.e. size bytes of the given version,
+// except that the range from start to end is version 1.
 bool holds(const wchar_t* path, const wchar_t* name, int version, uint32_t size, uint32_t start, uint32_t end) {
     HANDLE h = CreateFileW(get_path(path), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
     uint8_t* buffer = get_buffer();

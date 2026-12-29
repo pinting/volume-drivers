@@ -17,14 +17,14 @@ import (
 	"volume-drivers.test/internal/harness"
 )
 
-// exitStopped is the exit code of a run that the host had no room for any more.
+// exitStopped is the exit code if the host has run out of room.
 const exitStopped = 3
 
-// runTests runs what is selected and returns the exit code.
+// runTests runs the selected tests and returns the exit code.
 func runTests(env *harness.Env, selected harness.Selection, cfg config) (int, error) {
 	stopWhenInterrupted(env)
 
-	// (the host's memory is short: rather collect garbage more often)
+	// collect garbage more often, as the host doesn't have much memory
 	debug.SetGCPercent(50)
 	debug.SetMemoryLimit(1 << 30)
 
@@ -70,7 +70,8 @@ func stopWhenInterrupted(env *harness.Env) {
 	}()
 }
 
-// runPasses runs the tests once or, under Driver Verifier, once as they are and then those with failing allocations.
+// runPasses runs the tests once. With Driver Verifier, it then runs those that make allocations
+// fail as well.
 func runPasses(env *harness.Env, selected harness.Selection, cfg config) ([]harness.Result, error) {
 	profile := harness.Profile{Desktop: cfg.desktop}
 	opts := harness.Options{KeepGoing: cfg.keepGoing}
@@ -101,7 +102,7 @@ func runPasses(env *harness.Env, selected harness.Selection, cfg config) ([]harn
 	return runPass(env, selected, profile, opts, results)
 }
 
-// runPass adds its results to those of the pass before.
+// runPass runs the tests and adds the results to those of the previous pass.
 func runPass(env *harness.Env, selected harness.Selection, profile harness.Profile, opts harness.Options,
 	results []harness.Result) ([]harness.Result, error) {
 	instances, skipped := selected.Expand(profile.LowResources)

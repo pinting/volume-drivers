@@ -14,8 +14,9 @@ import (
 	"volume-drivers.test/internal/common/pattern"
 )
 
-// The host's own sector crypto (used to check what the driver wrote far out on volumes too
-// big to decrypt whole) must agree with cryptsetup on every format the suite uses.
+// TestCrypterAgreesWithCryptsetup checks that our own encryption, which we use to check what the
+// driver has written on volumes that are too large to be decrypted completely, has the same results
+// as cryptsetup for all formats used by the tests.
 func TestCrypterAgreesWithCryptsetup(t *testing.T) {
 	requireCryptsetup(t)
 
@@ -50,7 +51,7 @@ func compareWithCryptsetup(t *testing.T, format Format, seed uint64) {
 
 	regions := []region{
 		{off: 0, length: 64 << 10},
-		{off: 1024, length: 1024}, // inside an encryption sector (an ext4 superblock)
+		{off: 1024, length: 1024}, // within an encryption sector, like the ext4 superblock
 		{off: 1 << 20, length: 8 << 10},
 		{off: size - 16<<10, length: 16 << 10},
 	}
@@ -65,7 +66,7 @@ func compareWithCryptsetup(t *testing.T, format Format, seed uint64) {
 		}
 	}
 
-	// the other way round: what the host encrypts, cryptsetup decrypts
+	// Now the other way round, with cryptsetup decrypting what we have encrypted.
 	changed := region{off: 1 << 20, length: 16 << 10}
 
 	check(t, c.EncryptRegion(changed.off, changed.pattern(seed, 5)))
@@ -93,7 +94,8 @@ func compareWithCryptsetup(t *testing.T, format Format, seed uint64) {
 	}
 }
 
-// A sparse plaintext stays sparse in the container: only what holds data is encrypted.
+// TestSparsePayload checks that a sparse plaintext stays sparse in the container, i.e. that only
+// the parts containing data get encrypted.
 func TestSparsePayload(t *testing.T) {
 	requireCryptsetup(t)
 
@@ -103,7 +105,7 @@ func TestSparsePayload(t *testing.T) {
 	plain := filepath.Join(dir, "plain.img")
 	parts := []region{
 		{off: 4096, length: 8 << 10},
-		{off: 500 << 20, length: 128 << 10}, // zeros: they are data, unlike a hole
+		{off: 500 << 20, length: 128 << 10}, // zeroes, which count as data unlike a hole
 		{off: size - 8192, length: 8192},
 	}
 
@@ -149,7 +151,8 @@ func TestSparsePayload(t *testing.T) {
 	checkMoveTo(t, c, plain)
 }
 
-// checkMoveTo: it gives the plaintext too, keeps the header and frees the rest.
+// checkMoveTo checks that MoveTo returns the same plaintext, keeps the header, and frees everything
+// else.
 func checkMoveTo(t *testing.T, c *Container, plain string) {
 	moved := c.Path + ".moved"
 	header, err := image.HashRegion(c.Path, 0, c.DataOffset)

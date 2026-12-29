@@ -15,11 +15,11 @@ import (
 	"volume-drivers.test/internal/targets/luks"
 )
 
-// variant is one way a container's header can be.
+// variant is a container with a specific type of header.
 type variant struct {
 	name    string
 	edit    func(path string) error
-	refused string // why it can't be opened; "": it can
+	refused string // reason why it can't be opened, or "" if it can
 }
 
 var variants = []variant{
@@ -65,7 +65,7 @@ var variants = []variant{
 		edit:    func(path string) error { return luks.Wipe(path, 0, luks.DataOffset) },
 		refused: "no header",
 	},
-	// mkfs.exfat leaves the second header where it was
+	// mkfs.exfat doesn't overwrite the second header
 	{
 		name:    "reformatted",
 		edit:    func(path string) error { return image.WriteAt(path, 0, []byte("\xeb\x76\x90EXFAT   ")) },
@@ -79,7 +79,7 @@ func startReencryption(path string) error {
 	return luks.Cryptsetup([]byte(passphrase), slices.Concat(args, luks.FastKDF, []string{path})...)
 }
 
-// setMetadata sets a value in the JSON of a LUKS2 header.
+// setMetadata returns a function that sets a value in the JSON of a LUKS2 header.
 func setMetadata(value any, path ...string) func(string) error {
 	last := len(path) - 1
 
@@ -100,7 +100,7 @@ func damageBothHeaders(path string) error {
 	return errors.Join(luks.Corrupt(path, 0, 8), luks.Corrupt(path, size, 8))
 }
 
-// variantDisk has a GPT partition with a container for each variant.
+// variantDisk is a disk with a GPT partition for the container of each variant.
 type variantDisk struct {
 	number int
 }
@@ -139,7 +139,8 @@ func createVariants(c *harness.Ctx, base *luks.Container) variantDisk {
 	return variantDisk{number: c.Attach("l2", disk, harness.DiskOpts{})}
 }
 
-// checkBadHeaders: what can't be opened is refused with exit code 3; the reason goes into the log.
+// checkBadHeaders checks that containers which can't be opened are refused with exit code 3, and
+// that the reason is in the log.
 func checkBadHeaders(c *harness.Ctx, disk variantDisk) {
 	for _, v := range variants {
 		if v.refused == "" {
@@ -152,9 +153,9 @@ func checkBadHeaders(c *harness.Ctx, disk variantDisk) {
 	}
 }
 
-// checkGoodHeaders reads the right data through each way in: the good header, the secondary header alone (the
-// driver must look for it at the secondary offset), a detached header (the device's own
-// header area is zeroes).
+// checkGoodHeaders reads the correct data using a normal header, using only the secondary header
+// (which the driver has to find at its own offset), and using a detached header (where the header
+// area on the device contains zeroes).
 func checkGoodHeaders(c *harness.Ctx, disk variantDisk, seed uint64) {
 	for _, way := range []struct {
 		what    string

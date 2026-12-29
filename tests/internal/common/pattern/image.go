@@ -14,7 +14,7 @@ import (
 	"strings"
 )
 
-// WriteImage fills a plaintext payload of size bytes with generation-0 units.
+// WriteImage writes a plaintext payload of size bytes, with all units at generation 0.
 func WriteImage(path string, size int64, seed uint64) error {
 	file, err := os.Create(path)
 
@@ -28,15 +28,15 @@ func WriteImage(path string, size int64, seed uint64) error {
 	for unit := range uint64(size) / UnitSize {
 		FillUnit(content, seed, unit, 0)
 
-		_, _ = w.Write(content) // (Flush returns the first error)
+		_, _ = w.Write(content) // any error gets returned by Flush
 	}
 
 	return errors.Join(w.Flush(), file.Close())
 }
 
-// CheckAfterCrash checks a decrypted payload (at offset in image) after a power cut during
-// epoch acked+1: every unit must hold its generation as of epoch acked, or acked+1 if that
-// epoch wrote it; trimmed units may hold anything. Returns the problems (at most ~30).
+// CheckAfterCrash checks a decrypted payload, which is at offset in image, after the power was cut
+// during epoch acked+1. Every unit has to be at its generation after epoch acked, or at acked+1 if
+// this epoch writes to it. Trimmed units can contain anything. It returns up to about 30 problems.
 func (s *Schedule) CheckAfterCrash(image string, acked int, offset int64) ([]string, error) {
 	file, err := os.Open(image)
 
@@ -85,7 +85,8 @@ func (s *Schedule) holds(got []byte, unit, generation uint64) bool {
 	return bytes.Equal(got, want[:])
 }
 
-// ParseGenMap reads blktest's final state: lines "start count gen" (run-length encoded).
+// ParseGenMap parses the final state written by blktest, which consists of run-length encoded lines
+// "start count gen".
 func ParseGenMap(text string) ([]uint64, error) {
 	var generations []uint64
 

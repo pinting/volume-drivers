@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Named streams beside the file that they belong to: what one does to the other.
+// Checks for how named streams and the file that they belong to affect each other.
 
 #include "habits.h"
 
@@ -151,7 +151,7 @@ void check_streams_by_a_handle(void) {
     DeleteFileW(get_path(L"relative"));
 }
 
-// What the handle of a stream says is the file's, but for the size.
+// Information returned for a stream's handle is that of the file, except for the size.
 void check_file_of_a_stream(void) {
     FILE_BASIC_INFO basic = { 0 }, of_file = { 0 };
     FILE_STANDARD_INFO standard = { 0 };
@@ -195,7 +195,7 @@ void check_file_of_a_stream(void) {
     CloseHandle(file);
     SetFileAttributesW(get_path(L"whole"), FILE_ATTRIBUTE_NORMAL);
 
-    // written to, the file is one to back up again
+    // writing to a stream sets the archive attribute of the file
     make_file(L"whole:part", "other");
 
     if (GetFileAttributesW(get_path(L"whole")) != FILE_ATTRIBUTE_ARCHIVE)
@@ -218,7 +218,7 @@ void check_file_of_a_stream(void) {
     RemoveDirectoryW(get_path(L"whole folder"));
 }
 
-// Who empties a file takes its streams away, too.
+// Truncating a file deletes its streams as well.
 void check_streams_of_an_emptied_file(void) {
     static const ULONG dispositions[] = { FILE_OVERWRITE, FILE_OVERWRITE_IF, FILE_SUPERSEDE };
 
@@ -235,7 +235,7 @@ void check_streams_of_an_emptied_file(void) {
         if (exists(L"emptied:stream"))
             report("the stream is still there after %lu", dispositions[i]);
 
-        // also one that somebody has open
+        // including one that somebody has open
         make_file(L"emptied:stream", "stream");
 
         stream = open_file(L"emptied:stream", GENERIC_READ, SHARE_ALL, OPEN_EXISTING, 0);
@@ -254,7 +254,8 @@ void check_streams_of_an_emptied_file(void) {
     }
 }
 
-// Who copies a file with a stream that is too large for the file system's hears just that, not that the disk is full.
+// If a file has a stream that's too large for the filesystem, copying it returns an error saying
+// so, rather than that the disk is full.
 void check_copy_with_a_large_stream(void) {
     wchar_t from[MAX_PATH], stream[MAX_PATH + 8];
     static char data[200000];
@@ -361,7 +362,7 @@ void check_streams_renamed(void) {
     expect_rename(L"named:a", L":empty", false, 0xC0000035);
     expect_rename(L"named:a", L":empty", true, 0);
     expect_rename(L"named:empty", L":b", false, 0);
-    expect_rename(L"named:b", L":B", false, 0); // (and nothing changes)
+    expect_rename(L"named:b", L":B", false, 0); // and nothing changes
     expect_rename(L"named:b", L":", false, 0xC000000D);
     expect_rename(L"named:b", L":x:", false, 0xC000000D);
     expect_rename(L"named:b", L":x:$OTHER", false, 0xC0000024);
@@ -372,12 +373,12 @@ void check_streams_renamed(void) {
     if (exists(L"named:a") || exists(L"named:empty"))
         report("the stream is there under an old name as well");
 
-    // the file itself isn't renamed by the handle of its stream
+    // the file itself can't be renamed using a stream's handle
     expect_rename(L"named:b", L"named anew", false, 0xC000000D);
     DeleteFileW(get_path(L"named"));
 }
 
-// A file's data can become a stream: the file is empty then.
+// The data of a file can be turned into a stream, after which the file is empty.
 void check_data_made_a_stream(void) {
     make_file(L"data", "file");
     expect_rename(L"data", L":stream", false, 0);
@@ -388,7 +389,8 @@ void check_data_made_a_stream(void) {
     DeleteFileW(get_path(L"data"));
 }
 
-// A file that is renamed takes the handles of its streams along, and can be deleted by its new name.
+// If a file is renamed, the handles for its streams stay valid, and it can be deleted using the new
+// name.
 void check_file_renamed_with_an_open_stream(void) {
     HANDLE file, stream;
 
@@ -420,7 +422,7 @@ void check_file_renamed_with_an_open_stream(void) {
         report("it's still there");
 }
 
-// A program can map a stream as it can a file, and sees what others write.
+// Streams can be mapped like files, and the view shows what others have written.
 void check_mapped_stream(void) {
     HANDLE h, mapping;
     char* view;

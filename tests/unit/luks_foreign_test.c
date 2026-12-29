@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// luks_foreign_signature: real images made by mkfs, sgdisk, sfdisk and cryptsetup must be caught, a copy of the
-// container's own header must not, and random data (ciphertext) never is.
-//
+// Tests luks_foreign_signature. It has to recognize real images created by mkfs, sgdisk, sfdisk and
+// cryptsetup, but not a copy of the container's own header, or random data (ciphertext).
 //   luks_foreign_test SECTOR UUID|- found|clean IMAGE...
 //   luks_foreign_test random
 
@@ -14,7 +13,7 @@
 
 #define STARTS 1000000
 
-static uint8_t start[LUKS_FOREIGN_PROBE_BYTES]; // of a device
+static uint8_t start[LUKS_FOREIGN_PROBE_BYTES]; // start of the device
 
 static uint64_t get_random(void) {
     static uint64_t state = 0x9e3779b97f4a7c15ull;
@@ -40,7 +39,7 @@ static void check_random(void) {
     for (int i = 0; i < STARTS; i++) {
         const char* found;
 
-        // (only where a signature is looked for)
+        // the only parts that get searched for signatures
         fill_range(0, 8192);
         fill_range(65536, sizeof(start));
 

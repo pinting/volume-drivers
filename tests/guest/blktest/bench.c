@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// The benchmark.
+// The benchmark command.
 
 #include "blktest.h"
 
@@ -15,7 +15,7 @@ typedef struct {
     bool write;
     bool random;
     DWORD block;
-    int depth; // of the queue
+    int depth; // queue depth
     uint64_t blocks;
     uint64_t sent;
     uint64_t done;
@@ -76,7 +76,7 @@ static void transfer(pass* p) {
     }
 }
 
-// Transfers all blocks in one direction. Returns MB/s.
+// Reads or writes all blocks. Returns the speed in MB/s.
 static double run_pass(pass p) {
     LARGE_INTEGER frequency, start, end;
 

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// The operations: 5 bytes of the input each, which one and four arguments. They work on a few inodes that stay open.
+// The operations. Each is 5 bytes of input, consisting of its number and four arguments. They use a
+// small number of inodes, which stay open.
 
 #include <stdio.h>
 #include <string.h>
@@ -13,12 +14,12 @@
 #define PAGE 4096
 
 typedef struct {
-    struct e4_inode* inode; // the first argument's
-    unsigned type; // of the inode; 0: encrypted
-    unsigned place; // of it among the open ones
-    unsigned other; // the second argument's inode's place
-    uint8_t c; // the third argument
-    uint8_t d; // the fourth one
+    struct e4_inode* inode; // inode of the first argument
+    unsigned type; // type of the inode, 0 if it's encrypted
+    unsigned place; // index in the list of open inodes
+    unsigned other; // index of the inode of the second argument
+    uint8_t c; // third argument
+    uint8_t d; // fourth argument
     const char* name;
     unsigned length;
     uint64_t offset;
@@ -26,8 +27,8 @@ typedef struct {
 } request;
 
 typedef struct {
-    int share; // of 32
-    unsigned type; // of the inodes it is for (0: all)
+    int share; // how often it's chosen, out of 32
+    unsigned type; // types of inodes that it can be used for, 0 for all
     void (*run)(const request* r);
 } operation;
 
@@ -36,7 +37,7 @@ typedef struct {
     unsigned count;
 } listing;
 
-static struct e4_inode* opened[OPEN_MAX]; // the first one is the root
+static struct e4_inode* opened[OPEN_MAX]; // the first entry is the root
 static uint8_t buffer[BUFFER_SIZE];
 
 bool open_root(void) {
@@ -52,7 +53,7 @@ void close_all(void) {
 }
 
 static void keep(unsigned place, struct e4_inode* inode) {
-    // (the root stays)
+    // leave the root open
     if (!place) {
         e4_iput(inode);
 
@@ -72,7 +73,8 @@ static unsigned get_type(struct e4_inode* inode) {
     return attributes.encrypted ? 0 : attributes.mode & E4_S_IFMT;
 }
 
-// Returns a name of the seed images' or a new one. It is good until the next call for a long one.
+// Returns either a name used in the seed images or a new one. A long name is only valid until the
+// next call that returns one.
 static const char* get_name(unsigned number, unsigned* length) {
     static const char* const names[] = {
         "a", "d", "h", "frag", "l", "slow", "x", "big", "sparse", "new1", "new2", "n1", "n2long", "file", "..", "in",
@@ -81,7 +83,7 @@ static const char* get_name(unsigned number, unsigned* length) {
     static char long_name[256];
     const char* name = names[number % COUNT(names)];
 
-    // the names in the folder with a hash tree, and long new ones
+    // names in the directory with a hash tree, and new long ones
     if (number >= 128) {
         sprintf(long_name, "name-%03u-%0*d", number, (number & 3) == 3 ? 220 : 40, 0);
 
@@ -111,7 +113,7 @@ static struct e4_inode* find(struct e4_inode* folder, const char* name, unsigned
     return inode;
 }
 
-// Locks each inode once. Returns how many there are.
+// Locks each inode once, and returns the number of inodes.
 static int lock_all(struct e4_inode** inodes, int count) {
     int unique = 0;
 
@@ -136,7 +138,7 @@ static void unlock_all(struct e4_inode** inodes, int count) {
         e4_iunlock(inodes[--count]);
 }
 
-// By number, as files are opened by ID.
+// Opens an inode by number, as when opening files by ID.
 static void open_number(const uint8_t* input) {
     uint32_t ino = input[2] | (input[3] & 3) << 8;
     struct e4_inode* inode;
@@ -263,7 +265,8 @@ static void allocate(const request* r) {
     e4_iunlock(r->inode);
 }
 
-// Marks only what a direct write may have written: what is inside the size.
+// Only marks the part that a direct write could have written, i.e. the part before the end of the
+// file.
 static void mark_written(const request* r) {
     uint64_t offset = r->offset - r->offset % PAGE;
     struct e4_attr attributes;
@@ -277,7 +280,7 @@ static void mark_written(const request* r) {
     e4_iunlock(r->inode);
 }
 
-// The folder grows, and gets a hash tree.
+// Makes the directory grow until it gets a hash tree.
 static void create_many(const request* r, const struct e4_create_args* arguments) {
     for (unsigned i = 0; i < 60; i++) {
         struct e4_inode* inode;
@@ -396,7 +399,7 @@ static void change_inode(const request* r) {
     e4_iunlock(r->inode);
 }
 
-// As the driver makes a file with a reparse point a symbolic link.
+// Turns a file into a symbolic link, as the driver does for files with a reparse point.
 static void turn_into_link(const request* r) {
     struct e4_inode* inode = find(r->inode, r->name, r->length);
     struct e4_attr attributes;

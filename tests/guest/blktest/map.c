@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Files with the generation of every unit, run-length encoded: "start count generation".
+// Files containing the generation of each unit, as run-length encoded lines "start count
+// generation".
 
 #include "blktest.h"
 

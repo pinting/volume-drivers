@@ -27,7 +27,7 @@ var (
 
 var nodeTypes = map[uint64]byte{0o10: 'f', 0o4: 'd', 0o12: 'l', 0o2: 'c', 0o6: 'b', 0o1: 'p', 0o14: 's'}
 
-// rootInfo is what the tree of roots has of a subvolume.
+// rootInfo contains what the root tree says about a subvolume.
 type rootInfo struct {
 	name     string
 	uuid     string
@@ -36,7 +36,8 @@ type rootInfo struct {
 	rtransid string
 }
 
-// Restore extracts all files of all subvolumes into a new directory under work, which the caller deletes.
+// Restore extracts all files of all subvolumes to a new directory in work, which the caller has to
+// delete.
 func Restore(img, work string) (string, error) {
 	out, err := os.MkdirTemp(work, "btrfsx-")
 
@@ -53,8 +54,8 @@ func Restore(img, work string) (string, error) {
 	return out, nil
 }
 
-// ReadSubvolumes reads everything there is to know about the subvolumes of an image: names, links and metadata from
-// btrfs-progs' dump of the trees, the files' contents from what Restore has made of the image.
+// ReadSubvolumes reads the subvolumes of an image. Names, links and metadata are from the dump of
+// the trees by btrfs-progs, and the contents of the files from what Restore has extracted.
 func ReadSubvolumes(img, restored string, names ...string) (map[string]*Subvolume, error) {
 	roots, err := readRoots(img)
 
@@ -87,7 +88,7 @@ func ReadSubvolumes(img, restored string, names ...string) (map[string]*Subvolum
 	return subvolumes, nil
 }
 
-// readRoots reads the tree of roots: the subvolumes by the number of their tree.
+// readRoots reads the root tree, and returns the subvolumes by the ID of their tree.
 func readRoots(img string) (map[string]*rootInfo, error) {
 	items, err := dumpItems("1", img)
 
@@ -165,7 +166,7 @@ func readSubvolume(img, id, restored string, info *rootInfo) (*Subvolume, error)
 	}, nil
 }
 
-// readTree reads a subvolume's tree and returns its root directory.
+// readTree reads the tree of a subvolume and returns its root directory.
 func readTree(img, id string) (*Node, error) {
 	items, err := dumpItems(id, img)
 
@@ -182,7 +183,7 @@ func readTree(img, id string) (*Node, error) {
 	}
 
 	for _, item := range items {
-		if item.kind != "INODE_REF" || item.object == item.offset { // (the root directory is its own parent)
+		if item.kind != "INODE_REF" || item.object == item.offset { // the root directory is its own parent
 			continue
 		}
 
@@ -198,7 +199,7 @@ func readTree(img, id string) (*Node, error) {
 	return nodes["256"], nil
 }
 
-// addItem has the nodes take in an item that says something of an inode itself.
+// addItem processes an item that describes an inode itself.
 func addItem(nodes map[string]*Node, item treeItem) error {
 	switch item.kind {
 	case "INODE_ITEM":
@@ -215,7 +216,7 @@ func addItem(nodes map[string]*Node, item treeItem) error {
 	}
 }
 
-// addNames puts an inode into the directory that an INODE_REF names.
+// addNames adds an inode to the directory given by an INODE_REF.
 func addNames(nodes map[string]*Node, item treeItem) error {
 	dir := nodes[item.offset]
 
@@ -232,7 +233,7 @@ func addNames(nodes map[string]*Node, item treeItem) error {
 	return nil
 }
 
-// parseInode makes a node of an INODE_ITEM.
+// parseInode returns the node for an INODE_ITEM.
 func parseInode(item treeItem) (*Node, error) {
 	node := &Node{Xattrs: map[string]string{}}
 
@@ -308,7 +309,8 @@ func (n *Node) parseXattrs(item treeItem) error {
 	return nil
 }
 
-// readContents completes a node, and all below it, with what was restored of it to path.
+// readContents fills in the contents of a node and everything below it, using what was extracted to
+// path.
 func (n *Node) readContents(path string) error {
 	var err error
 
@@ -318,7 +320,7 @@ func (n *Node) readContents(path string) error {
 	case 'l':
 		n.Target, err = os.Readlink(path)
 	default:
-		n.Size = 0 // (a directory's is that of its names, and the receiver's business)
+		n.Size = 0 // for a directory this depends on the names in it, and is up to the receiver
 	}
 
 	if err != nil {

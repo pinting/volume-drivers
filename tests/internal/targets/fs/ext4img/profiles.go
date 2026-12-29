@@ -3,22 +3,22 @@
 
 package ext4img
 
-// Profile is one image of the matrix.
+// Profile describes one of the images.
 type Profile struct {
 	Name   string
 	Mkfs   []string
 	SizeMB int
-	Sector int // the device's sector size (0: 512)
+	Sector int // sector size of the device, with 0 meaning 512
 	Source Opts
-	// after Mkfs: debugfs -w commands, then e2fsck -fyD when Rehash is set
+	// commands for debugfs -w after Mkfs, followed by e2fsck -fyD if Rehash is set
 	Debugfs []string
 	Rehash  bool
-	Fix     bool     // e2fsck -fy after Mkfs: mkfs -d leaves quota usage and EA inode i_blocks wrong
-	Tune    []string // tune2fs arguments after mkfs
+	Fix     bool     // run e2fsck -fy after Mkfs, as mkfs -d gets the quota usage and i_blocks of EA inodes wrong
+	Tune    []string // arguments for tune2fs after mkfs
 }
 
-// SourceKey names the source tree variant a profile needs (profiles with the same key
-// share one tree).
+// SourceKey returns the name of the source tree needed by a profile. Profiles with the same key
+// share the tree.
 func (p Profile) SourceKey() string {
 	switch {
 	case p.Source.Casefold:
@@ -32,7 +32,7 @@ func (p Profile) SourceKey() string {
 	return "base"
 }
 
-// ListProfiles is the image matrix.
+// ListProfiles returns all profiles.
 func ListProfiles() []Profile {
 	base := Opts{SmallFiles: 600}
 	withLong := base

@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Package nbdcache is an NBD server that behaves like a disk with a volatile write cache.
+// Package nbdcache is an NBD server that simulates a disk with a volatile write cache.
 //
-// Writes are acknowledged at once but only become durable on FLUSH (or with FUA). On a
-// simulated power cut (Crash) every not-yet-durable atom (a physical sector, normally the
-// encryption sector size) independently ends up with one of the versions written to it
-// since the last flush, or keeps its durable content: any outcome a real disk with a
-// volatile cache may legally produce. Reads see the newest data, as on a real disk.
+// Writes are acknowledged immediately, but only become durable after a FLUSH, or if they use FUA.
+// Crash simulates a power cut. Each atom that isn't durable yet ends up with either one of the
+// versions written since the last flush or its previous durable contents, independently of the
+// others. An atom is a physical sector, which is normally the size of the encryption sector. This
+// covers any result that would be allowed for a real disk with a volatile cache. Reads always
+// return the latest data, as they do on a real disk.
 //
-// So data that the guest wrote but never flushed is really lost, unlike with a plain QEMU
-// reset, and a missing or misordered flush in the stack under test shows up as corruption
-// after the "power cut". QEMU connects to the server's Unix socket (blockdev driver "nbd").
+// If the guest has written data without flushing it, it really does get lost, unlike when just
+// resetting QEMU. So a missing flush, or one in the wrong place, shows up as corruption after the
+// power cut. QEMU connects to the server's Unix socket (blockdev driver "nbd").
 package nbdcache
 
 import (
@@ -22,7 +23,7 @@ import (
 	"sync"
 )
 
-// Stats are the disk's counters.
+// Stats contains the disk's counters.
 type Stats struct {
 	Reads          int `json:"reads"`
 	Writes         int `json:"writes"`
@@ -40,35 +41,38 @@ type Stats struct {
 	Clients        int
 }
 
-// Server is one simulated disk.
+// Server is a simulated disk.
 type Server struct {
-	mu        sync.Mutex
-	path      string
-	file      *os.File // nil: stopped
-	size      int64
-	atom      int64
-	pending   map[int64][][]byte // atom index -> versions written since the last flush, oldest first
-	order     []int64            // the atoms of pending in the order of their first write; some have been stored since
-	held      int64              // bytes in pending
-	off       bool               // powered off by a crash
-	refuse    bool               // see RefuseWrites
-	badReads  []Range            // see FailReads
-	badWrites []Range            // see FailWrites
-	healed    map[int64]bool     // the atoms of badReads that have been written since (nil: none ever is)
-	armed     *armedCrash
-	stats     Stats
-	err       error // the first failure of the image file
-	clients   int
-	listener  net.Listener
-	Socket    string
+	mu      sync.Mutex
+	path    string
+	file    *os.File // nil if it's stopped
+	size    int64
+	atom    int64
+	pending map[int64][][]byte // maps the index of an atom to the versions written since the last flush, oldest first
+	// atoms in the order in which they were first written, which can include some that are no longer
+	// in pending
+	order     []int64
+	held      int64   // size of pending in bytes
+	off       bool    // powered off by a crash
+	refuse    bool    // see RefuseWrites
+	badReads  []Range // see FailReads
+	badWrites []Range // see FailWrites
+	// atoms within badReads that have been written since, or nil if this doesn't make them readable
+	healed   map[int64]bool
+	armed    *armedCrash
+	stats    Stats
+	err      error // first error for the image file
+	clients  int
+	listener net.Listener
+	Socket   string
 }
 
-// maxCache is the size of the disk's cache. A bigger one would only cost the host's memory: disks have less, and
-// store on their own what doesn't fit.
+// maxCache is the size of the disk's cache. A larger one would only waste the host's memory. Real
+// disks have less than this, and write anything that doesn't fit.
 const maxCache = 256 << 20
 
-// Start serves image (read-write) on a Unix socket at socket; atom is the unit a power cut
-// keeps or loses as a whole.
+// Start serves an image (read-write) on a Unix socket. atom is the unit that a power cut either
+// keeps or loses completely.
 func Start(image, socket string, atom int) (*Server, error) {
 	file, err := os.OpenFile(image, os.O_RDWR, 0)
 
@@ -108,7 +112,7 @@ func Start(image, socket string, atom int) (*Server, error) {
 	return s, nil
 }
 
-// Stop closes the socket and the image (unflushed writes are dropped).
+// Stop closes the socket and the image. Any writes that haven't been flushed are lost.
 func (s *Server) Stop() {
 	s.listener.Close()
 
@@ -136,8 +140,8 @@ func (s *Server) Stats() Stats {
 	return st
 }
 
-// Err returns the first error the image file gave: from then on the guest saw a broken disk,
-// which says nothing about the drivers under test.
+// Err returns the first error for the image file. After this the guest was using a broken disk, so
+// its results say nothing about the drivers.
 func (s *Server) Err() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -145,8 +149,8 @@ func (s *Server) Err() error {
 	return s.err
 }
 
-// CopyMedium copies what the medium holds now to dst, without what only the cache does: the disk
-// as it would be if its power went at this moment, and nothing of the cache were saved.
+// CopyMedium copies the current contents of the medium to dst. This leaves out what's only in the
+// cache, i.e. it's the state after a power cut in which all of that is lost.
 func (s *Server) CopyMedium(dst string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -25,14 +25,15 @@ void expect(bool right, const char* what, NTSTATUS status) {
     }
 }
 
-// WinBtrfs' control codes give an NTSTATUS of their own: not all have a Windows error
+// This returns the NTSTATUS of WinBtrfs' control codes, as not all of them have an equivalent Win32
+// error.
 NTSTATUS ctl(HANDLE h, ULONG code, void* in, ULONG inlen, void* out, ULONG outlen) {
     IO_STATUS_BLOCK iosb;
 
     return NtFsControlFile(h, NULL, NULL, NULL, &iosb, code, in, inlen, out, outlen);
 }
 
-// scrub, balance and send ask for it
+// needed for scrub, balance and send
 void enable_manage_volume(void) {
     TOKEN_PRIVILEGES tp = { .PrivilegeCount = 1 };
     HANDLE token;
@@ -83,7 +84,7 @@ HANDLE open_volume(const wchar_t* letter) {
     return volume;
 }
 
-// Writes out all of the volume, and commits.
+// Flushes the whole volume, which also does a commit.
 void commit(const wchar_t* letter) {
     HANDLE volume = open_volume(letter);
 
@@ -110,7 +111,7 @@ typedef struct {
     SIZE_T NonPagedUsed;
 } pool_tag;
 
-// what the kernel has counted of WinBtrfs' memory
+// Returns the kernel's statistics for WinBtrfs' memory.
 static pool_tag driver_memory(void) {
     ULONG size = 1 << 20;
     ULONG* buf = malloc(size);
@@ -138,7 +139,7 @@ static pool_tag driver_memory(void) {
     return found;
 }
 
-// how many pieces of nonpaged memory WinBtrfs has
+// Returns the number of nonpaged allocations of WinBtrfs.
 LONG nonpaged_pieces(void) {
     pool_tag memory = driver_memory();
 

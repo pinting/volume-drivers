@@ -12,19 +12,19 @@ import (
 	"volume-drivers.test/internal/targets/fs/ext4img"
 )
 
-// Writing: random operation scripts run by the core (e4walk -w ... run) against an
-// in-memory model, in batches over the image matrix. After every batch e2fsck -fn must
-// find nothing, the core's walk must match the model and leave the image's original
-// files alone, and at the end Linux's own reader (debugfs rdump) must see the same
-// contents.
+// These tests run scripts of random operations using the core (e4walk -w ... run), and compare the
+// results with a model in memory. They do several batches for each of the images. After each batch
+// e2fsck -fn mustn't find any errors, and the core has to see the same contents as the model, with
+// the image's original files unchanged. At the end Linux's own code (debugfs rdump) also has to see
+// the same.
 
-// writeTest is an image that scripts write to, and the model of what is on it.
+// writeTest contains an image that scripts write to, and the model of what's on it.
 type writeTest struct {
 	walker   string
 	profile  ext4img.Profile
 	work     string
 	img      string
-	original ext4img.Tree // what was there before the model's files
+	original ext4img.Tree // contents before adding the model's files
 	model    *model
 }
 
@@ -39,7 +39,7 @@ func TestWrites(t *testing.T) {
 
 			switch p.Name {
 			case "mmp":
-				batches = 2 // every read-write mount waits for the MMP interval
+				batches = 2 // only two, as each read-write mount has to wait for the MMP interval
 			case "64k":
 				operations = 150
 			}

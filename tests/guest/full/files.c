@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// The threads' files: written until the disk is full, checked, and deleted.
+// The files of the threads, which get written until the disk is full, checked and deleted.
 
 #include "full.h"
 
@@ -39,7 +39,7 @@ void init_writer(writer* w, int number, uint64_t seed) {
 static uint64_t choose_size(writer* w) {
     switch (next_random(w) % 5) {
         case 0:
-            return next_random(w) % 900; // with the metadata, where the file system does that
+            return next_random(w) % 900; // small enough to be stored in the metadata, if the filesystem does this
         case 1:
             return next_random(w) % 40000;
         case 2:
@@ -55,8 +55,8 @@ static bool preallocate(HANDLE h, uint64_t size) {
     return SetFileInformationByHandle(h, FileAllocationInfo, &allocation, sizeof(allocation));
 }
 
-// Writes the file through a view, and returns the error. The mapping makes the file that long: whoever does that has
-// the space, or is told here.
+// Writes the file using a view and returns the error. Creating the mapping extends the file, so
+// this has to fail if there isn't enough space.
 static DWORD write_mapped(HANDLE h, file* f, uint64_t size) {
     HANDLE mapping = CreateFileMappingW(h, NULL, PAGE_READWRITE, (DWORD)(size >> 32), (DWORD)size, NULL);
     uint8_t* view;
@@ -86,7 +86,7 @@ static DWORD write_mapped(HANDLE h, file* f, uint64_t size) {
     return 0;
 }
 
-// Writes the file in pieces, and returns the error.
+// Writes the file in several pieces and returns the error.
 static DWORD write_pieces(writer* w, HANDLE h, file* f, uint64_t size) {
     while (f->size < size) {
         uint64_t piece = 1 + next_random(w) % BUFFER;
@@ -104,14 +104,14 @@ static DWORD write_pieces(writer* w, HANDLE h, file* f, uint64_t size) {
 
         f->size += done;
 
-        if (done != piece) // (as much as there was room for)
+        if (done != piece) // it wrote as much as there was space for
             return ERROR_DISK_FULL;
     }
 
     return 0;
 }
 
-// Cuts off what a failed call may have left behind it.
+// Truncates the file, in case a call that failed has extended it.
 static void cut_to_accepted(HANDLE h, const file* f) {
     FILE_END_OF_FILE_INFO end = { .EndOfFile.QuadPart = (LONGLONG)f->size };
 
@@ -119,7 +119,7 @@ static void cut_to_accepted(HANDLE h, const file* f) {
         fail("cutting a %s file to the %llu bytes accepted: error %lu", kind_names[f->kind], f->size, GetLastError());
 }
 
-// Writes the file, and returns the error. f->size is what was accepted.
+// Writes the file and returns the error. f->size is set to the amount that was accepted.
 static DWORD write_file(writer* w, HANDLE h, file* f) {
     uint64_t size = choose_size(w);
     DWORD error = 0;
@@ -255,7 +255,7 @@ static void rename_and_back(const wchar_t* path) {
         fail("renaming a file: error %lu", GetLastError());
 }
 
-// Checks the files, then deletes half of them, and renames some.
+// Checks the files, then deletes half of them and renames some.
 DWORD WINAPI check_and_delete(void* p) {
     writer* w = p;
     int kept = 0;

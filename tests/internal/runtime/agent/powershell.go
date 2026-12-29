@@ -12,7 +12,8 @@ import (
 	"unicode/utf16"
 )
 
-// EncodedCommand returns PowerShell's -EncodedCommand form of script (UTF-16LE, base64).
+// EncodedCommand returns a script in the form used by PowerShell's -EncodedCommand (UTF-16LE in
+// base64).
 func EncodedCommand(script string) string {
 	var data []byte
 
@@ -23,8 +24,8 @@ func EncodedCommand(script string) string {
 	return base64.StdEncoding.EncodeToString(data)
 }
 
-// PSResult is a finished PowerShell script: its exit code (1 if the last statement failed),
-// its output, and its error stream (PowerShell's CLIXML decoded to the error messages).
+// PSResult is the result of a PowerShell script. The exit code is 1 if the last statement has
+// failed. The error stream has been converted from CLIXML to plain error messages.
 type PSResult struct {
 	Code   int
 	Stdout string
@@ -40,8 +41,9 @@ var (
 	xmlEntities   = strings.NewReplacer("&lt;", "<", "&gt;", ">", "&amp;", "&", "&quot;", `"`, "&apos;", "'")
 )
 
-// cleanCLIXML turns PowerShell's serialized error stream into plain text; streams of
-// progress records only become empty. What programs wrote themselves stands between the objects, and stays.
+// cleanCLIXML converts PowerShell's serialized error stream to plain text. If it only contains
+// progress records the result is empty. Any output of programs is in between the objects, and is
+// kept.
 func cleanCLIXML(stream string) string {
 	if !strings.Contains(stream, clixmlHeader) {
 		return stream

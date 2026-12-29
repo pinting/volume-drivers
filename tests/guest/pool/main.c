@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Whether requests leave memory of the kernel behind, for test F44.
+// Checks whether requests leak kernel memory, for test F44.
 //
-//   pool <directory> <times> [word]     (word: only the checks that have it in their name)
+//     pool <directory> <times> [word]     (word: only run the checks with this in their name)
 //
-// Makes each kind of request that many times, those that fail, too, and compares how many allocations of each pool tag
-// there are before and after. What a file system keeps for a while (a cache) doesn't grow with each request;
-// what grows by about one a request, three times in a row, is a leak.
+// This does each type of request many times, including those that fail, and compares the number of
+// allocations for each pool tag before and after. If a filesystem keeps something for a while, i.e.
+// a cache, it doesn't grow with each request. If the number grows by about one per request, three
+// times in a row, it's a leak.
 //
-// Prints "LEAK <request>: <tag> <how many> in <times>, <bytes> bytes" and POOL_DONE at the end.
+// Prints "LEAK <request>: <tag> <how many> in <times>, <bytes> bytes", and POOL_DONE at the end.
 
 #include "pool.h"
 
@@ -73,8 +74,9 @@ static void make_file(const wchar_t* name) {
     close(h);
 }
 
-// Makes the file of read_from_disk. An odd number of stripes: with an even one, the turns of a RAID10's copies would fall
-// together with its stripes, and half of the disks were never asked.
+// Creates the file for read_from_disk. It has an odd number of stripes. With an even number,
+// alternating between the copies of a RAID10 would coincide with the stripes, and half of the disks
+// would never be read.
 static void make_file_on_disk(void) {
     HANDLE h = open_rw(L"on disk");
     static char b[sizeof(buf)];
@@ -93,7 +95,7 @@ static void make_file_on_disk(void) {
     close(h);
 }
 
-// Says what a request that has to work couldn't do, but not hundreds of times.
+// Reports a request that should have succeeded, but not hundreds of times.
 void fail(const char* what, int where) {
     static int n;
 
@@ -121,8 +123,8 @@ static void prepare(void) {
     }
 }
 
-// Removes what the harness doesn't compare: links to folders (a link is a file on ext4, whose links don't say to what)
-// and streams.
+// Removes what the harness doesn't compare. This is streams and links to directories, as on ext4 a
+// link is a file and doesn't say what it's for.
 static void clean_up(void) {
     if (!RemoveDirectoryW(get_path(L"to folder")))
         DeleteFileW(get_path(L"to folder"));

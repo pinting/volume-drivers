@@ -15,13 +15,13 @@ import (
 	"volume-drivers.test/internal/common/report"
 )
 
-// Options control how a test run executes.
+// Options are the options for a test run.
 type Options struct {
-	KeepGoing bool   // go on after a test failed
-	Label     string // suffix appended to instance names (e.g. "+verifier")
+	KeepGoing bool   // carry on after a failure
+	Label     string // gets appended to instance names, e.g. "+verifier"
 }
 
-// RunInstances executes instances sequentially, persisting results.json after each one.
+// RunInstances runs tests one after another, and updates results.json after each one.
 func (e *Env) RunInstances(insts []Instance, o Options, prior []Result) ([]Result, error) {
 	results := prior
 
@@ -29,7 +29,7 @@ func (e *Env) RunInstances(insts []Instance, o Options, prior []Result) ([]Resul
 		return results, nil
 	}
 
-	// (without Windows or the drivers there's no need to try them all)
+	// without Windows or the drivers there's no point in trying all of the tests
 	if err := e.Use(e.getProfile(insts[0].Test)); err != nil {
 		return results, err
 	}
@@ -58,17 +58,17 @@ func (e *Env) RunInstances(insts []Instance, o Options, prior []Result) ([]Resul
 	return results, nil
 }
 
-// failure is what Fatalf, Expect and Must end a test with.
+// failure is the panic value used by Fatalf, Expect and Must for ending a test.
 type failure struct {
 	message string
-	isErr   bool // the harness or its setup is at fault, not what is tested
+	isErr   bool // the problem is with the harness or the setup, rather than with what's being tested
 }
 
 func (f failure) String() string {
 	return f.message
 }
 
-// execute runs the test's function and turns the way it ended into a status and a message.
+// execute runs a test and returns its status and message.
 func (c *Ctx) execute() (status, message string) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -95,7 +95,7 @@ func describePanic(r any) (string, string) {
 	return statusFail, f.message
 }
 
-// prepareWindows gives the test a Windows that is as it needs it.
+// prepareWindows makes sure that Windows is in the state that the test needs.
 func (e *Env) prepareWindows(t *Test) error {
 	memory := max(t.Memory, DefaultMemory)
 
@@ -131,7 +131,7 @@ func (e *Env) prepareWindows(t *Test) error {
 	return nil
 }
 
-// createCtx makes what a test gets, with an empty directory for its files.
+// createCtx returns the context for a test, with an empty directory for its files.
 func (e *Env) createCtx(inst Instance, name string) *Ctx {
 	seed := e.Seed + uint64(parseIDNumber(inst.Test.ID))*7919
 
@@ -158,7 +158,7 @@ func (e *Env) createCtx(inst Instance, name string) *Ctx {
 	return c
 }
 
-// runOne runs a test in a Windows that suits it, cleans up after it and logs how it went.
+// runOne runs a test in a suitable Windows, cleans up afterwards and logs the result.
 func (e *Env) runOne(inst Instance, label string) Result {
 	name := inst.Name() + label
 
@@ -204,7 +204,8 @@ func (e *Env) runOne(inst Instance, label string) Result {
 	return result
 }
 
-// runInWindows returns how the test ended and all that went wrong, in it or after it.
+// runInWindows returns the status of the test, and everything that went wrong during it or
+// afterwards.
 func (e *Env) runInWindows(c *Ctx) (string, string) {
 	status, message := statusError, ""
 
@@ -228,7 +229,7 @@ func (e *Env) runInWindows(c *Ctx) (string, string) {
 	return status, strings.TrimSpace(message + "\n" + strings.Join(problems, "\n"))
 }
 
-// spoilAfter decides whether the next test can have the same Windows.
+// spoilAfter decides whether the next test can use the same Windows.
 func (e *Env) spoilAfter(test *Test, status string) {
 	switch {
 	case status != statusPass:

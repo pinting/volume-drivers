@@ -11,7 +11,8 @@ import (
 	"syscall"
 )
 
-// IsInMemory says whether the file system of path is in the host's memory, or in its graphics card's, and what it is.
+// IsInMemory returns whether the filesystem of path is in the memory of the host or its graphics
+// card, and a description of it.
 func IsInMemory(path string) (bool, string) {
 	const tmpfs, ramfs = 0x01021994, 0x858458f6
 
@@ -37,7 +38,7 @@ func IsInMemory(path string) (bool, string) {
 	return strings.HasPrefix(device, "nbd") || strings.HasPrefix(device, "zram"), device + ", " + free
 }
 
-// findDevice returns the name of the disk or partition that path is on.
+// findDevice returns the name of the disk or partition containing path.
 func findDevice(path string) (string, error) {
 	var stat syscall.Stat_t
 

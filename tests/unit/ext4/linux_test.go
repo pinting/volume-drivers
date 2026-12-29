@@ -12,7 +12,7 @@ import (
 	"testing"
 )
 
-// checkLinux compares what debugfs (Linux's reader) extracts from a folder with the model of it.
+// checkLinux extracts a directory using debugfs, i.e. Linux's code, and compares it with the model.
 func checkLinux(t *testing.T, img, folder string, m *model) {
 	t.Helper()
 
@@ -29,7 +29,7 @@ func checkLinux(t *testing.T, img, folder string, m *model) {
 	found.report(t)
 }
 
-// makeReadable gives a tree usual permissions, as rdump keeps those of the image.
+// makeReadable sets normal permissions for a tree, as rdump copies those in the image.
 func makeReadable(root string) {
 	filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
 		if err != nil || info.Mode()&os.ModeSymlink != 0 {
@@ -44,7 +44,8 @@ func makeReadable(root string) {
 	})
 }
 
-// compareExtracted compares a folder of the model with one on the host, with all that is in it.
+// compareExtracted compares a directory in the model with one on the host, including everything
+// below it.
 func compareExtracted(found *problems, folder *node, dir string) {
 	for name, child := range folder.children {
 		path := filepath.Join(dir, name)

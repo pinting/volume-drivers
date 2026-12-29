@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// libFuzzer target for WinExt4's core on damaged file systems that are written to: the input picks one of the seed
-// images ($E4_SEEDS, made by mkfs.ext4 and e4walk), patches some words of its metadata, mounts it read-write and runs a
-// list of operations on it, as the driver would call them. (fuzz_ext4 mutates whole images, which it only reads.)
+// A libFuzzer target for writing to damaged filesystems with WinExt4's core. It picks one of the
+// seed images ($E4_SEEDS, created by mkfs.ext4 and e4walk) and changes some of the words in its
+// metadata. It then mounts the image read-write, and performs a list of operations on it in the
+// same way as the driver would. fuzz_ext4 also tests damaged images, but is read-only.
 //
-// The input: the image, the flags, the number of patches (a byte each), the patches (see images.c) and the operations
-// (see operations.c). Built with csum.c's checks off, see run_fuzz.sh.
+// The input consists of the image, the flags, the number of patches (one byte each), the patches
+// (see images.c) and the operations (see operations.c). The checks in csum.c are disabled for this
+// build, see run_fuzz.sh.
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,10 +19,10 @@
 
 #define FLAG_BIG_SECTORS 1
 #define FLAG_NO_DISCARD 2
-#define FLAG_SHUTDOWN 4 // at the end
+#define FLAG_SHUTDOWN 4 // when it's finished
 #define FLAG_FAIL_OFTEN 0x20
-#define FLAG_FAIL_MOUNT 0x40 // the mount's allocations too
-#define FLAG_FAIL_ALLOCATIONS 0x80 // at random
+#define FLAG_FAIL_MOUNT 0x40 // also for the allocations while mounting
+#define FLAG_FAIL_ALLOCATIONS 0x80 // make random allocations fail
 
 #define HEADER_SIZE 3
 #define PATCH_SIZE 7
@@ -49,7 +51,7 @@ int LLVMFuzzerInitialize(int* argc, char*** argv) {
     return 0;
 }
 
-// (the features of what's mounted can't all be repaired: the superblock's checksum is)
+// We can't repair every feature of what's being mounted, but we can fix the superblock's checksum.
 static void repair_superblock(void) {
     struct e4_super* super = (struct e4_super*)(image + 1024);
 

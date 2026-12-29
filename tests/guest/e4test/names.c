@@ -33,7 +33,8 @@ static const struct {
     { L"sib", "lower" },
 };
 
-// Opens a name case-sensitively, as CreateFile doesn't; INVALID_HANDLE_VALUE if that fails.
+// Opens a name case-sensitively, which CreateFile can't do. Returns INVALID_HANDLE_VALUE on
+// failure.
 static HANDLE open_exactly(HANDLE dir, const wchar_t* name, ACCESS_MASK access, ULONG disposition) {
     USHORT length = (USHORT)(wcslen(name) * sizeof(wchar_t));
     UNICODE_STRING string = { .Buffer = (PWSTR)name, .Length = length, .MaximumLength = length };
@@ -42,7 +43,7 @@ static HANDLE open_exactly(HANDLE dir, const wchar_t* name, ACCESS_MASK access, 
     HANDLE h;
     NTSTATUS status;
 
-    InitializeObjectAttributes(&attributes, &string, 0, dir, NULL); // (without OBJ_CASE_INSENSITIVE)
+    InitializeObjectAttributes(&attributes, &string, 0, dir, NULL); // don't use OBJ_CASE_INSENSITIVE
 
     status = NtCreateFile(&h, access | SYNCHRONIZE, &attributes, &iosb, NULL, FILE_ATTRIBUTE_NORMAL,
                           FILE_SHARE_READ | FILE_SHARE_WRITE, disposition, FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0);
@@ -102,7 +103,8 @@ int run_names(int argc, wchar_t** argv) {
 
     create_cases(dir);
 
-    // names of 255 bytes: ASCII, and UTF-8 of 127 characters with two bytes and one with one
+    // Names of 255 bytes, one in ASCII, and one with 127 two-byte characters in UTF-8 plus a
+    // single-byte one.
     join(ascii, base, repeat(name, L'w', 255));
     write_text(ascii, "len255", FILE_FLAG_POSIX_SEMANTICS);
     join(utf8, base, wcscat(repeat(name, 0x00FC, 127), L"z"));
@@ -116,7 +118,7 @@ int run_names(int argc, wchar_t** argv) {
     check_cases(dir);
     CloseHandle(dir);
 
-    // a rename that changes only the case
+    // renaming that only changes the case
     if (!MoveFileW(join(path, base, L"sib"), join(renamed, base, L"SIB")))
         die("case-only rename sib->SIB");
 

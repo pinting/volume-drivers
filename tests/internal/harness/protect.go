@@ -11,7 +11,7 @@ import (
 	"volume-drivers.test/internal/common/image"
 )
 
-// protectedRegion is a part of a disk image that nothing may change.
+// protectedRegion is a part of a disk image that mustn't change.
 type protectedRegion struct {
 	description string
 	image       string
@@ -20,7 +20,7 @@ type protectedRegion struct {
 	hash        string
 }
 
-// Protect records the SHA-256 of a byte range that must remain unchanged until the test ends.
+// Protect records the SHA-256 of a region that mustn't change before the end of the test.
 func (c *Ctx) Protect(description, img string, offset, length int64) {
 	hash, err := image.HashRegion(img, offset, length)
 
@@ -35,14 +35,14 @@ func (c *Ctx) Protect(description, img string, offset, length int64) {
 	})
 }
 
-// DoneWith verifies all protected regions of img and removes the file.
+// DoneWith checks all protected regions of img and deletes the file.
 func (c *Ctx) DoneWith(img string) {
 	c.checkProtected(img)
 
 	_ = os.Remove(img)
 }
 
-// checkProtected verifies the protected regions of img, which aren't protected any more then.
+// checkProtected checks the protected regions of img, after which they're no longer protected.
 func (c *Ctx) checkProtected(img string) {
 	for _, region := range c.protected {
 		if region.image != img {
@@ -57,7 +57,8 @@ func (c *Ctx) checkProtected(img string) {
 	c.protected = slices.DeleteFunc(c.protected, func(r protectedRegion) bool { return r.image == img })
 }
 
-// findChangedRegions checks the regions that the test hasn't: the images of the others are gone.
+// findChangedRegions checks the regions that the test hasn't checked itself. The images of the
+// others have been deleted.
 func (c *Ctx) findChangedRegions() []string {
 	var problems []string
 

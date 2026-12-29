@@ -17,16 +17,16 @@ import (
 
 var le = binary.LittleEndian
 
-// Btrfs is Btrfs under WinBtrfs (a third party's driver, tested as it is shipped here):
-// made by btrfs-progs' mkfs.btrfs as current distributions make it, checked by btrfs check
-// (with the checksums of all data) and read back by btrfs restore. Volumes are made on the
-// host, as they are on the Linux machine the disk comes from; chkdsk (WinBtrfs brings a
-// library for it) isn't used.
+// Btrfs is Btrfs using WinBtrfs, which is a third-party driver that we test in the version
+// distributed here. Volumes are created on the host using mkfs.btrfs, with the defaults of current
+// distributions, as if the disk had come from a Linux machine. They're checked using btrfs check,
+// including the checksums of all data, and read using btrfs restore. We don't use chkdsk, although
+// WinBtrfs has a library for it.
 type Btrfs struct {
-	opts []string // extra mkfs.btrfs options
+	opts []string // additional options for mkfs.btrfs
 }
 
-// New returns Btrfs that is made with extra mkfs.btrfs options.
+// New returns Btrfs with additional options for mkfs.btrfs.
 func New(opts ...string) Btrfs {
 	return Btrfs{opts: opts}
 }
@@ -58,7 +58,8 @@ func (Btrfs) Caps() fs.Caps {
 		PartType:   0x83,
 		OwnVolumes: true,
 		Trim:       true,
-		// (it writes everything to new places, and what it has freed stays taken for half a minute)
+		// everything gets written to a new place, and freed space only becomes available after half a
+		// minute
 		MinSize: 1 << 30,
 	}
 }
@@ -67,17 +68,18 @@ func (Btrfs) ToleratesChkdsk(string) (bool, string) {
 	return false, ""
 }
 
-// Mkfs makes the file system, with files (paths with / for subdirectories) by --rootdir.
+// Mkfs creates the filesystem. files are added using --rootdir, with slashes in their names for
+// subdirectories.
 func (b Btrfs) Mkfs(img string, size int64, label string, sector int, files image.Files) error {
 	if err := image.CreateSparse(img, size); err != nil {
 		return err
 	}
 
-	// -K: no TRIM, which would punch holes (see ext4.Mkfs)
+	// -K disables TRIM, which would create holes (see ext4.Mkfs)
 	args := []string{"mkfs.btrfs", "-q", "-K", "-L", label}
 
 	if size < 110<<20 {
-		args = append(args, "-m", "single") // (the default, two copies, takes more)
+		args = append(args, "-m", "single") // the default is two copies, which takes up more space
 	}
 
 	args = append(args, b.opts...)
@@ -99,7 +101,7 @@ func (b Btrfs) Mkfs(img string, size int64, label string, sector int, files imag
 	return err
 }
 
-// MkfsArray makes one file system on several images; profile is that of the data and the metadata.
+// MkfsArray creates a filesystem on several images. profile is used for both data and metadata.
 func MkfsArray(imgs []string, size int64, label, profile string) error {
 	for _, img := range imgs {
 		if err := image.CreateSparse(img, size); err != nil {
@@ -112,7 +114,7 @@ func MkfsArray(imgs []string, size int64, label, profile string) error {
 	return err
 }
 
-// Check runs btrfs check, which also reads all data and checks it against its checksums.
+// Check runs btrfs check, which also reads all data and verifies its checksums.
 func (Btrfs) Check(img string) (bool, string, error) {
 	r, err := hostexec.Run(nil, 0, "btrfs", "check", "--readonly", "--check-data-csum", img)
 
@@ -123,8 +125,8 @@ func (Btrfs) Check(img string) (bool, string, error) {
 	return r.Code == 0, r.Output(), nil
 }
 
-// ReadFiles extracts every file with btrfs restore. Symlinks appear as "symlink:" + their target;
-// the directories Windows manages itself are left out.
+// ReadFiles extracts all files using btrfs restore. For symlinks the result is "symlink:" and the
+// target. The directories created by Windows are left out.
 func (Btrfs) ReadFiles(img, work string) (image.Tree, error) {
 	out, err := Restore(img, work)
 
@@ -137,8 +139,8 @@ func (Btrfs) ReadFiles(img, work string) (image.Tree, error) {
 	return image.ReadTree(out, image.WindowsDirs...)
 }
 
-// VerifyLayout checks the superblock and its copies (at 64 MiB and 256 GiB): each must name
-// its own place, and all the same file system, of the volume's size.
+// VerifyLayout checks the superblock and its copies at 64 MiB and 256 GiB. Each has to contain its
+// own location, and all have to be for the same filesystem with the size of the volume.
 func (Btrfs) VerifyLayout(read func(off, n int64) ([]byte, error), size int64, sector int) error {
 	var fsid []byte
 

@@ -25,7 +25,7 @@ func init() {
 	})
 }
 
-// edgeNames are the names of files that Linux has made. Each holds its index.
+// edgeNames contains names of files created by Linux. The contents of each file are its index.
 var edgeNames = []string{
 	"日本語のファイル名", "emoji 🎉🦀", "e\u0301 combining", "é precomposed", "Ελληνικά", "עברית", "한국어",
 	"bad \xff\xfe bytes", "lone \xc3", "\xed\xa0\x80 surrogate",
@@ -59,13 +59,14 @@ func testNames(c *harness.Ctx) {
 
 	checkNamesFromLinux(c, d, want)
 
-	// Windows creates Unicode, escapes, 255B, reserved, case-only rename.
+	// Create files in Windows with Unicode names, escapes, 255 bytes and reserved names, and rename
+	// one by only changing the case.
 	d.attach(harness.DiskOpts{NVMe: true})
 	d.runTool("NAMES_OK", `names {{l}}:\win_names`, 5*time.Minute)
 	d.finish(d.readTree())
 }
 
-// createNames makes the files in a folder, and returns it.
+// createNames creates the files in a directory and returns its path.
 func createNames(c *harness.Ctx) string {
 	dir := c.Path("e3src")
 	nested := filepath.Join(dir, "sub dir.", "ünï")
@@ -81,7 +82,7 @@ func createNames(c *harness.Ctx) string {
 	return dir
 }
 
-// checkNamesFromLinux: a read-only disk shows them all, and they can be opened.
+// checkNamesFromLinux checks that all files are visible on a read-only disk and can be opened.
 func checkNamesFromLinux(c *harness.Ctx, d *testDisk, want ext4img.Tree) {
 	hash := hashImage(c, d.path)
 

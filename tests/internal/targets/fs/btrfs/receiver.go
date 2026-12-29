@@ -11,17 +11,19 @@ import (
 	"fmt"
 )
 
-// plainNodes are the types that the commands make which need nothing else to be said.
+// plainNodes maps the commands that don't need any other information to the type of node that they
+// create.
 var plainNodes = map[int]byte{cmdMkfile: 'f', cmdMkdir: 'd', cmdMkfifo: 'p', cmdMksock: 's', cmdSymlink: 'l'}
 
-// Receiver does what btrfs receive would do with send streams, in memory (there's no Btrfs to receive into without a
-// Linux machine), and is stricter: an error is anything that a correct stream has no reason to do, even if Linux
-// would let it pass.
+// Receiver does the same as btrfs receive but in memory, as we don't have a Linux machine with a
+// Btrfs volume to receive into. It's also stricter. It returns an error for anything that a correct
+// stream has no reason to do, even if Linux would accept it.
 type Receiver struct {
 	received map[string]*Subvolume // by UUID and transaction
 }
 
-// Receive applies a stream to a copy of its parent, one of those received before, and returns the result.
+// Receive applies a stream to a copy of its parent, which must have been received before, and
+// returns the result.
 func (r *Receiver) Receive(stream []byte) (*Subvolume, Commands, error) {
 	count := Commands{}
 	rest, ok := bytes.CutPrefix(stream, []byte(streamMagic))
@@ -69,7 +71,8 @@ func (r *Receiver) Receive(stream []byte) (*Subvolume, Commands, error) {
 	return subvolume, count, nil
 }
 
-// execute does what a command says to a subvolume (nil: it's the stream's first command) and returns it.
+// execute executes a command for a subvolume and returns it. The subvolume is nil for the first
+// command of the stream.
 func (r *Receiver) execute(s *Subvolume, c *command) (*Subvolume, error) {
 	var err error
 
@@ -82,7 +85,7 @@ func (r *Receiver) execute(s *Subvolume, c *command) (*Subvolume, error) {
 	return s, cmp.Or(err, c.err)
 }
 
-// start makes the subvolume that a stream's first command names.
+// start creates the subvolume given by the first command of a stream.
 func (r *Receiver) start(c *command) (*Subvolume, error) {
 	var subvolume *Subvolume
 
@@ -108,7 +111,7 @@ func (r *Receiver) start(c *command) (*Subvolume, error) {
 	return subvolume, nil
 }
 
-// apply does what one command says.
+// apply executes a single command.
 func (r *Receiver) apply(s *Subvolume, c *command) error {
 	path := c.getString(attrPath)
 
@@ -139,7 +142,7 @@ func (r *Receiver) apply(s *Subvolume, c *command) error {
 	}
 }
 
-// createNode makes the file, directory, ... that a command says.
+// createNode creates the file, directory etc. described by a command.
 func createNode(s *Subvolume, path string, c *command) error {
 	node := &Node{
 		Type:   plainNodes[c.id],
@@ -147,7 +150,7 @@ func createNode(s *Subvolume, path string, c *command) error {
 		Xattrs: map[string]string{},
 	}
 
-	c.getNumber(attrIno) // (Linux insists on it)
+	c.getNumber(attrIno) // required by Linux
 
 	switch c.id {
 	case cmdMkdir:
@@ -164,7 +167,7 @@ func createNode(s *Subvolume, path string, c *command) error {
 	return s.add(path, node)
 }
 
-// setDevice takes the numbers as mknod(2) does.
+// setDevice sets the mode and device number, in the format used by mknod(2).
 func (n *Node) setDevice(mode, device uint64) error {
 	switch kind := mode & 0o170000; kind {
 	case 0o020000:
@@ -195,7 +198,7 @@ func linkNode(s *Subvolume, path string, c *command) error {
 	return s.add(path, node)
 }
 
-// changeData does what a command says to the contents of a file of s.
+// changeData executes a command that changes the contents of a file.
 func (r *Receiver) changeData(s *Subvolume, file *Node, c *command) error {
 	if file.Type != 'f' {
 		return errors.New("not a file")
@@ -211,7 +214,8 @@ func (r *Receiver) changeData(s *Subvolume, file *Node, c *command) error {
 	}
 }
 
-// clone has a file share the data of another one, which may be in a subvolume received before.
+// clone makes a file share the data of another one, which can be in a subvolume that was received
+// earlier.
 func (r *Receiver) clone(s *Subvolume, file *Node, c *command) error {
 	from := s
 
@@ -231,7 +235,8 @@ func (r *Receiver) clone(s *Subvolume, file *Node, c *command) error {
 
 	off, size, to := c.getNumber(attrCloneOffset), c.getNumber(attrCloneLen), c.getNumber(attrFileOffset)
 	have := uint64(len(source.data))
-	toTheEnds := off+size == have && to+size >= uint64(len(file.data)) // (only then may the last block be a part of one)
+	// only in this case can the last block be a partial one
+	toTheEnds := off+size == have && to+size >= uint64(len(file.data))
 	aligned := off%cloneBlock == 0 && to%cloneBlock == 0 && (size%cloneBlock == 0 || toTheEnds)
 
 	if !aligned || size == 0 || off+size > have {
@@ -241,7 +246,7 @@ func (r *Receiver) clone(s *Subvolume, file *Node, c *command) error {
 	return file.write(to, bytes.Clone(source.data[off:off+size]))
 }
 
-// changeMetadata does what a command says to anything but the contents.
+// changeMetadata executes a command that changes anything other than the contents.
 func (n *Node) changeMetadata(c *command) error {
 	switch c.id {
 	case cmdSetXattr:

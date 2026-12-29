@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Command wlvm is for work on the Windows 11 test VM by hand: it makes the VM's base image, starts and stops the VM,
-// and runs commands in it (also in the one that wltest is using).
+// Command wlvm is for using the Windows 11 test VM manually. It creates the VM's base image, starts
+// and stops the VM, and runs commands in it, which also works while wltest is using it.
 package main
 
 import (
@@ -34,14 +34,14 @@ const usage = `usage: wlvm [--ram DIR] COMMAND [ARGS]
   audit                        check /dev/kvm and the host's tools and firmware
 `
 
-// usageError is a command line that makes no sense.
+// usageError is returned if the command line is invalid.
 type usageError string
 
 func (e usageError) Error() string {
 	return string(e)
 }
 
-// exitCode is that of a script that ran in the guest.
+// exitCode is the exit code of a script run in the guest.
 type exitCode int
 
 func (e exitCode) Error() string {
@@ -68,14 +68,14 @@ func main() {
 	exe, err := os.Executable()
 
 	if err == nil {
-		root := filepath.Dir(filepath.Dir(exe)) // of build/wlvm
+		root := filepath.Dir(filepath.Dir(exe)) // the directory containing build/wlvm
 		err = run(vm.New(root, *ram, os.TempDir()), root, flag.Arg(0), flag.Args()[1:])
 	}
 
 	os.Exit(explain(err))
 }
 
-// explain prints an error and returns the exit code for it.
+// explain prints an error and returns the corresponding exit code.
 func explain(err error) int {
 	if err == nil {
 		return 0

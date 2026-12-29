@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # Copyright (C) 2026 Dénes Tornyi
 
-# F43: another process writes three files and keeps them open. The handles go with the process, but only after the disk
-# has.
+# F43: starts another process that writes three files and keeps them open. The handles are closed when it gets
+# killed, which is only after the disk has been unplugged.
 $script = @'
 $r = {{round}}
 $share = [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete

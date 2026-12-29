@@ -16,16 +16,17 @@ import (
 
 const (
 	kernelSpace   = 0xffff800000000000
-	deviceObject  = 3 // the types of the kernel's objects
+	deviceObject  = 3 // types of kernel objects
 	driverObject  = 4
-	maxDevices    = 8   // of one stack
-	maxDriverName = 128 // bytes
+	maxDevices    = 8   // per stack
+	maxDriverName = 128 // in bytes
 )
 
 var memoryWord = regexp.MustCompile(`\b0x([0-9a-f]{16})\b`)
 
-// describeCrash is the bugcheck that Windows reported (empty: none). A crash while Windows goes down leaves no dump, but
-// QEMU still has the memory then: the devices that the bugcheck names are described.
+// describeCrash returns the bugcheck reported by Windows, or "" if there wasn't one. If Windows
+// crashes while shutting down it doesn't write a dump, but QEMU still has the memory at that point.
+// So this describes the devices that the parameters refer to.
 func (q *qemu) describeCrash() string {
 	s := q.readState()
 	crash := s.crash
@@ -39,7 +40,8 @@ func (q *qemu) describeCrash() string {
 	return crash
 }
 
-// describeDevices describes a device and those attached above it; empty if there's no device at the address.
+// describeDevices describes a device and those attached above it. It returns "" if there's no
+// device at this address.
 func (q *qemu) describeDevices(address uint64) string {
 	var devices []string
 
@@ -82,7 +84,8 @@ func (q *qemu) readDriverName(address uint64) string {
 	return string(utf16.Decode(letters))
 }
 
-// readMemory reads 64-bit words of the guest's kernel; fewer if they aren't in memory.
+// readMemory reads 64-bit words of the guest's kernel memory. It returns fewer if some have been
+// paged out.
 func (q *qemu) readMemory(address uint64, count int) []uint64 {
 	var out string
 

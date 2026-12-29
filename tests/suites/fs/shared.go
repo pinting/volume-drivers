@@ -41,7 +41,8 @@ func init() {
 	})
 }
 
-// checkSettled checks that every file of v is the same after a remount, and on the host.
+// checkSettled checks that all files on a volume are still the same after mounting it again, and on
+// the host.
 func checkSettled(c *harness.Ctx, v *harness.Volume) {
 	want := c.HashGuestTree(v.Path(""))
 
@@ -55,7 +56,8 @@ func checkSettled(c *harness.Ctx, v *harness.Volume) {
 	v.FinishWith(want)
 }
 
-// checkNoOrphans checks on the host that no file without a name is left on a Btrfs volume (whose next mount would free it).
+// checkNoOrphans checks on the host that there are no deleted files left on a Btrfs volume, which
+// would only be freed by the next mount.
 func checkNoOrphans(c *harness.Ctx, v *harness.Volume) {
 	if c.FS.Name() != "btrfs" {
 		return

@@ -2,15 +2,16 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # Copyright (C) 2026 Dénes Tornyi
 
-# Downloads Microsoft's IFS test kit (IfsTest.exe, part of the Windows Hardware Lab Kit's "Filter.Driver" content) and
-# unpacks the amd64 kit into build/ifstest/kit. The files are Microsoft's and are not part of volume-drivers: they are
-# fetched from Microsoft's download server and checked against pinned hashes (those of the HLK for Windows 11
-# 24H2/25H2, October 2026 refresh, 10.1.26100.9818).
+# Downloads Microsoft's IFS test kit (IfsTest.exe) and extracts the amd64 version to build/ifstest/kit. It's
+# in the "Filter.Driver" package of the Windows Hardware Lab Kit. These files belong to Microsoft and are not
+# part of volume-drivers. We download them from Microsoft's server and check them against known hashes (HLK
+# for Windows 11 24H2/25H2, October 2026 refresh, 10.1.26100.9818).
 #
-# IfsTest links two HLK logging libraries that aren't in the kit's folder: FbsLog.dll (same package) and ntlog.dll (one
-# cabinet of the "Device.Storage" package, the file taken by its MSI file key).
+# IfsTest is linked with two logging libraries of the HLK that aren't in the kit's directory. FbsLog.dll is in
+# the same package, and ntlog.dll is in a cabinet of the "Device.Storage" package, where we find it using its
+# MSI file key.
 #
-# Needs curl, msitools (msiextract) and 7z.
+# This needs curl, msitools (msiextract) and 7z.
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."

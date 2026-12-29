@@ -27,7 +27,7 @@ func TestImages(t *testing.T) {
 				adjust(t, img, want)
 			}
 
-			// entries the source can't predict exactly (made by debugfs)
+			// These entries were created by debugfs, and can't be predicted exactly from the source tree.
 			for _, special := range []string{"null", "sda", "bigdev"} {
 				if w, g := want[special], got[special]; w != nil && g != nil {
 					w.Perm, w.UID, w.GID, w.Mtime = g.Perm, g.UID, g.GID, g.Mtime
@@ -43,8 +43,8 @@ func TestImages(t *testing.T) {
 	}
 }
 
-// TestCorrupted flips bytes in the metadata of images and walks them: the core may
-// report errors but must not crash or trip the sanitizers.
+// TestCorrupted corrupts bytes in the metadata of images and then walks through them. The core is
+// allowed to report errors, but mustn't crash or trigger the sanitizers.
 func TestCorrupted(t *testing.T) {
 	pt := newProfileTests(t)
 	source := pt.createSource(t, ext4img.Profile{Source: ext4img.Opts{SmallFiles: 300}})
@@ -84,7 +84,8 @@ func TestCorrupted(t *testing.T) {
 	}
 }
 
-// damage changes up to 20 bytes, most of them in the first few MiB, where the metadata is. It returns what undoes that.
+// damage changes up to 20 bytes, most of them in the first few MiB, which contain the metadata. It
+// returns a function that restores the original contents.
 func damage(random *rand.Rand, content []byte) func() {
 	before := map[int]byte{}
 

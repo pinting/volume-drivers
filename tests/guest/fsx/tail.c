@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Garbage past the end of a file: bytes written there through a mapped view, which the last page keeps in memory.
-// Whatever way the file grows over them later, they read as zeros.
+// Uses a mapped view to write beyond the end of a file, which stays in the memory of its last page.
+// However the file gets extended after that, these bytes have to be zeroes.
 
 #include "fsx.h"
 
@@ -13,7 +13,7 @@ static const char* const growth_names[] = { "SetEndOfFile", "a write further on"
                                             "a short append, then SetEndOfFile" };
 
 static const wchar_t* path;
-static uint8_t want[8192]; // what the file should have
+static uint8_t want[8192]; // expected contents of the file
 static uint8_t* page;
 
 static HANDLE open_shared(DWORD disposition, DWORD flags) {
@@ -32,7 +32,7 @@ static void write_filled(HANDLE h, uint32_t at, uint32_t size, char filling, con
     write_at(h, at, page, size, what);
 }
 
-// Writes behind the end of the file, in its last page.
+// Writes beyond the end of the file, within its last page.
 static void leave_garbage(HANDLE h, uint32_t size) {
     HANDLE mapping = CreateFileMappingW(h, NULL, PAGE_READWRITE, 0, 0, NULL);
     uint8_t* view = mapping ? MapViewOfFile(mapping, FILE_MAP_WRITE, 0, 0, 0) : NULL;
@@ -45,7 +45,7 @@ static void leave_garbage(HANDLE h, uint32_t size) {
     CloseHandle(mapping);
 }
 
-// Makes the file bigger, and returns its new size.
+// Extends the file and returns its new size.
 static uint32_t grow(HANDLE h, uint32_t size, growth how) {
     HANDLE unbuffered;
 
@@ -74,7 +74,7 @@ static uint32_t grow(HANDLE h, uint32_t size, growth how) {
     return 5000;
 }
 
-// closed: the handles go between the garbage and the growth.
+// If closed is set, the handles are closed before extending the file.
 static bool check_variant(growth how, appending append, bool closed) {
     HANDLE h = open_shared(CREATE_ALWAYS, 0);
     uint32_t size = 100;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// One range of bytes, without a model of the rest of the device.
+// Writes or checks a range of bytes, without a model for the rest of the device.
 
 #include "blktest.h"
 

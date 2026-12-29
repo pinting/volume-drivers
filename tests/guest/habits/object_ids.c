@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Object IDs, by which the shell's links find a file that was moved.
+// Checks for object IDs, which shell links use to find a file that has been moved.
 
 #include "habits.h"
 
 typedef struct {
     BYTE id[16];
-    BYTE birth[48]; // the volume, the ID and the domain that it had first
+    BYTE birth[48]; // the original volume, ID and domain
 } object_id;
 
 static DWORD request(const wchar_t* name, DWORD access, DWORD code, void* in, DWORD in_len, object_id* out) {
@@ -68,7 +68,7 @@ void check_object_ids(void) {
            ERROR_FILE_NOT_FOUND);
 }
 
-// A folder can't be renamed while something in it is open.
+// A directory can't be renamed while a file in it is open.
 void check_rename_around_an_open_file(void) {
     HANDLE h;
 

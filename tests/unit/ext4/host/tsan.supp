@@ -1,5 +1,5 @@
-# reads without a lock on purpose: attributes for a listing, single words that are right either
-# way (a time stamp may mix two values at worst)
+# These are deliberately read without a lock. They're attributes for a directory listing, each of them a
+# single word, and both the old and the new value are fine. At worst a timestamp is a mixture of the two.
 race:e4_cached_attr
-# set once, under the locks that keep changes out; checked early without them
+# This is set once, while holding locks that prevent any changes, and is first checked without them.
 race:write_clean

@@ -1,27 +1,30 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// e4test.exe: guest-side exerciser for WinExt4's ext4-specific tests (E3 to E18).
-//   names <dir>                        names of all sorts, created and read back (E3)
-//   dirs <dir> <files> [long]          a big directory: created, thinned out, renamed, looked up (E4)
-//   files <dir> holes|truncate|frag|ranges|big1k|16t  the layout of files (E5)
-//   links <dir>                        hard links and symlinks (E6)
-//   xattrs <dir> [big]                 extended attributes (E7)
-//   storm <dir> <log> <seed> <seconds>  creates and renames; what is on the disk for sure goes into the log (E8)
-//   orphans <dir>                      files deleted while they are open (E9)
-//   holdunlink <file>                  keeps a deleted file open until it's killed (E9)
-//   times <dir>                        times from 1938 to 2445 (E10)
-//   casefold <root>                    directories that ignore case (E12)
-//   large <root>                       a volume of more than 16 TiB (E13)
-//   offline <letter> <disk number>     dismounts the volume and takes its disk offline before it can be mounted again
-//   rawwrite <letter> [dismount]       what a formatter does: locks the volume and overwrites its start
-// Each prints "<COMMAND>_OK" if it worked.
+// e4test.exe runs in the guest, and tests the features of WinExt4 that are specific to ext4 (E3 to
+// E18).
+//
+//     names <dir>                        creates all sorts of names and reads them back (E3)
+//     dirs <dir> <files> [long]          creates a large directory, then deletes, renames and looks up files in it (E4)
+//     files <dir> holes|truncate|frag|ranges|big1k|16t  the layout of files (E5)
+//     links <dir>                        hard links and symlinks (E6)
+//     xattrs <dir> [big]                 extended attributes (E7)
+//     storm <dir> <log> <seed> <seconds>  creates and renames files, and logs those that must have reached the disk (E8)
+//     orphans <dir>                      files that get deleted while they're open (E9)
+//     holdunlink <file>                  keeps a deleted file open until the process is killed (E9)
+//     times <dir>                        times from 1938 to 2445 (E10)
+//     casefold <root>                    case-insensitive directories (E12)
+//     large <root>                       a volume of more than 16 TiB (E13)
+//     offline <letter> <disk number>     dismounts the volume and takes its disk offline before it can be mounted again
+//     rawwrite <letter> [dismount]       locks the volume and overwrites the start of it, like a program that formats it
+//
+// Each command prints "<COMMAND>_OK" at the end if it was successful.
 
 #include "e4test.h"
 
 typedef struct {
     const wchar_t* name;
-    int least; // arguments
+    int least; // minimum number of arguments
     int (*run)(int argc, wchar_t** argv);
 } command;
 

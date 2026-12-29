@@ -18,19 +18,19 @@ import (
 	"time"
 )
 
-// Client talks to the agent of one guest.
+// Client is a connection to the agent of a guest.
 type Client struct {
 	up   context.Context
 	base string
 	http *http.Client
 }
 
-// NewClient returns a client for the agent at address (host:port). When up ends, so does every call: its
-// cause is what the error says.
+// NewClient returns a client for the agent at address (host:port). All calls end when up does, with
+// its cause as the error.
 func NewClient(up context.Context, address string) *Client {
 	transport := &http.Transport{
-		// one connection for each request: one that is kept would be found dead only when the guest has
-		// restarted and somebody uses it
+		// Use a new connection for each request. If the guest had been restarted, we would only find out
+		// that an existing one is dead when trying to use it.
 		DisableKeepAlives:     true,
 		ResponseHeaderTimeout: Silence,
 	}
@@ -42,13 +42,14 @@ func NewClient(up context.Context, address string) *Client {
 	}
 }
 
-// ErrTimeout means that a command took longer than it was given; it has been ended.
+// ErrTimeout means that a command took too long and has been killed.
 var ErrTimeout = errors.New("the command timed out")
 
-// ErrStuck means that a command couldn't be ended.
+// ErrStuck means that a command couldn't be killed.
 var ErrStuck = errors.New("a process can't be ended, as a request of its doesn't")
 
-// GoneError means that the agent doesn't answer (any more): the guest has crashed, restarted or hangs.
+// GoneError means that the agent doesn't respond, because the guest has crashed, been restarted, or
+// hangs.
 type GoneError struct {
 	Err error
 }
@@ -61,7 +62,8 @@ func (e *GoneError) Unwrap() error {
 	return e.Err
 }
 
-// wrapGone makes a GoneError of a failure to communicate; why the guest went down is a better reason, if it did.
+// wrapGone converts a communication error to a GoneError. If we know why the guest went down it
+// uses that as the reason instead.
 func (c *Client) wrapGone(err error) error {
 	if cause := context.Cause(c.up); cause != nil {
 		err = cause
@@ -70,7 +72,7 @@ func (c *Client) wrapGone(err error) error {
 	return &GoneError{Err: err}
 }
 
-// send sends a request; an answer other than 200 is an error. The caller closes the body.
+// send sends a request. Any status other than 200 is an error. The caller has to close the body.
 func (c *Client) send(ctx context.Context, method, path string, query url.Values, body io.Reader) (io.ReadCloser, error) {
 	req, err := http.NewRequestWithContext(ctx, method, c.base+path+"?"+query.Encode(), body)
 
@@ -128,7 +130,7 @@ func (c *Client) sendJSON(ctx context.Context, method, path string, query url.Va
 	return nil
 }
 
-// Status asks how the guest is; it has a few seconds to answer.
+// Status returns the state of the guest, which has a few seconds to respond.
 func (c *Client) Status() (Status, error) {
 	var status Status
 
@@ -141,13 +143,14 @@ func (c *Client) Status() (Status, error) {
 	return status, err
 }
 
-// Output is what a finished command printed, and its exit code.
+// Output is the output and exit code of a command.
 type Output struct {
 	Code           int
 	Stdout, Stderr []byte
 }
 
-// Run runs a command to its end. A command that ran has no error, whatever its exit code.
+// Run runs a command and waits for it to finish. If it was run this doesn't return an error,
+// whatever the exit code.
 func (c *Client) Run(r Run) (Output, error) {
 	failed := Output{Code: -1}
 	data, err := json.Marshal(r)
@@ -185,7 +188,7 @@ func (c *Client) Run(r Run) (Output, error) {
 	return out, exit.check(r.Timeout)
 }
 
-// readOutput collects what a command prints until it has ended.
+// readOutput collects the output of a command until it has ended.
 func readOutput(body io.Reader, onFrame func()) (Output, Exit, error) {
 	out := Output{Code: -1}
 
@@ -214,7 +217,7 @@ func readOutput(body io.Reader, onFrame func()) (Output, Exit, error) {
 	}
 }
 
-// check returns an error for a command that didn't come to its own end.
+// check returns an error if the command didn't end by itself.
 func (e Exit) check(timeout time.Duration) error {
 	switch {
 	case e.Stuck:
@@ -228,7 +231,7 @@ func (e Exit) check(timeout time.Duration) error {
 	}
 }
 
-// PowerShell runs a script (r.Script) to its end.
+// PowerShell runs a script (r.Script) and waits for it to finish.
 func (c *Client) PowerShell(r Run) (PSResult, error) {
 	out, err := c.Run(r)
 	result := PSResult{
@@ -240,7 +243,7 @@ func (c *Client) PowerShell(r Run) (PSResult, error) {
 	return result, err
 }
 
-// Spawn starts a process that goes on by itself.
+// Spawn starts a process in the background.
 func (c *Client) Spawn(r Run) (Process, error) {
 	var process Process
 
@@ -253,7 +256,8 @@ func (c *Client) Spawn(r Run) (Process, error) {
 	return process, err
 }
 
-// Process says how a spawned process is, and waits up to limit for its end.
+// Process returns the state of a process started with Spawn, after waiting for up to limit for it
+// to end.
 func (c *Client) Process(pid int, limit time.Duration) (Process, error) {
 	deadline := time.Now().Add(limit)
 
@@ -284,7 +288,7 @@ func (c *Client) waitProcess(pid int, limit time.Duration) (Process, error) {
 	return process, err
 }
 
-// Kill ends a spawned process and all it started.
+// Kill ends a process started with Spawn and all of its children.
 func (c *Client) Kill(pid int) error {
 	var process Process
 

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Names of files and folders, and moves.
+// Checks for names of files and directories, and for moving them.
 
 #include "habits.h"
 
 #define NT_NAME 9
 
-// A folder isn't a volume of its own (asked for its volume's name, it must not give it)
+// A directory isn't a volume, so asking it for its volume name mustn't return one.
 void check_volume_of_a_folder(void) {
     wchar_t root[MAX_PATH];
 
@@ -21,7 +21,7 @@ void check_volume_of_a_folder(void) {
         report("a folder is on the volume %ls: error %lu", root, GetLastError());
 }
 
-// Whether the file h has open is called name now.
+// Whether this is now the name of the file that h refers to.
 static bool is_called(HANDLE h, const wchar_t* name) {
     wchar_t path[1024];
     DWORD n = GetFinalPathNameByHandleW(h, path, 1024, VOLUME_NAME_NONE);
@@ -30,7 +30,8 @@ static bool is_called(HANDLE h, const wchar_t* name) {
     return n && n < 1024 && n > len && path[n - len - 1] == L'\\' && !wcscmp(path + n - len, name);
 }
 
-// A file renamed through one handle has its new name for all of them, also for deleting it.
+// If a file is renamed using one handle, all others use the new name as well, including for
+// deleting it.
 void check_renamed_through_another_handle(void) {
     FILE_DISPOSITION_INFO del = { TRUE };
     HANDLE before, h, after;
@@ -59,7 +60,8 @@ void check_renamed_through_another_handle(void) {
         report("a renamed file is still there after it was deleted through another handle");
 }
 
-// A folder moved into itself would have no path: whoever looks for its name would never end.
+// If a directory were moved into itself it would no longer have a path, and looking up its name
+// would never end.
 void check_folder_into_itself(void) {
     static const wchar_t* const to[] = { L"a folder\\x", L"a folder\\below", L"a folder\\below\\x", L"A FOLDER\\x" };
     HANDLE h;
@@ -85,7 +87,7 @@ void check_folder_into_itself(void) {
         report("the folder can't be deleted: error %lu", GetLastError());
 }
 
-// Characters that can't be in names, for the programs that take a name for a pattern would do something else with it.
+// Characters not allowed in names, as programs might interpret such a name as a pattern.
 void check_forbidden_characters(void) {
     make_file(L"allowed", "x");
 
@@ -120,7 +122,7 @@ void check_forbidden_characters(void) {
     DeleteFileW(get_path(L"allowed"));
 }
 
-// A second name doesn't change what the first is called.
+// Adding a second name doesn't change what the first one is.
 void check_names_of_links(void) {
     wchar_t name[MAX_PATH];
     int found = 0, seen = 0;
@@ -166,7 +168,8 @@ void check_names_of_links(void) {
     DeleteFileW(get_path(L"second name"));
 }
 
-// How long a name is, and as much of it as fits, whatever the buffer's size.
+// Checks that we get the length of a name, and as much of it as fits, whatever the size of the
+// buffer.
 static void check_length_of(const wchar_t* name) {
     HANDLE h = open_file(name, GENERIC_READ, SHARE_ALL, OPEN_ALWAYS, 0);
     static const ULONG large[] = { 0xfffe, 0x10000, 0x10002, 0x10010, 0x20000 };
@@ -216,10 +219,10 @@ void check_length_of_a_name(void) {
 
 void check_length_of_a_streams_name(void) {
     check_length_of(L"how long:is the stream's");
-    DeleteFileW(get_path(L"how long:is the stream's")); // (the harness doesn't compare streams)
+    DeleteFileW(get_path(L"how long:is the stream's")); // the harness doesn't compare streams
 }
 
-// Who asks with too small a buffer is told what size is enough.
+// If the buffer is too small, the caller gets told which size is enough.
 void check_list_of_names(void) {
     enum { SMALL = 32 }; // the header and an entry without its name
 
@@ -261,7 +264,7 @@ void check_list_of_names(void) {
     }
 }
 
-// Folders have one name, and a list that nothing fits into is refused.
+// Directories only have one name, and we get an error if the buffer is too small for anything.
 void check_links_of_others(void) {
     struct {
         ULONG needed, returned, next, pad;

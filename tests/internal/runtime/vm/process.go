@@ -15,7 +15,8 @@ import (
 	"volume-drivers.test/internal/runtime/agent"
 )
 
-// Spawn starts a process that goes on by itself; returns its PID, which stays its own until the next boot.
+// Spawn starts a process in the background and returns its PID, which doesn't get reused before the
+// next boot.
 func (g *Guest) Spawn(cmdline string) (int, error) {
 	p, err := g.m.agent().Spawn(agent.Run{Command: cmdline, User: g.User, Pass: g.pass})
 
@@ -26,8 +27,8 @@ func (g *Guest) Spawn(cmdline string) (int, error) {
 	return p.PID, nil
 }
 
-// RunInteractive runs a command elevated on the interactive desktop (session 1, the
-// logged-on administrator), as a user would. With wait it returns the exit code.
+// RunInteractive runs a command elevated on the desktop of the administrator who is logged on
+// (session 1), like a user would. If wait is set it returns the exit code.
 func (g *Guest) RunInteractive(cmdline string, wait bool, timeout time.Duration) (int, error) {
 	p, err := g.m.agent().Spawn(agent.Run{Command: "cmd.exe /c " + cmdline, Desktop: true})
 
@@ -42,17 +43,18 @@ func (g *Guest) RunInteractive(cmdline string, wait bool, timeout time.Duration)
 	return p.Code, err
 }
 
-// Kill ends a process that Spawn started, and all that it started.
+// Kill kills a process started with Spawn and all of its children.
 func (g *Guest) Kill(pid int) {
 	_ = g.m.agent().Kill(pid)
 }
 
-// Alive reports whether a process that Spawn started still runs.
+// Alive returns whether a process started with Spawn is still running.
 func (g *Guest) Alive(pid int) bool {
 	return g.WaitExit(pid, 0) != nil
 }
 
-// WaitExit waits for a process that Spawn started to end. One of an earlier boot has.
+// WaitExit waits for a process started with Spawn to exit. If this was before the last boot it
+// already has.
 func (g *Guest) WaitExit(pid int, limit time.Duration) error {
 	p, err := g.m.agent().Process(pid, limit)
 
@@ -67,12 +69,13 @@ func (g *Guest) WaitExit(pid int, limit time.Duration) error {
 	return err
 }
 
-// Hold starts a program that keeps something open for up to an hour, as the PowerShell statements in script do (which
-// have single quotes only), one a line, and returns its pid once it does. (.NET Framework's File.Open refuses device
-// paths: raw volumes are held with blktest hold.)
+// Hold starts a program that keeps something open for up to an hour, and returns its PID once it
+// has opened it. script contains PowerShell statements that do this, one per line, using only
+// single quotes. File.Open in .NET Framework refuses device paths, so for raw volumes use blktest
+// hold.
 func (g *Guest) Hold(script string) (int, error) {
 	said := fmt.Sprintf(`%s\held-%d.txt`, g.ToolDir, time.Now().UnixNano())
-	// (a line break would end the command)
+	// a line break would end the command
 	statements := strings.ReplaceAll(strings.TrimSpace(script), "\n", "; ")
 	pid, err := g.Spawn(fmt.Sprintf(`cmd /c powershell -NoProfile -Command "$ErrorActionPreference = 'Stop'; %s; 'HELD'; Start-Sleep 3600" > %s 2>&1`, statements, said))
 
@@ -98,7 +101,8 @@ func (g *Guest) Hold(script string) (int, error) {
 	return pid, nil
 }
 
-// OpenShared is the statement for Hold that opens a file for reading and writing, and shares it.
+// OpenShared returns the statement for Hold which opens a file for reading and writing, while
+// sharing it.
 func OpenShared(path string) string {
 	return `$f = [IO.File]::Open(` + Quote(path) + `, 'OpenOrCreate', 'ReadWrite', 'ReadWrite')`
 }

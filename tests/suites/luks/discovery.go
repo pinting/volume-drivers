@@ -30,15 +30,15 @@ func init() {
 // place is a container on one of the test's disks.
 type place struct {
 	device     string // diskNpM
-	version    string // of LUKS, as winluks shows it
+	version    string // LUKS version, as shown by winluks
 	container  *luks.Container
 	seed       uint64
 	passphrase string
-	openAs     string // the name to open it by
+	openAs     string // name to use for opening it
 }
 
-// discoveryDisks are three disks: one has a GPT with a container, a plain NTFS partition and another container;
-// one an MBR with a container; one is a container.
+// discoveryDisks are three disks. The first has a GPT with a container, an NTFS partition and
+// another container, the second has an MBR with a container, and the third is a container itself.
 type discoveryDisks struct {
 	first place  // GPT, partition 1
 	plain string // GPT, partition 2
@@ -104,7 +104,7 @@ func createPlace(c *harness.Ctx, name string, format luks.Format, size int64, nu
 func (d *discoveryDisks) attachGPT(c *harness.Ctx) int {
 	const plainSize = 32 * MiB
 
-	plain := c.Path("l1_plainntfs.img") // a partition that isn't LUKS
+	plain := c.Path("l1_plainntfs.img") // partition that isn't LUKS
 
 	c.Must(ntfs.NTFS{}.Mkfs(plain, plainSize, "PLAINNTFS", 512, nil), "making a plain partition")
 
@@ -135,7 +135,7 @@ func (d *discoveryDisks) attachMBR(c *harness.Ctx) int {
 	return c.Attach("l1b", disk, harness.DiskOpts{})
 }
 
-// listRow is a line of winluks list.
+// listRow is a line printed by winluks list.
 type listRow struct {
 	version string
 	uuid    string
@@ -179,7 +179,7 @@ var (
 	winluksSlot      = regexp.MustCompile(`(?m)^\s+\d+: usable`)
 )
 
-// checkDump compares winluks dump with cryptsetup's own view.
+// checkDump compares the output of winluks dump with that of cryptsetup.
 func (d *discoveryDisks) checkDump(c *harness.Ctx) {
 	for _, p := range d.list() {
 		code, out := c.Winluks("dump "+p.device, vm.WinluksOpts{})
@@ -213,7 +213,8 @@ func (d *discoveryDisks) checkDump(c *harness.Ctx) {
 	}
 }
 
-// checkOpen opens by every name form, checks the data and closes by every name form.
+// checkOpen opens containers using each type of name, checks the data, and closes them using each
+// type of name.
 func (d *discoveryDisks) checkOpen(c *harness.Ctx) {
 	var letters []string
 	var numbers []int
@@ -232,8 +233,8 @@ func (d *discoveryDisks) checkOpen(c *harness.Ctx) {
 	status := c.ReadStatus()
 
 	c.Expect(strings.Count(status, "active") == 4, "status doesn't show 4 open volumes:\n%s", status)
-	c.OpenExpecting(d.plain, passphrase, "", 3)                   // not LUKS
-	c.OpenExpecting(d.first.device, passphrase, "--no-letter", 4) // already open (exclusively)
+	c.OpenExpecting(d.plain, passphrase, "", 3)                   // this isn't LUKS
+	c.OpenExpecting(d.first.device, passphrase, "--no-letter", 4) // this is already open, which is exclusive
 
 	c.Close(letters[0] + ":")
 	c.Close("UUID=" + d.third.container.UUID)

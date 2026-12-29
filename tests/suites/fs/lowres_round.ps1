@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # Copyright (C) 2026 Dénes Tornyi
 
-# F17: a round of reading and writing while Windows is short of memory. Failures are allowed, and printed: each step is
-# tried a few times (the mount takes the most memory).
+# F17: does a round of reading and writing while Windows is low on memory. Failures are allowed and get
+# printed. Each step is tried several times, as mounting needs the most memory.
 $ErrorActionPreference = 'Stop'
 $written = '{{l}}:\w.bin'
 

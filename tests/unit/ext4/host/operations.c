@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// The operations of scripts (see script.c).
+// Operations that can be used in scripts, see script.c.
 
 #include <stdlib.h>
 #include <string.h>
@@ -14,8 +14,8 @@
 
 typedef struct {
     const char* name;
-    int arguments; // that it needs
-    int (*run)(char** arguments); // those that aren't there are NULL
+    int arguments; // number of arguments required
+    int (*run)(char** arguments); // missing arguments are NULL
 } operation;
 
 typedef struct {
@@ -45,8 +45,8 @@ static void fill(uint8_t* data, size_t size, uint32_t seed, uint64_t offset) {
         data[i] = get_byte(seed, offset + i);
 }
 
-// Locks each inode once: an invalid rename (a folder into itself, onto its parent) names one twice, and the core's
-// locks aren't recursive.
+// Locks each inode once. An invalid rename (a directory into itself, or onto its parent) refers to
+// the same one twice, and the core's locks aren't recursive.
 static lock_set lock_all(struct e4_inode* a, struct e4_inode* b, struct e4_inode* c, struct e4_inode* d) {
     struct e4_inode* const wanted[] = { a, b, c, d };
     lock_set locked = { 0 };
@@ -149,7 +149,7 @@ static int create_device(char** arguments) {
     return create(arguments[0], &device);
 }
 
-// A short write means that a limit was reached partway: the next one reports why.
+// A short write means that we hit a limit partway through, and the next call returns the reason.
 static int write_fully(struct e4_inode* inode, uint64_t offset, const uint8_t* data, size_t size) {
     size_t done;
 
@@ -181,7 +181,8 @@ static int write_file(char** arguments) {
     e4_ilock_excl(inode);
 
     for (size_t size; offset < end && !err; offset += size) {
-        uint8_t* data = buffer + (offset & 1); // (an odd address on purpose: the core must cope)
+        // use an odd address on purpose, as the core has to be able to handle this
+        uint8_t* data = buffer + (offset & 1);
 
         size = end - offset < CHUNK ? (size_t)(end - offset) : CHUNK;
 
@@ -423,7 +424,8 @@ static int count_name(void* context, uint32_t directory, const char* name, unsig
     return 0;
 }
 
-// Fails with NODATA if another number of names than this is found, with a directory to look in first and without.
+// Fails with NODATA if the number of names isn't as expected. It searches both with and without a
+// directory to look in first.
 static int count_names(char** arguments) {
     found_names found = { 0 };
     const struct e4_name_search search = { .found = count_name, .ctx = &found };
@@ -460,7 +462,7 @@ static int count_names(char** arguments) {
     return err;
 }
 
-// The Windows attributes a file has: a number, or "none".
+// Parses a file's Windows attributes, which are either a number or "none".
 static uint32_t parse_dos(const char* text) {
     return strcmp(text, "none") ? (uint32_t)parse(text) | E4_DOS_KEPT : 0;
 }
@@ -482,7 +484,7 @@ static int set_dos(char** arguments) {
     return err;
 }
 
-// Fails with NODATA if the file has other ones.
+// Fails with NODATA if the file has different ones.
 static int check_dos(char** arguments) {
     struct e4_attr attributes;
     struct e4_inode* inode;
@@ -615,8 +617,8 @@ void release_all(void) {
             release(&held[i]);
 }
 
-// Prints the next names of the script's one listing, which goes on from where it was whatever happens to the folder in
-// between, as a program's does.
+// Prints the next names of the script's only directory listing. Like that of a program, this
+// carries on from where it was regardless of what has happened to the directory in between.
 static int list(char** arguments) {
     static listing names;
     struct e4_inode* folder;

@@ -11,15 +11,15 @@ import (
 	"strings"
 )
 
-// Subvolume is one with everything in it.
+// Subvolume is a subvolume with all of its contents.
 type Subvolume struct {
 	Name     string
-	UUID     string // hex; the received one, if it has been received
+	UUID     string // in hex; if the subvolume was received this is the received UUID
 	CTransID uint64
 	Root     *Node
 }
 
-// Find returns what's at a path, or nil.
+// Find returns the node at a path, or nil if there isn't one.
 func (s *Subvolume) Find(path string) *Node {
 	node, err := s.find(path)
 
@@ -34,7 +34,7 @@ func (s *Subvolume) getKey() string {
 	return fmt.Sprintf("%s/%d", s.UUID, s.CTransID)
 }
 
-// snapshot returns a copy. Files with several names stay one file.
+// snapshot returns a copy, in which hard links are still the same file.
 func (s *Subvolume) snapshot() *Subvolume {
 	return &Subvolume{Root: copyNode(s.Root, map[*Node]*Node{})}
 }
@@ -57,7 +57,7 @@ func copyNode(node *Node, copies map[*Node]*Node) *Node {
 	return &copied
 }
 
-// find returns what's at a path, which may not lead through a symlink.
+// find returns the node at a path, which mustn't go through a symlink.
 func (s *Subvolume) find(path string) (*Node, error) {
 	node := s.Root
 
@@ -76,7 +76,7 @@ func (s *Subvolume) find(path string) (*Node, error) {
 	return node, nil
 }
 
-// findParent returns the directory that a path is in, and the name in it.
+// findParent returns the directory containing a path, and the last part of the path.
 func (s *Subvolume) findParent(path string) (*Node, string, error) {
 	dir, name := "", path
 
@@ -138,7 +138,7 @@ func (s *Subvolume) remove(path string, dir bool) error {
 	return nil
 }
 
-// rename gives what's at a path another one, where nothing may be yet.
+// rename renames a node. There must be nothing at the new path yet.
 func (s *Subvolume) rename(from, to string) error {
 	node, err := s.find(from)
 

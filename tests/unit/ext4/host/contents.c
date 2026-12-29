@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Checksums of files' contents.
+// Calculates checksums for the contents of files.
 
 #include <stdlib.h>
 #include <string.h>
@@ -29,13 +29,13 @@ static void square(matrix out, const matrix m) {
         out[i] = apply(m, m[i]);
 }
 
-// The crc32c of that many zero bytes more (the method of zlib's crc32_combine: the operator for one zero byte, squared
-// up as needed).
+// Extends a crc32c by this number of zero bytes. As in zlib's crc32_combine, this starts with the
+// operator for one zero byte and squares it as often as needed.
 static uint32_t add_zeros(uint32_t crc, uint64_t count) {
     matrix operators[2];
     int now = 0;
 
-    // one zero bit, then two and four
+    // operators for one, two and four zero bits
     operators[0][0] = 0x82F63B78u;
 
     for (int i = 1; i < 32; i++)
@@ -55,7 +55,7 @@ static uint32_t add_zeros(uint32_t crc, uint64_t count) {
     return crc;
 }
 
-// Returns the size of the hole at the offset if it is a big one, which isn't worth reading.
+// Returns the size of the hole at this offset if it's large enough to be worth skipping.
 static uint64_t find_big_hole(struct e4_inode* inode, uint64_t offset, uint32_t block_size) {
     struct e4_map map;
     uint64_t size;
@@ -93,7 +93,7 @@ void describe_contents(struct e4_inode* inode, uint64_t size, char* out) {
             continue;
         }
 
-        data = buffer + (reads + 1) % 2; // (odd addresses too)
+        data = buffer + (reads + 1) % 2; // use odd addresses as well
         err = e4_read(inode, offset, data, chunks[reads++ % COUNT(chunks)], &done);
 
         if (err || !done) {

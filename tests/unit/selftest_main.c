@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// The driver's crypto self-test (software and AES-NI paths) on the host.
+// Runs the driver's crypto self-test (software and AES-NI versions) on the host.
 
 #include "check.h"
 #include "luks_crypto.h"

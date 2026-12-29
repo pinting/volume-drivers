@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Sending subvolumes, as btrfs send does (tests B17 and B18).
+// Tests sending subvolumes, in the same way as btrfs send (tests B17 and B18).
 
 #include "btrtest.h"
 
 static const wchar_t* churn_dir;
 static volatile LONG churn_stop;
 
-// small files made and deleted, and flushed: the trees change under a send all the time
+// Creates, deletes and flushes small files, so that the trees keep changing during the send.
 static DWORD WINAPI churn_thread(void* p) {
     (void)p;
 
@@ -72,9 +72,9 @@ static NTSTATUS read_send(HANDLE h, void* buf, ULONG len, ULONG* got) {
     return status;
 }
 
-// Writes what the driver sends into a file, up to the end or an error, which it returns.
+// Writes the data returned by the driver to a file, until the end or an error. Returns the status.
 static NTSTATUS copy_stream(HANDLE h, HANDLE to, uint64_t* total, unsigned* reads) {
-    const ULONG size = 256 << 10; // a fourth of what the driver gathers: it waits often
+    const ULONG size = 256 << 10; // a quarter of the driver's buffer, so that it often has to wait
     uint8_t* buf = malloc(size);
 
     for (;;) {
@@ -97,7 +97,7 @@ static NTSTATUS copy_stream(HANDLE h, HANDLE to, uint64_t* total, unsigned* read
 }
 
 int run_send(int argc, wchar_t** argv) {
-    static const char magic[17] = "btrfs-stream\0\1\0\0"; // and the version, 1
+    static const char magic[17] = "btrfs-stream\0\1\0\0"; // followed by the version, which is 1
     static const uint8_t end[10] = { 0, 0, 0, 0, 21, 0, 0x50, 0x6c, 0xc9, 0x9d };
     uint64_t total = 0;
     unsigned reads = 0;
@@ -143,7 +143,7 @@ static DWORD WINAPI burn(void* p) {
     return 0;
 }
 
-// Sends the subvolume and reads all of it, again and again.
+// Sends the subvolume and reads all of the data, over and over again.
 static DWORD WINAPI read_sends(void* p) {
     const ULONG size = 1 << 20;
     uint8_t* buf = malloc(size);
@@ -171,7 +171,8 @@ static DWORD WINAPI read_sends(void* p) {
     return 0;
 }
 
-// On a busy computer, whoever reads a send asks for more before the driver's thread has come to its end.
+// On a busy computer, the program reading the data can ask for more before the driver's thread has
+// finished.
 int run_sendbusy(int argc, wchar_t** argv) {
     HANDLE reader, burners[64];
     SYSTEM_INFO system;
@@ -197,7 +198,7 @@ int run_sendbusy(int argc, wchar_t** argv) {
     burning = 0;
     WaitForMultipleObjects(count, burners, TRUE, INFINITE);
 
-    // it may only have been slow
+    // give it more time, in case it's only slow
     if (result == WAIT_TIMEOUT && WaitForSingleObject(reader, 10000) == WAIT_TIMEOUT) {
         printf("FAIL reading the send hangs\n");
 
@@ -220,10 +221,10 @@ int run_senddismount(int argc, wchar_t** argv) {
     h = open_path(argv[1], FILE_READ_ATTRIBUTES, OPEN_EXISTING);
 
     check(start_send(h, 0, NULL), "FSCTL_BTRFS_SEND_SUBVOL");
-    check(read_send(h, buf, 5000, &n), "FSCTL_BTRFS_READ_SEND_BUFFER"); // (the driver has more, and waits)
+    check(read_send(h, buf, 5000, &n), "FSCTL_BTRFS_READ_SEND_BUFFER"); // the driver has more data and is waiting
     dismount(argv[0]);
 
-    // h keeps the old volume
+    // h still refers to the old volume
     status = read_send(h, buf, 1 << 20, &n);
     again = start_send(h, 0, NULL);
 
@@ -255,7 +256,8 @@ int run_sendcancel(int argc, wchar_t** argv) {
 
     enable_manage_volume();
 
-    for (int i = -3; i < times; i++) {      // a few before the count, for what is made once
+    // a few extra times before we start counting, for anything that's only allocated once
+    for (int i = -3; i < times; i++) {
         HANDLE h = open_path(subvol, FILE_READ_ATTRIBUTES, OPEN_EXISTING);
         ULONG n;
 
@@ -276,7 +278,7 @@ int run_sendcancel(int argc, wchar_t** argv) {
             return 1;
         }
 
-        // closed at once; in the middle of what the driver has gathered; when it's going on
+        // Closes the handle immediately, while the driver is filling its buffer, or later on.
         if (i % 3 == 1)
             check(read_send(h, buf, 5000, &n), "FSCTL_BTRFS_READ_SEND_BUFFER");
         else if (i % 3 == 2)

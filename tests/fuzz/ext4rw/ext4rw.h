@@ -11,7 +11,7 @@
 #include "ondisk.h"
 
 #define COUNT(array) (sizeof(array) / sizeof((array)[0]))
-#define OPERATION_SIZE 5 // bytes of the input
+#define OPERATION_SIZE 5 // in bytes of input
 
 extern struct e4_fs* fs;
 

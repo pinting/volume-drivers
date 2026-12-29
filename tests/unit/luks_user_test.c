@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Known-answer tests of libluks (luks/src/lib): the hashes, PBKDF2, base64, JSON and the anti-forensic splitter. Run by
-// run_host_tests.sh, as are the tests with images (luks_images_test.c).
+// Tests libluks (luks/src/lib) using known answers. This covers the hashes, PBKDF2, base64, JSON
+// and the anti-forensic splitter. Like the tests with images (luks_images_test.c), it's run by
+// run_host_tests.sh.
 
 #include "check.h"
 #include "luks_crypto.h"
@@ -64,7 +65,7 @@ static void hash_million(int hash, uint8_t* digest) {
     memset(letters, 'a', sizeof(letters));
     luks_hash_init(&context, hash);
 
-    // (in pieces of odd sizes, for the buffering)
+    // use pieces of odd sizes to test the buffering
     while (left) {
         size_t size = step < left ? step : left;
 

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Package ext4 contains WinExt4-specific integration tests (E1–E23) that exercise ext4
-// on-disk features, partition layouts, xattrs, journaling, orphans, corruption resilience,
-// and low-resources stress directly on plain disks.
+// Package ext4 contains the tests that are specific to WinExt4 (E1–E23): on-disk features of ext4,
+// partition layouts, xattrs, the journal, orphans, corrupted volumes, and low resources. They use
+// plain disks.
 package ext4
 
 import (
@@ -15,7 +15,7 @@ import (
 	"volume-drivers.test/internal/harness"
 )
 
-// register registers an ext4-specific integration test (runs on ext4@none).
+// register registers a test for ext4 only (ext4@none).
 func register(t harness.Test) {
 	t.OnlyFS = "ext4"
 	t.OnlyEnc = "none"

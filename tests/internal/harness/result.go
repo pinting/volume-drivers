@@ -12,14 +12,14 @@ import (
 	"volume-drivers.test/internal/common/report"
 )
 
-// How a test ended.
+// The possible results of a test.
 const (
 	statusPass  = "PASS"
 	statusFail  = "FAIL"
 	statusError = "ERROR"
 )
 
-// Result records the outcome of one test instance.
+// Result is the result of a test instance.
 type Result struct {
 	Test    string `json:"test"`
 	Layer   string `json:"layer"`
@@ -28,7 +28,7 @@ type Result struct {
 	Title   string `json:"title"`
 	Status  string `json:"status"`
 	Seconds int    `json:"seconds"`
-	WorkMiB int    `json:"work_mib"` // peak scratch disk usage
+	WorkMiB int    `json:"work_mib"` // peak disk space used by the test
 	Message string `json:"message,omitempty"`
 }
 
@@ -44,7 +44,7 @@ func (e *Env) saveResults(results []Result) {
 	}
 }
 
-// Summary logs a tabular summary of all results and returns the count of non-PASS tests.
+// Summary logs a table of all results, and returns the number of tests that haven't passed.
 func Summary(results []Result, started time.Time) int {
 	report.Logf("===== summary")
 

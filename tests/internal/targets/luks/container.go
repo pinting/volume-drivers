@@ -14,41 +14,41 @@ import (
 	"volume-drivers.test/internal/common/image"
 )
 
-// DataOffset is where every container's payload starts (16 MiB, room for the LUKS2
-// headers and key slots).
+// DataOffset is where the payload of all containers starts. 16 MiB leaves enough room for the LUKS2
+// headers and key slots.
 const DataOffset = 16 * image.MiB
 
-// cryptsetupArgs is a command line of cryptsetupArgs with the suite's defaults.
+// cryptsetupArgs adds the default options to the arguments for cryptsetup.
 func cryptsetupArgs(args ...string) []string {
 	return append([]string{"cryptsetup", "--batch-mode", "--disable-locks"}, args...)
 }
 
-// Container is a LUKS container image whose header luksFormat wrote and whose payload
-// cryptsetup encrypted.
+// Container is an image of a LUKS container, with a header written by luksFormat and a payload
+// encrypted by cryptsetup.
 type Container struct {
 	Name        string
 	Path        string
-	Passphrase  []byte // or the key file content
+	Passphrase  []byte // passphrase, or contents of the key file
 	Format      Format
 	PayloadSize int64
 	DataOffset  int64
 	UUID        string
-	Sector      int    // encryption sector size as cryptsetup recorded it
-	VolumeKey   []byte // known since we chose it
+	Sector      int    // encryption sector size according to cryptsetup
+	VolumeKey   []byte // known because we chose it
 }
 
-// TotalSize is the image size.
+// TotalSize returns the size of the image.
 func (c *Container) TotalSize() int64 {
 	return c.DataOffset + c.PayloadSize
 }
 
-// IsLUKS1 tells the header version.
+// IsLUKS1 returns whether the header is version 1.
 func (c *Container) IsLUKS1() bool {
 	return c.Format.Version == 1
 }
 
-// Create makes the container; plain (a plaintext payload image, may be "") becomes its
-// encrypted content, otherwise the payload stays unencrypted zeroes (as after luksFormat).
+// Create creates a container. If plain isn't "" it's an image with the plaintext to be encrypted.
+// Otherwise the payload consists of zeroes that aren't encrypted, as after luksFormat.
 func Create(name, path string, pass []byte, f Format, payload int64, plain string) (*Container, error) {
 	c := &Container{
 		Name:        name,
@@ -106,7 +106,7 @@ func (c *Container) format(keyFile string) error {
 	return err
 }
 
-// readHeader finds out what luksFormat has made.
+// readHeader reads what luksFormat has written.
 func (c *Container) readHeader() error {
 	uuid, err := image.ReadAt(c.Path, 168, 36)
 
@@ -135,14 +135,15 @@ func (c *Container) readHeader() error {
 	return nil
 }
 
-// AddKey adds a key slot: newKey (a file) unlocks it; extra: luksAddKey arguments.
+// AddKey adds a key slot for the passphrase or key in the file newKeyFile. extra contains
+// additional arguments for luksAddKey.
 func (c *Container) AddKey(newKeyFile string, extra ...string) error {
 	_, err := hostexec.Must(c.Passphrase, slices.Concat(cryptsetupArgs("luksAddKey", "--key-file", "-"), extra, []string{c.Path, newKeyFile})...)
 
 	return err
 }
 
-// BackupHeader writes the header to a file (a detached header).
+// BackupHeader writes the header to a file, for use as a detached header.
 func (c *Container) BackupHeader(file string) error {
 	_ = os.Remove(file)
 	_, err := hostexec.Must(nil, cryptsetupArgs("luksHeaderBackup", c.Path, "--header-backup-file", file)...)
@@ -150,14 +151,14 @@ func (c *Container) BackupHeader(file string) error {
 	return err
 }
 
-// Dump is cryptsetup's luksDump of the container.
+// Dump returns the output of cryptsetup luksDump.
 func (c *Container) Dump() (string, error) {
 	r, err := hostexec.Must(nil, "cryptsetup", "luksDump", c.Path)
 
 	return string(r.Stdout), err
 }
 
-// Cryptsetup runs cryptsetup with the suite's defaults on the container, the passphrase on stdin.
+// Cryptsetup runs cryptsetup with the default options, passing stdin to it.
 func Cryptsetup(stdin []byte, args ...string) error {
 	_, err := hostexec.Must(stdin, cryptsetupArgs(args...)...)
 

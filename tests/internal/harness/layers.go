@@ -19,12 +19,12 @@ import (
 	targetfs "volume-drivers.test/internal/targets/fs"
 )
 
-// What the tests need in Windows, as layers of the VM's system disk (see vm.Layer).
+// The layers of the VM's system disk (see vm.Layer), containing what the tests need in Windows.
 
-// installDir is where dist/ is copied to in the guest: what a user downloads.
+// installDir is where dist/ gets copied to in the guest. This is what users download.
 const installDir = `C:\install`
 
-// desktopLayer turns on what the base image goes without, for tests on a Windows as users have it.
+// desktopLayer enables what's disabled in the base image, for tests that need a normal Windows.
 var desktopLayer = vm.Layer{Name: "desktop", Key: "2", Make: makeDesktop}
 
 func makeDesktop(m *vm.Machine) error {
@@ -63,7 +63,8 @@ if ((Get-Service WinDefend).Status -ne 'Running') { throw 'Defender does not run
 # the programs that aren't named here open on them
 Add-MpPreference -ExclusionPath C:\install,C:\inst,C:\opt,C:\winluks,C:\fstests,C:\ifstest,C:\hlkstorage,C:\Windows\System32\drivers\winluks.sys,C:\Windows\System32\drivers\winext4.sys,C:\Windows\System32\drivers\btrfs.sys -ExclusionProcess winluks.exe,blktest.exe,fsx.exe,ejector.exe,e4diag.exe,e4test.exe,fsbench.exe,shared.exe,through.exe,lan.exe`
 
-// createDriversLayer has the drivers built in root, installed by the installer that users run, and the test programs.
+// createDriversLayer returns a layer with the drivers from root, installed using the same installer
+// as for users, and with the test programs.
 func createDriversLayer(root string) (vm.Layer, error) {
 	dist, build := filepath.Join(root, "dist"), filepath.Join(root, "build", "guest")
 	files, err := listFiles(dist)
@@ -84,7 +85,7 @@ func createDriversLayer(root string) (vm.Layer, error) {
 		return vm.Layer{}, err
 	}
 
-	tools = append(tools, filepath.Join(dist, "luks", "winluks.exe")) // (tests call it where their programs are)
+	tools = append(tools, filepath.Join(dist, "luks", "winluks.exe")) // tests run it from the directory with their programs
 	layer := vm.Layer{
 		Name: "drivers",
 		Key:  "3 " + key,
@@ -112,7 +113,8 @@ func listFiles(dir string) ([]string, error) {
 	return files, nil
 }
 
-// listTools returns the test programs and drivers in CMake's directory. The agent is in the base image.
+// listTools returns the test programs and drivers in CMake's build directory. The agent isn't
+// included, as it's part of the base image.
 func listTools(dir string) ([]string, error) {
 	entries, err := os.ReadDir(dir)
 
@@ -133,7 +135,7 @@ func listTools(dir string) ([]string, error) {
 	return tools, nil
 }
 
-// hashFiles returns a hash of the names and contents of files.
+// hashFiles returns a hash of the names and contents of several files.
 func hashFiles(paths []string) (string, error) {
 	hash := sha256.New()
 
@@ -161,7 +163,7 @@ func installDrivers(m *vm.Machine, dist string, tools []string) error {
 		return err
 	}
 
-	// Most test disks are USB ones, which the drivers leave alone by default.
+	// Most test disks are USB ones, for which the drivers need to be told that this is allowed.
 	code, out, err := guest.Run(`cmd /c "`+installDir+`\install.bat --uid 1000 --allow-removable 2>&1 <nul"`, 10*time.Minute)
 
 	if err != nil {
@@ -179,7 +181,7 @@ func installDrivers(m *vm.Machine, dist string, tools []string) error {
 	return CheckInstalled(guest)
 }
 
-// CheckInstalled checks that each of the drivers is there and has started well.
+// CheckInstalled checks that all drivers are installed and running.
 func CheckInstalled(guest *vm.Guest) error {
 	for _, layer := range enc.List() {
 		if err := layer.CheckInstalled(guest); err != nil {
@@ -196,16 +198,18 @@ func CheckInstalled(guest *vm.Guest) error {
 	return nil
 }
 
-// Driver Verifier's checks.
+// Flags for Driver Verifier.
 const (
-	// the standard ones, I/O verification, deadlock detection, DMA and security checks
+	// the standard ones, plus I/O verification, deadlock detection, DMA and security checks
 	verifierFlags = "0x209BB"
-	// and the random failures of the drivers' allocations: 2 %, from a minute after the boot
+	// the same, plus random failures for 2% of the drivers' allocations, starting a minute after
+	// booting
 	lowResourcesFlags = "0x209BF"
 	lowResources      = ` /faults 200 '""' '""' 1`
 )
 
-// createVerifierLayer has Driver Verifier watch drivers and, if low is set, make their allocations fail.
+// createVerifierLayer returns a layer in which Driver Verifier checks these drivers. If low is set
+// it also makes their allocations fail.
 func createVerifierLayer(low bool, drivers []string) vm.Layer {
 	name, options := "verifier", "/flags "+verifierFlags
 
@@ -213,7 +217,7 @@ func createVerifierLayer(low bool, drivers []string) vm.Layer {
 		name, options = "lowresources", "/flags "+lowResourcesFlags+lowResources
 	}
 
-	// (a single command: /faults alone resets /flags, and vice versa)
+	// This has to be a single command, as /faults on its own resets /flags and the other way round.
 	script := "verifier " + options + " /driver " + strings.Join(drivers, " ")
 
 	return vm.Layer{
@@ -224,7 +228,7 @@ func createVerifierLayer(low bool, drivers []string) vm.Layer {
 }
 
 func startVerifier(m *vm.Machine, script string, drivers []string) error {
-	if _, err := m.Guest.RunPS(script, 2*time.Minute); err != nil { // (it exits with 2: "reboot")
+	if _, err := m.Guest.RunPS(script, 2*time.Minute); err != nil { // the exit code is 2, meaning that a reboot is needed
 		return err
 	}
 
@@ -243,14 +247,14 @@ func startVerifier(m *vm.Machine, script string, drivers []string) error {
 	return nil
 }
 
-// Profile says what kind of Windows the tests run on.
+// Profile describes the type of Windows that the tests run on.
 type Profile struct {
-	Desktop      bool     // with Explorer, Defender, the indexer, ...
-	Verify       []string // the drivers that Driver Verifier watches
-	LowResources bool     // and whose allocations it makes fail
+	Desktop      bool     // include Explorer, Defender, the indexer, ...
+	Verify       []string // drivers to be checked by Driver Verifier
+	LowResources bool     // also make their allocations fail
 }
 
-// getProfile is the kind of Windows that a test runs on.
+// getProfile returns the type of Windows needed by a test.
 func (e *Env) getProfile(t *Test) Profile {
 	p := e.Profile
 	p.Desktop = p.Desktop || t.Desktop
@@ -290,7 +294,8 @@ func (e *Env) Use(p Profile) error {
 	return nil
 }
 
-// spoil says that Windows isn't what the next test expects any more: it gets a new one.
+// spoil records that Windows is no longer in the state expected by the next test, which will get a
+// new one.
 func (e *Env) spoil(why string) {
 	if e.dirty == "" {
 		e.dirty = why

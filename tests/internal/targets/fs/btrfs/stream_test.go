@@ -20,7 +20,7 @@ type attr struct {
 	value any
 }
 
-// cmd encodes a command as WinBtrfs and Linux do.
+// cmd encodes a command in the same way as WinBtrfs and Linux.
 func cmd(id int, attrs ...attr) []byte {
 	b := make([]byte, 10)
 
@@ -63,21 +63,21 @@ var (
 	fromFirst = attr{attrCloneUUID, uuid1}
 )
 
-// createFull makes a stream of a new subvolume.
+// createFull creates a stream for a new subvolume.
 func createFull(cmds ...[]byte) []byte {
 	subvol := cmd(cmdSubvol, attr{attrPath, "s"}, attr{attrUUID, uuid1}, attr{attrCTransID, 5})
 
 	return createStream(append([][]byte{subvol}, cmds...)...)
 }
 
-// createIncremental makes a stream of a snapshot of the first subvolume.
+// createIncremental creates a stream for a snapshot of the first subvolume.
 func createIncremental(cmds ...[]byte) []byte {
 	snapshot := cmd(cmdSnapshot, attr{attrPath, "t"}, attr{attrUUID, uuid2}, attr{attrCTransID, 6}, fromFirst, attr{attrCloneCTransID, 5})
 
 	return createStream(append([][]byte{snapshot}, cmds...)...)
 }
 
-// createClone makes the command that clones dir/file, from its second block on, to name.
+// createClone returns a command that clones dir/file from its second block onwards to name.
 func createClone(size int) []byte {
 	return cmd(cmdClone, attr{attrPath, "name"}, attr{attrFileOffset, 0}, attr{attrCloneLen, size},
 		fromFirst, attr{attrCloneCTransID, 5}, attr{attrClonePath, "dir/file"}, attr{attrCloneOffset, 4096})
@@ -187,7 +187,7 @@ func TestReceiveRefuses(t *testing.T) {
 	}
 }
 
-// Linux's tools read the streams of this test as the receiver does.
+// TestDumpStream checks that Linux's tools get the same from this test's streams as our receiver.
 func TestDumpStream(t *testing.T) {
 	requireProgs(t)
 
@@ -214,7 +214,7 @@ func TestDumpStream(t *testing.T) {
 	}
 }
 
-// What ReadSubvolumes says of an image is true.
+// TestReadSubvolumes checks what ReadSubvolumes returns for an image.
 func TestReadSubvolumes(t *testing.T) {
 	requireProgs(t)
 

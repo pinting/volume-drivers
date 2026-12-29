@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Stress (test B10).
+// The stress test (test B10).
 //
-// Writers work on files of their own and keep what each should hold in memory: writes (cached, and now and then
-// unbuffered, on the same files), truncation and extension, replacement by a rename, deletion, clones of ranges of
-// another of their files, flushes; and they read files back against the model. Now and then the writers are held
-// back and the subvolume is snapshotted, with the model's hashes; the snapshots are checked later, and half of them
-// deleted while the writers go on. Halfway through, a balance.
+// Each writer has its own files, and a model of their contents in memory. It does writes (cached,
+// with occasional unbuffered ones on the same files), truncates and extends files, replaces them by
+// renaming, deletes them, clones ranges from its other files, and flushes them. It also reads files
+// and compares them with the model. Every now and then, we pause the writers and take a snapshot of
+// the subvolume along with the hashes of the model. The snapshots are checked later, and half of
+// them get deleted while the writers carry on. There's a balance halfway through.
 
 #include "btrtest.h"
 
@@ -16,11 +17,11 @@
 #define FILE_MAX (4u << 20)
 #define SNAPSHOTS 256
 #define READ_SIZE (1u << 20)
-#define FROZEN 10000 // ms for one operation: nobody would wait for that
+#define FROZEN 10000 // maximum time in ms for a single operation, as nobody would wait longer than that
 #define HASH_START 0xcbf29ce484222325ULL
 
 typedef struct {
-    uint8_t* data; // FILE_MAX bytes, zero from size on
+    uint8_t* data; // FILE_MAX bytes, zeroed from size onwards
     uint32_t size;
     bool exists;
 } file;
@@ -30,9 +31,9 @@ typedef struct {
     uint64_t random;
     file files[FILES];
     unsigned long operations, reads;
-    uint8_t* buf; // FILE_MAX bytes, page aligned (for unbuffered writes)
+    uint8_t* buf; // FILE_MAX bytes, page-aligned for unbuffered writes
     uint8_t* read_buf;
-    volatile wchar_t doing; // the letter of the operation it's in, 0: none
+    volatile wchar_t doing; // letter of the current operation, or 0
     volatile ULONGLONG since;
 } writer;
 
@@ -45,7 +46,7 @@ typedef struct {
     snapshot_state state;
 } snapshot;
 
-// What a file should hold: data, or (of a snapshot's) what has that hash.
+// What a file should contain. For files in a snapshot we only have the hash.
 typedef struct {
     bool exists;
     uint32_t size;
@@ -53,7 +54,7 @@ typedef struct {
     uint64_t hash;
 } expectation;
 
-static SRWLOCK lock = SRWLOCK_INIT; // shared by the writers for each operation
+static SRWLOCK lock = SRWLOCK_INIT; // writers take this shared for each operation
 static volatile LONG stopped, failed;
 static const wchar_t *subvolume, *snapshot_dir;
 static const wchar_t* chosen = L"wutrdcvfsb";
@@ -62,8 +63,8 @@ static snapshot snapshots[SNAPSHOTS];
 static int taken;
 static unsigned long checked, deleted;
 static ULONGLONG started;
-static uint8_t* check_buf; // READ_SIZE bytes, for the snapshots
-static ULONGLONG longest; // operation, in ms
+static uint8_t* check_buf; // READ_SIZE bytes, for checking snapshots
+static ULONGLONG longest; // duration of the slowest operation in ms
 static wchar_t longest_operation;
 
 static bool is_chosen(wchar_t operation) {
@@ -183,17 +184,18 @@ static void check_own_file(writer* w, int i) {
     check_file(subvolume, w->id, i, &want, w->read_buf);
 }
 
-// Some of the files stay small: Btrfs keeps up to 2 KiB within its metadata.
+// Some of the files stay small, as Btrfs stores up to 2 KiB in the metadata.
 static uint32_t get_max(int i) {
     return i % 3 ? FILE_MAX : 3 * SECTOR;
 }
 
-// One in five writes is unbuffered (aligned: the file's size ends up at the write's end, if past it).
+// One in five writes is unbuffered. As these have to be aligned, a write past the end of the file
+// makes it end where the write does.
 static void write_file(writer* w, int i, const wchar_t* path) {
     file* f = &w->files[i];
     bool unbuffered = is_chosen('u') && draw_below(&w->random, 5) == 0;
     uint32_t max = get_max(i);
-    uint32_t past = max == FILE_MAX ? 64 << 10 : SECTOR; // (how far behind the end it may start)
+    uint32_t past = max == FILE_MAX ? 64 << 10 : SECTOR; // how far beyond the end it can start
     uint32_t n = 1 + draw_below(&w->random, max == FILE_MAX ? 256 << 10 : 2 * SECTOR);
     uint32_t offset = draw_below(&w->random, min(f->size, max - past) + past);
     HANDLE h;
@@ -243,7 +245,7 @@ static void resize_file(writer* w, int i, const wchar_t* path) {
         CloseHandle(h);
 }
 
-// A new file is renamed over it.
+// Replaces the file by renaming a new one to its name.
 static void replace_file(writer* w, int i, const wchar_t* path) {
     file* f = &w->files[i];
     uint32_t size = draw_below(&w->random, min(get_max(i), 1u << 20));
@@ -294,11 +296,11 @@ static void delete_file(writer* w, int i, const wchar_t* path) {
     f->exists = false;
 }
 
-// A range of another of the writer's files goes into this one.
+// Clones a range of another of the writer's files into this one.
 static void clone_file(writer* w, int i, const wchar_t* path) {
     int other = (int)draw_below(&w->random, FILES);
     file *f = &w->files[i], *from = &w->files[other];
-    uint32_t from_size = round_up(from->size); // (zeros follow the data in its last sector)
+    uint32_t from_size = round_up(from->size); // the rest of its last sector is zeroes
     uint32_t max = get_max(i), offset, from_offset, n, size;
     wchar_t from_path[MAX_PATH];
     HANDLE h, from_handle;
@@ -308,9 +310,10 @@ static void clone_file(writer* w, int i, const wchar_t* path) {
 
     from_offset = draw_below(&w->random, from_size / SECTOR) * SECTOR;
     n = (1 + draw_below(&w->random, (from_size - from_offset) / SECTOR)) * SECTOR;
-    n = min(n, max); // (a macro: a number drawn within it would be drawn twice)
+    n = min(n, max); // this is a macro, so a random number in its arguments would be generated twice
     offset = draw_below(&w->random, (max - n) / SECTOR + 1) * SECTOR;
-    // how far the target has to go: to the end of the range, or as CopyFile does, only to that of the data
+    // Size that the target needs. This is either up to the end of the range, or up to the end of
+    // the data, as CopyFile does.
     size = offset + n;
 
     if (from_offset + n > from->size && draw_below(&w->random, 2))
@@ -369,7 +372,7 @@ static void flush_file(writer* w, int i, const wchar_t* path) {
 
 static void do_operation(writer* w) {
     static const struct {
-        uint32_t below; // of 100: how often it's done
+        uint32_t below; // how often it's chosen, as a percentage (cumulative)
         wchar_t letter;
         void (*run)(writer* w, int i, const wchar_t* path);
     } operations[] = {
@@ -395,7 +398,8 @@ static void do_operation(writer* w) {
     w->doing = 0;
 }
 
-// Tells of operations that take long while they do: a driver that waits for something looks frozen.
+// Reports slow operations while they're still in progress, as a driver that's waiting for something
+// looks like it's frozen.
 static DWORD WINAPI watch_writers(void* p) {
     ULONGLONG told[WRITERS] = { 0 };
 
@@ -470,7 +474,8 @@ static void take_snapshot(void) {
 
     swprintf(name, 16, L"s%d", taken);
 
-    // no writer is in the middle of something: the snapshot has to hold what the model does
+    // Make sure that none of the writers is in the middle of something, as the snapshot has to
+    // match the model.
     AcquireSRWLockExclusive(&lock);
     remember_files(s);
 
@@ -526,7 +531,7 @@ static void delete_snapshot(int k) {
     deleted++;
 }
 
-// Takes a snapshot, checks the one before and deletes every other one that was checked.
+// Takes a snapshot, checks the previous one, and deletes every other one that has been checked.
 static void go_on_with_snapshots(void) {
     take_snapshot();
 
@@ -537,8 +542,9 @@ static void go_on_with_snapshots(void) {
         delete_snapshot(taken - 3);
 }
 
-// Snapshots hold all the old data: past 70 % used the volume would fill up before the time is up (seen on a fast computer:
-// ERROR_DISK_FULL), and that isn't what's tested here.
+// Snapshots keep all of the old data. If more than 70% is in use, the volume would become full
+// before the end of the test. This happened on a fast computer (ERROR_DISK_FULL), and it isn't what
+// we're testing here.
 static bool is_filling_up(void) {
     wchar_t root[4] = { subvolume[0], L':', L'\\', 0 };
     ULARGE_INTEGER available, total;
@@ -582,7 +588,7 @@ static void prepare_writers(uint64_t seed) {
     }
 }
 
-// Checks every file, and every snapshot that wasn't checked yet.
+// Checks every file, and every snapshot that hasn't been checked yet.
 static void check_all(void) {
     for (int w = 0; w < WRITERS; w++)
         for (int i = 0; i < FILES; i++)
@@ -630,7 +636,7 @@ int run_stress(int argc, wchar_t** argv) {
         if (!stopped && !balanced && is_chosen('b') && GetTickCount64() >= start + duration / 2) {
             balanced = true;
 
-            balance(subvolume, NULL); // (while the writers go on)
+            balance(subvolume, NULL); // the writers carry on during this
         }
     }
 

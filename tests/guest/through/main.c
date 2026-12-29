@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Changes that are to be on the disk when the call returns, for test F33: FlushFileBuffers, FILE_FLAG_WRITE_THROUGH,
-// MOVEFILE_WRITE_THROUGH. The test copies the disk after each, without what was only in its cache, and looks at the
-// copies later.
+// Makes changes that have to be on disk when the call returns, using FlushFileBuffers,
+// FILE_FLAG_WRITE_THROUGH and MOVEFILE_WRITE_THROUGH (test F33). The test makes a copy of the disk
+// after each one, leaving out anything that was only in the disk's cache, and checks these copies
+// later.
 //
-//   through prepare FOLDER    the files as they are before, flushed with their volume
-//   through CHANGE FOLDER     makes one change, and prints THROUGH_OK
-//   through check FOLDER      for each change: "CHANGE: done", "not done" or "damaged"
-//   through list              the changes, in the order in which they are to be made
+//     through prepare FOLDER    creates the initial files and flushes the volume
+//     through CHANGE FOLDER     makes one change and prints THROUGH_OK
+//     through check FOLDER      prints "CHANGE: done", "not done" or "damaged" for each change
+//     through list              lists the changes in the order in which they have to be made
 
 #include "through.h"
 

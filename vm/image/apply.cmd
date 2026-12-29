@@ -2,9 +2,10 @@
 rem SPDX-License-Identifier: LGPL-2.1-or-later
 rem Copyright (C) 2026 Denes Tornyi
 rem
-rem Runs in Windows PE instead of startnet.cmd (wlvm image puts it there), and powers down. If the disk is
-rem empty it writes Windows from the DVD to it: no Setup, so no questions, no TPM, no Secure Boot and no
-rem recovery partition. If Windows is there it changes what is easier to change while that is off.
+rem Runs in Windows PE instead of startnet.cmd (wlvm image puts it there), and then powers off. If the disk is
+rem empty it copies Windows from the DVD to it. This doesn't use Setup, so there are no questions, no TPM, no
+rem Secure Boot and no recovery partition. If Windows is already there it makes those changes that are easier
+rem while Windows isn't running.
 setlocal EnableExtensions
 wpeinit
 set "HERE=X:\image"
@@ -13,10 +14,10 @@ call :main >"%LOG%" 2>&1
 set "RC=%errorlevel%"
 echo ---- apply.cmd ended with %RC% >>"%LOG%"
 type "%LOG%"
-rem (Windows PE has no COM1: the log goes to the stick that it was booted from)
+rem there is no COM1 in Windows PE, so the log goes to the USB stick from which it was booted
 for %%D in (C D E F G H) do if exist %%D:\wlvm.txt copy /y "%LOG%" %%D:\apply.log >nul
 if exist W:\Windows copy /y "%LOG%" W:\Windows\Panther\apply.log >nul
-rem (failed: the screen stays for a while, for a screenshot)
+rem on failure keep the output on the screen for a while, for a screenshot
 if not "%RC%"=="0" ping -n 60 127.0.0.1 >nul
 wpeutil shutdown
 exit /b
@@ -36,7 +37,7 @@ exit /b 0
 :change
 set "BCD=bcdedit /store S:\EFI\Microsoft\Boot\BCD"
 %BCD% /set {default} testsigning on || exit /b 5
-rem power cuts and crashes are what the tests are about: always boot, don't offer repairs, don't wait
+rem the tests cause power cuts and crashes, so always boot without offering repairs or waiting
 %BCD% /set {default} recoveryenabled no || exit /b 5
 %BCD% /set {default} bootstatuspolicy ignoreallfailures || exit /b 5
 %BCD% /set {default} hypervisorlaunchtype off || exit /b 5
@@ -58,7 +59,7 @@ exit /b %RC%
 
 :registry
 reg import %HERE%\offline.reg || exit /b 9
-rem (a service that this Windows doesn't have must not be created)
+rem don't create services that don't exist in this version of Windows
 for /f "usebackq eol=# tokens=1" %%S in ("%HERE%\services-off.txt") do (
     reg query HKLM\S\ControlSet001\Services\%%S >nul 2>&1 && (
         reg add HKLM\S\ControlSet001\Services\%%S /v Start /t REG_DWORD /d 4 /f >nul || exit /b 10

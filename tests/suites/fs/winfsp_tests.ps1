@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # Copyright (C) 2026 Dénes Tornyi
 
-# F15: runs each of WinFsp's tests on its own, and prints "RESULT NAME OK", "FAIL ..." or "TIMEOUT".
+# F15: runs each of WinFsp's tests separately, and prints "RESULT NAME OK", "FAIL ..." or "TIMEOUT".
 $ErrorActionPreference = 'Continue'
 $exe = '{{dir}}\winfsp\winfsp-tests-x64.exe'
 $output = '{{dir}}\o.txt'
@@ -13,7 +13,8 @@ foreach ($line in (& $exe --external --resilient --list)) {
 
     if (-not $test) { continue }
 
-    # (a folder for each: what a test that failed leaves behind would have the others fail too)
+    # use a separate directory for each, so that anything left behind by a failed test doesn't affect the
+    # others
     $folder = '{{letter}}:\w{0:d2}' -f $number++
 
     New-Item -ItemType Directory $folder | Out-Null

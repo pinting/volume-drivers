@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Package dotenv reads the settings of this computer from the file .env in the repository's root.
+// Package dotenv reads this computer's settings from .env in the root of the repository.
 package dotenv
 
 import (
@@ -13,8 +13,8 @@ import (
 	"strings"
 )
 
-// Load puts the settings into the environment of this program, which is in build/, and of those it starts. What the
-// environment has already stays, and there may be no .env.
+// Load adds the settings to the environment of this program and those that it starts. The program
+// is in build/. Variables that are already set don't get changed, and it's fine if there's no .env.
 func Load() error {
 	exe, err := os.Executable()
 

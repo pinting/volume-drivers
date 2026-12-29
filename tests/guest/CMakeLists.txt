@@ -1,23 +1,27 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # Copyright (C) 2026 Dénes Tornyi
 #
-# The integration suite's guest tools (they run in the test VM):
-#   blktest.exe  raw block patterns against a model, edges, TRIM, benchmarks, an ack log
-#   fsx.exe      file exerciser, durability journal, fill, memory hog, handle counts, paging file
-#   ejector.exe  asks for a disk's safe removal, as the tray icon does
-#   e4diag.exe   WinExt4's counters and debug log (its control device)
-#   fsbench.exe  file system benchmark (test P1)
+# Tools for the integration tests that run in the test VM:
+#
+#   blktest.exe  patterns on raw block devices compared with a model, limits, TRIM, benchmarks, log of flushed
+#                writes
+#   fsx.exe      random file operations, durability journal, filling a disk, using up memory, handle counts,
+#                paging file
+#   ejector.exe  asks Windows to safely remove a disk, like the icon in the notification area
+#   e4diag.exe   WinExt4's counters and debug log, using its control device
+#   fsbench.exe  filesystem benchmark (test P1)
 #   btrtest.exe  WinBtrfs' own control codes (snapshots, scrub, balance; tests B4 to B6, B17 to B19 and B26)
-#   shared.exe   many writers on one file: records, SQLite (tests F27 and F28)
+#   shared.exe   several writers using the same file: records, SQLite (tests F27 and F28)
 #   through.exe  changes that have to be on the disk when the call returns (test F33)
-#   lan.exe      a shared folder, used through the share and locally at once (test F34)
-#   habits.exe   what programs take for granted: times, replacing, zeroing, streams, ACLs (test F37)
-#   full.exe     writers on a volume that gets full (test F38)
-#   race.exe     programs that create or open one name at the same moment (test F39)
-#   pool.exe     requests that may leave memory of the kernel behind (test F44)
-#   anyreq.exe   requests as no sensible program makes them (test F45)
-#   verifydisk.sys  a filter that answers a disk's requests as after a timeout (test F20)
-# Built by make build into build/guest.
+#   lan.exe      a shared directory used through the network and locally at the same time (test F34)
+#   habits.exe   behaviour that programs rely on: times, replacing, zeroing, streams, ACLs (test F37)
+#   full.exe     writers on a volume that becomes full (test F38)
+#   race.exe     programs that create or open the same name at the same time (test F39)
+#   pool.exe     requests that might leak kernel memory (test F44)
+#   anyreq.exe   requests that no sensible program would make (test F45)
+#   verifydisk.sys  filter that makes requests to a disk fail as if there had been a timeout (test F20)
+#
+# They're built to build/guest by make build.
 
 cmake_minimum_required(VERSION 3.16)
 

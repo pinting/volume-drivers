@@ -25,26 +25,26 @@ func init() {
 	})
 }
 
-// featureWriteScript exercises file/dir creation, append, case-only and cross-dir rename,
-// hard links, symlinks, truncate/extend, 300-entry htree churn, recursive delete, and
-// modifying Linux-created entries on every writable feature-matrix volume.
+// featureWriteScript gets run on each writable volume. It creates files and directories, appends, renames (including to
+// another directory and only changing the case), creates hard links and symlinks, truncates and extends, creates and
+// deletes 300 files in an htree directory, deletes recursively, and modifies files created by Linux.
 //
 //go:embed feature_writes.ps1
 var featureWriteScript string
 
-// profileDisk is a disk with file systems of several profiles.
+// profileDisk is a disk with filesystems for several profiles.
 type profileDisk struct {
 	id    string
 	path  string
 	opts  harness.DiskOpts
-	names []string       // of the profiles, by partition
-	want  []ext4img.Tree // what the host reads
+	names []string       // names of the profiles, by partition
+	want  []ext4img.Tree // contents as read by the host
 }
 
 func testFeatures(c *harness.Ctx) {
 	const perDisk = 6
 
-	var ordinary, large []ext4img.Profile // by their sectors
+	var ordinary, large []ext4img.Profile // depending on the sector size
 
 	for _, profile := range ext4img.ListProfiles() {
 		if profile.Sector > 512 {
@@ -113,7 +113,8 @@ func checkProfiles(c *harness.Ctx, d *profileDisk) {
 	c.DoneWith(d.path)
 }
 
-// checkReading: on a read-only disk every volume must read as on the host, and nothing is written.
+// checkReading checks that on a read-only disk all volumes have the same contents as on the host,
+// and that nothing is written.
 func (d *profileDisk) checkReading(c *harness.Ctx) {
 	hash := hashImage(c, d.path)
 	opts := d.opts
@@ -128,7 +129,8 @@ func (d *profileDisk) checkReading(c *harness.Ctx) {
 	checkUnchanged(c, d.path, hash, "read-only "+d.id)
 }
 
-// checkWriting changes every volume from Windows; the host must find them clean, and read what Windows did.
+// checkWriting makes changes to all volumes in Windows. The host has to find them clean, and see
+// the same contents as Windows.
 func (d *profileDisk) checkWriting(c *harness.Ctx) {
 	volumes := waitVolumes(c, c.Attach(d.id, d.path, d.opts), len(d.names), "writable "+d.id)
 

@@ -60,12 +60,14 @@ func checkUnreadableDisks(c *harness.Ctx, r raid, files image.Files) {
 	a.finish()
 }
 
-// checkEachFailing makes each disk (or each copy, with dup) unreadable in turn, and adds a file to want each time.
+// checkEachFailing makes each disk (or each copy for dup) unreadable, one after another, and adds a
+// file to want each time.
 func checkEachFailing(a *array, r raid, want image.Tree) {
 	faults := listFaults(a, r)
 
 	for i, fail := range faults {
-		// Each round reads what the one before has repaired, too: the disk that failed then has to do for this one's.
+		// Each round also reads what the previous one has repaired. So the disk that had failed then
+		// needs to have the correct data now.
 		before := a.countFailedReads()
 		when := fmt.Sprintf("part %d of %d unreadable", i+1, len(faults))
 
@@ -88,7 +90,8 @@ func checkEachFailing(a *array, r raid, want image.Tree) {
 	}
 }
 
-// listFaults returns the ways an array may lose as much as it can stand.
+// listFaults returns functions that make as much of the array fail as it can survive, in all
+// possible ways.
 func listFaults(a *array, r raid) []func() {
 	var faults []func()
 
@@ -111,7 +114,8 @@ func listFaults(a *array, r raid) []func() {
 	return faults
 }
 
-// checkNoneReadable: no disk can be read: errors, but no wrong contents, and all is there again afterwards.
+// checkNoneReadable makes all disks unreadable. There should be errors rather than wrong contents,
+// and everything should work again afterwards.
 func checkNoneReadable(a *array, want image.Tree) {
 	a.failDisks(0, len(a.disks))
 

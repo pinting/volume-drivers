@@ -17,7 +17,7 @@ var (
 	wcstoull = regexp.MustCompile(`\bwcstoull\(`)
 )
 
-// python3 are the changes from Python 2, for the few constructs winfstest's harness and tests use.
+// python3 has the changes from Python 2 for the few constructs used by winfstest.
 var python3 = []struct {
 	old *regexp.Regexp
 	new string
@@ -75,7 +75,7 @@ func readDefines(header string) (map[string]bool, error) {
 	return defined, nil
 }
 
-// patchSource replaces MSVC's L#x token pasting and wcstoull.
+// patchSource replaces wcstoull and L#x, which is token pasting that only MSVC supports.
 func patchSource(text string) (string, error) {
 	text = strings.ReplaceAll(text, "{ L#n,", "{ WL_WIDEN(#n),")
 	text = wcstoull.ReplaceAllString(text, "_wcstoui64(")
@@ -83,7 +83,7 @@ func patchSource(text string) (string, error) {
 	return replaceOnce(text, "#define SYM(n)", "#define WL_WIDEN2(x) L##x\n#define WL_WIDEN(x) WL_WIDEN2(x)\n#define SYM(n)")
 }
 
-// removeUnknownErrors drops the error names that MinGW-w64's winerror.h doesn't define.
+// removeUnknownErrors removes the error names that aren't defined in MinGW-w64's winerror.h.
 func removeUnknownErrors(text string, defined map[string]bool) string {
 	var kept strings.Builder
 

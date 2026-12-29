@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Junctions, links to folders and the reparse points that programs have of their own.
+// Checks for junctions, directory symlinks, and programs' own reparse points.
 
 #include "habits.h"
 
 #define DATA_MAX 3000
-#define OWN_TAG 0x00001234 // (nobody's: a tag that isn't Microsoft's has a GUID)
+#define OWN_TAG 0x00001234 // unused tag; those that don't belong to Microsoft need a GUID
 #define HEADER 8
 
 typedef struct {
@@ -57,7 +57,7 @@ static void expect_error(const char* what, DWORD error, DWORD expected) {
         report("%s: error %lu instead of %lu", what, error, expected);
 }
 
-// What the listing of its folder and the file itself say of it.
+// Checks the attributes both in the directory listing and in the file itself.
 static void expect_attributes(const wchar_t* name, DWORD attributes, DWORD tag) {
     WIN32_FIND_DATAW found = { 0 };
     FILE_ATTRIBUTE_TAG_INFO info = { 0 };
@@ -162,7 +162,7 @@ void check_junctions(void) {
     RemoveDirectoryW(get_path(L"led to"));
 }
 
-// cmd.exe makes one, and dir knows it.
+// cmd.exe can create one, and dir recognizes it.
 void check_mklink(void) {
     wchar_t command[1024];
 
@@ -180,8 +180,8 @@ void check_mklink(void) {
     RemoveDirectoryW(get_path(L"mklink to"));
 }
 
-// A program's own reparse point: Windows doesn't open the file without the program, and whoever asks for the file itself
-// has its contents.
+// Programs can have their own type of reparse point. Windows doesn't open such a file unless the
+// program is there, but you can get at its contents if you ask for the file itself.
 void check_own_reparse_points(void) {
     static reparse own, got;
     reparse other = { 0 };
@@ -241,7 +241,7 @@ void check_own_reparse_points(void) {
     DeleteFileW(get_path(L"owned"));
 }
 
-// A link knows whether it is one to a file or to a folder.
+// A symlink knows whether it's for a file or a directory.
 void check_links_to_folders(void) {
     DWORD error;
 
@@ -285,7 +285,7 @@ void check_links_to_folders(void) {
     RemoveDirectoryW(get_path(L"target"));
 }
 
-// Links that lead out of the volume, or start at its root, are kept as they were made.
+// Links that lead to another volume, or start at the root, don't get changed.
 void check_links_elsewhere(void) {
     static const wchar_t* const targets[] = { L"\\\\server\\share\\file", L"\\from\\the root", L"C:\\Windows\\win.ini",
                                               L"\\\\?\\Volume{12345678-0000-0000-0000-000000000000}\\x" };

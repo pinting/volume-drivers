@@ -15,14 +15,14 @@
 #define MAX_THREADS 32
 
 // common.c
-void die(const char* what); // prints FAIL, what failed and Windows' error, and ends the program
+void die(const char* what); // prints FAIL, what failed and the Windows error, and ends the program
 uint32_t next_random(uint64_t* state);
 uint64_t mix(uint64_t n);
 void read_exactly(HANDLE h, uint64_t offset, void* buf, uint32_t size, const char* what);
 void write_exactly(HANDLE h, uint64_t offset, const void* buf, uint32_t size, const char* what);
 void set_size(HANDLE h, uint64_t size);
 
-// the commands (main.c says what they do); argv begins with a command's first argument
+// The commands, which are described in main.c. argv[0] is the first argument of the command.
 int run_records(int argc, wchar_t** argv);
 int run_sqlite(int argc, wchar_t** argv);
 int run_sqlite_ack(int argc, wchar_t** argv);

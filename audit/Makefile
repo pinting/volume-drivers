@@ -4,9 +4,8 @@ GIT ?= git
 
 THIRD_PARTY_DIR := 3rd_party
 
-# dm-crypt is part of the upstream Linux kernel (drivers/md/dm-crypt.c),
-# so cloning the Linux kernel provides both Linux (fs/ext4, fs/jbd2, fs/btrfs,
-# crypto, lib, include, ...) and dm-crypt.
+# dm-crypt is part of the Linux kernel (drivers/md/dm-crypt.c), so we only need to clone the kernel for both
+# of them (fs/ext4, fs/jbd2, fs/btrfs, crypto, lib, include, ...).
 LINUX_REPO ?= https://github.com/torvalds/linux.git
 LINUX_DIR := $(THIRD_PARTY_DIR)/linux
 

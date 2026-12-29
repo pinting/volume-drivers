@@ -10,16 +10,16 @@ import (
 	"volume-drivers.test/internal/common/image"
 )
 
-// conversion en- or decrypts the parts of a payload that hold data.
+// conversion encrypts or decrypts the parts of a payload that contain data.
 type conversion struct {
 	crypter *Crypter
-	encrypt bool // (when it decrypts, chunks of zeros are left out)
+	encrypt bool // if this is false, chunks of zeroes are left out
 	src     string
-	srcBase int64 // where the payload starts
+	srcBase int64 // offset of the payload in src
 	dst     string
 	dstBase int64
-	size    int64 // of the payload
-	move    bool  // free what has been converted in src
+	size    int64 // size of the payload
+	move    bool  // free the data in src after it has been converted
 
 	in  *os.File
 	out *os.File
@@ -63,9 +63,10 @@ func (v *conversion) run() error {
 	})
 }
 
-// visitChunks calls visit with the chunk-aligned runs of the payload (offsets from its start) that hold data.
+// visitChunks calls visit for the parts of the payload that contain data, rounded to whole chunks.
+// The offsets are from the start of the payload.
 func (v *conversion) visitChunks(visit func(off, n int64) error) error {
-	next := int64(0) // runs can share a chunk: convert it once
+	next := int64(0) // two parts can be in the same chunk, which must only be converted once
 
 	return image.VisitData(v.src, v.srcBase, v.size, func(off, n int64) error {
 		start := max(next, (off-v.srcBase)&^(cryptChunk-1))
@@ -81,7 +82,7 @@ func (v *conversion) visitChunks(visit func(off, n int64) error) error {
 	})
 }
 
-// convert does a part of the payload; buffer is as long as it.
+// convert converts a part of the payload with the length of buffer.
 func (v *conversion) convert(off int64, buffer []byte) error {
 	if n, err := v.in.ReadAt(buffer, v.srcBase+off); n < len(buffer) {
 		return fmt.Errorf("%s is shorter than the container (at %d): %v", v.src, v.srcBase+off+int64(n), err)

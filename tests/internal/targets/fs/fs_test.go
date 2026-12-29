@@ -23,8 +23,9 @@ var hostTools = []string{
 	"mkntfs", "mkfs.exfat", "ntfsfix", "fsck.exfat", "7z", "mkfs.ext4", "e2fsck", "debugfs", "mkfs.btrfs", "btrfs",
 }
 
-// The host side of every file system: an image it makes checks clean, reads back with the
-// files put in, and has its structures where VerifyLayout looks.
+// TestHostRoundTrip checks the functions for the host for all filesystems. An image that we create
+// has to pass the check, contain the files that were added, and have its structures where
+// VerifyLayout expects them.
 func TestHostRoundTrip(t *testing.T) {
 	for _, tool := range hostTools {
 		if _, err := exec.LookPath(tool); err != nil {
@@ -83,7 +84,7 @@ func chooseFiles(f fs.FileSystem) image.Files {
 		"empty": nil,
 	}
 
-	if f.Name() != "ntfs" { // (ntfscp makes no folders)
+	if f.Name() != "ntfs" { // ntfscp can't create directories
 		files["dir/sub/b.bin"] = pattern.Bytes(3, 4, 5000)
 	}
 

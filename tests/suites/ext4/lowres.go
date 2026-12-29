@@ -55,7 +55,7 @@ func testLowResources(c *harness.Ctx) {
 	source := prepareSource(c, ext4img.Opts{SmallFiles: 10, NoXattr: true}, "lowres-src")
 	d := newDisk(c, "e16", "E16 after low-resources stress", makePartition(c, "e16_lr", source, 128))
 	mounted, verified := 0, 0
-	flushed := "" // the hash of w.bin, if the round before got it onto the disk
+	flushed := "" // hash of w.bin, if the previous round managed to flush it
 
 	for round := range rounds {
 		d.number = c.Attach(d.id, d.path, harness.DiskOpts{NVMe: true})
@@ -86,7 +86,8 @@ func testLowResources(c *harness.Ctx) {
 
 		flushed = findHash(lowresWrittenRE, out)
 
-		// Best-effort clean dismount; fault injection may refuse it, so fall back to detach.
+		// Try to dismount normally. This is allowed to fail because of the simulation, in which case the
+		// disk just gets detached.
 		d.runPS(`fsutil volume dismount {{l}}: 2>&1 | Out-Null`, time.Minute)
 		c.Detach(d.id)
 		time.Sleep(2 * time.Second)
@@ -97,8 +98,8 @@ func testLowResources(c *harness.Ctx) {
 
 	c.Expect(mounted >= 3 && verified >= 1, "E16: insufficient mounts (%d) or verified writes (%d)", mounted, verified)
 
-	// the last detach may have been one of a volume that couldn't be dismounted: its journal is
-	// replayed here (no more than that: a repair would hide what the test is after)
+	// The disk might have been detached without having been dismounted, so replay the journal. We
+	// don't do any other repairs, as these would hide what we're looking for.
 	img := d.extract()
 
 	repair(c, img, "-p")
@@ -106,7 +107,7 @@ func testLowResources(c *harness.Ctx) {
 	d.remove(img)
 }
 
-// findHash returns the hash in an output, or nothing.
+// findHash returns the hash in some output, or "".
 func findHash(re *regexp.Regexp, out string) string {
 	if found := re.FindStringSubmatch(out); found != nil {
 		return found[1]

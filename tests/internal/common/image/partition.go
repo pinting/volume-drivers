@@ -11,18 +11,18 @@ import (
 	"volume-drivers.test/internal/common/hostexec"
 )
 
-// Part is a partition to put on a disk: the content of Source (its first Size bytes).
+// Part is a partition to put on a disk. Its contents are the first Size bytes of Source.
 type Part struct {
 	Source string
 	Size   int64
-	GPT    string // sgdisk type code (8300, 0700, ...)
+	GPT    string // sgdisk's type code (8300, 0700, ...)
 	MBR    byte   // MBR partition type
 }
 
 var firstSector = regexp.MustCompile(`First sector: (\d+)`)
 
-// CreateGPTDisk makes a GPT disk image (sgdisk, 512-byte sectors) with the partitions' content
-// copied in; returns the partitions' byte offsets.
+// CreateGPTDisk creates a disk image with a GPT and copies the contents of the partitions into it.
+// It uses sgdisk and 512-byte sectors, and returns the offsets of the partitions in bytes.
 func CreateGPTDisk(path string, parts []Part, size int64) ([]int64, error) {
 	if err := CreateSparse(path, size); err != nil {
 		return nil, err

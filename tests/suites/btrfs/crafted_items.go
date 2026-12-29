@@ -22,13 +22,14 @@ func getKeyOffset(key []byte) uint64 {
 	return binary.LittleEndian.Uint64(key[9:])
 }
 
-// editItems starts from the good disk and has edit change items (key and data) in a tree's leaves.
+// editItems restores the original disk, and calls edit for all items (key and data) in the leaves
+// of a tree.
 func (d *craftedDisk) editItems(tree uint64, edit func(key, data []byte) bool) {
 	d.restore()
 
 	changed := false
 
-	for _, block := range d.blocks { // (a tree's leaves are of several generations)
+	for _, block := range d.blocks { // the leaves of a tree can have different generations
 		if block.getOwner() != tree || block.data[100] != 0 {
 			continue
 		}
@@ -50,16 +51,16 @@ func (d *craftedDisk) editItems(tree uint64, edit func(key, data []byte) bool) {
 	d.c.Expect(changed, "B30: nothing was changed")
 }
 
-// lie is an extent that claims what isn't there.
+// lie describes an extent which refers to something that isn't there.
 type lie struct {
 	what   string
 	which  func(extent []byte) bool
-	at     uint64 // the extent's place in its file
-	size   uint64 // the file's; 0: as it was
+	at     uint64 // offset of the extent in its file
+	size   uint64 // size of the file, or 0 to leave it unchanged
 	change func(key, extent []byte)
 }
 
-// struct btrfs_file_extent_item
+// offsets in struct btrfs_file_extent_item
 const (
 	extentRAMBytes    = 8
 	extentCompression = 16
@@ -81,7 +82,7 @@ func isRegular(extent []byte) bool {
 	return extent[extentType] == 1 && !isCompressed(extent) && binary.LittleEndian.Uint64(extent[extentAddress:]) != 0
 }
 
-// setNumbers sets the 64-bit numbers at some places of an extent.
+// setNumbers sets several 64-bit numbers in an extent.
 func setNumbers(extent []byte, number uint64, places ...int) {
 	for _, at := range places {
 		binary.LittleEndian.PutUint64(extent[at:], number)
@@ -149,8 +150,9 @@ var lies = []lie{
 	},
 }
 
-// checkLyingExtents: a file whose extents claim what isn't there gives an error, not what is in memory behind them; the
-// others can be read.
+// checkLyingExtents checks that reading a file fails if its extents refer to something that isn't
+// there, rather than returning whatever comes after them in memory. It has to be possible to read
+// the other files.
 func (d *craftedDisk) checkLyingExtents(files image.Tree) {
 	compressed := []byte(strings.Repeat("compress me ", 30000))
 	all := image.MergeTrees(files, image.Tree{"c/c.txt": image.HashBytes(compressed)})
@@ -172,7 +174,8 @@ func (d *craftedDisk) checkLyingExtents(files image.Tree) {
 	}
 }
 
-// tellLie has the first extent that it can be told of tell a lie, and the size of its file fit to it.
+// tellLie modifies the first extent that's suitable for this lie, and sets the size of its file
+// accordingly.
 func (d *craftedDisk) tellLie(l lie) {
 	var inode uint64
 
@@ -207,8 +210,8 @@ func (d *craftedDisk) tellLie(l lie) {
 	})
 }
 
-// checkWrongKinds: a folder's entries say its files are something else: the inode knows better, and a new name is right
-// again.
+// checkWrongKinds changes the type of files in directory entries. The driver should use the inode's
+// type instead, and get it right when creating a new name.
 func (d *craftedDisk) checkWrongKinds(kinds string) {
 	wrong := map[string]byte{"file": 2, "dir": 1, "chr": 7, "blk": 2, "fifo": 1, "sock": 2, "sym": 3}
 
@@ -236,8 +239,8 @@ icacls $r /grant '*S-1-5-32-545:(OI)(CI)F' 2>&1 | Out-Null
 icacls $r /setowner '*S-1-5-32-544' 2>&1 | Out-Null
 "DONE"`
 
-// checkDamagedACL spoils the root folder's ACL, which every access check of what inherits from it reads: with others in
-// it, or cut short.
+// checkDamagedACL corrupts the root directory's ACL, which is used for the access checks of
+// everything that inherits from it, either by changing values in it or by truncating it.
 func (d *craftedDisk) checkDamagedACL() {
 	const (
 		rootInode = 256
@@ -269,9 +272,10 @@ func (d *craftedDisk) checkDamagedACL() {
 	}
 }
 
-// spoilACL makes something of a security descriptor wrong, another thing each round, and says what.
+// spoilACL corrupts a security descriptor in a different way for each round, and returns a
+// description.
 func spoilACL(rng *rand.Rand, acl []byte, round int) string {
-	if round%4 == 0 { // (a header alone, or a piece of it, with zeros after it)
+	if round%4 == 0 { // just the header or part of it, followed by zeroes
 		n := rng.IntN(len(acl))
 
 		clear(acl[n:])
@@ -279,7 +283,7 @@ func spoilACL(rng *rand.Rand, acl []byte, round int) string {
 		return fmt.Sprintf("zeros from byte %d on", n)
 	}
 
-	how := poke(rng, acl[:20]) // struct SECURITY_DESCRIPTOR_RELATIVE: the flags and where the rest is
+	how := poke(rng, acl[:20]) // struct SECURITY_DESCRIPTOR_RELATIVE, i.e. the flags and the offsets of the other parts
 
 	if round%2 == 0 {
 		how += ", " + poke(rng, acl)

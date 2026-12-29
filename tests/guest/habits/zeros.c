@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Ranges of zeros, and sparse files.
+// Checks for zeroing ranges and for sparse files.
 
 #include "habits.h"
 
-// More than 32 bits' worth of zeros: nothing of what was there may still be in the cache.
+// Zeroes a range too large for 32 bits. None of the old data can remain in the cache.
 void check_zero_a_long_range(void) {
     static const uint64_t at[] = { 0, 1ull << 30, 4097ull * MB, 4600ull * MB, 5000ull * MB };
     static char old[4096], none[4096];
@@ -35,7 +35,7 @@ void check_zero_a_long_range(void) {
     DeleteFileW(get_path(L"zeros"));
 }
 
-// A range zeroed under a mapped view: refused, or zeros for everyone.
+// Zeroing a range that is mapped either gets refused, or shows zeroes to everybody.
 void check_zero_a_mapped_range(void) {
     static char old[4096], none[4096];
     HANDLE h = open_file(L"mapped", GENERIC_READ | GENERIC_WRITE, SHARE_ALL, CREATE_ALWAYS, 0), map;
@@ -82,8 +82,8 @@ void check_zero_a_mapped_range(void) {
     CloseHandle(h);
 }
 
-// Reads the ranges one at a time, each time from the end of the last one on, and returns which of the pages at the
-// offsets they name, as bits.
+// Gets the ranges one at a time, each starting from the end of the previous one. Returns which of
+// the pages at the given offsets they contain, as a bitmask.
 static unsigned find_in_ranges(HANDLE h, uint64_t file_size, const uint64_t* offsets, size_t count) {
     FILE_ALLOCATED_RANGE_BUFFER question = { .Length.QuadPart = (LONGLONG)file_size }, range;
     unsigned seen = 0;
@@ -119,7 +119,8 @@ static unsigned find_in_ranges(HANDLE h, uint64_t file_size, const uint64_t* off
     return seen;
 }
 
-// A copy of a sparse file is made of these: they have to name all data, also what only the cache has.
+// These ranges are used for copying sparse files, so they have to contain all data, including
+// what's only in the cache.
 void check_ranges_of_a_sparse_file(void) {
     static const uint64_t offsets[] = { 0, 10 * MB, 30 * MB, 31 * MB, 50 * MB };
     HANDLE h = open_file(L"sparse", GENERIC_READ | GENERIC_WRITE, SHARE_ALL, CREATE_ALWAYS, 0);
@@ -140,7 +141,7 @@ void check_ranges_of_a_sparse_file(void) {
     if (seen != 31)
         report("the ranges leave out data (seen %x of 1f)", seen);
 
-    // only what was asked for
+    // it only returns what's within the range
     if (!DeviceIoControl(h, FSCTL_QUERY_ALLOCATED_RANGES, &hole, sizeof(hole), &range, sizeof(range), &size, NULL) ||
         size)
         report("a hole has ranges (error %lu, %lu bytes)", GetLastError(), size);
@@ -178,7 +179,7 @@ static void check_zero_case(int number, const zero_case* z, char* data) {
     else if (!has_at(h, 0, data, z->size))
         report("case %d: other contents", number);
 
-    // what comes behind the old end reads as zeros
+    // the part after the old end has to be zeroes
     set_size(h, z->size + 20000);
     memset(data, 0, 20000);
 
@@ -188,7 +189,7 @@ static void check_zero_case(int number, const zero_case* z, char* data) {
     CloseHandle(h);
 }
 
-// Zeroing goes no further than the file, which keeps its length.
+// Zeroing never goes beyond the end of the file or changes its size.
 void check_zero_past_the_end(void) {
     static const zero_case cases[] = {
         { 100, 50, 16 * MB, false },

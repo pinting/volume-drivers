@@ -30,7 +30,8 @@ const (
 	cowPieces = 64
 )
 
-// growInTurnsScript grows three files in turns, a piece at a time, so that their extents alternate on the disk.
+// growInTurnsScript takes turns appending to three files, so that their extents alternate on the
+// disk.
 const growInTurnsScript = `
 $ErrorActionPreference = 'Stop'
 $f = @{}
@@ -47,8 +48,8 @@ for ($i = 0; $i -lt {{pieces}}; $i++) {
 }
 $f.Values | ForEach-Object { $_[0].Close() }`
 
-// testNoDataCOW has two files in a folder without copy on write; the third has checksums, so that Linux would notice a
-// stray write.
+// testNoDataCOW uses two files in a directory without copy on write. The third file has checksums,
+// so that Linux would notice if anything else was written to it.
 func testNoDataCOW(c *harness.Ctx) {
 	c.FS = btrfsfs.New("--inode-flags", "nodatacow:nocow")
 	files := image.Files{"nocow/linux.bin": pattern.Bytes(c.Seed, 7700, 3*mib)}
@@ -99,8 +100,8 @@ type span struct {
 	length int
 }
 
-// overwrite is writes that start in the middle of an extent and end in another one. No two that follow each other
-// touch, or the cache manager would make one of them.
+// overwrite is a series of writes, each of which starts in the middle of one extent and ends in
+// another. Consecutive writes are never adjacent, as the cache manager would combine them.
 type overwrite struct {
 	name       string
 	unbuffered bool
@@ -117,7 +118,7 @@ $f = New-Object IO.FileStream('{{l}}:\{{name}}', [IO.FileMode]::Open, [IO.FileAc
 foreach ($w in @({{writes}})) { $f.Position = $w[0]; $f.Write($b, 0, $w[1]); $f.Flush($true) }
 $f.Close()`
 
-// run writes to the file on the volume, and to the one in files.
+// run writes to the file on the volume and makes the same change in files.
 func (o overwrite) run(c *harness.Ctx, v *harness.Volume, files image.Files) {
 	const noBuffering = 0x20000000 // FILE_FLAG_NO_BUFFERING
 

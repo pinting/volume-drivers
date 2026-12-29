@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// The small files, all in one folder.
+// The small files, which are all in the same directory.
 
 #include "fsbench.h"
 
@@ -58,7 +58,7 @@ int list_small(const wchar_t* dir) {
 
     FindClose(find);
 
-    // "." and ".." are entries, too
+    // this includes "." and ".."
     if (count != SMALL_COUNT + 2) {
         fprintf(stderr, "FSBENCH_ERROR: enumerated %d entries, expected %d\n", count, SMALL_COUNT + 2);
         exit(1);

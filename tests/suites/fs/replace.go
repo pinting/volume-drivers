@@ -42,7 +42,8 @@ const (
 	noFolder = "c0000103"
 )
 
-// predictReplace is the status with which a file or folder takes the place of another.
+// predictReplace returns the expected status when a file or directory replaces another one by
+// renaming.
 func predictReplace(fileSystem string, posix, folder bool, over string) string {
 	const replaced = "0"
 	ext4 := fileSystem == "ext4"
@@ -50,7 +51,7 @@ func predictReplace(fileSystem string, posix, folder bool, over string) string {
 	switch {
 	case !folder && over == "file":
 		return replaced
-	case !posix && over == "file" && !ext4: // (ext4's core, like Linux, knows no such replacement)
+	case !posix && over == "file" && !ext4: // the core of WinExt4 doesn't support this, like Linux
 		return replaced
 	case !posix:
 		return denied
@@ -62,14 +63,14 @@ func predictReplace(fileSystem string, posix, folder bool, over string) string {
 		return notEmpty
 	case over == "open":
 		return sharing
-	case over == "readonly" && !ext4: // (where folders have no such attribute)
+	case over == "readonly" && !ext4: // directories don't have this attribute on ext4
 		return denied
 	}
 
 	return replaced
 }
 
-// testReplaceByRename: the expected results are NTFS'.
+// testReplaceByRename checks that the results are the same as on NTFS.
 func testReplaceByRename(c *harness.Ctx) {
 	v := c.NewVolume(harness.VolumeSpec{ID: "f42", Size: 128 * MiB, NVMe: true})
 	want := map[string]string{}

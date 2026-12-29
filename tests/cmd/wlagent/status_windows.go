@@ -16,7 +16,8 @@ import (
 	"golang.org/x/sys/windows/svc/mgr"
 )
 
-// getBootID returns the time of the boot, to the 100 ns: the same as long as this Windows runs, hibernation included.
+// getBootID returns the boot time in units of 100 ns. This doesn't change until Windows is
+// restarted, and stays the same after hibernation.
 func getBootID() string {
 	const systemTimeOfDayInformation = 3
 
@@ -36,7 +37,7 @@ func getBootID() string {
 		return "unknown"
 	}
 
-	// (setting the clock moves BootTime; its bias takes that out)
+	// setting the clock changes BootTime, and subtracting the bias undoes this
 	return fmt.Sprintf("%x", uint64(info.BootTime)-info.BootTimeBias)
 }
 
@@ -64,7 +65,8 @@ func hashProgram() string {
 	return hex.EncodeToString(hash.Sum(nil))
 }
 
-// findMissing says what of Windows' start the tests still have to wait for ("": nothing).
+// findMissing returns which part of starting Windows the tests still have to wait for, or "" if
+// it's finished.
 func findMissing() string {
 	if missing := findMissingService(); missing != "" {
 		return missing
@@ -87,7 +89,7 @@ func findMissing() string {
 	name, _, _, err := user.User.Sid.LookupAccount("")
 
 	if err != nil || name == "defaultuser0" {
-		return "Windows Setup" // (that's its user)
+		return "Windows Setup" // this is the user that it runs as
 	}
 
 	return ""

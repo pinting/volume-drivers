@@ -15,8 +15,8 @@ import (
 
 const DefaultCSVPath = "similarities.csv"
 
-// CSVHeaders defines the canonical column order for similarities.csv.
-// The first three columns form the composite primary key of each similarity.
+// CSVHeaders contains the columns of similarities.csv in order. The first three are the key of a
+// similarity.
 var CSVHeaders = []string{
 	"similarity_hash",
 	"target_commit",
@@ -44,14 +44,14 @@ var CSVHeaders = []string{
 	"okay",
 }
 
-// SimilarityKey uniquely identifies a similarity finding across two repository commits.
+// SimilarityKey identifies a similarity between two commits.
 type SimilarityKey struct {
 	SimilarityHash string
 	TargetCommit   string
 	RefCommit      string
 }
 
-// CSVSyncResult summarizes a non-overwriting merge into similarities.csv.
+// CSVSyncResult contains statistics about adding to similarities.csv.
 type CSVSyncResult struct {
 	Path              string
 	TotalInRun        int
@@ -64,7 +64,7 @@ type CSVSyncResult struct {
 	UnreviewedTotal   int
 }
 
-// CSVRecord represents one parsed row from similarities.csv for reporting/inspection.
+// CSVRecord is a row in similarities.csv.
 type CSVRecord struct {
 	Key           SimilarityKey
 	TargetProject string
@@ -87,8 +87,8 @@ func normalizeLineEndings(s string) string {
 	return strings.ReplaceAll(s, "\r\n", "\n")
 }
 
-// ComputeSimilarityHash returns a deterministic SHA-256 hex digest identifying a
-// matched similarity by project names, relative paths, line ranges, and code slices.
+// ComputeSimilarityHash returns the SHA-256 in hex of a similarity's project names, relative paths,
+// line ranges and code.
 func ComputeSimilarityHash(
 	targetProject, targetFile string, t1, t2 int, targetCode string,
 	refProject, refFile string, r1, r2 int, refCode string,
@@ -109,8 +109,7 @@ func ComputeSimilarityHash(
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// ComputeMatchSimilarityHash reads the matched code slices for m and computes its
-// deterministic similarity hash.
+// ComputeMatchSimilarityHash reads the code for a match and returns its hash.
 func ComputeMatchSimilarityHash(tgt, ref *Project, m Match) (string, error) {
 	tRel, _ := resolveFileDisplay(tgt, m.TPath)
 	rRel, _ := resolveFileDisplay(ref, m.RPath)
@@ -125,7 +124,7 @@ func ComputeMatchSimilarityHash(tgt, ref *Project, m Match) (string, error) {
 	return ComputeSimilarityHash(tgt.Name, tRel, m.T1, m.T2, tSrc, ref.Name, rRel, m.R1, m.R2, rSrc), nil
 }
 
-// PopulateSimilarityHashes computes and stores SimilarityHash on every match in reports.
+// PopulateSimilarityHashes sets SimilarityHash for all matches in the reports.
 func PopulateSimilarityHashes(reports []PairReport) error {
 	for ri := range reports {
 		tgt, ref := reports[ri].Pair.Target, reports[ri].Pair.Ref
@@ -302,9 +301,9 @@ func writeCSVAtomic(csvPath string, header []string, rows [][]string) error {
 	return nil
 }
 
-// MergeSimilaritiesCSV merges newly discovered matches into csvPath using the
-// composite 3-hash key (similarity_hash, target_commit, ref_commit).
-// Existing rows are never overwritten; only unseen keys are appended with an empty review column.
+// MergeSimilaritiesCSV adds new matches to csvPath with an empty review column. Rows are identified
+// by the combination of similarity_hash, target_commit and ref_commit, and existing ones are never
+// overwritten.
 func MergeSimilaritiesCSV(csvPath string, reports []PairReport) (CSVSyncResult, error) {
 	if err := PopulateSimilarityHashes(reports); err != nil {
 		return CSVSyncResult{}, err
@@ -354,8 +353,7 @@ func MergeSimilaritiesCSV(csvPath string, reports []PairReport) (CSVSyncResult, 
 		allRows = append(append([][]string(nil), existingRows...), newRows...)
 	}
 
-	// Only write when creating the CSV for the first time, migrating missing columns,
-	// or appending new rows. If the file already exists with no changes, leave it untouched.
+	// Only write the file if it's new, needs additional columns, or has new rows.
 	if !existed || migrated || len(newRows) > 0 {
 		if err := writeCSVAtomic(csvPath, header, allRows); err != nil {
 			return CSVSyncResult{}, err
@@ -380,8 +378,8 @@ func MergeSimilaritiesCSV(csvPath string, reports []PairReport) (CSVSyncResult, 
 	return res, nil
 }
 
-// ReadUnreviewedCSV returns all rows in csvPath whose review or okay column is empty/unset,
-// along with the total number of rows in the database.
+// ReadUnreviewedCSV returns the rows in csvPath with an empty review or okay column, and the total
+// number of rows.
 func ReadUnreviewedCSV(csvPath string) (unreviewed []CSVRecord, total int, err error) {
 	header, rows, existed, _, err := readExistingCSV(csvPath)
 	if err != nil {

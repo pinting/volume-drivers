@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Oplocks, and other programs that break them.
+// Checks oplocks, and other programs that break them.
 
 #include "lan.h"
 
@@ -15,7 +15,7 @@
 
 typedef struct {
     const char* name;
-    DWORD code; // FSCTL_REQUEST_OPLOCK or one of the old kinds
+    DWORD code; // FSCTL_REQUEST_OPLOCK, or one of the old types
     DWORD level;
     LPTHREAD_START_ROUTINE other;
 } kind;
@@ -25,7 +25,7 @@ static __declspec(noreturn) void die(const char* what) {
     exit(1);
 }
 
-// The other programs: each has to wait for the holder, and then succeeds.
+// What the other programs do. Each of these has to wait for the holder and then succeed.
 
 static DWORD open_and_close(const wchar_t* path, DWORD share, DWORD disposition) {
     HANDLE h = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, share, NULL, disposition, 0, NULL);
@@ -74,7 +74,8 @@ static const kind kinds[] = {
     { "batch, opened", FSCTL_REQUEST_BATCH_OPLOCK, 0, open_shared },
 };
 
-// Asks for an oplock. It's granted if the error is ERROR_IO_PENDING: o ends once the oplock is broken.
+// Requests an oplock. ERROR_IO_PENDING means that it was granted, and o completes when it gets
+// broken.
 static DWORD request_oplock(HANDLE h, DWORD code, DWORD level, REQUEST_OPLOCK_OUTPUT_BUFFER* out, OVERLAPPED* o) {
     REQUEST_OPLOCK_INPUT_BUFFER in = {
         .StructureVersion = REQUEST_OPLOCK_CURRENT_VERSION,
@@ -97,7 +98,7 @@ static DWORD request_oplock(HANDLE h, DWORD code, DWORD level, REQUEST_OPLOCK_OU
     return GetLastError();
 }
 
-// Has another program break an oplock that h has, and closes h as the answer.
+// Has another program break h's oplock, and acknowledges this by closing h.
 static void break_oplock(const kind* k, HANDLE h, const OVERLAPPED* o, wchar_t* path, DWORD wait) {
     HANDLE thread = CreateThread(NULL, 0, k->other, path, 0, NULL);
     DWORD error = 0;
@@ -133,7 +134,7 @@ static void make_file(const wchar_t* path) {
     CloseHandle(h);
 }
 
-// with_open: the oplock comes with the open.
+// If with_open is set, the oplock is requested while opening the file.
 static void check_kind(const kind* k, wchar_t* path, bool with_open, DWORD wait) {
     OVERLAPPED o = { .hEvent = CreateEventW(NULL, TRUE, FALSE, NULL) };
     DWORD flags = FILE_FLAG_OVERLAPPED | (with_open ? FILE_FLAG_OPEN_REQUIRING_OPLOCK : 0), error;
@@ -168,7 +169,7 @@ static void check_kind(const kind* k, wchar_t* path, bool with_open, DWORD wait)
     CloseHandle(o.hEvent);
 }
 
-// Asks for an oplock and gives it back: 0 if it was granted, else the error.
+// Requests an oplock and releases it again. Returns 0 if it was granted, or the error.
 static DWORD try_oplock(HANDLE h, DWORD level) {
     OVERLAPPED o = { .hEvent = CreateEventW(NULL, TRUE, FALSE, NULL) };
     REQUEST_OPLOCK_OUTPUT_BUFFER out;
@@ -180,7 +181,7 @@ static DWORD try_oplock(HANDLE h, DWORD level) {
 
         error = 0;
     } else if (error == ERROR_SUCCESS)
-        error = ERROR_INVALID_DATA; // (broken at once)
+        error = ERROR_INVALID_DATA; // broken immediately
 
     CloseHandle(o.hEvent);
 
@@ -226,7 +227,7 @@ static bool is_exfat(HANDLE h) {
     return !_wcsicmp(name, L"exFAT");
 }
 
-// Nobody may cache writes of a file that somebody else has open, whatever the name it was opened by.
+// Nobody can cache writes to a file that somebody else has open, whichever name it was opened with.
 static bool check_not_alone(const wchar_t* path) {
     DWORD alone, by_name, by_link, mapped;
     wchar_t link[MAX_PATH];
@@ -241,7 +242,7 @@ static bool check_not_alone(const wchar_t* path) {
     if (h == INVALID_HANDLE_VALUE)
         die("creating a file");
 
-    links = !is_exfat(h); // (it has none: each file has a single name)
+    links = !is_exfat(h); // exFAT doesn't support hard links
 
     if (links && !CreateHardLinkW(link, path, NULL))
         die("making a hard link");
@@ -260,7 +261,8 @@ static bool check_not_alone(const wchar_t* path) {
 }
 
 int run_oplocks(wchar_t* path) {
-    // often: whether the other program finds the handle gone, once it's told so, is a matter of microseconds
+    // Try this many times. Whether the handle is really gone by the time the other program is told
+    // so is a matter of microseconds.
     for (int round = 0; round < ROUNDS; round++) {
         for (size_t i = 0; i < ARRAYSIZE(kinds); i++) {
             DWORD wait = round ? 5 : 200;

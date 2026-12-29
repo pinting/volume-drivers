@@ -20,8 +20,8 @@ import (
 	ext4fs "volume-drivers.test/internal/targets/fs/ext4"
 )
 
-// waitVolumes waits until WinExt4 has mounted a number of volumes of a disk, and returns them by partition. Each must
-// have a drive letter.
+// waitVolumes waits until WinExt4 has mounted this number of volumes on a disk, and returns them by
+// partition number. All of them need to have a drive letter.
 func waitVolumes(c *harness.Ctx, disk, count int, what string) map[int]ext4fs.Volume {
 	var found map[int]ext4fs.Volume
 
@@ -39,8 +39,8 @@ func waitVolumes(c *harness.Ctx, disk, count int, what string) map[int]ext4fs.Vo
 	return found
 }
 
-// waitSettled returns a disk's volumes once there have been no new ones for a while: how many of them the driver
-// refuses isn't known.
+// waitSettled returns a disk's volumes once there haven't been any new ones for a while. This is
+// for when we don't know how many of them the driver is going to refuse.
 func waitSettled(c *harness.Ctx, disk int) map[int]ext4fs.Volume {
 	var mounted map[int]ext4fs.Volume
 
@@ -87,8 +87,8 @@ func hasVolumeWithoutLetter(volumes map[int]ext4fs.Volume) bool {
 	return false
 }
 
-// checkDisk checks every ext4 partition on a disk with e2fsck -fn and (when requireClean)
-// verifies dumpe2fs reports a clean filesystem state without needs_recovery.
+// checkDisk checks all ext4 partitions on a disk using e2fsck -fn. If requireClean is set it also
+// checks that dumpe2fs says the filesystem is clean, without needs_recovery.
 func checkDisk(c *harness.Ctx, disk, what string, requireClean bool) {
 	images := extractPartitions(c, disk)
 
@@ -120,7 +120,7 @@ func checkDismounted(c *harness.Ctx, img, what string) {
 		"%s: filesystem not left clean:\n%s", what, report.Head(header, 2000))
 }
 
-// extractPartition copies the only ext4 partition of a disk into a file.
+// extractPartition copies the only ext4 partition on a disk to a file.
 func extractPartition(c *harness.Ctx, disk, what string) string {
 	images := extractPartitions(c, disk)
 
@@ -129,7 +129,8 @@ func extractPartition(c *harness.Ctx, disk, what string) string {
 	return images[0]
 }
 
-// extractPartitions looks for ext4 superblocks at each MiB of a disk, and copies each file system into a file.
+// extractPartitions looks for an ext4 superblock at each MiB of a disk, and copies each filesystem
+// to a file.
 func extractPartitions(c *harness.Ctx, disk string) []string {
 	file, err := os.Open(disk)
 
@@ -170,7 +171,7 @@ func extractPartitions(c *harness.Ctx, disk string) []string {
 	return images
 }
 
-// getFileSystemSize returns 0 if it isn't a superblock.
+// getFileSystemSize returns the size of the filesystem, or 0 if this isn't a superblock.
 func getFileSystemSize(superblock []byte) int64 {
 	const incompat64Bit = 0x80
 

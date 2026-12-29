@@ -5,7 +5,7 @@
 #include "../rng.h"
 
 void (*on_failure)(void);
-static uint64_t last_offset, last_length; // of the last write, for failure reports
+static uint64_t last_offset, last_length; // the last write, for reporting failures
 
 void die(const char* what) {
     printf("FAIL %s: error %lu (last write at %llu+%llu)\n", what, GetLastError(), (unsigned long long)last_offset,
@@ -28,7 +28,7 @@ void make_bytes(uint64_t seed, uint64_t stream, uint8_t* out, size_t len) {
         uint64_t v = rng_next(&r);
         size_t n = len - i < 8 ? len - i : 8;
 
-        memcpy(out + i, &v, n); // little endian
+        memcpy(out + i, &v, n); // little-endian
 
         i += n;
     }

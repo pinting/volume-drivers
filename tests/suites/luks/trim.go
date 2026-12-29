@@ -30,15 +30,16 @@ func checkTrimRefused(c *harness.Ctx, seed uint64) {
 	c.DoneWith(container.Path)
 }
 
-// checkTrimAllowed: the disk deallocates exactly the trimmed ranges, which the host model then treats as undefined.
+// checkTrimAllowed checks that the disk deallocates exactly those ranges that were trimmed. Their
+// contents are then undefined.
 func checkTrimAllowed(c *harness.Ctx, seed uint64) {
 	container := c.CreatePatternContainer("l9t", luks.Default(), readOnlyPayload, seed)
 	count, mapText := runTrims(c, container, seed, true)
 
 	c.Expect(count > 0, "TRIM was allowed but the volume passed none down")
 
-	// the trimmed ranges are zeroes in the image (QEMU deallocates), so they can't decrypt
-	// to the model: CheckAfterCrash skips them; everything else must be intact
+	// QEMU has deallocated the trimmed ranges, so they're zeroes in the image and don't decrypt to the
+	// expected data. CheckAfterCrash skips these, but everything else has to be intact.
 	decrypted := c.Decrypt(container)
 
 	defer os.Remove(decrypted)
@@ -56,8 +57,9 @@ func checkTrimAllowed(c *harness.Ctx, seed uint64) {
 	c.DoneWith(container.Path)
 }
 
-// runTrims sends TRIM through blktest (raw DSM requests) to a volume on an NVMe disk (Windows doesn't TRIM USB
-// bulk-only ones). It returns how many the volume passed down, and blktest's map of what each unit holds now.
+// runTrims uses blktest to send TRIMs (raw DSM requests) to a volume on an NVMe disk, as Windows
+// doesn't do this for USB disks with bulk-only transport. It returns how many of them the volume
+// has passed on, and blktest's map of what's in each unit.
 func runTrims(c *harness.Ctx, container *luks.Container, seed uint64, allow bool) (int, string) {
 	c.ProtectHeader(container)
 
@@ -87,8 +89,8 @@ func runTrims(c *harness.Ctx, container *luks.Container, seed uint64, allow bool
 		Flags:      guesttools.DefaultVerify,
 	})
 
-	// a TRIM that doesn't waive zeros on later reads is refused: decrypted, trimmed sectors
-	// are garbage, whatever the disk below does
+	// A TRIM should be refused if it requires later reads to return zeroes. After decryption, trimmed
+	// sectors contain garbage regardless of what the disk does.
 	out := runBlktest(c, fmt.Sprintf("trim %s 0 1048576 0", volume.device), 0)
 
 	c.Expect(strings.Contains(out, "TRIM_FAILED"), "a TRIM asking for zeros afterwards wasn't refused: %s", out)
@@ -103,8 +105,8 @@ func runTrims(c *harness.Ctx, container *luks.Container, seed uint64, allow bool
 	return count, mapText
 }
 
-// checkDeallocated: each trimmed 4 KiB block must be zeroes in the ciphertext image, or the TRIM didn't reach the right
-// place. (QEMU may leave some allocated.)
+// checkDeallocated checks that all trimmed 4 KiB blocks are zeroes in the encrypted image, i.e.
+// that the TRIM reached the right place. QEMU is allowed to leave some of them allocated.
 func checkDeallocated(c *harness.Ctx, container *luks.Container, generations []uint64) {
 	const units = 4096 / pattern.UnitSize
 

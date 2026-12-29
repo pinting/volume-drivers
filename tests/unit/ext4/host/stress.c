@@ -1,15 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// The core under load from many threads, for ThreadSanitizer, the other sanitizers and e2fsck: random operations on a
-// few folders with a few names, so that the threads meet on the same inodes, blocks and log space all the time. They
-// lock as the driver does:
-//
-//   creates, unlinks      names, shared; then the folder's lock, then the inode's
-//   renames, links        names, exclusively; then the inodes' locks in ascending order
-//   everything else       the one inode's lock
-//
-// Inodes are put without any lock.
+// Stress test for the core with several threads, for use with ThreadSanitizer, the other sanitizers
+// and e2fsck. It does random operations in a few directories using a few names, so that the threads
+// constantly use the same inodes, blocks and log space. The locks are the same as in the driver:
+//   creates, unlinks      names (shared), then the directory's lock, then the inode's
+//   renames, links        names (exclusive), then the inodes' locks in ascending order
+//   everything else       only the inode's lock
+// Inodes are put without holding any locks.
 
 #define _GNU_SOURCE
 #include <pthread.h>
@@ -33,7 +31,7 @@ typedef struct {
 } worker;
 
 typedef struct {
-    int share; // percent
+    int share; // in percent
     void (*run)(worker* w);
 } operation;
 
@@ -57,7 +55,7 @@ static uint32_t get_random(worker* w) {
     return (uint32_t)(w->random >> 16);
 }
 
-// Counts the errors that neither another thread nor a full volume explains.
+// Counts errors that can't be explained by another thread or a full volume.
 static void check(const char* what, int err) {
     switch (err) {
         case 0:
@@ -92,13 +90,14 @@ static struct e4_inode* get_folder(worker* w) {
     if (!err)
         return folder;
 
-    // (none of them is ever deleted)
+    // none of these ever gets deleted
     check("iget of a folder", err == E4_ERR_NOENT ? E4_ERR_CORRUPT : err);
 
     return NULL;
 }
 
-// Chooses a folder and a name in it. Some names are long, so that folders take several blocks.
+// Chooses a directory and a name in it. Some names are long, so that directories need several
+// blocks.
 static bool choose_name(worker* w, name* n) {
     unsigned number = get_random(w) % NAMES;
 
@@ -135,14 +134,15 @@ static struct e4_inode* find(const name* n) {
     if (!err)
         return inode;
 
-    // it may have been deleted meanwhile
+    // it might have been deleted in the meantime
     if (err != E4_ERR_CORRUPT)
         check("iget", err);
 
     return NULL;
 }
 
-// Reports whether the name still is the inode's (the driver's check under the folder's lock).
+// Returns whether the name still refers to this inode. The driver also checks this while holding
+// the directory's lock.
 static bool is_current(const name* n, struct e4_inode* inode) {
     uint32_t ino;
     unsigned type;
@@ -212,7 +212,7 @@ static void remove_name(worker* w) {
         pthread_rwlock_unlock(&names);
     }
 
-    // sometimes it stays open, deleted
+    // sometimes keep a deleted inode open
     if (inode && inode != n.folder && get_random(w) % 4 == 0) {
         unsigned i = get_random(w) % HELD;
         struct e4_inode* old = w->held[i];
@@ -232,7 +232,7 @@ static int compare_inodes(const void* a, const void* b) {
     return x < y ? -1 : x > y;
 }
 
-// Locks each inode once, in ascending order. Returns how many there are.
+// Locks each inode once in ascending order. Returns how many there are.
 static int lock_all(struct e4_inode** inodes, int count) {
     int unique = 0;
 
@@ -310,7 +310,7 @@ static void add_link(worker* w) {
     rename_or_link(w, true);
 }
 
-// Returns one of the open, deleted inodes, or one that has a name.
+// Returns either one of the open but deleted inodes, or one that has a name.
 static struct e4_inode* get_inode(worker* w) {
     unsigned i = get_random(w) % 12;
     struct e4_inode* inode;
@@ -342,7 +342,7 @@ static bool is_file(struct e4_inode* inode) {
     return (attributes.mode & E4_S_IFMT) == E4_S_IFREG && !attributes.encrypted;
 }
 
-// Marks only what a direct write may have written: what is inside the size.
+// Only marks the part within the file size, as nothing else can have been written directly.
 static void mark_written(struct e4_inode* inode, uint64_t offset) {
     struct e4_attr attributes;
 
@@ -416,7 +416,7 @@ static void set_attribute(worker* w, struct e4_inode* inode, const char* name, u
     static const size_t sizes[] = { 1, 30, 200, 900, 3000, 9000 };
     size_t size = sizes[get_random(w) % COUNT(sizes)];
 
-    // (only two different values: they are shared)
+    // there are only two different values, as they get shared
     memset(w->buffer, (int)(get_random(w) % 2), size);
     e4_ilock_excl(inode);
     check("xattr set", e4_xattr_set(inode, E4_XATTR_INDEX_USER, name, length, w->buffer, size, 0));
@@ -585,7 +585,7 @@ static void* run_worker(void* context) {
     return NULL;
 }
 
-// The driver's tick: once a second there, often here.
+// Calls the core's timer function, which the driver does once a second. Here it's a lot more often.
 static void* run_ticker(void* context) {
     while (is_running()) {
         check("tick", e4_tick(fs));
@@ -633,7 +633,7 @@ static int create_folders(void) {
     return err;
 }
 
-// Shuts the volume down in the middle of it: from then on every change is refused.
+// Shuts down the volume while it's in use, after which all changes have to be refused.
 static void shut_down(unsigned seconds) {
     int err;
 

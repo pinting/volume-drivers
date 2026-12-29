@@ -12,15 +12,15 @@ import (
 	"time"
 )
 
-// progress is what the logs of a round tell, as lines of the state.
+// progress is the state of a round according to its logs, as lines to be printed.
 type progress struct {
 	rows   []string // one for each part
 	failed []string
-	again  []string // failed first, passed later
-	left   int      // minutes, roughly
+	again  []string // tests that failed at first but have passed since
+	left   int      // approximate time left in minutes
 }
 
-// printState prints how the round is going.
+// printState prints the progress of the current round.
 func (q queue) printState() error {
 	text, err := q.describeState(time.Now().UTC())
 
@@ -72,14 +72,14 @@ func (q queue) describeState(now time.Time) (string, error) {
 	return strings.Join(sections, "\n\n") + "\n", nil
 }
 
-// readText returns the contents of a file among the logs, or nothing.
+// readText returns the contents of a file in the logs directory, or "" if there isn't one.
 func (q queue) readText(name string) string {
 	text, _ := os.ReadFile(q.path(name))
 
 	return strings.TrimSpace(string(text))
 }
 
-// readProgress reads the logs of all parts. current is the running one ("": none).
+// readProgress reads the logs of all parts. current is the part that's running, or "".
 func (q queue) readProgress(parts []part, current string) progress {
 	var round progress
 
@@ -141,7 +141,7 @@ func (q queue) describeFailure(p part, r result) string {
 		p.name, r.test, r.status, r.at, pattern, r.status, q.path(p.name+".log"))
 }
 
-// describeNow says what is running, and how long the round will take.
+// describeNow returns what's running at the moment and how long the round is going to take.
 func (q queue) describeNow(now time.Time, current string, left int) string {
 	if q.findProcess() == 0 {
 		return "  No test is running."

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Buffered, sequential I/O on the large file.
+// Buffered sequential I/O on the large file.
 
 #include "fsbench.h"
 
@@ -14,7 +14,7 @@ static HANDLE open_buffered(const wchar_t* path, DWORD access, DWORD disposition
     return h;
 }
 
-double buffered_parts[2]; // of the last write_buffered: until all is written, and the flush
+double buffered_parts[2]; // times for the last write_buffered: writing the data, and flushing it
 
 double write_buffered(const wchar_t* path) {
     static uint8_t data[LARGE_BLOCK];

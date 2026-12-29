@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Folders' entries, and paths.
+// Functions for directory entries and paths.
 
 #define _GNU_SOURCE
 #include <stdlib.h>
@@ -57,7 +57,8 @@ static int add_entry(void* context, const char* name, unsigned length, uint32_t 
     return 0;
 }
 
-// Appends the entries from the cookie on, up to the listing's limit. The folder is locked.
+// Appends the entries starting at the cookie, up to the listing's limit. The directory has to be
+// locked.
 int read_entries(struct e4_inode* folder, uint64_t cookie, listing* l) {
     l->added = 0;
 
@@ -116,7 +117,7 @@ int resolve(const char* path, struct e4_inode** out) {
     return err;
 }
 
-// Returns the folder that path is in, and its last part.
+// Returns the directory containing a path, and the last part of the path.
 int resolve_parent(const char* path, struct e4_inode** folder, const char** name) {
     const char* slash = strrchr(path, '/');
     char* parent;

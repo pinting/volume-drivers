@@ -42,7 +42,7 @@ func (m *model) pickWriteOffset(size int64) int64 {
 
 		return m.random.Int63n(size) // overwrite
 	case 3:
-		return size + int64(m.random.Intn(4*m.blockSize)) + 1 // a hole
+		return size + int64(m.random.Intn(4*m.blockSize)) + 1 // leave a hole
 	case 4:
 		return int64(m.random.Intn(64)) * int64(m.blockSize) // block aligned
 	default:
@@ -61,7 +61,7 @@ func (m *model) pickWriteLength() int64 {
 	}
 }
 
-// grow makes a file at least so long, with zeros.
+// grow extends a file to at least this size, with zeroes.
 func (m *model) grow(file *node, size int64) {
 	more := size - int64(len(file.data))
 
@@ -99,7 +99,7 @@ func (m *model) addTruncate(add func(string)) {
 	add(fmt.Sprintf("trunc %s %d", path, newSize))
 	m.grow(file, newSize)
 
-	file.mtime = 0 // truncation sets it
+	file.mtime = 0 // gets set by the truncation
 
 	if newSize < size {
 		file.data = file.data[:newSize]
@@ -107,7 +107,7 @@ func (m *model) addTruncate(add func(string)) {
 	}
 }
 
-// the modes of e4walk's falloc
+// flags for e4walk's falloc
 const (
 	keepSize  = 1
 	punchHole = 2
@@ -132,7 +132,7 @@ func (m *model) addFallocate(add func(string)) {
 	}
 
 	if !m.extents {
-		mode = punchHole // block-mapped files do nothing else
+		mode = punchHole // the only one supported for block-mapped files
 	}
 
 	add(fmt.Sprintf("falloc %s %d %d %d", path, offset, length, mode))
@@ -241,7 +241,7 @@ func (m *model) addAttributes(add func(string), addTry func(string, func(bool)))
 		if !m.nsec {
 			n.mtimeNsec = 0
 		}
-	default: // project ids only move quota usage: no model state
+	default: // project IDs only affect quota usage, which isn't in the model
 		addTry(fmt.Sprintf("chproj %s %d", path, m.random.Intn(5)), func(bool) {})
 	}
 }

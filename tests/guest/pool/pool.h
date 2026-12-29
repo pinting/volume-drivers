@@ -15,20 +15,20 @@
 
 #define SHARE_ALL (FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
 
-typedef void (*request_fn)(int i); // i: the how manieth it is
+typedef void (*request_fn)(int i); // i is the number of the request
 
 // main.c
 extern wchar_t dir[MAX_PATH];
 extern wchar_t volume[8];
 extern char buf[65536];
 
-const wchar_t* get_path(const wchar_t* name); // good for four calls
+const wchar_t* get_path(const wchar_t* name); // the result stays valid for the next three calls
 HANDLE open_file(const wchar_t* name, DWORD access, DWORD share, DWORD disposition, DWORD flags);
-HANDLE open_rw(const wchar_t* name); // creates it if needed
-void close(HANDLE h); // INVALID_HANDLE_VALUE is all right
+HANDLE open_rw(const wchar_t* name); // creates the file if necessary
+void close(HANDLE h); // h can be INVALID_HANDLE_VALUE
 void fail(const char* what, int where);
 
-#define ON_DISK_PIECES 7 // of 64 KiB, in the file of read_from_disk: each has a letter of its own
+#define ON_DISK_PIECES 7 // in units of 64 KiB, for the file of read_from_disk, where each piece has its own letter
 
 // count.c
 void check_leak(const char* name, request_fn run, int times);

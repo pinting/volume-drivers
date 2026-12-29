@@ -9,7 +9,7 @@ import (
 	"volume-drivers.test/internal/harness"
 )
 
-// printList prints what a selection would run or skip.
+// printList prints which tests would be run or skipped.
 func printList(selected harness.Selection, verifier bool) {
 	instances, skipped := selected.Expand(false)
 	low, lowSkipped := selected.Expand(true)

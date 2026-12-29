@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Requests that rename and link files, use their streams and list folders.
+// Requests that rename and link files, use their streams, and list directories.
 
 #include "pool.h"
 

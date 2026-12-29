@@ -1,20 +1,21 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Package agent is the host's side of wlagent, the service that runs the tests' commands in the
-// guest (cmd/wlagent), and the protocol the two speak: HTTP over QEMU's port forwarding.
+// Package agent is the host's side of wlagent (cmd/wlagent), the service that runs the tests'
+// commands in the guest, and defines the protocol. This is HTTP using QEMU's port forwarding:
 //
 //	GET  /status                          Status
 //	POST /run      Run                    frames until the process has ended
-//	POST /spawn    Run                    Process: it goes on by itself
+//	POST /spawn    Run                    Process, which keeps running in the background
 //	GET  /process?pid=N&wait=MS           Process
-//	POST /kill?pid=N                      ends a process with all its children
-//	PUT  /file?path=P&sha256=H            writes a file, whole or not at all
-//	GET  /file?path=P                     reads one
-//	PUT  /tree?path=P                     replaces a folder by the tar stream in the body
+//	POST /kill?pid=N                      kills a process and all of its children
+//	PUT  /file?path=P&sha256=H            writes a file, either completely or not at all
+//	GET  /file?path=P                     reads a file
+//	PUT  /tree?path=P                     replaces a directory with the tar stream in the body
 //
-// While a command runs the agent sends a frame every few seconds, whether there is output or not. So the
-// host can tell a slow command from a guest that is gone, and needn't wait for a timeout to learn of it.
+// While a command is running the agent sends a frame every few seconds, even if there's no output.
+// This way the host can tell a slow command from a guest that's gone, without having to wait for a
+// timeout.
 package agent
 
 import (
@@ -24,64 +25,65 @@ import (
 	"time"
 )
 
-// Port is where the agent listens in the guest.
+// Port is the agent's port in the guest.
 const Port = 5990
 
-// Frame types of a /run reply: a type byte, the payload's length (32 bits, big endian) and the payload.
+// Types of frames in the reply to /run. A frame consists of a type byte, the length of the payload
+// (32 bits, big-endian) and the payload.
 const (
 	FrameStdout = 'o'
 	FrameStderr = 'e'
-	FrameAlive  = '.' // no payload
-	FrameExit   = 'x' // Exit, as JSON; the last frame
+	FrameAlive  = '.' // has no payload
+	FrameExit   = 'x' // Exit as JSON, always the last frame
 )
 
 const (
-	// Heartbeat is how often a frame comes at least.
+	// Heartbeat is the maximum time between frames.
 	Heartbeat = 2 * time.Second
-	// Silence is how long the host waits for one before it takes the guest for dead. Generous: a guest whose
-	// disks or memory are being tortured can stall for a while.
+	// Silence is how long the host waits for a frame before assuming that the guest is dead. This is a
+	// generous limit, as a guest can stall for a while if we're torturing its disks or memory.
 	Silence = 90 * time.Second
 
 	maxFrame = 1 << 20
 )
 
-// Run is a process to start.
+// Run describes a process to start.
 type Run struct {
-	Script  string            // a PowerShell script, or
+	Script  string            // a PowerShell script; either this or Command
 	Command string            // a command line
-	User    string            // whose account it runs in
+	User    string            // user account to run it as
 	Pass    string            //
-	Desktop bool              // on the desktop of the user who is logged on, elevated, instead of in the background
-	Stdin   []byte            // Command only
-	Env     map[string]string // on top of the user's own
-	Timeout time.Duration     // 0: none
+	Desktop bool              // run it elevated on the desktop of the user who is logged on, rather than in the background
+	Stdin   []byte            // only for Command
+	Env     map[string]string // added to the user's own environment
+	Timeout time.Duration     // 0 for none
 }
 
-// Exit is how a process of /run ended.
+// Exit is how a process started with /run has ended.
 type Exit struct {
 	Code     int
-	TimedOut bool   // it was ended for that
-	Stuck    bool   // it can't be ended: a request of its never comes back from a driver
-	Error    string // it couldn't be run
+	TimedOut bool   // it was killed because of the timeout
+	Stuck    bool   // it can't be killed, as one of its requests is stuck in a driver
+	Error    string // it couldn't be started
 }
 
-// Process is one that was started with /spawn.
+// Process is a process started with /spawn.
 type Process struct {
 	PID     int
 	Running bool
 	Code    int
 }
 
-// Status describes the guest.
+// Status is the state of the guest.
 type Status struct {
-	Boot    string // an ID that every boot has its own of
+	Boot    string // ID that is different for each boot
 	Uptime  time.Duration
 	Ready   bool   // Windows has started its services and the user is logged on
-	Waiting string // for what, if not
-	Version string // the agent's (a hash of its program)
+	Waiting string // what we're waiting for if it's not ready
+	Version string // hash of the agent's executable
 }
 
-// WriteFrame sends one frame.
+// WriteFrame writes a frame.
 func WriteFrame(w io.Writer, typ byte, payload []byte) error {
 	for {
 		part := payload[:min(len(payload), maxFrame)]
@@ -98,7 +100,7 @@ func WriteFrame(w io.Writer, typ byte, payload []byte) error {
 	}
 }
 
-// ReadFrame receives one frame.
+// ReadFrame reads a frame.
 func ReadFrame(r io.Reader) (byte, []byte, error) {
 	header := make([]byte, 5)
 

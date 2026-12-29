@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # Copyright (C) 2026 Dénes Tornyi
 
-# Formats two partitions of exactly 64 MB, right after each other. Then the first one is formatted with a label that has
-# to be refused, and the second one while a file on it is open. It prints the partitions' offsets.
+# Formats two adjacent partitions of exactly 64 MB. After this it formats the first one with a label that has
+# to be refused, and the second one while there's an open file on it. It prints the offsets of the partitions.
 $ErrorActionPreference = 'Stop'
 
 function Format-Btrfs {

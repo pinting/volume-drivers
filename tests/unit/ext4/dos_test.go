@@ -8,14 +8,15 @@ import (
 	"testing"
 )
 
-// TestDosAttributes checks Windows' attributes against Linux: what the core writes debugfs reads as Samba's text, and
-// what others have written the core understands, or leaves alone.
+// TestDosAttributes checks that Windows' attributes are compatible with Linux. debugfs has to see
+// what the core writes in Samba's format, and the core has to understand what others have written,
+// or leave it alone.
 func TestDosAttributes(t *testing.T) {
 	walker := buildWalker(t)
 
 	for name, options := range map[string][]string{
 		"256 byte inodes": {"-I", "256"},
-		"128 byte inodes": {"-I", "128"}, // the attribute goes to a block of its own
+		"128 byte inodes": {"-I", "128"}, // the attribute is stored in a separate block
 	} {
 		t.Run(name, func(t *testing.T) {
 			img := createImage(t, "16M", options...)
@@ -24,7 +25,7 @@ func TestDosAttributes(t *testing.T) {
 				"create f 644", "isdos f none", "dos f 0x22", "isdos f 0x22", "mkdir d 755", "dos d 0x10000007", "create zero 644",
 				"dos zero 0", "isdos zero 0", "create gone 644", "dos gone 6", "dos gone none", "dos gone none",
 				"setxattr f user.other 40 1", "isdos f 0x22",
-				// (Linux has no attributes of users for links)
+				// Linux doesn't allow user xattrs for symlinks
 				"symlink l f", "isdos l none", "dos l 0x12", "isdos l 0x12",
 				"symlink long "+strings.Repeat("a/", 100)+"f", "dos long 0x10", "isdos long 0x10")
 

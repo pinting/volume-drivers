@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// WinBtrfsFork's checks of metadata (btrfs/src/checkitem.c) on real file systems: nothing that Linux' tools or the
-// driver wrote may be refused, nor what was there before (blocks of older generations are looked at, too).
-//
-// usage: btrfs_items_test [--seeds DIR] IMAGE...     --seeds writes some blocks into DIR, for fuzz_btrfs
+// Tests WinBtrfsFork's checks of metadata (btrfs/src/checkitem.c) on real filesystems. Nothing
+// written by Linux's tools or by the driver should be refused, including blocks left over from
+// older generations.
+// usage: btrfs_items_test [--seeds DIR] IMAGE...
+//     --seeds writes some of the blocks to DIR, for fuzz_btrfs
 
 #define _GNU_SOURCE
 #include <fcntl.h>
@@ -16,8 +17,8 @@
 
 #define SUPERBLOCK 0x10000
 #define NODE_MAX 0x10000
-#define CHECKSUM_SIZE 32 // at the start of a block
-#define SEED_NODE 0x4000 // what fuzz_btrfs takes
+#define CHECKSUM_SIZE 32 // size of the checksum at the start of a block
+#define SEED_NODE 0x4000 // flag used by fuzz_btrfs
 
 typedef struct {
     const char* path;
@@ -79,7 +80,7 @@ static void check_system_chunks(const image* i) {
     }
 }
 
-// Reports whether what was read is a tree block of this file system's.
+// Returns whether what we've read is a tree block of this filesystem.
 static bool is_tree_block(const image* i, const tree_block* b) {
     const struct btrfs_super_block* s = &i->super;
     const uint8_t* id = s->incompat_flags & BTRFS_FEATURE_INCOMPAT_METADATA_UUID ? s->metadata_uuid : s->fsid;
@@ -114,7 +115,7 @@ static void check_extents(const image* i, const tree_block* b) {
     }
 }
 
-// Counts the types of the items. Returns whether one is new.
+// Counts the types of items. Returns whether there was one that we hadn't seen before.
 static bool count_types(image* i, const tree_block* b) {
     bool new = false;
 
@@ -165,7 +166,7 @@ static void check_blocks(image* i, const char* seeds) {
     static tree_block b;
     const uint32_t step = i->super.sectorsize, size = i->super.nodesize;
 
-    // (over the holes of sparse images)
+    // skip the holes in sparse images
     for (off_t data = lseek(i->fd, 0, SEEK_DATA); data >= 0; data = lseek(i->fd, b.offset + step, SEEK_DATA)) {
         b.offset = data - data % step;
 

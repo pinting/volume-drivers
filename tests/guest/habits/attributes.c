@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Extended attributes.
+// Checks for extended attributes.
 
 #include "habits.h"
 
@@ -12,12 +12,12 @@ typedef struct {
     CHAR name[4];
 } extended_attribute;
 
-// (winternl.h leaves them out)
+// missing from winternl.h
 NTSTATUS NTAPI NtSetEaFile(HANDLE, PIO_STATUS_BLOCK, PVOID, ULONG);
 NTSTATUS NTAPI NtQueryEaFile(HANDLE, PIO_STATUS_BLOCK, PVOID, ULONG, BOOLEAN, PVOID, ULONG, PULONG, BOOLEAN);
 
-// NTFS makes the names of attributes upper case (WinExt4 doesn't, as Linux tells them apart), but the caller's list
-// stays as it is: it may be in memory that can only be read.
+// NTFS converts the names of attributes to upper case. WinExt4 doesn't, as they're case-sensitive
+// on Linux. Either way the caller's list mustn't change, as it could be in read-only memory.
 void check_callers_eas(void) {
     extended_attribute* list = VirtualAlloc(NULL, 4096, MEM_COMMIT, PAGE_READWRITE);
     HANDLE h = open_file(L"callers", FILE_ALL_ACCESS, SHARE_ALL, CREATE_ALWAYS, 0);
@@ -56,10 +56,10 @@ void check_callers_eas(void) {
 #define LIST_SIZE 200000
 
 typedef struct {
-    unsigned first, second; // bytes; 0: there is none
+    unsigned first, second; // sizes in bytes, or 0 for none
 } value_sizes;
 
-// Makes a list of one or two attributes, and returns its size.
+// Creates a list of one or two attributes and returns its size.
 static ULONG make_list(char* list, value_sizes sizes) {
     const unsigned values[] = { sizes.first, sizes.second };
     ULONG size = 0;
@@ -122,7 +122,8 @@ static void check_sizes(value_sizes sizes, char* list, char* got) {
         report("%u + %u bytes: deleting: error %lu", sizes.first, sizes.second, GetLastError());
 }
 
-// Extended attributes that are too large are refused; the others are kept, and the volume goes on working.
+// Extended attributes that are too large get refused, the others are kept, and the volume carries
+// on working.
 void check_large_eas(void) {
     static const value_sizes sizes[] = { { 1024, 0 }, { 4000, 0 }, { 15 * 1024, 0 }, { 17 * 1024, 0 }, { 40000, 0 },
                                          { 9000, 9000 }, { 40000, 40000 }, { 65000, 65000 }, { 65535, 0 } };

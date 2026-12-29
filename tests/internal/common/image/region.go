@@ -10,14 +10,14 @@ import (
 	"syscall"
 )
 
-// Where Seek stops: at the next data, or at the next hole.
+// For Seek, to find the next data or the next hole.
 const (
 	seekData = 3
 	seekHole = 4
 )
 
-// CopyRegion copies length bytes from src at srcOff to dst at dstOff; create makes dst a
-// new sparse file of dstOff+length bytes first.
+// CopyRegion copies length bytes from src at srcOff to dst at dstOff. If create is set, dst is
+// first created as a sparse file of dstOff+length bytes.
 func CopyRegion(src string, srcOff int64, dst string, dstOff, length int64, create bool) error {
 	in, err := os.Open(src)
 
@@ -30,8 +30,8 @@ func CopyRegion(src string, srcOff int64, dst string, dstOff, length int64, crea
 	return copyRegion(in, srcOff, dst, dstOff, length, create, false)
 }
 
-// MoveRegion is CopyRegion into a new file that frees what it has copied in src, so that the data
-// isn't in memory twice (the images are in a tmpfs).
+// MoveRegion is like CopyRegion with a new file, but frees what it has copied in src. The images
+// are in a tmpfs, and this avoids having the data in memory twice.
 func MoveRegion(src string, srcOff int64, dst string, dstOff, length int64) error {
 	in, err := os.OpenFile(src, os.O_RDWR, 0)
 
@@ -44,7 +44,7 @@ func MoveRegion(src string, srcOff int64, dst string, dstOff, length int64) erro
 	return copyRegion(in, srcOff, dst, dstOff, length, true, true)
 }
 
-// PunchHole frees the space of [off, off+n) of file, which reads as zeros then.
+// PunchHole frees the n bytes at off, which are then read as zeroes.
 func PunchHole(file *os.File, off, n int64) error {
 	const keepSize, punchHole = 1, 2
 
@@ -55,8 +55,8 @@ func PunchHole(file *os.File, off, n int64) error {
 	return nil
 }
 
-// VisitData calls visit(off, n) for each run of [off, off+length) of path that may hold data,
-// in order, skipping holes (SEEK_DATA/SEEK_HOLE; where those aren't supported, all of it).
+// VisitData calls visit(off, n) for each part of the range which might contain data, in order. It
+// skips holes by using SEEK_DATA and SEEK_HOLE. If these aren't supported this is the whole range.
 func VisitData(path string, off, length int64, visit func(off, n int64) error) error {
 	file, err := os.Open(path)
 
@@ -72,7 +72,7 @@ func VisitData(path string, off, length int64, visit func(off, n int64) error) e
 		start, err := file.Seek(off, seekData)
 
 		if errors.Is(err, syscall.ENXIO) {
-			return nil // only holes from off on
+			return nil // nothing but holes from here on
 		}
 
 		if err != nil {
@@ -140,7 +140,7 @@ func copyRegion(in *os.File, srcOff int64, dst string, dstOff, length int64, cre
 	return nil
 }
 
-// writeChunk keeps holes: zeros are written only where the target holds data.
+// writeChunk writes zeroes only if there's data in the target, so that holes remain.
 func writeChunk(out *os.File, chunk []byte, off int64, isNew bool) error {
 	if IsZero(chunk) && (isNew || isHole(out, off, int64(len(chunk)))) {
 		return nil
@@ -151,7 +151,7 @@ func writeChunk(out *os.File, chunk []byte, off int64, isNew bool) error {
 	return err
 }
 
-// isHole reports whether [off, off+n) of file holds no data (SEEK_DATA finds none before its end).
+// isHole returns whether the range contains no data, i.e. SEEK_DATA finds nothing before its end.
 func isHole(file *os.File, off, n int64) bool {
 	next, err := file.Seek(off, seekData)
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Mapped files that are deleted or replaced.
+// Mapped files that get deleted or replaced.
 
 #include "shared.h"
 
@@ -37,13 +37,13 @@ static void write_file(const wchar_t* path, uint32_t seed) {
     CloseHandle(h);
 }
 
-// The changes made through the view, on top of the file's pattern.
+// Changes that are made using the view, in addition to the file's pattern.
 static void change(uint32_t* p) {
     for (uint32_t i = 0; i < SIZE / 4; i += 8192)
         p[i] = 0xabcd0000 + i / 8192;
 }
 
-// Maps a file, and closes its handles, except for h if that's asked for.
+// Maps a file and closes its handles, except that h is returned if it isn't NULL.
 static uint32_t* map_file(const wchar_t* path, HANDLE* h) {
     HANDLE file = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, SHARE_ALL, NULL, OPEN_EXISTING, 0, NULL);
     HANDLE mapping = file == INVALID_HANDLE_VALUE ? NULL : CreateFileMappingW(file, NULL, PAGE_READWRITE, 0, 0, NULL);
@@ -70,7 +70,7 @@ static void get_other_path(wchar_t* path, uint32_t i) {
     swprintf(path, MAX_PATH, L"%ls\\other%u", dir, i);
 }
 
-// Writes the files that take the free space.
+// Writes the files that take up the free space.
 static void write_others(step s) {
     wchar_t path[MAX_PATH];
 
@@ -80,11 +80,12 @@ static void write_others(step s) {
     }
 }
 
-// Counts the pages of the view that aren't the file's.
+// Counts the pages of the view that don't have the file's contents.
 static uint32_t count_bad_pages(uint32_t* view, uint32_t seed) {
     uint32_t bad = 0;
 
-    // written out and out of our working set: what isn't cached any more is read again
+    // This writes the pages and removes them from our working set. Anything that's no longer cached
+    // gets read again.
     FlushViewOfFile(view, 0);
     SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
     make_pattern(want, seed);
@@ -96,7 +97,7 @@ static uint32_t count_bad_pages(uint32_t* view, uint32_t seed) {
     return bad;
 }
 
-// Counts the other files that have been spoilt, and deletes them all.
+// Counts the other files that have been damaged, and deletes all of them.
 static uint32_t count_spoilt(step s) {
     wchar_t path[MAX_PATH];
     uint32_t spoilt = 0;
@@ -158,7 +159,7 @@ static void do_step(step s) {
     if (s == REPLACE_IT)
         DeleteFileW(path);
 
-    // exFAT refuses while the file is mapped: now it can go, and its space with it
+    // exFAT doesn't allow this while the file is mapped, so delete it now to free its space
     if (error && !DeleteFileW(s == REPLACE_IT ? new_path : path))
         die("deleting a file that isn't mapped any more");
 

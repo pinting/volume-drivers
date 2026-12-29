@@ -66,7 +66,7 @@ func checkBlockMapFiles(c *harness.Ctx) {
 	d.runTool("FILES_RANGES_OK", `files {{l}}:\ ranges`, time.Minute)
 	fs.RunSmallFsx(c, d.letter+":")
 
-	// (NTFS itself fails this one: it shows such bytes)
+	// NTFS itself fails this one, as it does return these bytes
 	tail := d.runPS(c.Tool("fsx.exe")+` tail {{l}}:\tail.bin 2>&1 | Out-String`, time.Minute)
 
 	c.Expect(strings.Contains(tail, "TAIL_OK"), "E5: bytes past a file's end show when it grows:\n%s", tail)
