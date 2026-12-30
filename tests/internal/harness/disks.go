@@ -20,6 +20,11 @@ type DiskOpts = vm.DiskOpts
 func (c *Ctx) Attach(id, img string, o DiskOpts) int {
 	diskNum, err := c.TryAttach(id, img, o, time.Minute)
 
+	if err != nil {
+		c.Logf("Windows' log after the failed arrival of %s:\n%s", id, c.RecentDeviceEvents())
+		c.Guest.MarkStuck() // a driver might be holding up all new devices, which a dump shows
+	}
+
 	c.Must(err, "attaching %s", id)
 
 	return diskNum

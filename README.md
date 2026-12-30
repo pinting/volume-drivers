@@ -106,7 +106,7 @@ WinLUKS:
 * Disk Management shows a whole-disk container as uninitialized. Initializing it destroys the LUKS
   header.
 * The key is in kernel memory while a container is open. A crash dump can contain it.
-* It only supports AES and doesn't create containers or change key slots.
+* It only supports AES. Change passphrases and key slots with cryptsetup.
 * Detached headers have to be backups of the container's own header.
 * Its volumes can't hold shadow copies, paging files, hibernation files or crash dumps.
 
@@ -171,7 +171,39 @@ Back up your disks first.
    winluks close E:
    ```
 
-To uninstall, run `uninstall-winluks.bat`, `uninstall-winext4.bat` and `uninstall-winbtrfs.bat` in
+## Formatting
+
+The installers put the format tools into `C:\opt\bin` and `C:\Windows\System32`. Run them from an
+elevated prompt. `winluks list` shows the names of the disks and partitions. **Everything on the
+partition gets lost.** `winluks` and `mkext4` ask before they start unless you add `--yes`. `mkbtrfs`
+doesn't ask.
+
+A LUKS container with a file system in it takes one command:
+
+```
+winluks format disk1p1 --fs ext4 --label Backup
+```
+
+`--fs` can be `ext4`, `btrfs`, `ntfs`, `exfat` or `fat32`. The volume is open afterwards and has a drive
+letter. Without `--fs` you only get the empty container.
+
+Without encryption:
+
+```
+mkext4 disk1p1 --label Backup
+mkbtrfs E: Backup
+```
+
+Linux opens all of these. To make room for a new partition, use Disk Management and don't format the
+partition there. `winluks` and `mkext4` don't touch the Windows volume, disks that still have partitions
+and volumes that are in use. `mkbtrfs` doesn't check this. The READMEs of
+[WinLUKS](https://github.com/pinting/winluks#creating-containers),
+[WinExt4](https://github.com/pinting/winext4#formatting) and
+[WinBtrfsFork](https://github.com/pinting/winbtrfsfork#formatting) list all options.
+
+## Uninstalling
+
+Run `uninstall-winluks.bat`, `uninstall-winext4.bat` and `uninstall-winbtrfs.bat` in
 `C:\opt\bin` and restart. Then turn test signing off with `bcdedit /set testsigning off`.
 
 ## Building and testing

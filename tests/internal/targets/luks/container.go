@@ -87,6 +87,33 @@ func Create(name, path string, pass []byte, f Format, payload int64, plain strin
 	return c, nil
 }
 
+// Read returns the container in an image that wasn't created by us. It has to have the parameters of
+// Default.
+func Read(name, path string, pass []byte) (*Container, error) {
+	info, err := os.Stat(path)
+
+	if err != nil {
+		return nil, err
+	}
+
+	c := &Container{
+		Name:        name,
+		Path:        path,
+		Passphrase:  pass,
+		Format:      Default(),
+		PayloadSize: info.Size() - DataOffset,
+		DataOffset:  DataOffset,
+	}
+
+	if err := c.readHeader(); err != nil {
+		return nil, err
+	}
+
+	c.VolumeKey, err = DumpVolumeKey(path, pass, "")
+
+	return c, err
+}
+
 func (c *Container) format(keyFile string) error {
 	if err := image.CreateSparse(c.Path, c.TotalSize()); err != nil {
 		return err

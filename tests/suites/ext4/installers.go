@@ -35,7 +35,7 @@ const (
 const machineStateScript = `
 foreach ($s in 'winluks','winext4') { $v = Get-Service $s -ErrorAction SilentlyContinue; "service $s " + $(if ($v) { 'yes' } else { 'no' }) }
 foreach ($f in 'winluks','winext4') { "driver $f " + $(if (Test-Path "$env:SystemRoot\System32\drivers\$f.sys") { (Get-FileHash "$env:SystemRoot\System32\drivers\$f.sys").Hash.ToLower() } else { 'no' }) }
-foreach ($f in 'winluks.sys','winluks.exe','winlukstray.exe','uninstall-winluks.bat','winext4.sys','winext4.inf','uninstall-winext4.bat') { "file $f " + (Test-Path "C:\opt\bin\$f") }
+foreach ($f in 'winluks.sys','winluks.exe','winlukstray.exe','uninstall-winluks.bat','winext4.sys','winext4.inf','mkext4.exe','uninstall-winext4.bat') { "file $f " + (Test-Path "C:\opt\bin\$f") }
 'path ' + (([Environment]::GetEnvironmentVariable('Path', 'Machine') -split ';' | Where-Object { $_.TrimEnd('\') -ieq 'C:\opt\bin' }) | Measure-Object).Count
 $t = Get-ScheduledTask WinLuksTray -ErrorAction SilentlyContinue; "task " + [bool]$t
 if ($t -and ($t.Settings.DisallowStartIfOnBatteries -or $t.Settings.StopIfGoingOnBatteries -or $t.Settings.ExecutionTimeLimit -ne 'PT0S')) { 'the task ends on battery, or after some time' }
@@ -82,7 +82,7 @@ exit 0`, time.Minute)
 
 	for driver, files := range map[string][]string{
 		"luks": {"winluks.sys", "winluks.exe", "winlukstray.exe", "install.bat", "uninstall.bat"},
-		"ext4": {"winext4.sys", "winext4.inf", "install.bat", "uninstall.bat"},
+		"ext4": {"winext4.sys", "winext4.inf", "mkext4.exe", "install.bat", "uninstall.bat"},
 	} {
 		var paths []string
 
@@ -114,7 +114,7 @@ func (t *installers) checkMachine(when string, installed bool) {
 
 	for _, name := range []string{
 		"winluks.sys", "winluks.exe", "winlukstray.exe", "uninstall-winluks.bat",
-		"winext4.sys", "winext4.inf", "uninstall-winext4.bat",
+		"winext4.sys", "winext4.inf", "mkext4.exe", "uninstall-winext4.bat",
 	} {
 		want = append(want, "file "+name+" "+there)
 	}

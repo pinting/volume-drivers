@@ -3,7 +3,7 @@
 # Copyright (C) 2026 Dénes Tornyi
 
 # Runs the unit tests on the host. These test the encryption code using known answers and test vectors,
-# libluks using headers created by cryptsetup, the check for foreign signatures, and WinBtrfsFork's checks of
+# libluks using headers created by cryptsetup and the other way round, the check for foreign signatures, and WinBtrfsFork's checks of
 # metadata using real filesystems.
 #
 # This needs gcc, go, cryptsetup, mkfs.{ntfs,exfat,vfat,ext4,btrfs}, sgdisk and sfdisk. The vectors and images
@@ -19,7 +19,7 @@ btrfs="$(cd "$here/../../btrfs/src" && pwd)"
 includes=(-I"$here" -I"$luks/common" -I"$luks/lib" -I"$luks/lib/argon2")
 crypto=("$luks/common/luks_crypto.c" "$luks/common/sha256.c")
 argon2=("$luks/lib/argon2/"{argon2,core,encoding,opt,thread}.c "$luks/lib/argon2/blake2/blake2b.c")
-libluks=("$luks/lib/"luks_{af,hash,header,json,util}.c "${crypto[@]}" "${argon2[@]}")
+libluks=("$luks/lib/"luks_{af,create,hash,header,json,util}.c "${crypto[@]}" "${argon2[@]}")
 
 # compile NAME SOURCE...: uses the compiler flags in $flags.
 compile() {
@@ -56,6 +56,35 @@ test_luks() {
     "$bin/selftest"
     "$bin/luks_user_test"
     "$bin/luks_images_test" "$work/images/manifest.txt"
+}
+
+# Creates containers over old data, and has cryptsetup open them.
+test_luks_create() {
+    local img="$work/new.img" sector kdf
+
+    echo "== creating LUKS containers =="
+
+    compile luks_create_test "$here/luks_create_test.c" "${libluks[@]}"
+
+    for sector in 512 4096; do
+        for kdf in pbkdf2 argon2id; do
+            head -c 32M /dev/zero | tr '\0' '\377' > "$img"
+            "$bin/luks_create_test" "$img" "$sector" "$kdf"
+            printf 'Straße 7' | cryptsetup open --test-passphrase --key-file - "$img"
+            cryptsetup luksDump "$img" > "$work/dump.txt"
+
+            for line in 'Label:.*Backup' "sector: $sector " 'cipher: aes-xts-plain64' 'Priority:.*normal' "PBKDF: .*$kdf"; do
+                grep -q "$line" "$work/dump.txt" || { echo "no \"$line\" in:"; cat "$work/dump.txt"; return 1; }
+            done
+
+            # it can also be changed, such as by adding a passphrase
+            printf 'Straße 7' > "$work/pass"
+            printf second | cryptsetup luksAddKey -q --pbkdf pbkdf2 --pbkdf-force-iterations 1000 --key-file "$work/pass" "$img" -
+            printf second | cryptsetup open --test-passphrase --key-file - "$img"
+        done
+    done
+
+    rm -f "$img" "$work/pass"
 }
 
 make_foreign_images() {
@@ -171,6 +200,7 @@ test_luks "-O3"
 
 flags=(-O2 -g -fsanitize=address,undefined -fno-omit-frame-pointer)
 test_luks "with the sanitizers"
+test_luks_create
 test_foreign_signatures
 test_btrfs
 
