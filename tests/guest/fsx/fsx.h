@@ -30,7 +30,7 @@ void enable_privilege(const wchar_t* name);
 
 // The commands, which are described in main.c. argv[0] is the first argument of the command.
 int run_fsx(int argc, wchar_t** argv);
-int run_fsx_flushed(int argc, wchar_t** argv);
+int run_fsx_ntfs(int argc, wchar_t** argv);
 int run_fsx_cuts(int argc, wchar_t** argv);
 int run_journal(int argc, wchar_t** argv);
 int run_through(int argc, wchar_t** argv);

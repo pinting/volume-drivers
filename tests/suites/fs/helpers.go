@@ -94,11 +94,11 @@ func RunFsx(c *harness.Ctx, path string, seed uint64, ops, size int) string {
 	return model
 }
 
-// getFsxCommand returns the command for running fsx on the test's filesystem. On NTFS, unlike on
-// our own, fsx has to flush its mapped writes (tests/guest/fsx/random.c).
+// getFsxCommand returns the command for running fsx on the test's filesystem. NTFS has
+// bugs of its own that fsx has to avoid (tests/guest/fsx/random.c).
 func getFsxCommand(c *harness.Ctx) string {
 	if c.FS.Name() == "ntfs" {
-		return c.Tool("fsx.exe") + " fsx-flushed"
+		return c.Tool("fsx.exe") + " fsx-ntfs"
 	}
 
 	return c.Tool("fsx.exe") + " " + cmp.Or(os.Getenv("FSX_CMD"), "fsx")

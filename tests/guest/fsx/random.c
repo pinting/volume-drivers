@@ -133,7 +133,7 @@ static struct {
     bool compressible; // whether the next write uses compressible data
     bool no_zeroing; // the filesystem doesn't support FSCTL_SET_ZERO_DATA
     bool cuts; // mostly do cached writes, change the size, and read the whole file
-    bool flushes_views; // flush after every write through a mapping, rather than just some of them
+    bool on_ntfs; // leave out what NTFS itself gets wrong, see run_fsx_ntfs
 } x;
 
 // The range of an operation, for the history.
@@ -187,7 +187,7 @@ static void mapped_op(span at, bool write) {
         new_data(at);
         memcpy(v + at.off, x.buf, (size_t)at.len);
 
-        if ((rng_next(&x.rng) & 1) || x.flushes_views)
+        if ((rng_next(&x.rng) & 1) || x.on_ntfs)
             FlushViewOfFile(v, 0);
     } else
         check(x.model, v + at.off, at.off, (size_t)at.len, "mapped read");
@@ -227,6 +227,16 @@ static void zero_op(span at) {
 
     if (x.no_zeroing)
         write_at(hb, at.off, x.model + at.off, (size_t)at.len, "zero write");
+}
+
+// Leaves out pages that the range only has a part of, other than the file's last one.
+static span whole_pages(span at) {
+    uint64_t start = (at.off + ALIGN - 1) / ALIGN * ALIGN, end = at.off + at.len;
+
+    if (end < x.size)
+        end = end / ALIGN * ALIGN;
+
+    return start < end ? (span){ start, end - start } : (span){ at.off, 0 };
 }
 
 // Chooses a range within the file of up to max bytes.
@@ -300,6 +310,9 @@ static span do_op(op_kind op, const wchar_t* path) {
             break;
         case ZERO:
             at = inside(x.size);
+
+            if (x.on_ntfs)
+                at = whole_pages(at);
 
             zero_op(at);
 
@@ -402,12 +415,16 @@ int run_fsx(int argc, wchar_t** argv) {
     return 0;
 }
 
-// This is for NTFS. If a program writes through a mapping beyond the last byte that has been
-// written in another way (the "valid data length") and doesn't flush it, NTFS loses the data. This
-// made 18 out of 33 seeds fail for files of 12 KiB, on a Windows without our drivers, but none with
-// this option.
-int run_fsx_flushed(int argc, wchar_t** argv) {
-    x.flushes_views = true;
+// This is for NTFS, which loses data in two cases, also on a Windows without our drivers:
+//
+// - A program writes through a mapping beyond the last byte that has been written in another way
+//   (the "valid data length") and doesn't flush it. This made 18 out of 33 seeds fail for files of
+//   12 KiB. So we flush after each of these writes.
+// - Data is written past the cache, and then FSCTL_SET_ZERO_DATA zeroes a part of the same page.
+//   NTFS can still have the page in the cache with its old contents, and the rest of it is then
+//   changed back to these. So we only zero whole pages.
+int run_fsx_ntfs(int argc, wchar_t** argv) {
+    x.on_ntfs = true;
 
     return run_fsx(argc, argv);
 }
