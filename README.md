@@ -8,7 +8,7 @@
 > **Under development!**
 
 > [!NOTE]
-> **Status:** So far the drivers have been tested for **over 250 hours**, but they are **still not ready for daily use!**
+> **Status:** So far the drivers have been tested for **over 255 hours**, but they are **still not ready for daily use!**
 >
 > I have been using a WinLUKS + WinExt4 build from `36b25ec` since 2026-12-22 on my physical machine to share my Steam library between Linux and Windows, no data loss so far. Although the drivers are steadily progressing towards stability, since `fe40f04` they have become unstable again due to feature requests (especially WinBtrfsFork)!
 
@@ -21,7 +21,7 @@
 
 ![Samsung SSD 970 EVO 1TB WinLUKS and WinExt4](screenshot2.png)
 
-**NTFS vs. LUKS + ext4 Samsung SSD 870 EVO 1TB SATA3**
+**NTFS vs. LUKS + ext4 on Samsung SSD 870 EVO 1TB SATA3**
 
 ![Samsung SSD 870 EVO 1TB WinLUKS and WinExt4](screenshot1.png)
 
@@ -35,13 +35,11 @@ None of this would be possible without the people credited in each part.
 > [cryptsetup](https://gitlab.com/cryptsetup/cryptsetup). Jana Saout and the developers of
 > Linux' dm-crypt.
 
-* Creates a volume device for each open container. Windows only loads the driver when a container
-  is opened. It isn't a filter driver and has no part in booting.
+* Creates a volume device for each open container. It isn't a filter driver and only gets loaded when a
+  container is opened.
 * Encrypts with AES-NI on several CPUs at once.
-* Keeps the round keys where they can be wiped. Closing a container wipes every copy of the key
-  the driver can reach.
-* Its volumes are outside the PnP volume stack: Windows' volume filters (`volsnap`, `fvevol`) don't
-  see their I/O. Flushes and write-through writes still reach the disk.
+* Its volumes are outside the PnP volume stack. Windows' volume filters (`volsnap`, `fvevol`) don't see
+  their I/O.
 
 ### WinExt4
 
@@ -51,14 +49,11 @@ None of this would be possible without the people credited in each part.
 > Card, Stephen Tweedie, Theodore Ts'o, Andreas Dilger and the other developers of ext2, ext3 and
 > ext4 in Linux.
 
-* Works directly with Windows' mount manager, PnP and cache manager. It needs no service or helper
-  program and ext4 partitions get a drive letter by themselves.
-* Sends unbuffered I/O straight to the disk.
-* Caches inodes, directory blocks and name lookups.
-* Keeps Windows' attributes, access rights, named streams, object IDs and reparse points such as
-  junctions in extended attributes, most of them where Samba keeps them.
-* Journals metadata (jbd2) and replays the journal at mount. Freed space is TRIMmed once the
-  journal can't bring it back.
+* Works directly with Windows' mount manager, PnP and cache manager. ext4 partitions get a drive letter
+  without a service or helper program.
+* Keeps what ext4 doesn't have, such as Windows' access rights and named streams, in extended
+  attributes.
+* Caches inodes, directory blocks and name lookups. Unbuffered I/O goes straight to the disk.
 
 ### WinBtrfsFork
 
@@ -68,11 +63,10 @@ None of this would be possible without the people credited in each part.
 > Mason, who created Btrfs. The developers of Btrfs in Linux.
 
 * Forked from WinBtrfs 1.10. The write path, flushes, disk removal, RAID with failing disks,
-  send and receive, scrub and some file semantics have been reworked.
-* Supports RAID0, 1, 10, 5 and 6, subvolumes, snapshots, send and receive, reflink copies,
-  compression, scrub, balance, ACLs and alternate data streams.
-* Comes with a `btrfs` command that is used like the one on Linux.
-* Contains no code from Linux or other GPL sources and stays under the LGPL v3.
+  send and receive, scrub and some file semantics
+  [have been reworked](https://github.com/pinting/winbtrfsfork#what-has-changed).
+* Adds a `btrfs` command like the one on Linux.
+* Contains no code from Linux or other GPL sources.
 
 ### Tests
 
@@ -88,50 +82,23 @@ These are the most important ones. The READMEs of [WinLUKS](https://github.com/p
 [WinExt4](https://github.com/pinting/winext4#limitations) and
 [WinBtrfsFork](https://github.com/pinting/winbtrfsfork#limitations) list the rest.
 
-All drivers:
-
-* They are test-signed. Secure Boot has to be off and test signing on (`install.bat` turns it on).
-* USB and other removable disks are left alone unless you allow them with `--allow-removable`. If such
-  a disk is pulled out, what isn't written yet is lost.
-* Hibernation and Fast Startup have to be off (`powercfg /h off`). While hibernation is on, WinLUKS
-  opens nothing. WinExt4 and WinBtrfsFork mount read-only because Linux could change a volume while
-  Windows is off. Volumes that are already open are closed before Windows sleeps, hibernates or shuts
-  down.
-* Replacing WinExt4 or WinBtrfsFork takes a restart. WinLUKS can't be replaced while containers are
-  open.
-
-WinLUKS:
-
-* Close containers on USB disks before unplugging the disk.
-* Disk Management shows a whole-disk container as uninitialized. Initializing it destroys the LUKS
-  header.
-* The key is in kernel memory while a container is open. A crash dump can contain it.
-* It only supports AES. Change passphrases and key slots with cryptsetup.
-* Detached headers have to be backups of the container's own header.
-* Its volumes can't hold shadow copies, paging files, hibernation files or crash dumps.
-
-WinExt4:
-
-* Windows and Linux don't see each other's access rights. Files without rights set in Windows are open
-  to every user of the PC.
-* A file's streams, access rights and other attributes share about 4 KB unless the volume has `ea_inode`.
-* A volume with pending fast commits mounts read-only until Linux or `e2fsck` has seen it.
-* Encrypted files (fscrypt) can't be read.
-
-WinBtrfsFork:
-
-* If Linux crashed and left a log tree with renames or deletions on the volume, it mounts read-only
-  until Linux has mounted it once.
-* If a commit fails, the volume is read-only until it is mounted again.
-* Defragmentation isn't implemented. Quotas aren't kept up to date.
-* RAID on removable disks also needs partitions of a Linux type.
+* The drivers are test-signed. Windows only loads them with Secure Boot off and test signing on.
+* Hibernation and Fast Startup have to be off because Linux could change a volume while Windows is off.
+  Otherwise WinLUKS opens nothing and the other two mount read-only.
+* USB and other removable disks are left alone unless you allow them. Pulling out a disk loses what isn't
+  written yet. Close containers before unplugging their disk.
+* Disk Management shows a whole-disk LUKS container as uninitialized. Initializing it destroys the
+  container's header.
+* After a crash of Linux an ext4 or Btrfs volume can be read-only until Linux has mounted it once.
+* Files on ext4 are open to every user of the PC unless access rights were set in Windows.
+* WinLUKS only supports AES.
 
 ## Installing
 
 Back up your disks first.
 
 1. [Build the drivers](#building-and-testing) on Linux and copy `dist` to the Windows machine.
-2. Turn off Secure Boot in the firmware settings. Turn off hibernation and suspend BitLocker from an
+2. Turn off Secure Boot in the firmware settings. Then turn off hibernation and suspend BitLocker from an
    elevated prompt:
 
    ```
@@ -160,8 +127,6 @@ Back up your disks first.
    If Defender quarantines the files, exclude them:
    `Add-MpPreference -ExclusionPath C:\opt,C:\Windows\System32\drivers`
 
-   The installers let only administrators change `C:\opt\bin` and stop if they find a file there
-   that an administrator didn't put there.
 4. Open the container from the tray icon or an elevated prompt. Leave out `--readonly` once you
    trust the drivers.
 
@@ -173,10 +138,8 @@ Back up your disks first.
 
 ## Formatting
 
-The installers put the format tools into `C:\opt\bin` and `C:\Windows\System32`. Run them from an
-elevated prompt. `winluks list` shows the names of the disks and partitions. **Everything on the
-partition gets lost.** All three show what is on it and only start after you type `YES`. Scripts can
-skip the question with `--yes` (`/yes` for `mkbtrfs`).
+**Everything on the partition gets lost.** All three tools show what is on it and only start after you
+type `YES`. Run them from an elevated prompt. `winluks list` shows the names of the disks and partitions.
 
 A LUKS container with a file system in it takes one command:
 
@@ -184,8 +147,8 @@ A LUKS container with a file system in it takes one command:
 winluks format disk1p1 --fs ext4 --label Backup
 ```
 
-`--fs` can be `ext4`, `btrfs`, `ntfs`, `exfat` or `fat32`. The volume is open afterwards and has a drive
-letter. Without `--fs` you only get the empty container.
+`--fs` can be `ext4`, `btrfs`, `ntfs`, `exfat` or `fat32`. The volume is open afterwards. Without `--fs`
+you only get the empty container.
 
 Without encryption:
 
@@ -194,9 +157,9 @@ mkext4 disk1p1 --label Backup
 mkbtrfs E: Backup
 ```
 
-Linux opens all of these. To make room for a new partition, use Disk Management and don't format the
-partition there. `winluks` and `mkext4` don't touch the Windows volume, disks that still have partitions
-and volumes that are in use. `mkbtrfs` only warns you if files on the volume are open. The READMEs of
+Create new partitions in Disk Management without formatting them. `winluks` and `mkext4` refuse the
+Windows volume, disks that still have partitions and volumes that are in use. `mkbtrfs` only warns you if
+files on the volume are open. The READMEs of
 [WinLUKS](https://github.com/pinting/winluks#creating-containers),
 [WinExt4](https://github.com/pinting/winext4#formatting) and
 [WinBtrfsFork](https://github.com/pinting/winbtrfsfork#formatting) list all options.
@@ -232,10 +195,12 @@ The tests never change it. Each test starts in a few seconds in a new Windows wi
 installed. What that writes stays in RAM until it is thrown away (`.env` says where). If Windows
 crashes, the test's result has the debugger's analysis of the dump.
 
-The VM takes 4 GiB of RAM (6 GiB for one test) and 6 CPUs (`WLTEST_CPUS` in `.env`). QEMU's USB disks
-lose requests, each costs 21 seconds: build it with `tests/thirdparty/qemu-usb-storage.patch` and name
-it in `.env` (`WLTEST_QEMU`). `build/wlvm` runs commands in the VM, see `build/wlvm --help`. VNC listens on 127.0.0.1 (port 5900). The administrator
-is `admin` with the password `KvmTest123!`.
+The VM takes 4 GiB of RAM (6 GiB for one test) and 6 CPUs (`WLTEST_CPUS` in `.env`). `build/wlvm` runs
+commands in it, see `build/wlvm --help`. VNC listens on 127.0.0.1 (port 5900). The administrator is `admin`
+with the password `KvmTest123!`.
+
+QEMU's USB disks lose requests and each one costs 21 seconds. A QEMU built with
+`tests/thirdparty/qemu-usb-storage.patch` doesn't have this problem. Name it in `.env` (`WLTEST_QEMU`).
 
 ## Licence
 
