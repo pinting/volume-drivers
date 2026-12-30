@@ -175,7 +175,7 @@ try { [IO.File]::WriteAllText("${r}dir0\f00.bin", 'changed') } catch { }
 try { [IO.File]::AppendAllText("${r}c\c.txt", 'more') } catch { }
 Rename-Item "${r}dir2" dir2b -ErrorAction SilentlyContinue
 Remove-Item "${r}dir3" -Recurse -Force -ErrorAction SilentlyContinue
-& C:\opt\bin\btrfs.exe subvolume delete "${r}snap" 2>&1 | Out-Null
+& C:\opt\volume-drivers\winbtrfs\bin\btrfs.exe subvolume delete "${r}snap" 2>&1 | Out-Null
 try { {{flush}} } catch { }`
 
 // checkSpoiledBlocks corrupts up to three blocks from any trees, or the superblock, and then uses

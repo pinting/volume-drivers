@@ -30,7 +30,7 @@ func init() {
 }
 
 // The installed one, as mkext4.exe is next to it.
-const winluks = `C:\opt\bin\winluks.exe`
+const winluks = `C:\opt\volume-drivers\winluks\bin\winluks.exe`
 
 const formatPassphrase = "Zwölf Boxkämpfer 12"
 
@@ -134,7 +134,7 @@ $drive.Name.Substring(0, 1)`, map[string]string{"disk": fmt.Sprint(number), "par
 	for target, reason := range map[string]string{device: "in use", letter + ":": "belongs to another driver"} {
 		mustRefuseFormat(c, "x", target+" --yes", 4, reason)
 
-		rc, out := c.Run(`cmd /c "C:\opt\bin\mkext4.exe `+target+` --yes <nul 2>&1"`, time.Minute)
+		rc, out := c.Run(`cmd /c "C:\opt\volume-drivers\winext4\bin\mkext4.exe `+target+` --yes <nul 2>&1"`, time.Minute)
 
 		c.Expect(rc == 2 && strings.Contains(out, "in use"), "Btrfs on a %s: mkext4 %s: exit code %d:\n%s", what, target, rc, out)
 	}

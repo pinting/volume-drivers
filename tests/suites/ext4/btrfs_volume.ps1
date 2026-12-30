@@ -54,7 +54,7 @@ function Wait-BtrfsVolume {
     throw 'no Btrfs volume'
 }
 
-if ((Get-Command btrfs.exe).Source -ne 'C:\opt\bin\btrfs.exe') { throw 'btrfs is not in the PATH' }
+if ((Get-Command btrfs.exe).Source -ne 'C:\opt\volume-drivers\winbtrfs\bin\btrfs.exe') { throw 'btrfs is not in the PATH' }
 
 Initialize-Disk {{disk}} -PartitionStyle GPT
 

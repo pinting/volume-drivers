@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Dénes Tornyi
 
 # E19 and E20: as a standard user, tries to add, change, delete and rename what's in a directory, to rename
-# the directory's parent, and to read a program in it. Prints a line for each result that's different from
+# the directories above it, and to read a program in it. Prints a line for each result that's different from
 # what it should be for a directory belonging to administrators.
 $ErrorActionPreference = 'Stop'
 
@@ -54,7 +54,6 @@ public static class Native {
 '@
 
 $folder = '{{dir}}'
-$parent = Split-Path $folder
 $program = Join-Path $folder '{{exe}}'
 $planted = Join-Path $folder 'planted.dll'
 $lines = [Collections.Generic.List[string]]::new()
@@ -76,8 +75,10 @@ function Test-Folder {
     Test-Denied "create a file in $folder" { [IO.File]::Create($planted).Close() }
     Test-Denied "write $program" { [IO.File]::Open($program, 'Open', 'Write', 'ReadWrite, Delete').Close() }
     Test-Denied "delete $program" { [IO.File]::Delete($program) }
-    Test-Denied "rename $folder" { [Native]::OpenToRename($folder) }
-    Test-Denied "rename $parent" { [Native]::OpenToRename($parent) }
+
+    for ($dir = $folder; Split-Path $dir; $dir = Split-Path $dir) {
+        Test-Denied "rename $dir" { [Native]::OpenToRename($dir) }
+    }
 
     try {
         [void][IO.File]::ReadAllBytes($program)

@@ -8,7 +8,7 @@
 > **Under development!**
 
 > [!NOTE]
-> **Status:** So far the drivers have been tested for **over 255 hours**, they are stableish, but they are **still not recommended for daily use!**
+> **Status:** So far the drivers have been tested for **over 265 hours**, they are stableish, but they are **still not recommended for daily use!**
 
 * [WinLUKS](https://github.com/pinting/winluks) (`luks`) opens LUKS1 and LUKS2 containers as Windows volumes.
 * [WinExt4](https://github.com/pinting/winext4) (`ext4`) reads and writes ext2, ext3 and ext4. A complete rewrite based on [Ext4Fsd](https://github.com/bobranten/Ext4Fsd).
@@ -122,8 +122,24 @@ Back up your disks first.
 
    To change an answer later, run it again with the flag and restart.
 
+   Everything goes to `C:\opt\volume-drivers`. The three `bin` folders are added to the system `PATH`:
+
+   ```
+   C:\opt\volume-drivers\
+     uninstall.bat          removes all of them
+     winluks\
+       bin\                 winluks.exe, winlukstray.exe
+       uninstall.bat        removes only this one
+     winext4\
+       bin\                 mkext4.exe
+       uninstall.bat
+     winbtrfs\
+       bin\                 btrfs.exe, mkbtrfs.exe
+       uninstall.bat
+   ```
+
    If Defender quarantines the files, exclude them:
-   `Add-MpPreference -ExclusionPath C:\opt,C:\Windows\System32\drivers`
+   `Add-MpPreference -ExclusionPath C:\opt\volume-drivers,C:\Windows\System32\drivers`
 
 4. Open the container from the tray icon or an elevated prompt. Leave out `--readonly` once you
    trust the drivers.
@@ -164,7 +180,8 @@ disks that still have partitions and volumes that are in use. The READMEs of
 
 ## Uninstalling
 
-Run `uninstall.bat` and restart.
+Run `C:\opt\volume-drivers\uninstall.bat` and restart. To remove only one driver, run the `uninstall.bat`
+in its folder.
 
 ## Building and testing
 

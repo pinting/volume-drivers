@@ -62,7 +62,7 @@ func testHabits(c *harness.Ctx) {
 	checkHabits(c, v.Path("habits_folder"), "mkdir '%s' | Out-Null")
 
 	if c.FS.Name() == "btrfs" { // file IDs are only unique within a subvolume
-		checkHabits(c, v.Path("habits_subvolume"), `C:\opt\bin\btrfs.exe subvolume create '%s' | Out-Null`)
+		checkHabits(c, v.Path("habits_subvolume"), `C:\opt\volume-drivers\winbtrfs\bin\btrfs.exe subvolume create '%s' | Out-Null`)
 	}
 
 	checkSettled(c, v)

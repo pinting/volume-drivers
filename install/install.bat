@@ -2,8 +2,8 @@
 rem SPDX-License-Identifier: LGPL-2.1-or-later
 rem Copyright (C) 2026 Denes Tornyi
 rem
-rem Runs the install.bat of each driver in the directories next to this script, and puts
-rem uninstall-volume-drivers.bat into C:\opt\bin.
+rem Runs the install.bat of each driver in the directories next to this script. They install to
+rem C:\opt\volume-drivers, where this puts the common uninstall.bat.
 setlocal EnableExtensions DisableDelayedExpansion
 
 set "SELF_BAT=%~f0"
@@ -125,9 +125,12 @@ for %%D in (%DRIVERS%) do (
     call :install_%%D
     if errorlevel 1 call set "FAILED=%%FAILED%% %%D"
 )
-rem the installers of the drivers have made this folder, and let only administrators change it
-if exist "%SystemDrive%\opt\bin\uninstall-win*.bat" (
-    copy /Y "%SRC_DIR%uninstall.bat" "%SystemDrive%\opt\bin\uninstall-volume-drivers.bat" >nul || set "FAILED=%FAILED% uninstall-volume-drivers.bat"
+rem The installers of the drivers have made this folder, and let only administrators change it.
+set "ROOT_DIR=%SystemDrive%\opt\volume-drivers"
+set "INSTALLED="
+for %%D in (winluks winext4 winbtrfs) do if exist "%ROOT_DIR%\%%D\uninstall.bat" set "INSTALLED=1"
+if defined INSTALLED if /I not "%SRC_DIR%"=="%ROOT_DIR%\" (
+    copy /Y "%SRC_DIR%uninstall.bat" "%ROOT_DIR%\uninstall.bat" >nul || set "FAILED=%FAILED% uninstall.bat"
 )
 echo.
 if defined FAILED (
@@ -135,7 +138,7 @@ if defined FAILED (
     exit /b 1
 )
 echo Done. Restart Windows to start the drivers.
-echo To remove them again, run uninstall.bat.
+echo To remove them again, run %ROOT_DIR%\uninstall.bat.
 exit /b 0
 
 :install_luks

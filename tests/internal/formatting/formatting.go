@@ -35,11 +35,11 @@ type Tool struct {
 
 var (
 	// Mkext4 creates ext4.
-	Mkext4 = Tool{Name: "mkext4", program: `C:\opt\bin\mkext4.exe`, fs: "ext4"}
+	Mkext4 = Tool{Name: "mkext4", program: `C:\opt\volume-drivers\winext4\bin\mkext4.exe`, fs: "ext4"}
 	// Mkbtrfs creates Btrfs.
 	Mkbtrfs = Tool{Name: "mkbtrfs", program: "mkbtrfs.exe", fs: "btrfs"}
 	// Winluks creates a LUKS container.
-	Winluks = Tool{Name: "winluks format", program: `C:\opt\bin\winluks.exe`, command: "format "}
+	Winluks = Tool{Name: "winluks format", program: `C:\opt\volume-drivers\winluks\bin\winluks.exe`, command: "format "}
 )
 
 // run formats a device without asking.

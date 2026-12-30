@@ -83,15 +83,15 @@ func testCraftedMetadata(c *harness.Ctx) {
 // symlink.
 const everyKindScript = `
 $r = '{{l}}:\'
-& C:\opt\bin\btrfs.exe subvolume create "${r}sub" | Out-Null
+& C:\opt\volume-drivers\winbtrfs\bin\btrfs.exe subvolume create "${r}sub" | Out-Null
 [IO.File]::WriteAllText("${r}sub\in.txt", 'x' * 9000)
-& C:\opt\bin\btrfs.exe subvolume snapshot $r "${r}snap" | Out-Null
+& C:\opt\volume-drivers\winbtrfs\bin\btrfs.exe subvolume snapshot $r "${r}snap" | Out-Null
 Set-Content "${r}f.txt:stream" ('s' * 5000)
 New-Item -ItemType HardLink "${r}hard" -Target "${r}f.txt" | Out-Null
 cmd /c mklink "${r}soft" f.txt | Out-Null
 icacls $r /grant '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
 New-Item -ItemType Directory "${r}c" | Out-Null
-& C:\opt\bin\btrfs.exe property set "${r}c" compression zstd | Out-Null
+& C:\opt\volume-drivers\winbtrfs\bin\btrfs.exe property set "${r}c" compression zstd | Out-Null
 [IO.File]::WriteAllText("${r}c\c.txt", 'compress me ' * 30000)
 fsutil file createnew "${r}prealloc" 3000000 | Out-Null
 {{flush}}`

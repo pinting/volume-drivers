@@ -31,7 +31,7 @@ func init() {
 }
 
 // This is where the installer puts it.
-const mkext4 = `C:\opt\bin\mkext4.exe`
+const mkext4 = `C:\opt\volume-drivers\winext4\bin\mkext4.exe`
 
 // formatTarget is a disk full of old data, with something on it to be formatted.
 type formatTarget struct {

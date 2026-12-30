@@ -22,7 +22,7 @@ func init() {
 
 const setCompressionScript = `
 New-Item -ItemType Directory '{{l}}:\fsx' | Out-Null
-& C:\opt\bin\btrfs.exe property set '{{l}}:\fsx' compression zstd
+& C:\opt\volume-drivers\winbtrfs\bin\btrfs.exe property set '{{l}}:\fsx' compression zstd
 if ($LASTEXITCODE) { throw 'setting the property failed' }`
 
 // testCompression fragments the free space into pieces of 128 KiB, without any room for another

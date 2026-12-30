@@ -39,7 +39,7 @@ func testDeep(c *harness.Ctx) {
 
 	btrfs := func(arguments string) {
 		start := time.Now()
-		c.MustRunPS(fmt.Sprintf(`C:\opt\bin\btrfs.exe %s 2>&1 | Out-String
+		c.MustRunPS(fmt.Sprintf(`C:\opt\volume-drivers\winbtrfs\bin\btrfs.exe %s 2>&1 | Out-String
 if ($LASTEXITCODE) { throw "btrfs: $LASTEXITCODE" }`, arguments), 20*time.Minute)
 		c.Logf("F47: btrfs %s: %.1f s", strings.Join(strings.Fields(arguments)[:2], " "), time.Since(start).Seconds())
 	}

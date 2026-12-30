@@ -29,16 +29,17 @@ func init() {
 
 const (
 	btrfsInstall   = `C:\inst\btrfs\install.bat`
-	btrfsUninstall = `C:\opt\bin\uninstall-winbtrfs.bat`
+	btrfsUninstall = `C:\opt\volume-drivers\winbtrfs\uninstall.bat`
 )
 
 // btrfsStateScript prints everything that the installer leaves behind, with one line per item.
 const btrfsStateScript = `
 'service ' + [bool](Get-Service btrfs -ErrorAction SilentlyContinue)
-foreach ($f in 'drivers\btrfs.sys','shellbtrfs.dll','ubtrfs.dll','mkbtrfs.exe') { "file $f " + (Test-Path "$env:SystemRoot\System32\$f") }
-'command ' + (Test-Path C:\opt\bin\btrfs.exe)
-'uninstaller ' + (Test-Path C:\opt\bin\uninstall-winbtrfs.bat)
-'path ' + (([Environment]::GetEnvironmentVariable('Path', 'Machine') -split ';') -contains 'C:\opt\bin')
+foreach ($f in 'drivers\btrfs.sys','shellbtrfs.dll','ubtrfs.dll') { "file $f " + (Test-Path "$env:SystemRoot\System32\$f") }
+'mkbtrfs in System32 ' + (Test-Path "$env:SystemRoot\System32\mkbtrfs.exe")
+$dir = 'C:\opt\volume-drivers\winbtrfs'
+'files ' + $(if (Test-Path $dir) { (Get-ChildItem -Recurse -File -Force $dir | ForEach-Object { $_.FullName.Substring($dir.Length + 1) } | Sort-Object) -join ' ' } else { 'no' })
+'path ' + (([Environment]::GetEnvironmentVariable('Path', 'Machine') -split ';') -contains "$dir\bin")
 'package ' + [bool](Select-String -Quiet -SimpleMatch -Path "$env:SystemRoot\INF\oem*.inf" 'ROOT\btrfs')
 foreach ($s in 'Root','TrustedPublisher') { "$s " + [bool](Get-ChildItem "Cert:\LocalMachine\$s" | Where-Object Subject -like 'CN=WinBtrfs on *') }
 'key ' + [bool](Get-ChildItem Cert:\LocalMachine\My | Where-Object Subject -like 'CN=WinBtrfs on *')
@@ -75,16 +76,17 @@ func testBtrfsInstaller(c *harness.Ctx) {
 func checkBtrfsMachine(c *harness.Ctx, when string, installed bool) {
 	is := map[bool]string{true: " True", false: " False"}[installed]
 
-	var want []string
+	files := "no"
 
-	for _, item := range []string{
-		"service", `file drivers\btrfs.sys`, "file shellbtrfs.dll", "file ubtrfs.dll", "file mkbtrfs.exe",
-		"command", "uninstaller", "path", "package", "Root", "TrustedPublisher",
-	} {
-		want = append(want, item+is)
+	if installed {
+		files = `bin\btrfs.exe bin\mkbtrfs.exe btrfs.cat btrfs.inf btrfs.sys btrfs-vol.inf shellbtrfs.dll ubtrfs.dll uninstall.bat`
 	}
 
-	checkMachine(c, when, btrfsStateScript, append(want, "key False", "shell"+is))
+	checkMachine(c, when, btrfsStateScript, []string{
+		"service" + is, `file drivers\btrfs.sys` + is, "file shellbtrfs.dll" + is, "file ubtrfs.dll" + is,
+		"mkbtrfs in System32 False", "files " + files, "path" + is, "package" + is, "Root" + is,
+		"TrustedPublisher" + is, "key False", "shell" + is,
+	})
 }
 
 func checkBtrfsSettings(c *harness.Ctx, when, want string) {
@@ -103,12 +105,6 @@ func prepareWithoutBtrfs(c *harness.Ctx) {
 		mustRunInstaller(c, btrfsUninstall)
 		c.Must(c.VM.Reboot(), "rebooting")
 	}
-
-	// The PATH entry should be removed along with the last tool. So move away the ones from the
-	// harness and WinExt4 while testing this.
-	c.MustRunPS(`if (Test-Path C:\opt\bin) { Rename-Item C:\opt\bin bin.e20 }
-$p = [Environment]::GetEnvironmentVariable('Path', 'Machine') -split ';' | Where-Object { $_ -and $_.TrimEnd('\') -ne 'C:\opt\bin' }
-[Environment]::SetEnvironmentVariable('Path', ($p -join ';'), 'Machine')`, time.Minute)
 
 	checkBtrfsMachine(c, "before installing", false)
 }
@@ -136,11 +132,7 @@ Set-ItemProperty `+runOnce+` WinBtrfs 'cmd /c rem'`, time.Minute)
 }
 
 func checkBtrfsInUse(c *harness.Ctx) {
-	checkLocked(c, "after installing", createLockUser(c), `C:\opt\bin`, `btrfs.exe`)
-
-	left := strings.TrimSpace(c.MustRunPS(`Test-Path C:\opt\bin\winbtrfs-setup`, time.Minute))
-
-	c.Expect(left == "False", "E20: install.bat left its temporary folder")
+	checkLocked(c, "after installing", createLockUser(c), `C:\opt\volume-drivers\winbtrfs\bin`, `btrfs.exe`)
 	c.Must(c.VM.Reboot(), "rebooting")
 
 	status := strings.TrimSpace(c.MustRunPS(`(Get-Service btrfs).Status`, time.Minute))

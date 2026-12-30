@@ -18,10 +18,10 @@ import (
 var _ fs.Driver = Btrfs{}
 
 // UninstallCommand is the command for uninstalling WinBtrfs.
-const UninstallCommand = `cmd /c "C:\opt\bin\uninstall-winbtrfs.bat <nul 2>&1"`
+const UninstallCommand = `cmd /c "C:\opt\volume-drivers\winbtrfs\uninstall.bat <nul 2>&1"`
 
 // ToolPath is the installed command line tool of WinBtrfs.
-const ToolPath = `C:\opt\bin\btrfs.exe`
+const ToolPath = `C:\opt\volume-drivers\winbtrfs\bin\btrfs.exe`
 
 var installerFiles = []string{
 	"btrfs.inf", "btrfs-vol.inf", "install.bat", "uninstall.bat",

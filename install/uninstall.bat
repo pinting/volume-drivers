@@ -2,8 +2,8 @@
 rem SPDX-License-Identifier: LGPL-2.1-or-later
 rem Copyright (C) 2026 Denes Tornyi
 rem
-rem Runs the uninstaller of each driver that is installed. install.bat puts a copy of this into C:\opt\bin
-rem as uninstall-volume-drivers.bat, for those who delete the folder with the installer.
+rem Runs the uninstall.bat of each driver that is installed. Those that have been removed before are
+rem skipped. install.bat puts a copy of this into C:\opt\volume-drivers.
 setlocal EnableExtensions DisableDelayedExpansion
 
 set "SELF_BAT=%~f0"
@@ -38,39 +38,49 @@ if errorlevel 1 (
         exit /b 1
     )
     echo Requesting Administrator privileges...
+    rem the folder can't be removed while this window is in it
+    cd /d "%SystemRoot%"
     powershell -NoProfile -Command "$q = [char]34; $p = Start-Process -FilePath $env:ComSpec -ArgumentList ('/c ' + $q + $q + $env:SELF_BAT + $q + ' --elevated' + $env:SELF_ARGS + $q) -Verb RunAs -Wait -PassThru; exit $p.ExitCode"
     exit /b
 )
 
-set "INSTALL_DIR=%SystemDrive%\opt\bin"
+set "ROOT_DIR=%SystemDrive%\opt\volume-drivers"
+rem A prompt that is in the folder ends up in C:\opt, as the folder couldn't be removed otherwise.
+set "LEAVE=ver"
+call set "REST=%%CD:%ROOT_DIR%=%%"
+if not "%REST%"=="%CD%" set "LEAVE=cd /d %SystemDrive%\opt"
+cd /d "%SystemRoot%"
+
 call :uninstall
 set "RC=%errorlevel%"
-rem the window opened by UAC closes when we exit
+rem otherwise the window opened by UAC would close at the end
 if defined ELEVATED pause
 if not "%RC%"=="0" exit /b 1
-if /I not "%~f0"=="%INSTALL_DIR%\uninstall-volume-drivers.bat" (
-    if exist "%INSTALL_DIR%\uninstall-volume-drivers.bat" del /F /Q "%INSTALL_DIR%\uninstall-volume-drivers.bat" >nul 2>&1
+if /I not "%~f0"=="%ROOT_DIR%\uninstall.bat" (
+    if exist "%ROOT_DIR%\uninstall.bat" del /F /Q "%ROOT_DIR%\uninstall.bat" >nul 2>&1
+    rmdir "%ROOT_DIR%" >nul 2>&1
     exit /b 0
 )
 rem The installed copy deletes itself. The goto ends the batch file, and the rest of the line has
 rem already been read.
-(goto) 2>nul & del /F /Q "%~f0" & ver >nul
+(goto) 2>nul & %LEAVE% >nul & del /F /Q "%~f0" & rmdir "%ROOT_DIR%" >nul 2>&1 & ver >nul
 
 :uninstall
 rem WinLUKS comes first, as it refuses while containers are open. The volumes in them need the other two.
-set "FAILED="
-for %%D in (winluks winext4 winbtrfs) do (
-    if exist "%INSTALL_DIR%\uninstall-%%D.bat" (
+rem Versions before this one were installed in C:\opt\bin.
+set "OLD_DIR=%SystemDrive%\opt\bin"
+for %%D in (winluks winext4 winbtrfs) do for %%U in ("%ROOT_DIR%\%%D\uninstall.bat" "%OLD_DIR%\uninstall-%%D.bat") do if exist %%U (
+    echo.
+    echo ===== %%D
+    cmd /c "%%U"
+    if errorlevel 1 (
         echo.
-        echo ===== %%D
-        cmd /c ""%INSTALL_DIR%\uninstall-%%D.bat""
-        if errorlevel 1 (
-            echo.
-            echo Error: %%D was not uninstalled.
-            exit /b 1
-        )
+        echo Error: %%D was not uninstalled.
+        exit /b 1
     )
 )
+if exist "%OLD_DIR%\uninstall-volume-drivers.bat" del /F /Q "%OLD_DIR%\uninstall-volume-drivers.bat" >nul 2>&1
+rmdir "%OLD_DIR%" >nul 2>&1
 echo.
 call :test_signing
 echo Done. Restart Windows to finish.

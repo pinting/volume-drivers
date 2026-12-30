@@ -27,16 +27,23 @@ const (
 	luksInstall   = `C:\inst\luks\install.bat`
 	ext4Install   = `C:\inst\ext4\install.bat`
 	otherInstall  = `C:\inst\other\install.bat` // installs a different winext4.sys
-	luksUninstall = `C:\opt\bin\uninstall-winluks.bat`
-	ext4Uninstall = `C:\opt\bin\uninstall-winext4.bat`
+	luksUninstall = `C:\opt\volume-drivers\winluks\uninstall.bat`
+	ext4Uninstall = `C:\opt\volume-drivers\winext4\uninstall.bat`
+
+	// what each installer makes and adds to the PATH
+	luksPrograms = `C:\opt\volume-drivers\winluks\bin`
+	ext4Programs = `C:\opt\volume-drivers\winext4\bin`
 )
 
 // machineStateScript prints everything that the installers leave behind, with one line per item.
 const machineStateScript = `
 foreach ($s in 'winluks','winext4') { $v = Get-Service $s -ErrorAction SilentlyContinue; "service $s " + $(if ($v) { 'yes' } else { 'no' }) }
 foreach ($f in 'winluks','winext4') { "driver $f " + $(if (Test-Path "$env:SystemRoot\System32\drivers\$f.sys") { (Get-FileHash "$env:SystemRoot\System32\drivers\$f.sys").Hash.ToLower() } else { 'no' }) }
-foreach ($f in 'winluks.exe','winlukstray.exe','uninstall-winluks.bat','winext4.sys','winext4.inf','mkext4.exe','uninstall-winext4.bat','winluks.sys') { "file $f " + (Test-Path "C:\opt\bin\$f") }
-'path ' + (([Environment]::GetEnvironmentVariable('Path', 'Machine') -split ';' | Where-Object { $_.TrimEnd('\') -ieq 'C:\opt\bin' }) | Measure-Object).Count
+foreach ($d in 'winluks','winext4') {
+    $dir = "C:\opt\volume-drivers\$d"
+    "files of $d " + $(if (Test-Path $dir) { (Get-ChildItem -Recurse -File -Force $dir | ForEach-Object { $_.FullName.Substring($dir.Length + 1) } | Sort-Object) -join ' ' } else { 'no' })
+    "path of $d " + @([Environment]::GetEnvironmentVariable('Path', 'Machine') -split ';' | Where-Object { $_.TrimEnd('\') -ieq "$dir\bin" }).Count
+}
 $t = Get-ScheduledTask WinLuksTray -ErrorAction SilentlyContinue; "task " + [bool]$t
 if ($t -and ($t.Settings.DisallowStartIfOnBatteries -or $t.Settings.StopIfGoingOnBatteries -or $t.Settings.ExecutionTimeLimit -ne 'PT0S')) { 'the task ends on battery, or after some time' }
 `
@@ -74,12 +81,6 @@ func testInstallers(c *harness.Ctx) {
 func (t *installers) push() {
 	c := t.c
 
-	// if WinBtrfs' files were in C:\opt\bin it would stay in the PATH
-	c.MustRunPS(`[void](New-Item -ItemType Directory -Force C:\e19)
-Get-Item C:\opt\bin\btrfs.exe, C:\opt\bin\uninstall-winbtrfs.bat -ErrorAction SilentlyContinue |
-    Move-Item -Destination C:\e19 -Force
-exit 0`, time.Minute)
-
 	for driver, files := range map[string][]string{
 		"luks": {"winluks.sys", "winluks.exe", "winlukstray.exe", "install.bat", "uninstall.bat"},
 		"ext4": {"winext4.sys", "winext4.inf", "mkext4.exe", "install.bat", "uninstall.bat"},
@@ -97,31 +98,27 @@ exit 0`, time.Minute)
 }
 
 func (t *installers) checkMachine(when string, installed bool) {
-	service, there, paths := "no", "False", "0"
-	luksDriver, ext4Driver := "no", "no"
+	service, paths, task := "no", "0", "False"
+	luksDriver, ext4Driver, luksFiles, ext4Files := "no", "no", "no", "no"
 
 	if installed {
-		service, there, paths = "yes", "True", "1"
+		service, paths, task = "yes", "1", "True"
 		luksDriver, ext4Driver = t.hashes["winluks.sys"], t.hashes["winext4.sys"]
+		luksFiles = `bin\winluks.exe bin\winlukstray.exe uninstall.bat winluks.sys`
+		ext4Files = `bin\mkext4.exe uninstall.bat winext4.inf winext4.sys`
 	}
 
-	want := []string{
+	checkMachine(t.c, when, machineStateScript, []string{
 		"service winluks " + service,
 		"service winext4 " + service,
 		"driver winluks " + luksDriver,
 		"driver winext4 " + ext4Driver,
-	}
-
-	for _, name := range []string{
-		"winluks.exe", "winlukstray.exe", "uninstall-winluks.bat",
-		"winext4.sys", "winext4.inf", "mkext4.exe", "uninstall-winext4.bat",
-	} {
-		want = append(want, "file "+name+" "+there)
-	}
-
-	want = append(want, "file winluks.sys False") // it's only in System32\drivers
-
-	checkMachine(t.c, when, machineStateScript, append(want, "path "+paths, "task "+there))
+		"files of winluks " + luksFiles,
+		"path of winluks " + paths,
+		"files of winext4 " + ext4Files,
+		"path of winext4 " + paths,
+		"task " + task,
+	})
 }
 
 func (t *installers) installBoth() {
@@ -176,18 +173,20 @@ foreach ($v in 'AllowRemovable','DefaultFileMode','DefaultDirMode') { Remove-Ite
 
 	t.userPassword = createLockUser(c)
 
-	checkLocked(c, "after installing over running drivers", t.userPassword, `C:\opt\bin`, "winlukstray.exe")
+	checkLocked(c, "after installing over running drivers", t.userPassword, luksPrograms, "winlukstray.exe")
 }
 
 // checkForeignFile checks that the installer refuses if somebody else has put a file in the
 // directory. This could be a DLL that the tray program would load.
 func (t *installers) checkForeignFile() {
-	t.c.MustRunPS(`New-Item -ItemType File -Force C:\opt\bin\version.dll | Out-Null
-icacls C:\opt\bin\version.dll /setowner `+lockUser+` /Q | Out-Null
+	const planted = luksPrograms + `\version.dll`
+
+	t.c.MustRunPS(`New-Item -ItemType File -Force `+planted+` | Out-Null
+icacls `+planted+` /setowner `+lockUser+` /Q | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'icacls /setowner failed' }`, time.Minute)
 
-	checkInstallerRefuses(t.c, `C:\opt\bin\version.dll`, luksInstall, "<nul")
-	t.c.MustRunPS(`Remove-Item -Force C:\opt\bin\version.dll`, time.Minute)
+	checkInstallerRefuses(t.c, planted, luksInstall, "<nul")
+	t.c.MustRunPS(`Remove-Item -Force `+planted, time.Minute)
 }
 
 // checkSettings checks that settings keep their values unless they're specified.
@@ -225,17 +224,17 @@ func (t *installers) remove() {
 func (t *installers) checkOldRights() {
 	c := t.c
 
-	c.MustRunPS(`icacls C:\opt /reset /Q | Out-Null
-icacls C:\opt\bin /reset /T /Q | Out-Null
-New-Item -ItemType File -Force C:\opt\bin\probe.txt | Out-Null`, 2*time.Minute)
+	c.MustRunPS(`New-Item -ItemType Directory -Force `+luksPrograms+` | Out-Null
+icacls C:\opt /reset /T /Q | Out-Null
+New-Item -ItemType File -Force `+luksPrograms+`\probe.txt | Out-Null`, 2*time.Minute)
 
-	out := probeFolder(c, t.userPassword, `C:\opt\bin`, "probe.txt")
+	out := probeFolder(c, t.userPassword, luksPrograms, "probe.txt")
 	lines := strings.Split(strings.ReplaceAll(out, "\r", ""), "\n")
 
-	c.Expect(slices.Contains(lines, `ALLOWED: create a file in C:\opt\bin`) && slices.Contains(lines, `ALLOWED: rename C:\opt`),
+	c.Expect(slices.Contains(lines, `ALLOWED: create a file in `+luksPrograms) && slices.Contains(lines, `ALLOWED: rename C:\opt`),
 		"E19: with the old rights, the probe should have managed to plant a file and rename C:\\opt:\n%s", out)
 
-	c.MustRunPS(`Remove-Item -Force C:\opt\bin\probe.txt`, time.Minute)
+	c.MustRunPS(`Remove-Item -Force `+luksPrograms+`\probe.txt`, time.Minute)
 }
 
 // installFresh installs both and restarts.
@@ -265,5 +264,5 @@ func (t *installers) installFresh() {
 		"E19: the freshly installed WinExt4 doesn't run:\n%s", stats)
 
 	t.checkMachine("after a fresh installation", true)
-	checkLocked(c, "after a fresh installation", t.userPassword, `C:\opt\bin`, "winext4.sys")
+	checkLocked(c, "after a fresh installation", t.userPassword, ext4Programs, "mkext4.exe")
 }

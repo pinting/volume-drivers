@@ -15,7 +15,7 @@ import (
 
 const installPassphrase = "e19 installers"
 
-// runInstalledWinluks runs the winluks.exe installed in C:\opt\bin, passing it the passphrase if
+// runInstalledWinluks runs the winluks.exe that install.bat installed, passing it the passphrase if
 // this isn't "".
 func runInstalledWinluks(c *harness.Ctx, passphrase, args string) (int, string) {
 	input := ""
@@ -24,7 +24,7 @@ func runInstalledWinluks(c *harness.Ctx, passphrase, args string) (int, string) 
 		input = vm.Quote(passphrase) + " | "
 	}
 
-	return c.Run(input+`& C:\opt\bin\winluks.exe `+args+` 2>&1 | Out-String`, 5*time.Minute)
+	return c.Run(input+`& C:\opt\volume-drivers\winluks\bin\winluks.exe `+args+` 2>&1 | Out-String`, 5*time.Minute)
 }
 
 const installedFilesScript = `

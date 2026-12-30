@@ -26,7 +26,7 @@ func init() {
 //go:embed tray.ps1
 var trayScript string
 
-const trayProgram = `C:\opt\bin\winlukstray.exe`
+const trayProgram = `C:\opt\volume-drivers\winluks\bin\winlukstray.exe`
 
 func testTray(c *harness.Ctx) {
 	c.MustRunPS(`Set-Content -Encoding UTF8 C:\wl\tray.ps1 `+vm.Quote(trayScript), time.Minute)
