@@ -247,7 +247,9 @@ func (t *formatTarget) checkOnHost(c *harness.Ctx) {
 	c.Must(err, "reading the files on the host")
 	c.Expect(len(files) > 0, "%s: no files on the host", t.disk.what)
 
-	// Linux' tools can also change the size of such a volume
+	// Linux' tools can also change the size of such a volume. resize2fs wants a check that is newer than the
+	// last time it was mounted.
+	repair(c, img, "-fy")
 	c.Must(os.Truncate(img, t.size+64<<20), "enlarging the image")
 
 	result, err := hostexec.Run(nil, 0, "resize2fs", img)
