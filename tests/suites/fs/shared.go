@@ -39,6 +39,14 @@ func init() {
 		Title: "pages written here and there in files that grow and shrink, each time with a flush, as databases and virtual machines " +
 			"do: every page is what was written last, also after a remount and on the host",
 	})
+
+	harness.Register(harness.Test{
+		ID:   "F48",
+		Name: "overtaken-writes",
+		Run:  testOvertakenWrites,
+		Title: "files overwritten with unbuffered requests while a virus scanner or another program starts to read them: once the " +
+			"writes are done, nobody gets the old data any more",
+	})
 }
 
 // checkSettled checks that all files on a volume are still the same after mounting it again, and on
@@ -113,5 +121,22 @@ func testSharedDatabase(c *harness.Ctx) {
 		c.Logf("F28 in %s mode: %s", mode, strings.TrimSpace(out))
 	}
 
+	checkSettled(c, v)
+}
+
+// testOvertakenWrites once found that WinExt4 kept old data in memory, if a cached read came in
+// while an unbuffered write was still on its way to the disk.
+func testOvertakenWrites(c *harness.Ctx) {
+	v := c.NewVolume(harness.VolumeSpec{ID: "f48", Size: 512 * MiB, NVMe: canUseNVMe(c)})
+
+	// the writes have to take a few milliseconds, so that a read can overtake them
+	c.Must(c.VM.SlowWrites("f48", 100*1000*1000), "slowing down the disk")
+
+	command := fmt.Sprintf("%s overtake %s 60 %d 2>&1 | Out-String", c.Tool("shared.exe"), v.Path("overtaken.bin"), c.Seed)
+	out := c.RunPS(command, 10*time.Minute).Stdout
+
+	c.Logf("F48: %s", strings.TrimSpace(out))
+	c.Must(c.VM.SlowWrites("f48", 0), "speeding it up again")
+	c.Expect(strings.Contains(out, "OVERTAKE_OK"), "F48: %s", out)
 	checkSettled(c, v)
 }
