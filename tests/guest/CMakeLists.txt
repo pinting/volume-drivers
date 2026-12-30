@@ -10,7 +10,7 @@
 #   ejector.exe  asks Windows to safely remove a disk, like the icon in the notification area
 #   e4diag.exe   WinExt4's counters and debug log, using its control device
 #   fsbench.exe  filesystem benchmark (test P1)
-#   btrtest.exe  WinBtrfs' own control codes (snapshots, scrub, balance; tests B4 to B6, B17 to B19 and B26)
+#   btrtest.exe  WinBtrfs' own control codes (snapshots, scrub, balance; tests B4 to B6, B17 to B19, B26, B46 and B47)
 #   costs.exe    how long operations take with many files, big directories, fragmented files and free space
 #                (tests P9 to P12 and P14)
 #   forced.exe   forced writes to existing files, for power cuts (tests B36 and B38)
@@ -23,6 +23,7 @@
 #   race.exe     programs that create or open the same name at the same time (test F39)
 #   pool.exe     requests that might leak kernel memory (test F44)
 #   anyreq.exe   requests that no sensible program would make (test F45)
+#   deep.exe     a file in thousands of nested directories (test F47)
 #   verifydisk.sys  filter that makes requests to a disk fail as if there had been a timeout (test F20)
 #
 # They're built to build/guest by make build.
@@ -38,7 +39,7 @@ endif()
 set(CMAKE_C_STANDARD 11)
 
 set(folders anyreq blktest btrtest costs e4diag e4test fsbench fsx full habits lan pool race shared through)
-set(files ejector forced newfiles)
+set(files deep ejector forced newfiles)
 set(narrow costs forced newfiles) # these have main rather than wmain
 
 foreach(tool ${folders})

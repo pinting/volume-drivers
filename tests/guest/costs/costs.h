@@ -36,4 +36,6 @@ void prepare_overwrite(const char* dir);
 void run_overwrite(const char* dir, int count, bool flush);
 void prepare_forced(const char* dir);
 void run_forced(const char* dir, int count, const char* kind);
+void overwrite_ring(const char* path, uint32_t blocks, int count, bool through, bool flush); // ring.c
+void run_wear(const char* dir, int count, const char* kind);
 void print_bases(void);

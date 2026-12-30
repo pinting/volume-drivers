@@ -123,3 +123,7 @@ int run_commits(int argc, wchar_t** argv);
 int run_nearfull(int argc, wchar_t** argv);
 int run_changing(int argc, wchar_t** argv);
 int run_unaligned(int argc, wchar_t** argv);
+int run_crowd(int argc, wchar_t** argv);
+int run_longpath(int argc, wchar_t** argv);
+int run_sendlong(int argc, wchar_t** argv);
+int run_readers(int argc, wchar_t** argv);

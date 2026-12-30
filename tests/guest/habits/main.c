@@ -81,6 +81,7 @@ static const check checks[] = {
     { "a stream of a folder", L"streams", check_stream_of_a_folder },
     { "a stream deleted and made again", L"streams", check_stream_deleted_and_made_again },
     { "wild pointers of requests that wait", NULL, check_wild_pointers_that_wait },
+    { "the size after a failed write", NULL, check_size_after_a_failed_write },
     { "times by the clock", L"clock", check_times_by_the_clock },
     { "emptying against the sharing", NULL, check_emptied_against_the_sharing },
     { "a new file named as a deleted one", NULL, check_new_file_named_as_a_deleted_one },

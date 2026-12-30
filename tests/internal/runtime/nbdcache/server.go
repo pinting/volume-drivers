@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/exec"
 	"sync"
+	"time"
 )
 
 // Stats contains the disk's counters.
@@ -65,6 +66,9 @@ type Server struct {
 	clients  int
 	listener net.Listener
 	Socket   string
+
+	flushTime time.Duration // see SetFlushTime
+	flushEnd  time.Time     // when the last flush so far will be done
 }
 
 // maxCache is the size of the disk's cache. A larger one would only waste the host's memory. Real
@@ -126,6 +130,36 @@ func (s *Server) Stop() {
 	}
 
 	_ = os.Remove(s.Socket)
+}
+
+// SetFlushTime makes each flush take this long, like on a real SSD. Other requests carry on in the
+// meantime. Flushes that arrive while one is running are done together after it.
+func (s *Server) SetFlushTime(d time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.flushTime = d
+}
+
+// getFlushDelay returns how long a flush that has just arrived takes.
+func (s *Server) getFlushDelay() time.Duration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.flushTime == 0 {
+		return 0
+	}
+
+	now := time.Now()
+
+	switch {
+	case !now.Before(s.flushEnd): // no flush is running
+		s.flushEnd = now.Add(s.flushTime)
+	case !now.Before(s.flushEnd.Add(-s.flushTime)): // the last one is running already, so it's too late to join
+		s.flushEnd = s.flushEnd.Add(s.flushTime)
+	}
+
+	return s.flushEnd.Sub(now)
 }
 
 // Stats returns the counters.

@@ -11,7 +11,7 @@
 // Several threads open files, streams and directories in the directory, as well as its volume and
 // the control devices. They send random requests to these, i.e. control codes, information of all
 // classes, EAs, security, directory queries, locks, reads and writes. The buffers can be valid,
-// missing, too short, read-only, in kernel memory, or get unmapped by another thread during the
+// missing, too short, read-only, in kernel memory, or get unmapped or changed by another thread during the
 // request. Their contents are random as well.
 //
 // If a request doesn't end despite being cancelled, this prints "STUCK <request>". When finished it
@@ -99,6 +99,22 @@ static DWORD WINAPI take_away(void* unused) {
     return 0;
 }
 
+// A driver that writes to our memory directly and then reads a length back from it gets something else.
+static DWORD WINAPI keep_changing(void* unused) {
+    static const uint64_t values[] = { 0, UINT64_MAX, 0x100000001, 0x0101010101010101, 0x10000000, 0x7fffffff7fffffff };
+
+    for (unsigned n = 0; !over; n++) {
+        for (int i = 0; i < THREADS; i++) {
+            volatile uint64_t* p = (volatile uint64_t*)workers[i].changing;
+
+            for (int j = 0; j < 64; j++)
+                p[j] = values[n % ARRAYSIZE(values)];
+        }
+    }
+
+    return 0;
+}
+
 static void check_stuck(HANDLE* threads) {
     bool stuck = false;
 
@@ -161,6 +177,7 @@ int wmain(int argc, wchar_t** argv) {
         threads[i] = CreateThread(NULL, 0, run_worker, &workers[i], 0, NULL);
 
     CreateThread(NULL, 0, take_away, NULL, 0, NULL);
+    CreateThread(NULL, 0, keep_changing, NULL, 0, NULL);
 
     while (GetTickCount64() < end) {
         Sleep(500);

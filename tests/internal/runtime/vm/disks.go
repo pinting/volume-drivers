@@ -10,6 +10,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"volume-drivers.test/internal/common/wait"
@@ -52,6 +53,8 @@ func createBlockNode(id, image string, o DiskOpts) qmp.Args {
 		server := map[string]any{"type": "unix", "path": o.Cache.Socket}
 		file = map[string]any{"driver": "nbd", "server": server, "export": "disk"}
 	}
+
+	file["node-name"] = "f" + id
 
 	discard := "unmap"
 
@@ -195,6 +198,64 @@ func (m *Machine) ChangeMedium(id, image string) error {
 	return nil
 }
 
+// failingFlushes is how many flushes fail of a disk that isn't ready.
+const failingFlushes = 10
+
+// SetReady makes a USB disk answer all requests with an error that says that it isn't ready, or
+// work again. This is what a disk does that doesn't spin up any more. QEMU flushes the disk before it
+// makes it ready again, so only the first few flushes fail.
+func (m *Machine) SetReady(id string, ready bool) error {
+	d := m.disks[id]
+
+	if d == nil || d.Opts.NVMe {
+		return fmt.Errorf("%s isn't a USB disk", id)
+	}
+
+	filter, node := "e"+id, createBlockNode(id, d.Image, d.Opts)
+
+	if ready {
+		node["file"] = "f" + id
+	} else {
+		var errors []map[string]any
+
+		for _, kind := range []string{"read", "write"} {
+			errors = append(errors, map[string]any{"event": "none", "iotype": kind, "errno": int(syscall.ENOMEDIUM)})
+		}
+
+		for range failingFlushes {
+			errors = append(errors, map[string]any{
+				"event": "none", "iotype": "flush", "errno": int(syscall.ENOMEDIUM), "once": true,
+			})
+		}
+
+		err := m.QMP("blockdev-add", qmp.Args{
+			"driver": "blkdebug", "node-name": filter, "image": "f" + id, "inject-error": errors,
+		}, nil)
+
+		if err != nil {
+			return fmt.Errorf("adding the errors: %w", err)
+		}
+
+		node["file"] = filter
+	}
+
+	err := m.QMP("blockdev-reopen", qmp.Args{"options": []qmp.Args{node}}, nil)
+
+	for i := 0; i < failingFlushes && ready && err != nil; i++ { // each try uses up one of the errors
+		err = m.QMP("blockdev-reopen", qmp.Args{"options": []qmp.Args{node}}, nil)
+	}
+
+	if err != nil {
+		return fmt.Errorf("blockdev-reopen: %w", err)
+	}
+
+	if ready {
+		return m.QMP("blockdev-del", qmp.Args{"node-name": filter}, nil)
+	}
+
+	return nil
+}
+
 // SlowWrites limits the number of bytes that can be written per second, to simulate a slow USB
 // stick. 0 means no limit.
 func (m *Machine) SlowWrites(id string, bytesPerSecond int64) error {
@@ -228,20 +289,23 @@ func (m *Machine) Detach(id string) error {
 
 // DetachDead does the same as Detach for a disk whose requests all fail. Windows refuses to let go of
 // an NVMe disk if a file system can't write its last changes to it, so ask again, like a user would.
-// It returns how many times Windows had to be asked.
+// It tries each page in the cache by itself, which takes minutes if there are thousands of them. Returns
+// how many times Windows had to be asked.
 func (m *Machine) DetachDead(id string) (int, error) {
 	defer delete(m.disks, id)
 
 	var err error
 
-	for asked := 1; asked <= 3; asked++ {
+	for asked := 1; asked <= mostAsked; asked++ {
 		if err = m.unplug(id); !errors.Is(err, errKept) {
 			return asked, err
 		}
 	}
 
-	return 3, err
+	return mostAsked, err
 }
+
+const mostAsked = 30
 
 var errKept = errors.New("the guest doesn't let go of the disk")
 

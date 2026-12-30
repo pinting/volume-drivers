@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"volume-drivers.test/internal/common/image"
 	"volume-drivers.test/internal/common/report"
@@ -186,6 +187,14 @@ func (v *Volume) Plug() {
 	v.Disk = v.c.Attach(v.Spec.ID, v.Image, v.diskOpts())
 }
 
+// TryPlug does the same as Plug for a disk that can lose its power before Windows has found it.
+func (v *Volume) TryPlug(timeout time.Duration) error {
+	disk, err := v.c.TryAttach(v.Spec.ID, v.Image, v.diskOpts(), timeout)
+	v.Disk = disk
+
+	return err
+}
+
 // Unplug detaches the volume's disk from the VM. If it's still mounted, this is a surprise removal for
 // USB disks. For NVMe disks Windows gets asked first, and refuses if the volume is in use.
 func (v *Volume) Unplug() {
@@ -197,7 +206,7 @@ func (v *Volume) UnplugDead() {
 	asked, err := v.c.VM.DetachDead(v.Spec.ID)
 
 	if asked > 1 {
-		v.c.Logf("Windows had to be asked %d times to let go of %s:\n%s", asked, v.Spec.ID, v.c.whyKept())
+		v.c.Logf("Windows had to be asked %d times to let go of %s:\n%s", asked, v.Spec.ID, v.c.RecentDeviceEvents())
 	}
 
 	v.c.Must(err, "detaching %s", v.Spec.ID)

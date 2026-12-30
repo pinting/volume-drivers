@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"volume-drivers.test/internal/common/hostexec"
 	"volume-drivers.test/internal/common/image"
@@ -101,15 +102,22 @@ func (b Btrfs) Mkfs(img string, size int64, label string, sector int, files imag
 	return err
 }
 
-// MkfsArray creates a filesystem on several images. profile is used for both data and metadata.
-func MkfsArray(imgs []string, size int64, label, profile string) error {
-	for _, img := range imgs {
-		if err := image.CreateSparse(img, size); err != nil {
+// MkfsArray creates a filesystem on several images with these sizes. profile is used for both data and metadata, or they are
+// separate ones: raid1+raid0 for example is raid1 metadata and raid0 data.
+func MkfsArray(imgs []string, sizes []int64, label, profile string) error {
+	for i, img := range imgs {
+		if err := image.CreateSparse(img, sizes[i]); err != nil {
 			return err
 		}
 	}
 
-	_, err := hostexec.Must(nil, append([]string{"mkfs.btrfs", "-q", "-K", "-L", label, "-d", profile, "-m", profile}, imgs...)...)
+	metadata, data, separate := strings.Cut(profile, "+")
+
+	if !separate {
+		data = metadata
+	}
+
+	_, err := hostexec.Must(nil, append([]string{"mkfs.btrfs", "-q", "-K", "-L", label, "-d", data, "-m", metadata}, imgs...)...)
 
 	return err
 }

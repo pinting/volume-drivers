@@ -167,3 +167,4 @@ void check_killed_while_waiting(void);
 void check_open_cancelled_while_waiting(void);
 void check_wild_pointers(void);
 void check_wild_pointers_that_wait(void);
+void check_size_after_a_failed_write(void);

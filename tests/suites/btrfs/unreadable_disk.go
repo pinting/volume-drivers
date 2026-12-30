@@ -85,7 +85,8 @@ func checkEachFailing(a *array, r raid, want image.Tree) {
 		failed := a.countFailedReads() - before
 
 		a.c.Logf("B16 %s, %s: %d reads failed", r.profile, when, failed)
-		a.c.Expect(failed > 0, "B16 %s, %s: no read failed", r.profile, when)
+		// The second copy of dup is on the same disk, and only read if the first one is bad.
+		a.c.Expect(failed > 0 || r.profile == "dup" && i > 0, "B16 %s, %s: no read failed", r.profile, when)
 		a.repairDisks()
 	}
 }

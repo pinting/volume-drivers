@@ -18,13 +18,24 @@ type DiskOpts = vm.DiskOpts
 
 // Attach hot-plugs img into the VM as test disk id, and returns its disk number in Windows.
 func (c *Ctx) Attach(id, img string, o DiskOpts) int {
+	diskNum, err := c.TryAttach(id, img, o, time.Minute)
+
+	c.Must(err, "attaching %s", id)
+
+	return diskNum
+}
+
+// TryAttach does the same as Attach, but returns an error if Windows doesn't find the disk in time.
+func (c *Ctx) TryAttach(id, img string, o DiskOpts, timeout time.Duration) (int, error) {
 	o.Serial = vm.GetSerial(id)
 
 	c.Must(c.VM.Attach(id, img, o), "attaching %s", id)
 
-	diskNum, err := c.Guest.WaitDisk(o.Serial, time.Minute)
+	diskNum, err := c.Guest.WaitDisk(o.Serial, timeout)
+	if err != nil {
+		return 0, err
+	}
 
-	c.Must(err, "attaching %s", id)
 	// If a PCIe port or USB serial number has been used before, Windows remembers whether the disk was
 	// offline.
 	c.RunPS(fmt.Sprintf("Set-Disk -Number %d -IsOffline $false -ErrorAction SilentlyContinue", diskNum), time.Minute)
@@ -37,7 +48,7 @@ func (c *Ctx) Attach(id, img string, o DiskOpts) int {
 		c.Must(err, "waiting for %s after enabling write cache", id)
 	}
 
-	return diskNum
+	return diskNum, nil
 }
 
 // Detach unplugs a test disk from the VM.
@@ -45,18 +56,19 @@ func (c *Ctx) Detach(id string) {
 	err := c.VM.Detach(id)
 
 	if err != nil {
-		c.Logf("Windows' log after the failed removal of %s:\n%s", id, c.whyKept())
+		c.Logf("Windows' log after the failed removal of %s:\n%s", id, c.RecentDeviceEvents())
 	}
 
 	c.Must(err, "detaching %s", id)
 }
 
-// whyKept returns what Windows has logged about removing devices in the last two minutes. An NVMe
+// RecentDeviceEvents returns what Windows has logged about devices in the last two minutes. An NVMe
 // disk only gets removed if Windows agrees to it, and it names the process that prevented it.
-func (c *Ctx) whyKept() string {
+func (c *Ctx) RecentDeviceEvents() string {
 	r, err := c.Guest.RunPS(`Get-WinEvent -FilterHashtable @{LogName='System'; StartTime=(Get-Date).AddMinutes(-2)} -ErrorAction SilentlyContinue |
-    Where-Object ProviderName -match 'PnP|disk|stornvme|volmgr|partmgr|Ntfs|pci' | Sort-Object TimeCreated |
-    ForEach-Object { "$($_.TimeCreated.ToString('HH:mm:ss.fff')) $($_.ProviderName) $($_.Id): $($_.Message)" }
+    Where-Object ProviderName -match 'PnP|disk|USB|stornvme|volmgr|partmgr|Ntfs|pci' | Sort-Object TimeCreated |
+    Group-Object ProviderName, Id, Message | ForEach-Object { $first = $_.Group[0]
+        "$($first.TimeCreated.ToString('HH:mm:ss.fff')) $($first.ProviderName) $($first.Id): $($first.Message) ($($_.Count) times)" }
 Get-PnpDevice -PresentOnly -Class DiskDrive, Volume | ForEach-Object { "$($_.Status) $($_.Problem) $($_.InstanceId)" }`, time.Minute)
 
 	if err != nil {

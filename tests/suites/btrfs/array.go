@@ -6,6 +6,7 @@ package btrfs
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -34,7 +35,7 @@ var redundant = []raid{
 
 // getID returns a short name for an array with this profile, e.g. b16dup or b165.
 func (r raid) getID(test string) string {
-	return test + strings.TrimPrefix(r.profile, "raid")
+	return test + strings.NewReplacer("raid", "", "+", "").Replace(r.profile)
 }
 
 // array is a filesystem on several disks. Each of them uses an NBD server that can make it fail.
@@ -70,22 +71,27 @@ func newArray(c *harness.Ctx, id, profile string, disks int) *array {
 
 // createArray only creates the images of the disks.
 func createArray(c *harness.Ctx, id, profile string, disks int) *array {
+	return createArrayOf(c, id, profile, slices.Repeat([]int64{arrayDisk}, disks))
+}
+
+// createArrayOf does the same for disks with these sizes.
+func createArrayOf(c *harness.Ctx, id, profile string, sizes []int64) *array {
 	a := &array{c: c, id: id, profile: profile, letter: c.NextLetter()}
 
 	var parts []string
 
-	for i := range disks {
+	for i := range sizes {
 		parts = append(parts, c.Path(fmt.Sprintf("%s_part%d.img", id, i)))
 
 		defer os.Remove(parts[i])
 	}
 
-	c.Must(btrfsfs.MkfsArray(parts, arrayDisk, strings.ToUpper(id), profile), "making the file system")
+	c.Must(btrfsfs.MkfsArray(parts, sizes, strings.ToUpper(id), profile), "making the file system")
 
 	for i, source := range parts {
 		img := c.Path(fmt.Sprintf("%s_disk%d.img", id, i))
-		part := image.Part{Source: source, Size: arrayDisk, MBR: 0x83}
-		_, err := image.CreateMBRDisk(img, []image.Part{part}, arrayDisk+2*mib, 512)
+		part := image.Part{Source: source, Size: sizes[i], MBR: 0x83}
+		_, err := image.CreateMBRDisk(img, []image.Part{part}, sizes[i]+2*mib, 512)
 
 		c.Must(err, "making disk %d", i)
 

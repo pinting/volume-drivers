@@ -23,6 +23,7 @@ typedef struct {
     uint8_t* good; // the page after this isn't mapped
     uint8_t* constant;
     uint8_t* going; // another thread keeps unmapping this and mapping it again
+    uint8_t* changing; // another thread keeps writing to the start of this
     REQUEST_OPLOCK_INPUT_BUFFER oplock;
     IO_STATUS_BLOCK iosb;
     HANDLE event;

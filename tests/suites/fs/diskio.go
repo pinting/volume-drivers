@@ -96,6 +96,15 @@ func runDiskIO(c *harness.Ctx, v *harness.Volume, pass int, args string) string 
 	how := waitDiskIO(c, log)
 
 	c.RunPS("Stop-Process -Name DiskIO -Force -ErrorAction SilentlyContinue", time.Minute)
+
+	if v.FS.Name() == "btrfs" && strings.Contains(c.ReadText(log), "not enough space") {
+		c.Logf("what uses the space: %s", c.RunPS(harness.RenderPS(`[IO.DriveInfo]::new('{{l}}').AvailableFreeSpace
+& '{{tool}}' devices {{l}}
+Write-VolumeCache {{l}}
+[IO.DriveInfo]::new('{{l}}').AvailableFreeSpace
+& '{{tool}}' devices {{l}}`, map[string]string{"l": v.Letter, "tool": c.Tool("btrtest.exe")}), 2*time.Minute).Stdout)
+	}
+
 	deleteTestFiles(c, v.Path("dio"))
 
 	return judgeDiskIO(c, fmt.Sprintf("DiskIO (%s, %s)", args, v.Enc.Name()), how, c.ReadText(log))

@@ -6,6 +6,7 @@ package btrfs
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -20,7 +21,7 @@ func TestChunks(t *testing.T) {
 			imgs = append(imgs, filepath.Join(t.TempDir(), fmt.Sprintf("%s%d.img", profile, i)))
 		}
 
-		if err := MkfsArray(imgs, 512<<20, "chunks", profile); err != nil {
+		if err := MkfsArray(imgs, slices.Repeat([]int64{512 << 20}, len(imgs)), "chunks", profile); err != nil {
 			t.Fatal(err)
 		}
 

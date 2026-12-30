@@ -18,26 +18,26 @@ type CrashResult struct {
 	Applied      int    // number of pending atoms of which some version reached the medium
 	Dropped      int    // number of pending atoms that were lost
 	OlderVersion int    // number of applied atoms for which this wasn't the last version written
-	K            string // number of the write request before which the power was cut ("idle" if there wasn't one)
+	K            string // number of the write or flush during which the power was cut ("idle" if there wasn't one)
 }
 
 func (r CrashResult) String() string {
-	return fmt.Sprintf("{applied %d, dropped %d, older version %d, cut before write %s}", r.Applied, r.Dropped, r.OlderVersion, r.K)
+	return fmt.Sprintf("{applied %d, dropped %d, older version %d, cut at request %s}", r.Applied, r.Dropped, r.OlderVersion, r.K)
 }
 
-// armedCrash is a power cut that's waiting for a write request.
+// armedCrash is a power cut that's waiting for a write or flush request.
 type armedCrash struct {
 	seed uint64
 	p    float64
-	left int // number of write requests until it happens
+	left int // number of requests until it happens
 	done chan CrashResult
 }
 
 // Crash cuts the power. Each pending atom reaches the medium with probability p, in a random one of
-// its versions, and the others are lost. All further requests fail. This happens just before the
-// k-th write request after the call, with k random from 1 to 1000. So it's in the middle of a burst
-// of writes, rather than in the quiet period after a flush. If there are no writes for 5 seconds it
-// happens then.
+// its versions, and the others are lost. All further requests fail. This happens during the k-th
+// write or flush request after the call, with k random from 1 to 1000. So it's in the middle of a
+// burst of writes, rather than in the quiet period after a flush. If it's a write, parts of it can
+// reach the medium. If there are no requests for 5 seconds it happens then.
 func (s *Server) Crash(seed uint64, p float64) CrashResult {
 	return s.CrashWithin(1000, seed, p)
 }
@@ -83,7 +83,7 @@ func (s *Server) arm(cut *armedCrash) {
 	s.armed = cut
 }
 
-// fire cuts the power now. It returns false if a write request has already done so.
+// fire cuts the power now. It returns false if a request has already done so.
 func (s *Server) fire(cut *armedCrash) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -99,9 +99,9 @@ func (s *Server) fire(cut *armedCrash) bool {
 	return true
 }
 
-// countDown cuts the power if this is the write request that an armed crash is waiting for.
-func (s *Server) countDown() {
-	if s.armed == nil {
+// countDown cuts the power if this is the request that an armed crash is waiting for.
+func (s *Server) countDown(r request) {
+	if s.armed == nil || !r.isWrite() && r.typ != cmdFlush {
 		return
 	}
 
@@ -113,6 +113,11 @@ func (s *Server) countDown() {
 
 	cut := s.armed
 	s.armed = nil
+
+	// Even a write with FUA is only on the medium for certain when it has completed.
+	if r.typ == cmdWrite && s.findFault(r) == 0 {
+		_ = s.write(r.off, r.payload, false)
+	}
 
 	cut.done <- s.cutPower(cut.seed, cut.p)
 }
@@ -181,6 +186,31 @@ func (s *Server) pickSurvivors(seed uint64, p float64, store func(atom int64, da
 		store(atom, versions[chosen])
 
 		result.Applied++
+	}
+
+	return result
+}
+
+// CrashAt does the same as Crash, during exactly the k-th request after the call.
+func (s *Server) CrashAt(k int, seed uint64, p float64) CrashResult {
+	cut := &armedCrash{seed: seed, p: p, left: k, done: make(chan CrashResult, 1)}
+
+	s.arm(cut)
+
+	select {
+	case result := <-cut.done:
+		result.K = fmt.Sprint(k)
+
+		return result
+	case <-time.After(8 * time.Second):
+	}
+
+	idle := s.fire(cut)
+	result := <-cut.done
+	result.K = fmt.Sprint(k)
+
+	if idle {
+		result.K = "idle"
 	}
 
 	return result

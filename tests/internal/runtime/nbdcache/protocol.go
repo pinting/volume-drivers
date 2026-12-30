@@ -8,7 +8,9 @@ import (
 	"errors"
 	"io"
 	"net"
+	"sync"
 	"syscall"
+	"time"
 )
 
 const (
@@ -108,6 +110,8 @@ func (s *Server) serve(conn net.Conn) {
 		return
 	}
 
+	var replies sync.Mutex
+
 	for {
 		r, err := readRequest(conn)
 
@@ -125,7 +129,24 @@ func (s *Server) serve(conn net.Conn) {
 		reply = be.AppendUint32(reply, errno)
 		reply = be.AppendUint64(reply, r.handle)
 
-		if _, err := conn.Write(append(reply, data...)); err != nil {
+		send := func() error {
+			replies.Lock()
+			defer replies.Unlock()
+
+			_, err := conn.Write(append(reply, data...))
+
+			return err
+		}
+
+		if r.typ == cmdFlush {
+			if delay := s.getFlushDelay(); delay > 0 {
+				time.AfterFunc(delay, func() { _ = send() })
+
+				continue
+			}
+		}
+
+		if send() != nil {
 			return
 		}
 	}
@@ -140,9 +161,7 @@ func (s *Server) perform(r request) ([]byte, uint32, error) {
 		return nil, 0, errStopped
 	}
 
-	if r.isWrite() {
-		s.countDown()
-	}
+	s.countDown(r)
 
 	if errno := s.findFault(r); errno != 0 {
 		return nil, errno, nil

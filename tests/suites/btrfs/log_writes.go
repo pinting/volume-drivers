@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -168,7 +169,18 @@ func testReplayCut(c *harness.Ctx) {
 
 		log := hasLog(c, v)
 
+		// keep the file system as it was after the power cut and before each mount
+		save := func(name string) {
+			if keep := os.Getenv("B36_KEEP"); keep != "" {
+				out, err := exec.Command("cp", "--sparse=always", v.Image, filepath.Join(keep, fmt.Sprintf("cut%d_%s.img", i, name))).CombinedOutput()
+
+				c.Must(err, "keeping the copy: %s", out)
+			}
+		}
+
 		for n := range 5 {
+			save(fmt.Sprint(n))
+
 			before := hasLog(c, v)
 			v.Cache = c.CacheDisk(fmt.Sprintf("b38_%d_%d", i, n), v.Image, atom)
 			result := make(chan string, 1)
@@ -177,15 +189,19 @@ func testReplayCut(c *harness.Ctx) {
 			go func() { result <- fmt.Sprint(v.Cache.CrashWithin(12, seed, kept)) }()
 
 			time.Sleep(50 * time.Millisecond)
-			v.Plug()
-			err := v.TryMount()
+
+			// Windows doesn't find the disk if the power fails while it's still looking at it.
+			plugged := v.TryPlug(20 * time.Second)
+			mounted := plugged == nil && v.TryMount() == nil
 			cutResult := <-result
+
+			c.Expect(plugged == nil || !strings.Contains(cutResult, "idle"), "B38: %v", plugged)
 			v.UnplugDead()
 			v.Cache.Stop()
 			v.Cache = nil
 
 			after := hasLog(c, v)
-			c.Logf("B38: cut %d.%d: %s; log %v -> %v; mounted: %v", i, n, cutResult, before, after, err == nil)
+			c.Logf("B38: cut %d.%d: %s; log %v -> %v; mounted: %v", i, n, cutResult, before, after, mounted)
 
 			if before {
 				inReplay++
@@ -196,6 +212,7 @@ func testReplayCut(c *harness.Ctx) {
 			}
 		}
 
+		save("end")
 		v.Insert()
 
 		checked := strings.TrimSpace(c.RunPS(fmt.Sprintf(`%s check %s %d %s 2>&1 | Out-String; try { [IO.File]::WriteAllText('%s', 'x'); 'WRITABLE' } catch { "$_" }`,

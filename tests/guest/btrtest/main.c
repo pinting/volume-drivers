@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Dénes Tornyi
 
 // btrtest.exe uses the features of WinBtrfs that go beyond files, through its control codes (tests
-// B4 to B6 and B17 to B19).
+// B4 to B6, B17 to B19 and B46).
 //
 //     subvol <dir> <name>                creates a subvolume
 //     snapshot <subvolume> <dir> <name> [ro]  creates a snapshot of it
@@ -75,6 +75,13 @@
 //     samehash <letter> add|change|drop  uses an extent with hundreds of references, of which four have the same hash, in
 //                                        <letter>:\many
 //     sendbusy <subvolume>               checks that sending it finishes even while all CPUs are busy
+//     crowd <subvolume> first|second <pieces> <directories>  makes changes that all have to be sent together: a file made
+//                                        of so many cloned pieces, so many directories with a link to the same file that
+//                                        get deleted, and names with the same hash
+//     longpath <subvolume>               creates a directory with a path that's too long to be sent
+//     sendlong <subvolume>               checks that sending it fails because of this
+//     readers <file> <threads> <stop> [written]  makes a file, and reads it past the cache until the file <stop> exists.
+//                                        Another thread can write to the file <written> in the meantime.
 //     senddismount <letter> <subvolume>  dismounts the volume while sending, which then has to end with an error
 //
 // Each command prints "<COMMAND>_OK" at the end if it was successful.
@@ -131,6 +138,10 @@ static const command commands[] = {
     { L"nearfull", 3, run_nearfull },
     { L"changing", 1, run_changing },
     { L"unaligned", 1, run_unaligned },
+    { L"crowd", 4, run_crowd },
+    { L"longpath", 1, run_longpath },
+    { L"sendlong", 1, run_sendlong },
+    { L"readers", 3, run_readers },
 };
 
 int wmain(int argc, wchar_t** argv) {

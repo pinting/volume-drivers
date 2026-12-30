@@ -5,6 +5,7 @@ package fs
 
 import (
 	"fmt"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -21,7 +22,7 @@ func init() {
 		Bench: true,
 		Run:   testForcedAB,
 		Title: "forced writes against plain NTFS in the same VM state (P14_ROUNDS=7): time, flushes and writes to the disk " +
-			"for each; medians in <work>/forced_ab_<fs>_<enc>.json",
+			"for each; medians in <work>/forced_ab_<fs>_<enc>.json. P14_FLUSH_US makes the disk take this long for a flush, like a real SSD, and P14_KINDS=a,b only does these",
 	})
 }
 
@@ -39,6 +40,13 @@ var forcedKinds = []struct {
 	{"append_4k", 400},
 	{"create_4k", 200},
 	{"replace_4k", 200},
+	{"own_files_4k", 1600}, // eight threads with a file each
+	{"same_file_4k", 1600}, // eight threads with the same file
+	{"read_beside", 1000},  // uncached reads while another file has writes forced
+	{"write_beside", 1000},
+	{"ring_4k", 400}, // through an I/O ring, not forced, to compare with the next two
+	{"ring_flush_4k", 400},
+	{"ring_through_4k", 400}, // write-through for each write rather than for the handle
 }
 
 var forcedTime = regexp.MustCompile(`RESULT us=([0-9.]+)`)
@@ -89,6 +97,11 @@ func testForcedAB(c *harness.Ctx) {
 		c.Flush(volume.letter)
 	}
 
+	flushTime := time.Duration(harness.GetEnvInt("P14_FLUSH_US", 0)) * time.Microsecond
+
+	this.cache.SetFlushTime(flushTime)
+	plain.cache.SetFlushTime(flushTime)
+
 	for round := range harness.GetEnvInt("P14_ROUNDS", 7) {
 		order := []*forcedVolume{plain, this}
 
@@ -97,6 +110,10 @@ func testForcedAB(c *harness.Ctx) {
 		}
 
 		for _, kind := range forcedKinds {
+			if only := os.Getenv("P14_KINDS"); only != "" && !strings.Contains(only, kind.name) {
+				continue
+			}
+
 			for _, volume := range order {
 				volume.measure(c, kind.name, kind.count)
 			}

@@ -2,7 +2,8 @@
 // Copyright (C) 2026 Dénes Tornyi
 
 // Measures operations that get slower if a volume has many files, a big directory, or fragmented
-// files or free space (tests P9 to P12), and forced writes (P14). Each result is printed as "RESULT name value".
+// files or free space (tests P9 to P12), forced writes (P14), and does everyday work whose writes to the
+// disk get counted from outside (P15). Each result is printed as "RESULT name value".
 //
 //   costs files DIR COUNT           creates, renames and deletes many small files, with commits
 //   costs fragmented DIR MB         uses a volume whose free space consists of many small pieces.
@@ -15,6 +16,7 @@
 //                                   a flush each time
 //   costs prepare-forced DIR        creates the files for the next command
 //   costs forced DIR COUNT KIND     forces COUNT writes to the disk, see forced.c for the kinds
+//   costs wear DIR COUNT KIND       does one kind of everyday work, see wear.c for the kinds
 //   costs bases                     prints the base addresses of all drivers, for profiling
 //
 // Prints COSTS_OK at the end if nothing has failed.
@@ -134,6 +136,8 @@ int main(int argc, char** argv) {
         prepare_forced(argv[2]);
     else if (!strcmp(command, "forced") && count > 0 && argc > 4)
         run_forced(argv[2], count, argv[4]);
+    else if (!strcmp(command, "wear") && count > 0 && argc > 4)
+        run_wear(argv[2], count, argv[4]);
     else if (!strcmp(command, "bases"))
         print_bases();
     else {

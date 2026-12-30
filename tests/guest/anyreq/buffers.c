@@ -79,7 +79,7 @@ uint8_t* choose_buffer(worker* w, ULONG size) {
     ULONG used = min(size, ROOM);
     uint8_t* p;
 
-    switch (below(w, 12)) {
+    switch (below(w, 14)) {
         case 0:
             return NULL;
         case 1:
@@ -93,6 +93,9 @@ uint8_t* choose_buffer(worker* w, ULONG size) {
             return (uint8_t*)(0xffff800000000000ull + (next_random(w) >> 20));
         case 6:
             return w->good + ROOM - below(w, used + 1); // too short
+        case 7:
+        case 8:
+            return w->changing;
         default:
             break;
     }
@@ -116,6 +119,7 @@ void init_worker(worker* w, int number, uint64_t seed) {
     w->good = VirtualAlloc(w->good, ROOM, MEM_COMMIT, PAGE_READWRITE);
     w->constant = VirtualAlloc(NULL, ROOM, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     w->going = VirtualAlloc(NULL, ROOM, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    w->changing = VirtualAlloc(NULL, ROOM, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     w->event = CreateEventW(NULL, TRUE, FALSE, NULL);
     w->since = (LONG64)GetTickCount64();
 
@@ -123,7 +127,7 @@ void init_worker(worker* w, int number, uint64_t seed) {
 
     w->other = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, SHARE_ALL, NULL, OPEN_ALWAYS, 0, NULL);
 
-    if (!w->good || !w->constant || !w->going || !w->event || w->other == INVALID_HANDLE_VALUE) {
+    if (!w->good || !w->constant || !w->going || !w->changing || !w->event || w->other == INVALID_HANDLE_VALUE) {
         printf("couldn't start: error %lu\n", GetLastError());
         exit(1);
     }

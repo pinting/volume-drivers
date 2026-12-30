@@ -43,6 +43,7 @@ void check_stamps(const wchar_t* path);
 
 // buffered.c
 extern double buffered_parts[3];
+extern char buffered_waits[200];
 double write_buffered(const wchar_t* path, uint64_t size);
 double read_buffered(const wchar_t* path);
 

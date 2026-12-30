@@ -26,7 +26,8 @@ func init() {
 		OnlyEnc: "none",
 		Run:     testDegraded,
 		Title: "RAID1, RAID10, RAID5 and RAID6 without one of their disks: not mounted unless it's allowed, then read and written; the disk " +
-			"comes back out of date, before the mount or while the volume is in use: nothing old is read, and a scrub brings it up to date",
+			"comes back out of date, before the mount or while the volume is in use: nothing old is read, and a scrub brings it up to date; " +
+			"RAID0 without a disk is read-only",
 	})
 }
 
@@ -51,6 +52,42 @@ func testDegraded(c *harness.Ctx) {
 			newDegradedArray(c, r).check()
 		}
 	}
+
+	checkNoOtherCopy(c)
+}
+
+// checkNoOtherCopy takes a disk away from a volume whose metadata is on both, but the files' data is not.
+// What is still there can be read, but nothing may be written: some of it would have to go to the
+// missing disk.
+func checkNoOtherCopy(c *harness.Ctx) {
+	a := newDegradedArray(c, raid{profile: "raid1+raid0", disks: 2})
+	files := image.Files{"small": []byte("in the metadata"), "large.bin": pattern.Bytes(c.Seed, 8290, 4*mib)}
+
+	a.attach(0, 1)
+	a.mount(0)
+	putFiles(c, a.letter, files, "")
+	a.eject()
+	a.allowDegraded(1)
+	a.attach(1)
+	a.mount(1)
+	a.waitMissing(1, "without a disk")
+
+	_, before := readSuperblock(c, a.images[1])
+	out := c.RunPS(renderPS(`
+[IO.File]::ReadAllText('{{l}}:\small')
+foreach ($do in { [IO.File]::WriteAllText('{{l}}:\new', 'x') }, { [IO.File]::Delete('{{l}}:\small') }) {
+    try { & $do; 'WRITTEN' } catch { 'refused' }
+}`, a.letter), time.Minute).Stdout
+
+	c.Expect(strings.Contains(out, "in the metadata") && strings.Count(out, "refused") == 2,
+		"B20 %s: reading and writing without a disk: %s", a.profile, strings.TrimSpace(out))
+
+	c.RunPS(renderPS("fsutil volume dismount {{l}}:\nmountvol {{l}}: /D", a.letter), 2*time.Minute)
+	a.detachAll()
+
+	_, after := readSuperblock(c, a.images[1])
+
+	c.Expect(after == before, "B20 %s: the disk was written to, with commit %d after %d", a.profile, after, before)
 }
 
 // newDegradedArray creates an array without attaching any of its disks.

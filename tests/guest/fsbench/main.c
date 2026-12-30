@@ -92,8 +92,8 @@ static double measure_direct(const wchar_t* path, direct_load load, uint64_t see
 }
 
 static void show_buffered(void) {
-    printf("buffered: created in %.1f ms, written in %.0f ms, flushed in %.0f ms\n", buffered_parts[0] * 1000, buffered_parts[1] * 1000,
-           buffered_parts[2] * 1000);
+    printf("buffered: created in %.1f ms, written in %.0f ms, flushed in %.0f ms; writes:%s\n", buffered_parts[0] * 1000,
+           buffered_parts[1] * 1000, buffered_parts[2] * 1000, buffered_waits);
 }
 
 static void measure_large(const wchar_t* path, int run, double* rates) {

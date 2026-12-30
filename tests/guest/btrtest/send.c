@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Tests sending subvolumes, in the same way as btrfs send (tests B17 and B18).
+// Tests sending subvolumes, in the same way as btrfs send (tests B17, B18 and B46).
 
 #include "btrtest.h"
 
@@ -301,6 +301,37 @@ int run_sendcancel(int argc, wchar_t** argv) {
         die("making the subvolume writable after the sends");
 
     printf("SENDCANCEL_OK\n");
+
+    return 0;
+}
+
+int run_sendlong(int argc, wchar_t** argv) {
+    const ULONG size = 1 << 20;
+    uint8_t* buf = malloc(size);
+    NTSTATUS status;
+    HANDLE h;
+    ULONG n;
+
+    enable_manage_volume();
+
+    h = open_path(argv[0], FILE_READ_ATTRIBUTES, OPEN_EXISTING);
+
+    check(start_send(h, 0, NULL), "FSCTL_BTRFS_SEND_SUBVOL");
+
+    do {
+        status = read_send(h, buf, size, &n);
+    } while (status >= 0);
+
+    CloseHandle(h);
+    free(buf);
+
+    if (status != STATUS_NAME_TOO_LONG) {
+        printf("FAIL sending a path that's too long ends with %08lx\n", (unsigned long)status);
+
+        return 1;
+    }
+
+    printf("SENDLONG_OK\n");
 
     return 0;
 }
