@@ -13,6 +13,9 @@ import (
 	"volume-drivers.test/internal/targets/luks"
 )
 
+// usageError is the exit code of winluks.exe for arguments that it doesn't accept.
+const usageError = 1
+
 func init() {
 	register(harness.Test{
 		ID:   "L8",
@@ -50,6 +53,13 @@ func testAccess(c *harness.Ctx) {
 	out = c.TryOpen(c.Guest, drive, "ReadWrite")
 
 	c.Expect(strings.Contains(out, "OPENED"), "the ciphertext disk stayed locked after close: %s", out)
+
+	// Not a drive letter, but easy to type on many keyboards. The volume would be open without a usable one.
+	code, out, err := c.Guest.Winluks(fmt.Sprintf("open disk%d --letter ([char]0xE9)", disk),
+		vm.WinluksOpts{Passphrase: harness.Pass(passphrase)})
+
+	c.Must(err, "winluks open")
+	c.Expect(code == usageError, "winluks open accepted a letter with an accent as a drive letter: exit code %d: %s", code, out)
 }
 
 func checkStandardUser(c *harness.Ctx, letter, device string) {
