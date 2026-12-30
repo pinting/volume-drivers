@@ -8,7 +8,7 @@
 > **Under development!**
 
 > [!NOTE]
-> **Status:** So far the drivers have been tested for **over 170 hours**, but they are **still not ready for daily use!**
+> **Status:** So far the drivers have been tested for **over 235 hours**, but they are **still not ready for daily use!**
 >
 > I have been using a WinLUKS + WinExt4 build from `36b25ec` since 2026-12-22 on my physical machine to share my Steam library between Linux and Windows, no data loss so far. Although the drivers are steadily progressing towards stability, since `fe40f04` they have become unstable again due to feature requests (especially WinBtrfsFork)!
 
