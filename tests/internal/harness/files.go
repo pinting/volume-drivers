@@ -42,6 +42,15 @@ func (c *Ctx) WaitText(path, want string, timeout time.Duration) string {
 	return text
 }
 
+// WaitFile waits until a file exists in the guest.
+func (c *Ctx) WaitFile(path string, timeout time.Duration) {
+	ok := wait.Until(timeout, 200*time.Millisecond, func() bool {
+		return strings.TrimSpace(c.RunPS("Test-Path -LiteralPath "+vm.Quote(path), time.Minute).Stdout) == "True"
+	})
+
+	c.Expect(ok, "%s doesn't exist after %s", path, timeout)
+}
+
 // Remove deletes a file in the guest if it exists.
 func (c *Ctx) Remove(path string) {
 	c.RunPS("Remove-Item -Force -LiteralPath "+vm.Quote(path)+" -ErrorAction SilentlyContinue", time.Minute)

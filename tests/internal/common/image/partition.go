@@ -63,6 +63,34 @@ func CreateGPTDisk(path string, parts []Part, size int64) ([]int64, error) {
 	return offsets, nil
 }
 
+// Placed is a partition with an exact place on the disk.
+type Placed struct {
+	Number int // entry in the partition table, starting from 1
+	Start  int64
+	Count  int64 // both in sectors of 512 bytes
+	GPT    string
+}
+
+// CreatePlacedGPT creates a disk image with a GPT whose partitions are exactly where they're told
+// to be, even if they aren't aligned.
+func CreatePlacedGPT(path string, parts []Placed, size int64) error {
+	if err := CreateSparse(path, size); err != nil {
+		return err
+	}
+
+	args := []string{"sgdisk", "-o", "-a", "1"}
+
+	for _, part := range parts {
+		args = append(args,
+			fmt.Sprintf("-n%d:%d:%d", part.Number, part.Start, part.Start+part.Count-1),
+			fmt.Sprintf("-t%d:%s", part.Number, part.GPT))
+	}
+
+	_, err := hostexec.Must(nil, append(args, path)...)
+
+	return err
+}
+
 func findGPTPartition(path string, n int) (int64, error) {
 	r, err := hostexec.Must(nil, "sgdisk", "-i", strconv.Itoa(n), path)
 

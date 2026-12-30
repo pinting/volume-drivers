@@ -18,7 +18,42 @@ var answerScript string
 // RunAnswering runs a program in a console and types an answer followed by Enter. It returns the
 // program's exit code and output.
 func (c *Ctx) RunAnswering(program, args, answer string) (int, string) {
-	out := c.MustRunPS(fmt.Sprintf("& {\n%s\n} %s %s %s", answerScript, vm.Quote(program), vm.Quote(args), vm.Quote(answer)), 5*time.Minute)
+	return c.cutAnswered(program, c.MustRunPS(renderAnswer(program, args, answer, ""), 5*time.Minute))
+}
+
+// RunAnsweringAfter runs a program that asks whether to format a device. It calls meanwhile while
+// the question is on the screen, and then types YES.
+func (c *Ctx) RunAnsweringAfter(program, args string, meanwhile func()) (int, string) {
+	type result struct {
+		out vm.PSResult
+		err error
+	}
+
+	file := c.Tool(fmt.Sprintf("answer%d", time.Now().UnixNano()))
+	done := make(chan result, 1)
+
+	go func() {
+		out, err := c.Guest.RunPS(renderAnswer(program, args, "YES", file), 5*time.Minute)
+		done <- result{out, err}
+	}()
+
+	c.WaitFile(file+".asked", time.Minute)
+	meanwhile()
+	c.MustRunPS("[void](New-Item "+vm.Quote(file+".go")+")", time.Minute)
+
+	r := <-done
+
+	c.Must(r.err, "running %s", program)
+	c.Expect(r.out.Code == 0, "answering %s:\n%s\n%s", program, r.out.Stdout, r.out.Stderr)
+
+	return c.cutAnswered(program, r.out.Stdout)
+}
+
+func renderAnswer(program, args, answer, wait string) string {
+	return fmt.Sprintf("& {\n%s\n} %s %s %s %s", answerScript, vm.Quote(program), vm.Quote(args), vm.Quote(answer), vm.Quote(wait))
+}
+
+func (c *Ctx) cutAnswered(program, out string) (int, string) {
 	at := strings.LastIndex(out, "RC=")
 
 	var rc int
