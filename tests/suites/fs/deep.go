@@ -25,7 +25,13 @@ func init() {
 // testDeep would crash Windows if the driver called itself for every directory, as kernel stacks only
 // have 24 KB.
 func testDeep(c *harness.Ctx) {
-	const depth = 3000
+	depth := 3000
+
+	// The time grows with the square of this, as btrfs.exe opens every directory by its full path. Driver
+	// Verifier makes that take over 20 minutes. This is still far more than would fit on the stack.
+	if len(c.Profile.Verify) > 0 {
+		depth = 1000
+	}
 
 	v := c.NewVolume(harness.VolumeSpec{ID: "f47", Size: 512 * MiB})
 	first, second := v.Path("first"), v.Path("second")
@@ -34,7 +40,7 @@ func testDeep(c *harness.Ctx) {
 	btrfs := func(arguments string) {
 		start := time.Now()
 		c.MustRunPS(fmt.Sprintf(`C:\opt\bin\btrfs.exe %s 2>&1 | Out-String
-if ($LASTEXITCODE) { throw "btrfs: $LASTEXITCODE" }`, arguments), 20*time.Minute) // slow with the verifier
+if ($LASTEXITCODE) { throw "btrfs: $LASTEXITCODE" }`, arguments), 20*time.Minute)
 		c.Logf("F47: btrfs %s: %.1f s", strings.Join(strings.Fields(arguments)[:2], " "), time.Since(start).Seconds())
 	}
 
