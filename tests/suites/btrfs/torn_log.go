@@ -153,7 +153,7 @@ func testReplayEachWrite(c *harness.Ctx) {
 	t.copyImage(t.Image, t.saved)
 
 	var bad []string
-	takenIn := 0
+	takenIn, slow := 0, 0
 
 	for k, idle := 1, false; !idle; k++ {
 		c.Expect(k < 400, "B43: the mount doesn't stop writing")
@@ -189,6 +189,16 @@ func testReplayEachWrite(c *harness.Ctx) {
 
 		if faults != "" {
 			bad = append(bad, fmt.Sprintf("cut at request %d: %s", k, faults))
+		}
+
+		// The mount takes in the log before it does anything else. If that's still there, it only was slower
+		// than CrashAt waits, so do this one again.
+		if idle && log {
+			slow++
+			c.Expect(slow < 5, "B43: no mount took in the log")
+
+			idle = false
+			k--
 		}
 	}
 
