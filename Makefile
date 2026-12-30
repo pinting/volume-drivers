@@ -46,7 +46,7 @@ build:
 		mkdir -p $(DIST)/$$d
 		cp -r $$d/dist/. $$d/LICENSE $(DIST)/$$d/
 	done
-	cp install/install.bat install/README.txt LICENSE $(DIST)/
+	cp install/install.bat install/uninstall.bat install/README.txt LICENSE $(DIST)/
 	cmake -G Ninja -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc -DCMAKE_BUILD_TYPE=Release \
 		-S tests/guest -B build/guest >/dev/null
 	cmake --build build/guest

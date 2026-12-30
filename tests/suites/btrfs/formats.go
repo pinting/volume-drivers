@@ -24,7 +24,8 @@ func init() {
 		Name: "btrfs-format",
 		Run:  testFormats,
 		Title: "Windows formats Btrfs (format and mkbtrfs): the new file system is used, reopened, and verified by Linux's tools; " +
-			"two volumes at once, of exactly 64 MB, in use, and with labels that are and aren't allowed",
+			"two volumes at once, of exactly 64 MB, with labels that are and aren't allowed; volumes in use, disks with " +
+			"partitions and what Windows needs are refused",
 	})
 }
 
@@ -46,7 +47,7 @@ func testFormats(c *harness.Ctx) {
 		})
 
 		if program.command == "" {
-			c.ExpectAsking("mkbtrfs.exe", v.Letter+": NEW", func() {
+			c.ExpectAsking("mkbtrfs.exe", v.Letter+": --label NEW", func() {
 				c.Expect(c.HashFile(v.Path("old.txt")) == image.Files{"old.txt": []byte("old")}.Hash()["old.txt"], "B2: mkbtrfs has changed a volume without a YES")
 			})
 		} else {

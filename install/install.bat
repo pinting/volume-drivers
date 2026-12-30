@@ -2,7 +2,8 @@
 rem SPDX-License-Identifier: LGPL-2.1-or-later
 rem Copyright (C) 2026 Denes Tornyi
 rem
-rem Runs the install.bat of each driver in the directories next to this script.
+rem Runs the install.bat of each driver in the directories next to this script, and puts
+rem uninstall-volume-drivers.bat into C:\opt\bin.
 setlocal EnableExtensions DisableDelayedExpansion
 
 set "SELF_BAT=%~f0"
@@ -124,12 +125,17 @@ for %%D in (%DRIVERS%) do (
     call :install_%%D
     if errorlevel 1 call set "FAILED=%%FAILED%% %%D"
 )
+rem the installers of the drivers have made this folder, and let only administrators change it
+if exist "%SystemDrive%\opt\bin\uninstall-win*.bat" (
+    copy /Y "%SRC_DIR%uninstall.bat" "%SystemDrive%\opt\bin\uninstall-volume-drivers.bat" >nul || set "FAILED=%FAILED% uninstall-volume-drivers.bat"
+)
 echo.
 if defined FAILED (
     echo Error: not installed:%FAILED%
     exit /b 1
 )
 echo Done. Restart Windows to start the drivers.
+echo To remove them again, run uninstall-volume-drivers.
 exit /b 0
 
 :install_luks

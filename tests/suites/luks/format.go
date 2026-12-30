@@ -108,7 +108,7 @@ func checkMountedBtrfs(c *harness.Ctx, what string, part int) {
 
 	number := c.Attach(id, path, harness.DiskOpts{})
 	letter := strings.TrimSpace(c.MustRunPS(harness.RenderPS(`
-$out = mkbtrfs.exe '\Device\Harddisk{{disk}}\Partition{{part}}' {{id}} /yes 2>&1 | Out-String
+$out = mkbtrfs.exe $(if ({{part}}) { 'disk{{disk}}p{{part}}' } else { 'disk{{disk}}' }) --label {{id}} --yes 2>&1 | Out-String
 
 if ($LASTEXITCODE) { throw "mkbtrfs: $out" }
 

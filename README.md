@@ -137,7 +137,8 @@ Back up your disks first.
 ## Formatting
 
 **Everything on the partition gets lost.** All three tools show what is on it and only start after you
-type yes in uppercase. Run them from an elevated prompt. `winluks list` shows the names of the disks and partitions.
+type yes in uppercase. Run them from an elevated prompt. Each takes a drive (`E:`), a partition
+(`disk1p1`) or a disk without partitions (`disk1`). `winluks list` shows their names.
 
 A LUKS container with a file system in it takes one command:
 
@@ -152,20 +153,18 @@ Without encryption:
 
 ```
 mkext4 disk1p1 --label Backup
-mkbtrfs E: Backup
+mkbtrfs disk1p1 --label Backup
 ```
 
-Create new partitions in Disk Management without formatting them. `winluks` and `mkext4` refuse the
-Windows volume, disks that still have partitions and volumes that are in use. `mkbtrfs` only warns you if
-files on the volume are open. The READMEs of
+Create new partitions in Disk Management without formatting them. All three refuse the Windows volume,
+disks that still have partitions and volumes that are in use. The READMEs of
 [WinLUKS](https://github.com/pinting/winluks#creating-containers),
 [WinExt4](https://github.com/pinting/winext4#formatting) and
 [WinBtrfsFork](https://github.com/pinting/winbtrfsfork#formatting) list all options.
 
 ## Uninstalling
 
-Run `uninstall-winluks.bat`, `uninstall-winext4.bat` and `uninstall-winbtrfs.bat` in
-`C:\opt\bin` and restart. Then turn test signing off with `bcdedit /set testsigning off`.
+Run `uninstall-volume-drivers` and restart.
 
 ## Building and testing
 
