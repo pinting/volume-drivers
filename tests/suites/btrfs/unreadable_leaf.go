@@ -248,13 +248,8 @@ func (a *leafTest) checkNoNewFile() {
 
 // checkBalances checks that nothing gets moved if we can't find everything that refers to it.
 func (a *leafTest) checkBalances() {
-	extents := a.readLeaves("2")
-
-	a.c.Expect(len(extents) > 4, "B22: the tree of the extents has only %d leaves", len(extents))
-
-	for _, i := range []int{len(extents) / 3, len(extents) - 1} {
-		a.checkBalanceWithout(extents[i], fmt.Sprintf("block %d of %d of the list of extents", i+1, len(extents)))
-	}
+	a.checkBalanceWithout("a third of the way into the list of extents", func(count int) int { return count / 3 })
+	a.checkBalanceWithout("the end of the list of extents", func(count int) int { return count - 1 })
 
 	runTool(a.c, "balance", a.letter)
 	a.remount()
@@ -263,19 +258,45 @@ func (a *leafTest) checkBalances() {
 
 // checkBalanceWithout runs a balance that can't read a block of the extent tree, which has to make
 // it stop.
-func (a *leafTest) checkBalanceWithout(l *leaf, what string) {
-	before := a.countFailedReads()
+//
+// The driver might write the block to a different place between us looking for it and the balance, as
+// it commits from time to time. The balance then has no need to read the old place, and works. So if
+// nothing has tried to read it, look for the block again.
+func (a *leafTest) checkBalanceWithout(what string, choose func(count int) int) {
+	const tries = 5
 
-	a.remount() // do this now, as it can't be mounted without this tree, which also contains the usage of each chunk
-	a.failLeaf(l)
+	for try := 1; ; try++ {
+		a.remount() // do this now, as it can't be mounted without this tree, which also contains the usage of each chunk
 
-	out, ok := tryTool(a.c, "balance", a.letter)
+		extents := a.readLeaves("2")
 
-	a.c.Logf("B22, %s: %s", what, getLastLines(out, 1))
-	a.c.Expect(!ok, "B22, %s: the balance says that all went well", what)
-	a.c.Expect(a.countFailedReads() > before, "B22, %s: no read failed", what)
-	a.repairDisks()
-	a.remountFailed()
-	a.checkAll(what + " can be read again")
-	a.checkMedium(what)
+		a.c.Expect(len(extents) > 4, "B22: the tree of the extents has only %d leaves", len(extents))
+
+		before, l := a.countFailedReads(), extents[choose(len(extents))]
+
+		a.failLeaf(l)
+
+		out, ok := tryTool(a.c, "balance", a.letter)
+		failed := a.countFailedReads() - before
+
+		a.c.Logf("B22, %s, block at %d of the disk, try %d: %s, %d failed reads", what, l.disk, try, getLastLines(out, 1), failed)
+		a.c.Expect(!ok || failed == 0, "B22, %s: the balance says that all went well, though reading failed %d times", what, failed)
+		a.c.Expect(ok || failed > 0, "B22, %s: the balance failed, though no read did: %s", what, out)
+		a.repairDisks()
+
+		if ok {
+			a.remount()
+		} else {
+			a.remountFailed()
+		}
+
+		a.checkAll(what + " can be read again")
+		a.checkMedium(what)
+
+		if failed > 0 {
+			return
+		}
+
+		a.c.Expect(try < tries, "B22, %s: nothing has read the block in %d balances", what, tries)
+	}
 }
