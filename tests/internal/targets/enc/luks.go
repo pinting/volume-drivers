@@ -41,7 +41,7 @@ func (LUKS) IsEncrypted() bool {
 }
 
 // AllowRemovable sets whether WinLUKS opens containers on USB and removable disks, in the same way
-// as "winluks install" with or without --allow-removable.
+// as install.bat with or without --allow-removable.
 func AllowRemovable(g *vm.Guest, allow bool) error {
 	value := 0
 

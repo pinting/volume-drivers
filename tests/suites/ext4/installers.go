@@ -113,11 +113,13 @@ func (t *installers) checkMachine(when string, installed bool) {
 	}
 
 	for _, name := range []string{
-		"winluks.sys", "winluks.exe", "winlukstray.exe", "uninstall-winluks.bat",
+		"winluks.exe", "winlukstray.exe", "uninstall-winluks.bat",
 		"winext4.sys", "winext4.inf", "mkext4.exe", "uninstall-winext4.bat",
 	} {
 		want = append(want, "file "+name+" "+there)
 	}
+
+	want = append(want, "file winluks.sys False") // it's only in System32\drivers
 
 	checkMachine(t.c, when, machineStateScript, append(want, "path "+paths, "task "+there))
 }

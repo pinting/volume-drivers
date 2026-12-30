@@ -33,9 +33,6 @@ func testUnload(c *harness.Ctx) {
 
 	c.Expect(code != 0, "sc stop unloaded the driver with a volume open:\n%s", out)
 
-	code, out = c.Winluks("uninstall", vm.WinluksOpts{})
-
-	c.Expect(code == 4, "uninstall with a volume open: exit code %d, expected 4:\n%s", code, out)
 	c.Expect(strings.Contains(c.ReadStatus(), "active"), "the volume went away")
 	volume.close(c)
 	controlDriver(c, "stop", "STOPPED")
