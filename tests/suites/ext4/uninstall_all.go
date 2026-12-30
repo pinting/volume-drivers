@@ -18,13 +18,15 @@ func init() {
 		Name:    "uninstall-all",
 		Run:     testUninstallAll,
 		Reboots: true,
-		Title:   "uninstall-volume-drivers removes all three drivers and test signing, but nothing while a container is open; they can be installed again",
+		Title:   "uninstall.bat removes all three drivers and test signing, but nothing while a container is open; they can be installed again",
 	})
 }
 
 const (
 	allInstall   = `C:\install\install.bat`
-	allUninstall = `C:\opt\bin\uninstall-volume-drivers.bat`
+	allUninstall = `C:\install\uninstall.bat`
+	// the copy made by install.bat, for those who have deleted the folder
+	installedUninstall = `C:\opt\bin\uninstall-volume-drivers.bat`
 )
 
 // driverStateScript prints which of the drivers are installed.
@@ -38,6 +40,7 @@ func testUninstallAll(c *harness.Ctx) {
 
 	c.Expect(rc == 0, "E26: opening the container:\n%s", out)
 	checkInstallerRefuses(c, "still open", allUninstall, "<nul")
+	checkInstallerRefuses(c, "still open", installedUninstall, "<nul")
 	checkMachine(c, "with a container open", driverStateScript, []string{"winluks True", "winext4 True", "btrfs True"})
 
 	rc, out = runInstalledWinluks(c, "", "close --all")

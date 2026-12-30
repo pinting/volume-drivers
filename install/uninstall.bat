@@ -3,7 +3,7 @@ rem SPDX-License-Identifier: LGPL-2.1-or-later
 rem Copyright (C) 2026 Denes Tornyi
 rem
 rem Runs the uninstaller of each driver that is installed. install.bat puts a copy of this into C:\opt\bin
-rem as uninstall-volume-drivers.bat.
+rem as uninstall-volume-drivers.bat, for those who delete the folder with the installer.
 setlocal EnableExtensions DisableDelayedExpansion
 
 set "SELF_BAT=%~f0"
@@ -21,7 +21,7 @@ if /I "%~1"=="--elevated" (
     set "TEST_SIGNING=off"
     set "SELF_ARGS=%SELF_ARGS% --no-test-signing"
 ) else (
-    echo Usage: uninstall-volume-drivers [--no-test-signing ^| --keep-test-signing]
+    echo Usage: %~nx0 [--no-test-signing ^| --keep-test-signing]
     echo   --no-test-signing     turn off Windows' test signing mode, too
     echo   --keep-test-signing   leave it on, for other test-signed drivers
     echo What is left out is asked for.

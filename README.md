@@ -164,7 +164,7 @@ disks that still have partitions and volumes that are in use. The READMEs of
 
 ## Uninstalling
 
-Run `uninstall-volume-drivers` and restart.
+Run `uninstall.bat` and restart.
 
 ## Building and testing
 

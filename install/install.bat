@@ -135,7 +135,7 @@ if defined FAILED (
     exit /b 1
 )
 echo Done. Restart Windows to start the drivers.
-echo To remove them again, run uninstall-volume-drivers.
+echo To remove them again, run uninstall.bat.
 exit /b 0
 
 :install_luks
