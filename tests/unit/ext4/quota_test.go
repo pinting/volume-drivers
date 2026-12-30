@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"volume-drivers.test/internal/common/image"
 )
@@ -144,5 +145,46 @@ func TestQuotaLimits(t *testing.T) {
 
 	if file == nil || file.Size != 3900000 {
 		t.Fatalf("d/g: %+v", file)
+	}
+}
+
+// TestQuotaLoops mounts a volume with a damaged quota file, where each block of the tree refers to the
+// next one 256 times. Following all of these would take minutes. Instead the volume has to be mounted
+// read-only right away, with its files still readable.
+func TestQuotaLoops(t *testing.T) {
+	const limit = 10 * time.Second
+
+	walker := buildWalker(t)
+	img := createImage(t, "64M", "-O", "quota")
+
+	runEntries(t, walker, img, "mkdir d 755", "create d/a 644", "write d/a 0 5000 1", "commit")
+
+	quota := openQuotaFile(t, img)
+	number := uint32(1)
+
+	// the path to the entry for ID 0 begins with the first reference in each block
+	for range 4 {
+		block := quota.readBlock(t, number)
+		next := binary.LittleEndian.Uint32(block)
+
+		for at := 0; at < quotaBlock; at += 4 {
+			binary.LittleEndian.PutUint32(block[at:], next)
+		}
+
+		writeAt(t, img, quota.getOffset(number), block)
+		number = next
+	}
+
+	begin := time.Now()
+	stdout, stderr, code := runWalker(walker, nil, "-v", "-w", img, "walk")
+	took := time.Since(begin)
+
+	// it exits with 1 because it has found the damage
+	if code != 1 || !strings.Contains(stderr, "quota file is damaged") || !strings.Contains(stdout, "d/a") {
+		t.Fatalf("exit code %d:\n%s\n%s", code, getTail(stderr), getTail(stdout))
+	}
+
+	if took > limit {
+		t.Fatalf("mounting took %s", took)
 	}
 }
