@@ -175,8 +175,8 @@ Back up your disks first.
 
 The installers put the format tools into `C:\opt\bin` and `C:\Windows\System32`. Run them from an
 elevated prompt. `winluks list` shows the names of the disks and partitions. **Everything on the
-partition gets lost.** `winluks` and `mkext4` ask before they start unless you add `--yes`. `mkbtrfs`
-doesn't ask.
+partition gets lost.** All three show what is on it and only start after you type `YES`. Scripts can
+skip the question with `--yes` (`/yes` for `mkbtrfs`).
 
 A LUKS container with a file system in it takes one command:
 
@@ -196,7 +196,7 @@ mkbtrfs E: Backup
 
 Linux opens all of these. To make room for a new partition, use Disk Management and don't format the
 partition there. `winluks` and `mkext4` don't touch the Windows volume, disks that still have partitions
-and volumes that are in use. `mkbtrfs` doesn't check this. The READMEs of
+and volumes that are in use. `mkbtrfs` only warns you if files on the volume are open. The READMEs of
 [WinLUKS](https://github.com/pinting/winluks#creating-containers),
 [WinExt4](https://github.com/pinting/winext4#formatting) and
 [WinBtrfsFork](https://github.com/pinting/winbtrfsfork#formatting) list all options.

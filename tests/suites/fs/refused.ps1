@@ -41,9 +41,10 @@ public static class Refused {
         var all = Stopwatch.StartNew();
         string written = Try(() => { for (int i = 0; i < 48; i++) big.Write(data, 0, data.Length); });
 
+        long writing = all.ElapsedMilliseconds;
         string flushed = Try(() => big.Flush(true));
 
-        Console.WriteLine("REFUSED all={0} ms, write: {1}, flush: {2}", all.ElapsedMilliseconds, written, flushed);
+        Console.WriteLine("REFUSED all={0} ms ({3} ms for writing), write: {1}, flush: {2}", all.ElapsedMilliseconds, written, flushed, writing);
         Volatile.Write(ref stop, true);
         other.Join();
         Console.WriteLine("OTHER longest={0} ms, {1} writes, last: {2}", longest, done, last);

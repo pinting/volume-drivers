@@ -172,6 +172,16 @@ func (t *formatTarget) check(c *harness.Ctx) {
 	t.disk.mustRunPS(`Set-Content '{{l}}:\old.txt' 'old'`, time.Minute)
 	t.checkInUse(c)
 
+	if t.part == 1 {
+		c.ExpectAsking(mkext4, t.disk.letter+": --label Asked", func() {
+			text := strings.TrimSpace(t.disk.mustRunPS(`Get-Content '{{l}}:\old.txt'`, time.Minute))
+
+			c.Expect(text == "old", "E25: mkext4 has changed a volume without a YES: %q", text)
+		})
+
+		t.disk.letter = waitVolumes(c, t.disk.number, 1, t.disk.what)[t.part].Letter()
+	}
+
 	// by drive letter this also works if WinExt4 has the partition for itself
 	t.format(c, t.disk.letter+":", t.label)
 

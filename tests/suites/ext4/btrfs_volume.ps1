@@ -60,7 +60,7 @@ Initialize-Disk {{disk}} -PartitionStyle GPT
 
 $partition = New-Partition -DiskNumber {{disk}} -UseMaximumSize -AssignDriveLetter
 
-mkbtrfs.exe "$($partition.DriveLetter):" e20
+mkbtrfs.exe "$($partition.DriveLetter):" e20 /yes
 
 if ($LASTEXITCODE) { throw "mkbtrfs: $LASTEXITCODE" }
 

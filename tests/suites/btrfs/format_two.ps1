@@ -6,7 +6,7 @@
 $ErrorActionPreference = 'Stop'
 
 function Format-Btrfs {
-    $out = cmd.exe /c "mkbtrfs.exe $args 2>&1" | Out-String
+    $out = cmd.exe /c "mkbtrfs.exe $args /yes 2>&1" | Out-String
 
     if ($LASTEXITCODE) { throw "mkbtrfs $($args): $out" }
 }
@@ -31,13 +31,23 @@ Wait-Volume '{{second}}'
 [IO.File]::WriteAllText('{{second}}:\old.txt', 'old')
 
 $ErrorActionPreference = 'Continue'
-mkbtrfs.exe '{{first}}:' 'not/allowed' 2>&1 | Out-Null
+mkbtrfs.exe '{{first}}:' 'not/allowed' /yes 2>&1 | Out-Null
 
 if (-not $LASTEXITCODE) { throw 'a label with a slash was accepted' }
 
+# the partition below a mounted volume, which would go on writing to it
+mkbtrfs.exe '\Device\Harddisk{{disk}}\Partition1' three /yes 2>&1 | Out-Null
+
+if (-not $LASTEXITCODE) { throw 'the partition of a mounted volume was formatted' }
+
+# without a console
+mkbtrfs.exe '{{first}}:' three 2>&1 | Out-Null
+
+if (-not $LASTEXITCODE) { throw 'formatted without asking' }
+
 $ErrorActionPreference = 'Stop'
 
-if ([IO.File]::ReadAllText('{{first}}:\keep.txt') -ne 'kept') { throw 'a refused label cost the files' }
+if ([IO.File]::ReadAllText('{{first}}:\keep.txt') -ne 'kept') { throw 'mkbtrfs refused, but the files are gone' }
 
 $open = [IO.File]::Open('{{second}}:\old.txt', 'Open', 'ReadWrite', 'None')
 Format-Btrfs '{{second}}:' two /nodesize:32768

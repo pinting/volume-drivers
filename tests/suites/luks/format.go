@@ -86,6 +86,65 @@ func testFormat(c *harness.Ctx) {
 	for i, f := range formatCases {
 		f.check(c, fmt.Sprintf("l15%c", 'a'+i))
 	}
+
+	checkMountedBtrfs(c, "partition", 1)
+	checkMountedBtrfs(c, "whole disk", 0)
+}
+
+// checkMountedBtrfs tries to format below a mounted Btrfs volume. WinBtrfs has its own volumes and
+// others can still open and lock the partition or disk.
+func checkMountedBtrfs(c *harness.Ctx, what string, part int) {
+	const size = 128 * MiB
+
+	id := fmt.Sprintf("l15m%d", part)
+	path := c.Path(id + ".disk")
+
+	if part == 0 {
+		c.Must(image.CreateSparse(path, size), "creating the disk")
+	} else {
+		f := formatCase{size: size, mbr: 0x83}
+		path, _ = f.createDisk(c, id)
+	}
+
+	number := c.Attach(id, path, harness.DiskOpts{})
+	letter := strings.TrimSpace(c.MustRunPS(harness.RenderPS(`
+$out = mkbtrfs.exe '\Device\Harddisk{{disk}}\Partition{{part}}' {{id}} /yes 2>&1 | Out-String
+
+if ($LASTEXITCODE) { throw "mkbtrfs: $out" }
+
+for ($i = 0; $i -lt 60; $i++) {
+    $drive = [IO.DriveInfo]::GetDrives() | Where-Object { $_.IsReady -and $_.VolumeLabel -eq '{{id}}' }
+
+    if ($drive) { break }
+
+    Start-Sleep 1
+}
+
+if (-not $drive) { throw 'the Btrfs volume has no drive letter' }
+
+[IO.File]::WriteAllText("$($drive.Name)old.txt", 'old')
+$drive.Name.Substring(0, 1)`, map[string]string{"disk": fmt.Sprint(number), "part": fmt.Sprint(part), "id": id}), 3*time.Minute))
+
+	device := fmt.Sprintf("disk%d", number)
+
+	if part != 0 {
+		device += fmt.Sprintf("p%d", part)
+	}
+
+	for target, reason := range map[string]string{device: "in use", letter + ":": "belongs to another driver"} {
+		mustRefuseFormat(c, "x", target+" --yes", 4, reason)
+
+		rc, out := c.Run(`cmd /c "C:\opt\bin\mkext4.exe `+target+` --yes <nul 2>&1"`, time.Minute)
+
+		c.Expect(rc == 2 && strings.Contains(out, "in use"), "Btrfs on a %s: mkext4 %s: exit code %d:\n%s", what, target, rc, out)
+	}
+
+	text := strings.TrimSpace(c.MustRunPS("Get-Content '"+letter+`:\old.txt'`, time.Minute))
+
+	c.Expect(text == "old", "Btrfs on a %s: after refusing to format: %q", what, text)
+	c.Logf("Btrfs on a %s: refused %s and %s:", what, device, letter)
+	c.Detach(id)
+	c.DoneWith(path)
 }
 
 // createDisk returns the path of a disk that is full of old data, and the offset of the partition.
@@ -130,6 +189,7 @@ func (f formatCase) check(c *harness.Ctx, id string) {
 
 	if f.fs == "" {
 		checkFormatRefused(c, path, number, device)
+		checkFormatAsks(c, path, device)
 	}
 
 	args := "format " + device + " --yes " + f.args
@@ -204,6 +264,22 @@ func (f formatCase) checkOnHost(c *harness.Ctx, id, path string, offset int64) {
 
 	c.Must(err, "%s: checking on the host", f.name)
 	c.Expect(ok, "%s: the host found problems:\n%s", f.name, out)
+}
+
+func checkFormatAsks(c *harness.Ctx, path, device string) {
+	key := c.Path("l15.key")
+	before, err := image.HashFile(path)
+
+	c.Must(err, "hashing")
+	c.Must(os.WriteFile(key, []byte("a key"), 0o644), "writing the key file")
+	c.Push(key)
+
+	c.ExpectAsking(winluks, "format "+device+" --key-file "+c.Tool("l15.key"), func() {
+		after, err := image.HashFile(path)
+
+		c.Must(err, "hashing")
+		c.Expect(before == after, "winluks format has changed a disk without a YES")
+	})
 }
 
 func checkFormatRefused(c *harness.Ctx, path string, number int, device string) {

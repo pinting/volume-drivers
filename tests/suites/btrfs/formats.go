@@ -36,7 +36,8 @@ func testFormats(c *harness.Ctx) {
 
 	for _, program := range []struct{ name, command string }{
 		{name: "format", command: `format {{l}}: /FS:Btrfs /Q /Y /V:NEW 2>&1 | Out-String`},
-		{name: "mkbtrfs", command: `mkbtrfs.exe {{l}}: NEW 2>&1 | Out-String`},
+		{name: "asking"}, // mkbtrfs, answering its question
+		{name: "mkbtrfs", command: `mkbtrfs.exe {{l}}: NEW /yes 2>&1 | Out-String`},
 	} {
 		v := c.NewVolume(harness.VolumeSpec{
 			ID:        "b2" + program.name[:2],
@@ -44,9 +45,16 @@ func testFormats(c *harness.Ctx) {
 			HostFiles: image.Files{"old.txt": []byte("old")},
 		})
 
-		rc, out := c.Run(renderPS(program.command, v.Letter), 10*time.Minute)
+		if program.command == "" {
+			c.ExpectAsking("mkbtrfs.exe", v.Letter+": NEW", func() {
+				c.Expect(c.HashFile(v.Path("old.txt")) == image.Files{"old.txt": []byte("old")}.Hash()["old.txt"], "B2: mkbtrfs has changed a volume without a YES")
+			})
+		} else {
+			rc, out := c.Run(renderPS(program.command, v.Letter), 10*time.Minute)
 
-		c.Expect(rc == 0, "B2 %s failed:\n%s", program.name, report.Tail(out, 2000))
+			c.Expect(rc == 0, "B2 %s failed:\n%s", program.name, report.Tail(out, 2000))
+		}
+
 		waitVolume(c, v.Letter)
 		c.CopyTree(v.Letter, "tree")
 		verifyVolume(c, v, tree.AddPrefix("tree"), "B2 "+program.name)
