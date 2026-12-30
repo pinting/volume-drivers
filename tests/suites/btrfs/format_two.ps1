@@ -40,6 +40,10 @@ mkbtrfs.exe '\Device\Harddisk{{disk}}\Partition1' three /yes 2>&1 | Out-Null
 
 if (-not $LASTEXITCODE) { throw 'the partition of a mounted volume was formatted' }
 
+mkbtrfs.exe '{{first}}:' three /yes /nonsense 2>&1 | Out-Null
+
+if (-not $LASTEXITCODE) { throw 'an unknown option looks like a success' }
+
 # without a console
 mkbtrfs.exe '{{first}}:' three 2>&1 | Out-Null
 
