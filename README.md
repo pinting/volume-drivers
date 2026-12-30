@@ -8,9 +8,7 @@
 > **Under development!**
 
 > [!NOTE]
-> **Status:** So far the drivers have been tested for **over 255 hours**, but they are **still not ready for daily use!**
->
-> I have been using a WinLUKS + WinExt4 build from `36b25ec` since 2026-12-22 on my physical machine to share my Steam library between Linux and Windows, no data loss so far. Although the drivers are steadily progressing towards stability, since `fe40f04` they have become unstable again due to feature requests (especially WinBtrfsFork)!
+> **Status:** So far the drivers have been tested for **over 255 hours**, they are stableish, but they are **still not recommended for daily use!**
 
 * [WinLUKS](https://github.com/pinting/winluks) (`luks`) opens LUKS1 and LUKS2 containers as Windows volumes.
 * [WinExt4](https://github.com/pinting/winext4) (`ext4`) reads and writes ext2, ext3 and ext4. A complete rewrite based on [Ext4Fsd](https://github.com/bobranten/Ext4Fsd).
@@ -139,7 +137,7 @@ Back up your disks first.
 ## Formatting
 
 **Everything on the partition gets lost.** All three tools show what is on it and only start after you
-type `YES`. Run them from an elevated prompt. `winluks list` shows the names of the disks and partitions.
+type yes in uppercase. Run them from an elevated prompt. `winluks list` shows the names of the disks and partitions.
 
 A LUKS container with a file system in it takes one command:
 
