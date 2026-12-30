@@ -205,3 +205,34 @@ func TestEndlessLog(t *testing.T) {
 		t.Fatalf("%v\n%s", err, getTail(string(out)))
 	}
 }
+
+// TestDamagedLog damages a block in the log of a volume that wasn't unmounted. What the transaction has
+// changed is then incomplete, so the volume has to be read-only, and the log has to stay for e2fsck.
+func TestDamagedLog(t *testing.T) {
+	walker := buildWalker(t)
+	img := filepath.Join(t.TempDir(), "fs.img")
+
+	createJournalImage(t, walker, img, "create a 644\nwrite a 0 5000 1\ncommit\ncrash\n")
+
+	blocks := findJournalBlocks(t, img)
+	data := readFile(t, img)
+
+	data[blocks[2]+100] ^= 0xff // block 1 is the descriptor, and block 2 the first one that it describes
+	writeFile(t, img, data)
+
+	out, err := exec.Command(walker, "-v", "-w", img, "walk").CombinedOutput()
+
+	if !strings.Contains(string(out), "the journal is damaged") {
+		t.Fatalf("not read-only (%v):\n%s", err, getTail(string(out)))
+	}
+
+	after := readFile(t, img)
+
+	if start := binary.BigEndian.Uint32(after[blocks[0]+0x1c:]); start == 0 {
+		t.Fatal("the log has been marked as empty")
+	}
+
+	if incompat := binary.LittleEndian.Uint32(after[1024+0x60:]); incompat&4 == 0 {
+		t.Fatal("the volume no longer needs recovery")
+	}
+}

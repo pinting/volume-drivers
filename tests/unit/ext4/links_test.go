@@ -44,3 +44,14 @@ func TestNamesOfFiles(t *testing.T) {
 		})
 	}
 }
+
+// TestNamesBelowLoop finds a file's names on a damaged volume, where the root contains itself. The search
+// used to start again from the root forever.
+func TestNamesBelowLoop(t *testing.T) {
+	walker := buildWalker(t)
+	img := createImage(t, "16M", "-b", "4096")
+
+	runEntries(t, walker, img, "mkdir d 755", "mkdir d/e 755", "create d/e/f 644", "link d/e/f d/e/g")
+	runCommand(t, "debugfs", "-w", "-R", "link <2> loop", img)
+	runEntries(t, walker, img, "names d/e/f / 2")
+}

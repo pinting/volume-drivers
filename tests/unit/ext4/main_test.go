@@ -6,6 +6,7 @@ package ext4unit
 import (
 	"flag"
 	"os"
+	"path/filepath"
 	"runtime/debug"
 	"testing"
 )
@@ -25,5 +26,11 @@ func TestMain(m *testing.M) {
 	}
 
 	debug.SetMemoryLimit(384 << 20)
-	os.Exit(m.Run())
+	code := m.Run()
+
+	if walkerPath != "" {
+		os.RemoveAll(filepath.Dir(walkerPath))
+	}
+
+	os.Exit(code)
 }

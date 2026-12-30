@@ -43,11 +43,13 @@ func buildWalker(t *testing.T) string {
 	}
 
 	walkerOnce.Do(func() {
-		dir := filepath.Join(getRepoRoot(), "build", "host_tests")
-		walkerPath = filepath.Join(dir, "e4walk-asan")
-		walkerErr = os.MkdirAll(dir, 0o755)
+		// Every run has its own folder, so that runs can't replace each other's program. TestMain
+		// deletes it.
+		var dir string
+		dir, walkerErr = os.MkdirTemp("", "e4walk")
 
 		if walkerErr == nil {
+			walkerPath = filepath.Join(dir, "e4walk-asan")
 			walkerErr = ext4img.BuildWalker(getRepoRoot(), walkerPath, "address,undefined")
 		}
 	})

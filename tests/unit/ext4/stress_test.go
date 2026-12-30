@@ -5,6 +5,7 @@ package ext4unit
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"volume-drivers.test/internal/targets/fs/ext4img"
@@ -66,7 +67,14 @@ func (p stressProfile) stress(t *testing.T, walker string) {
 	}
 
 	suppressions := filepath.Join(getRepoRoot(), "tests", "unit", "ext4", "host", "tsan.supp")
-	stdout, stderr, code := runWalker(walker, []string{"TSAN_OPTIONS=history_size=4 suppressions=" + suppressions}, args...)
+	env := []string{"TSAN_OPTIONS=history_size=4 suppressions=" + suppressions}
+	stdout, stderr, code := runWalker(walker, env, args...)
+
+	// TSan needs the kernel to put the libraries at certain addresses. In a container it can't ask
+	// for this, and only some of the attempts are lucky. It gives up before touching the image.
+	for try := 0; try < 500 && strings.Contains(stderr, "incompatible memory layout"); try++ {
+		stdout, stderr, code = runWalker(walker, env, args...)
+	}
 
 	if code != 0 {
 		t.Fatalf("%s: exit %d\n%s", filepath.Base(walker), code, getTail(stdout+stderr))
