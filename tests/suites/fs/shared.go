@@ -47,6 +47,14 @@ func init() {
 		Title: "files overwritten with unbuffered requests while a virus scanner or another program starts to read them: once the " +
 			"writes are done, nobody gets the old data any more",
 	})
+
+	harness.Register(harness.Test{
+		ID:   "F56",
+		Name: "direct-and-cached",
+		Run:  testDirectAndCached,
+		Title: "threads that read and write one file with and without the cache, up to 32 unbuffered requests at a time: every " +
+			"read returns what was written last, also after a remount and on the host",
+	})
 }
 
 // checkSettled checks that all files on a volume are still the same after mounting it again, and on
@@ -138,5 +146,32 @@ func testOvertakenWrites(c *harness.Ctx) {
 	c.Logf("F48: %s", strings.TrimSpace(out))
 	c.Must(c.VM.SlowWrites("f48", 0), "speeding it up again")
 	c.Expect(strings.Contains(out, "OVERTAKE_OK"), "F48: %s", out)
+	checkSettled(c, v)
+}
+
+// testDirectAndCached never maps a file for writing. Drivers may take more care with files that have
+// been, which the other tests do all the time.
+func testDirectAndCached(c *harness.Ctx) {
+	v := c.NewVolume(harness.VolumeSpec{ID: "f56", Size: 512 * MiB, NVMe: canUseNVMe(c)})
+
+	for round := range uint64(3) {
+		command := fmt.Sprintf("%s direct %s 30 %d 2>&1 | Out-String", c.Tool("shared.exe"),
+			v.Path(fmt.Sprintf("direct%d.bin", round)), c.Seed+round)
+		out := c.RunPS(command, 10*time.Minute).Stdout
+
+		c.Expect(strings.Contains(out, "DIRECT_OK"), "F56: %s", out)
+		c.Logf("F56: %s", strings.TrimSpace(out))
+	}
+
+	if c.FS.Name() != "ntfs" { // see run_fsx_ntfs
+		for i, size := range []int{12 << 10, 40 << 10, 16 * MiB} {
+			model := c.Tool(fmt.Sprintf("f56_model%d", i))
+			rc, out := c.Run(fmt.Sprintf("& %s fsx-unmapped %s %d 25000 %d %s", c.Tool("fsx.exe"),
+				v.Path(fmt.Sprintf("fsx%d.bin", i)), c.Seed+uint64(i), size, model), time.Hour)
+
+			c.Expect(rc == 0, "F56: fsx with up to %d bytes failed: %s\n%s", size, FindVerdict(out), report.Tail(out, 3000))
+		}
+	}
+
 	checkSettled(c, v)
 }

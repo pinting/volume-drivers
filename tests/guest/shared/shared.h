@@ -33,3 +33,4 @@ int run_pages(int argc, wchar_t** argv);
 int run_slow(int argc, wchar_t** argv);
 int run_readers(int argc, wchar_t** argv);
 int run_overtake(int argc, wchar_t** argv);
+int run_direct(int argc, wchar_t** argv);

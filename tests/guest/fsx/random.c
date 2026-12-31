@@ -133,6 +133,7 @@ static struct {
     bool compressible; // whether the next write uses compressible data
     bool no_zeroing; // the filesystem doesn't support FSCTL_SET_ZERO_DATA
     bool cuts; // mostly do cached writes, change the size, and read the whole file
+    bool unmapped; // never map the file for writing
     bool on_ntfs; // leave out what NTFS itself gets wrong, see run_fsx_ntfs
 } x;
 
@@ -340,6 +341,10 @@ static op_kind choose_op(void) {
 
 static void run_op(const wchar_t* path) {
     op_kind op = choose_op();
+
+    if (op == MAPWRITE && x.unmapped)
+        op = DWRITE;
+
     bool needs_data = op == READ || op == MAPREAD || op == DREAD || op == MAPWRITE || op == ZERO;
     span at;
 
@@ -432,6 +437,13 @@ int run_fsx_ntfs(int argc, wchar_t** argv) {
 // Checks that anything beyond the end of a file doesn't reappear once the file has been extended.
 int run_fsx_cuts(int argc, wchar_t** argv) {
     x.cuts = true;
+
+    return run_fsx(argc, argv);
+}
+
+// Once a file has been mapped for writing, a driver might treat it with more care for as long as it's in use.
+int run_fsx_unmapped(int argc, wchar_t** argv) {
+    x.unmapped = true;
 
     return run_fsx(argc, argv);
 }

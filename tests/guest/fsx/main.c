@@ -20,6 +20,8 @@
 //         MOVEFILE_WRITE_THROUGH.
 //     fsx fsx-ntfs ...
 //         The same as fsx, but without what NTFS itself gets wrong, see random.c.
+//     fsx fsx-unmapped ...
+//         The same as fsx, but the file is never mapped for writing.
 //     fsx fill <dir> <seed>
 //         Writes 4 MiB files until the volume is full. Checks that the error is "disk full" and that all previous files are
 //         intact.
@@ -55,6 +57,7 @@ static const command commands[] = {
     { L"fsx", 5, run_fsx },
     { L"fsx-ntfs", 5, run_fsx_ntfs },
     { L"fsx-cuts", 5, run_fsx_cuts },
+    { L"fsx-unmapped", 5, run_fsx_unmapped },
     { L"journal", 4, run_journal },
     { L"through", 4, run_through },
     { L"fill", 2, run_fill },

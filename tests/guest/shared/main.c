@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Dénes Tornyi
 
 // Files used by several threads or programs at the same time, like real programs do (tests F27,
-// F28, F31, F32, F36, F40, F41 and F48).
+// F28, F31, F32, F36, F40, F41, F48 and F56).
 //
 //     shared records <file> <threads> <seconds> <seed>
 //         Threads write and read their own records in the same file. Each record is 700 bytes, so that several threads share
@@ -32,6 +32,9 @@
 //     shared overtake <file> <seconds> <seed>
 //         Overwrites a file with unbuffered requests while it's being read through the cache or a mapping for the first time
 //         (F48). Once the writes are done, a read has to return the new data. Prints OVERTAKE_OK.
+//     shared direct <file> <seconds> <seed>
+//         Threads read and write the pages of a file with and without the cache, up to 32 unbuffered requests at a time (F56).
+//         Every read has to return what was written last. The file is never mapped for writing. Prints DIRECT_OK.
 //
 // The exit code is 0 for success, and anything else is a failure which is described on stdout.
 
@@ -54,6 +57,7 @@ static const command commands[] = {
     { L"slow", 2, run_slow },
     { L"readers", 4, run_readers },
     { L"overtake", 3, run_overtake },
+    { L"direct", 3, run_direct },
 };
 
 int wmain(int argc, wchar_t** argv) {

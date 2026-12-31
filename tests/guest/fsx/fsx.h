@@ -32,6 +32,7 @@ void enable_privilege(const wchar_t* name);
 int run_fsx(int argc, wchar_t** argv);
 int run_fsx_ntfs(int argc, wchar_t** argv);
 int run_fsx_cuts(int argc, wchar_t** argv);
+int run_fsx_unmapped(int argc, wchar_t** argv);
 int run_journal(int argc, wchar_t** argv);
 int run_through(int argc, wchar_t** argv);
 int run_fill(int argc, wchar_t** argv);
