@@ -263,5 +263,12 @@ void check_sparse_flag(void) {
 
     CloseHandle(h);
     expect_flags(L"sparse", HIDDEN, "not sparse any more");
+
+    h = open_file(L"sparse", GENERIC_READ, SHARE_ALL, OPEN_EXISTING, 0);
+    if (DeviceIoControl(h, FSCTL_SET_SPARSE, NULL, 0, NULL, 0, &n, NULL) || GetLastError() != ERROR_ACCESS_DENIED)
+        report("FSCTL_SET_SPARSE for a handle that can only read: error %lu", GetLastError());
+
+    CloseHandle(h);
+    expect_flags(L"sparse", HIDDEN, "a reader tried to make it sparse");
     DeleteFileW(get_path(L"sparse"));
 }
