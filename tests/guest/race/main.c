@@ -20,7 +20,8 @@
 // case it's either complete or beyond the end). We also check that the space of a deleted or
 // replaced file becomes free if everybody closes it at the same moment.
 //
-// Finally, the threads list a directory using the same handle, which mustn't crash Windows.
+// Finally, the threads list a directory using the same handle, which mustn't crash Windows, and
+// list junctions while others make, rename and delete them, which mustn't hang.
 //
 // Prints how often each action was tried, and either RACE_OK or what went wrong.
 
@@ -97,6 +98,10 @@ int wmain(int argc, wchar_t** argv) {
     check_names(milliseconds / 8);
     check_deleted(milliseconds / 4);
     check_listed(milliseconds / 8);
+
+    if (abilities & FILE_SUPPORTS_REPARSE_POINTS)
+        check_junctions(milliseconds / 8);
+
     check_mapped(wcscmp(system, L"NTFS")); // NTFS refuses this straight away
 
     if (failures)
