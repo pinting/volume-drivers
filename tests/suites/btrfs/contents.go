@@ -21,8 +21,8 @@ import (
 // the directory might already exist on the volume
 const copyFilesScript = `
 foreach ($folder in {{folders}}) {
-    robocopy {{from}} "{{l}}:\$folder" /E /IS /IT /IM /R:0 /W:0 /NFL /NDL /NJH /NP | Out-Null
-    if ($LASTEXITCODE -ge 8) { throw "robocopy: $LASTEXITCODE" }
+    robocopy {{from}} "{{l}}:\$folder" /E /IS /IT /IM /R:0 /W:0 /NFL /NDL /NJH /NP | Out-String | Set-Variable out
+    if ($LASTEXITCODE -ge 8) { throw "robocopy: $LASTEXITCODE $out" }
 }
 Remove-Item -Recurse -Force {{from}}
 {{flush}}

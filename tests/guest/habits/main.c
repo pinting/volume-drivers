@@ -70,6 +70,7 @@ static const check checks[] = {
     { "space allocated for a file", NULL, check_space_allocated },
     { "the space a file is told to take", NULL, check_space_told },
     { "cut after growing", NULL, check_cut_after_growing },
+    { "allocating less than a file has", NULL, check_allocating_less },
     { "space allocated for a stream", L"streams", check_space_allocated_for_a_stream },
     { "a file deleted by both its names", L"posix", check_deleted_by_both_names },
     { "one of two names deleted", L"posix", check_one_name_deleted },
@@ -122,6 +123,7 @@ static const check checks[] = {
     { "renaming a folder around an open file", L"posix", check_rename_around_an_open_file },
     { "links to folders", L"posix", check_links_to_folders },
     { "links that lead elsewhere", L"posix", check_links_elsewhere },
+    { "a listing in small buffers", NULL, check_listing_in_small_buffers },
 };
 
 static bool is_chosen(const check* c, int argc, wchar_t** argv) {

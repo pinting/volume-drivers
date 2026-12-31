@@ -123,6 +123,8 @@ void check_attributes_from_the_start(void) {
 
     make_with(L"plain", CREATE_NEW, NORMAL);
     expect_flags(L"plain", ARCHIVE, "a new file");
+    make_with(L"plain", CREATE_ALWAYS, NORMAL);
+    expect_flags(L"plain", ARCHIVE, "overwritten");
 
     // writing to a file sets the archive attribute
     give_flags(L"plain", HIDDEN);

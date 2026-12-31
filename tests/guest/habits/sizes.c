@@ -192,6 +192,31 @@ void check_cut_after_growing(void) {
     }
 }
 
+// Allocates less than a file has, which truncates it. SetEndOfFile also does this after it has set
+// the size, so if the file has grown in between it has to end up with the right size as well.
+void check_allocating_less(void) {
+    static const DWORD sizes[] = { 89999, 28542, 28672, 4097, 100, 0 };
+
+    for (int i = 0; i < (int)ARRAYSIZE(sizes); i++) {
+        FILE_ALLOCATION_INFO space = { .AllocationSize.QuadPart = sizes[i] };
+        LARGE_INTEGER size = { 0 };
+        HANDLE h = open_file(L"less", GENERIC_READ | GENERIC_WRITE, SHARE_ALL, CREATE_ALWAYS, 0);
+
+        set_size(h, 90000);
+
+        if (!SetFileInformationByHandle(h, FileAllocationInfo, &space, sizeof(space)))
+            report("allocating %lu bytes: error %lu", sizes[i], GetLastError());
+
+        GetFileSizeEx(h, &size);
+
+        if (size.QuadPart != sizes[i])
+            report("with %lu bytes allocated it has %lld", sizes[i], size.QuadPart);
+
+        CloseHandle(h);
+        DeleteFileW(get_path(L"less"));
+    }
+}
+
 // The same as above for allocating space for a stream.
 void check_space_allocated_for_a_stream(void) {
     static const ULONG dispositions[] = { FILE_CREATE, FILE_OVERWRITE_IF };
