@@ -5,7 +5,9 @@ package ext4unit
 
 import (
 	"encoding/binary"
+	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -146,6 +148,50 @@ func TestQuotaLimits(t *testing.T) {
 
 	if file == nil || file.Size != 3900000 {
 		t.Fatalf("d/g: %+v", file)
+	}
+}
+
+// TestQuotaGrowingTree allocates every other block of a file until the user's limit is reached. The
+// limits are chosen so that it's reached at each step of making the extent tree larger, when some of
+// its new blocks have been allocated already but there's none left for the others. e2fsck then has to
+// agree with the number of blocks in the inode.
+func TestQuotaGrowingTree(t *testing.T) {
+	const pieces = 400
+
+	walker := buildWalker(t)
+	fresh := createImage(t, "64M", "-O", "quota", "-b", "1024")
+
+	runEntries(t, walker, fresh, "mkdir d 755", "commit")
+
+	contents, err := os.ReadFile(fresh)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var entries []string
+
+	entries = append(entries, "create d/a 644")
+
+	for i := range pieces {
+		entries = append(entries, fmt.Sprintf("try falloc d/a %d 1024 0", i*2048))
+	}
+
+	// a leaf has room for 84 extents, and the root for 4 leaves
+	for _, limit := range []uint64{5, 6, 7, 8, 88, 89, 90, 91, 92, 170, 175, 338, 339, 340, 341, 342, 343, 344, 345, 346, 347} {
+		img := filepath.Join(t.TempDir(), "fs.img")
+
+		if err := os.WriteFile(img, contents, 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		setQuotaLimits(t, img, 1000, limit, 100)
+		runEntries(t, walker, img, entries...)
+		checkImage(t, img, fmt.Sprintf("reaching a limit of %d KiB", limit))
+
+		if err := os.Remove(img); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

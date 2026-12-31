@@ -284,12 +284,9 @@ func (m *model) addRename(add func(string), base string) {
 
 	add(fmt.Sprintf("rename %s %s", src, joinPath(p, name)))
 
-	if victim != nil && victim == sn {
-		return // if these are two names of the same inode nothing happens
-	}
-
 	delete(sdir.children, sname)
 
+	// if the file already had the new name as well, it has one less now, as on NTFS
 	if victim != nil && victim.typ != 'd' {
 		m.dropName(victim)
 	}
