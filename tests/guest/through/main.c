@@ -30,7 +30,8 @@ static void flush_volume(wchar_t letter) {
 
 static void prepare(void) {
     static const wchar_t* const names[] = {
-        L"overwrite", L"in_place", L"append", L"truncate", L"rename", L"tmp", L"replace", L"delete", L"time",
+        L"overwrite", L"in_place", L"append", L"truncate", L"rename", L"tmp", L"replace", L"delete", L"time", L"zero",
+        L"zero_part", L"save",
     };
 
     for (size_t i = 0; i < ARRAYSIZE(names); i++) {

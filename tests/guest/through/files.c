@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// The files and their contents, which are version 0 before the change and version 1 after it.
+// The files and their contents, which are version 0 before the change and version 1 after it. Version 1 of
+// those that get zeroed consists of zeroes.
 
 #include "through.h"
 
@@ -42,6 +43,9 @@ static uint8_t* get_buffer(void) {
 }
 
 static uint8_t get_byte(const wchar_t* name, int version, uint32_t offset) {
+    if (version == 1 && !wcsncmp(name, L"zero", 4))
+        return 0;
+
     return (uint8_t)((offset * 2654435761u >> 13) + name[0] * 31 + name[1] * 7 + version * 101);
 }
 

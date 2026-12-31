@@ -72,7 +72,8 @@ func testWriteThrough(c *harness.Ctx) {
 		c.Expect(len(states) == len(changes), "F33: after %s: %v", change, states)
 		c.Logf("F33: %s: %s", change, states[change])
 
-		if states[change] != "done" {
+		// Nobody has asked for this one to be on the disk, but it can't be half done.
+		if states[change] != "done" && change != "save" {
 			lost = append(lost, change+" "+states[change])
 		}
 

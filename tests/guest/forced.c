@@ -2,7 +2,8 @@
 // Copyright (C) 2026 Dénes Tornyi
 
 // Writes to existing files and forces each write to the disk (tests B36, B38 and F46). Every write that
-// has been acknowledged must survive a power cut.
+// has been acknowledged must survive a power cut. Some of the writes zero a range with
+// FSCTL_SET_ZERO_DATA, on a write-through handle.
 //
 //   forced prepare DIR SEED          creates the files
 //   forced run DIR SEED ACK          writes to each file in its own thread, forcing each write to the
@@ -23,6 +24,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <windows.h>
+#include <winioctl.h>
 #include "ring.h"
 
 #define FILES 4
@@ -52,6 +54,7 @@ typedef struct {
     uint32_t start, count; // units
     uint32_t cut; // if not 0, truncate the file to this number of units instead
     int way;
+    int zero; // zero the range instead of writing to it
     int rename; // rename the file and back before the write
     int force;
 } op;
@@ -113,6 +116,8 @@ static op next_op(plan* p) {
 
     if (o.start + o.count > p->size)
         p->size = o.start + o.count;
+
+    o.zero = kind >= 80 && kind < 110;
 
     return o;
 }
@@ -281,6 +286,14 @@ static DWORD WINAPI __attribute__((noreturn)) writer(void* arg) {
 
             if (!SetFilePointerEx(cached, at, NULL, FILE_BEGIN) || !SetEndOfFile(cached) || !FlushFileBuffers(cached))
                 die("cutting", file, number);
+        } else if (o.zero) {
+            FILE_ZERO_DATA_INFORMATION range;
+
+            range.FileOffset.QuadPart = (int64_t)o.start * UNIT;
+            range.BeyondFinalZero.QuadPart = (int64_t)(o.start + o.count) * UNIT;
+
+            if (!DeviceIoControl(through, FSCTL_SET_ZERO_DATA, &range, sizeof(range), NULL, 0, &n, NULL))
+                die("zeroing", file, number);
         } else if (burst && file == UNCACHED_FILE) {
             write_overlapped(file, overlapped, uncached, requests, &o, number);
 
@@ -341,7 +354,7 @@ static void prepare(void) {
     }
 }
 
-#define NOTHING 0xffffffffu // unit that was never written, which should contain zeroes
+#define NOTHING 0xffffffffu // unit that was never written or has been zeroed, which should contain zeroes
 
 static void apply(const op* o, uint32_t number, uint32_t* units, uint32_t* size) {
     if (o->cut) {
@@ -354,7 +367,7 @@ static void apply(const op* o, uint32_t number, uint32_t* units, uint32_t* size)
     }
 
     for (uint32_t i = 0; i < o->count; i++) {
-        units[o->start + i] = number;
+        units[o->start + i] = o->zero ? NOTHING : number;
     }
 
     if (o->start + o->count > *size)
