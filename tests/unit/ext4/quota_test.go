@@ -5,6 +5,7 @@ package ext4unit
 
 import (
 	"encoding/binary"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -186,5 +187,47 @@ func TestQuotaLoops(t *testing.T) {
 
 	if took > limit {
 		t.Fatalf("mounting took %s", took)
+	}
+}
+
+// TestQuotaFreeList damages the list of quota blocks with free entries, so that it refers to a block
+// far behind the end of the file. The file mustn't grow up to there.
+func TestQuotaFreeList(t *testing.T) {
+	walker := buildWalker(t)
+	img := createImage(t, "64M", "-O", "quota")
+
+	runEntries(t, walker, img, "mkdir d 755", "commit")
+
+	quota := openQuotaFile(t, img)
+	header := quota.readBlock(t, 0)
+	number := binary.LittleEndian.Uint32(header[8+20:]) // dqi_free_entry
+	block := quota.readBlock(t, number)
+
+	binary.LittleEndian.PutUint32(block, 0x3fffffff) // dqdh_next_free
+	writeAt(t, img, quota.getOffset(number), block)
+
+	entries := []string{"create d/a 644"}
+
+	for id := range 20 { // more than fit into the block
+		entries = append(entries, "chown d/a "+strconv.Itoa(2000+id)+" 0")
+	}
+
+	script := img + ".script"
+
+	if err := os.WriteFile(script, []byte(strings.Join(entries, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	_, stderr, _ := runWalker(walker, nil, "-v", "-w", img, "run", script)
+
+	if !strings.Contains(stderr, "quota free list reference") {
+		t.Fatalf("the damage wasn't found:\n%s", getTail(stderr))
+	}
+
+	stat := runCommand(t, "debugfs", "-R", "stat <3>", img)
+	size := regexp.MustCompile(`Size: (\d+)`).FindStringSubmatch(stat)
+
+	if size == nil || len(size[1]) > 6 {
+		t.Fatalf("the quota file has grown:\n%s", stat)
 	}
 }
