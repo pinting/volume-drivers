@@ -10,7 +10,7 @@
 #   ejector.exe  asks Windows to safely remove a disk, like the icon in the notification area
 #   e4diag.exe   WinExt4's counters and debug log, using its control device
 #   fsbench.exe  filesystem benchmark (test P1)
-#   btrtest.exe  WinBtrfs' own control codes (snapshots, scrub, balance; tests B4 to B6, B17 to B19, B26, B46 and B47)
+#   btrtest.exe  WinBtrfs' own control codes (snapshots, scrub, balance; tests B4 to B6, B17 to B19, B26, B46, B47 and B62)
 #   costs.exe    how long operations take with many files, big directories, fragmented files and free space
 #                (tests P9 to P12 and P14)
 #   forced.exe   forced writes to existing files, for power cuts (tests B36 and B38)

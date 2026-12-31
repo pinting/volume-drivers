@@ -210,6 +210,128 @@ int run_sendbusy(int argc, wchar_t** argv) {
     return 0;
 }
 
+static volatile LONG sends_ended, files_deleted, commits_done;
+
+// Sends the subvolume and throws the data away at once, so that it nearly always waits for more.
+static DWORD WINAPI send_forever(void* p) {
+    const ULONG size = 1 << 20;
+    uint8_t* buf = malloc(size);
+
+    while (!churn_stop) {
+        HANDLE h = open_path(p, FILE_READ_ATTRIBUTES, OPEN_EXISTING);
+        NTSTATUS status;
+        ULONG n;
+
+        check(start_send(h, 0, NULL), "FSCTL_BTRFS_SEND_SUBVOL");
+
+        do {
+            status = read_send(h, buf, size, &n);
+        } while (status >= 0);
+
+        if (status != STATUS_END_OF_FILE)
+            check(status, "FSCTL_BTRFS_READ_SEND_BUFFER");
+
+        CloseHandle(h);
+        InterlockedIncrement(&sends_ended);
+    }
+
+    free(buf);
+
+    return 0;
+}
+
+// Windows keeps a file open after it has been written, for what it has of it in memory. If there's nothing left
+// to write, it closes the file when it's deleted, while the driver is changing its size.
+static DWORD WINAPI write_and_delete(void* p) {
+    char data[20000];
+
+    memset(data, 'x', sizeof(data));
+
+    while (!churn_stop) {
+        wchar_t path[300];
+        DWORD n;
+        HANDLE h;
+
+        swprintf(path, 300, L"%ls\\file%u", churn_dir, (unsigned)(uintptr_t)p);
+        h = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, 0, NULL);
+
+        if (h == INVALID_HANDLE_VALUE || !WriteFile(h, data, sizeof(data), &n, NULL) || !FlushFileBuffers(h))
+            die("writing beside the send");
+
+        CloseHandle(h);
+
+        if (!DeleteFileW(path))
+            die("deleting beside the send");
+
+        InterlockedIncrement(&files_deleted);
+    }
+
+    return 0;
+}
+
+static DWORD WINAPI commit_forever(void* p) {
+    wchar_t name[] = L"\\\\.\\X:";
+    HANDLE h;
+
+    name[4] = *(const wchar_t*)p;
+    h = open_path(name, GENERIC_READ | GENERIC_WRITE, OPEN_EXISTING);
+
+    while (!churn_stop) {
+        if (!FlushFileBuffers(h))
+            die("flushing the volume");
+
+        InterlockedIncrement(&commits_done);
+        Sleep(1);
+    }
+
+    CloseHandle(h);
+
+    return 0;
+}
+
+// Files are deleted and the volume is committed while a subvolume is sent again and again. If one of them
+// stops making progress for a minute, the volume hangs.
+int run_sendclose(int argc, wchar_t** argv) {
+    HANDLE threads[5];
+    int seconds = _wtoi(argv[2]), quiet = 0;
+    LONG last[3] = { 0 };
+
+    enable_manage_volume();
+    churn_dir = argv[0];
+
+    threads[0] = CreateThread(NULL, 0, send_forever, argv[1], 0, NULL);
+    threads[1] = CreateThread(NULL, 0, commit_forever, argv[1], 0, NULL);
+
+    for (int i = 2; i < 5; i++)
+        threads[i] = CreateThread(NULL, 0, write_and_delete, (void*)(uintptr_t)i, 0, NULL);
+
+    for (int i = 0; i < seconds || quiet; i++) {
+        LONG now[3];
+
+        Sleep(1000);
+        now[0] = sends_ended;
+        now[1] = files_deleted;
+        now[2] = commits_done;
+
+        quiet = now[1] == last[1] || now[2] == last[2] ? quiet + 1 : 0;
+        memcpy(last, now, sizeof(last));
+
+        if (quiet == 60) {
+            printf("FAIL the volume hangs after %d s: %ld sends, %ld files deleted, %ld commits\n", i - 59, now[0],
+                   now[1], now[2]);
+            fflush(stdout);
+            TerminateProcess(GetCurrentProcess(), 1);
+        }
+    }
+
+    churn_stop = 1;
+    WaitForMultipleObjects(ARRAYSIZE(threads), threads, TRUE, INFINITE);
+
+    printf("SENDCLOSE sends=%ld deleted=%ld commits=%ld\nSENDCLOSE_OK\n", sends_ended, files_deleted, commits_done);
+
+    return 0;
+}
+
 int run_senddismount(int argc, wchar_t** argv) {
     uint8_t* buf = malloc(1 << 20);
     NTSTATUS status, again;

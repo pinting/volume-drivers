@@ -138,6 +138,7 @@ static const command commands[] = {
     { L"sendcancel", 2, run_sendcancel },
     { L"senddismount", 2, run_senddismount },
     { L"sendbusy", 1, run_sendbusy },
+    { L"sendclose", 3, run_sendclose },
     { L"delsubvol", 2, run_delsubvol },
     { L"samehash", 2, run_samehash },
     { L"samenames", 1, run_samenames },

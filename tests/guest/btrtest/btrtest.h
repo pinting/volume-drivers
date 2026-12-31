@@ -122,6 +122,7 @@ int run_send(int argc, wchar_t** argv);
 int run_sendcancel(int argc, wchar_t** argv);
 int run_senddismount(int argc, wchar_t** argv);
 int run_sendbusy(int argc, wchar_t** argv);
+int run_sendclose(int argc, wchar_t** argv);
 int run_delsubvol(int argc, wchar_t** argv);
 int run_samehash(int argc, wchar_t** argv);
 int run_samenames(int argc, wchar_t** argv);
