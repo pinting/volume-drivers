@@ -40,6 +40,12 @@ try {
 try { $f.Dispose() } catch { }
 "$result after $($watch.ElapsedMilliseconds) ms"`
 
+// windowsForgets returns whether Windows might not write a page to a disk that has just refused writes. With
+// Driver Verifier, it sometimes forgets that one of the pages was changed and leaves it out, although the call
+// succeeds. We don't know why. It also happens with NTFS if Driver Verifier watches ntfs.sys, and it has never
+// happened without Driver Verifier.
+func windowsForgets(c *harness.Ctx) bool { return len(c.Profile.Verify) > 0 }
+
 func testRecoveredWrites(c *harness.Ctx) {
 	const size = 512 * MiB
 
@@ -77,7 +83,10 @@ func testRecoveredWrites(c *harness.Ctx) {
 			v.Cache.Stop()
 			v.Cache = nil
 			v.Insert()
-			checkFiles(c, v, image.Files{name: data}, "after the disk worked again")
+
+			if !windowsForgets(c) {
+				checkFiles(c, v, image.Files{name: data}, "after the disk worked again")
+			}
 
 			worked++
 		} else {
