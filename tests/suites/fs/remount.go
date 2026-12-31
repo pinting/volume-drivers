@@ -14,10 +14,11 @@ import (
 
 func init() {
 	harness.Register(harness.Test{
-		ID:    "F18",
-		Name:  "remount",
-		Run:   testRemount,
-		Title: "25 dismounts with fsutil, each followed by the automatic remount, keep every file; nothing stays referenced (the WinLUKS image unloads)",
+		ID:   "F18",
+		Name: "remount",
+		Run:  testRemount,
+		Title: "25 dismounts with fsutil, each followed by the automatic remount, keep every file, and the attributes " +
+			"that it had last; nothing stays referenced (the WinLUKS image unloads)",
 	})
 }
 
@@ -59,6 +60,23 @@ foreach ($j in 0..%d) { $p = '%s:\r{0:D2}.txt' -f $j; if (Test-Path -LiteralPath
 		}
 	}
 
+	checkAttributes(c, v)
 	guid("after the remounts")
 	v.Finish()
+}
+
+// checkAttributes changes attributes back and forth before a dismount. WinBtrfs used to forget the
+// last change if the one before it, not on the disk yet, was back to the attributes of a new file.
+func checkAttributes(c *harness.Ctx, v *harness.Volume) {
+	rc, out := c.Run(fmt.Sprintf(`$ErrorActionPreference = 'Stop'
+$ro = '%[1]s:\ro.txt'; $rw = '%[1]s:\rw.txt'
+Set-Content -LiteralPath $ro, $rw -Value 'attributes'
+foreach ($a in 'ReadOnly', 'Archive', 'ReadOnly', 'Archive', 'ReadOnly') { [IO.File]::SetAttributes($ro, $a) }
+foreach ($a in 'ReadOnly', 'Archive', 'ReadOnly', 'Archive') { [IO.File]::SetAttributes($rw, $a) }
+fsutil volume dismount %[1]s: 2>&1 | Out-Null
+"ro=" + (Get-Item -LiteralPath $ro -Force).IsReadOnly; "rw=" + (Get-Item -LiteralPath $rw -Force).IsReadOnly
+[IO.File]::SetAttributes($ro, 'Archive')`, v.Letter), 2*time.Minute)
+
+	c.Expect(rc == 0 && strings.Contains(out, "ro=True") && strings.Contains(out, "rw=False"),
+		"the attributes after a remount: %s", report.Tail(out, 1000))
 }

@@ -46,6 +46,10 @@ Assert-Refused 1 'no slashes' '{{first}}:' --label 'not/allowed' --yes
 Assert-Refused 1 'Unknown' '{{first}}:' three /yes /nonsense
 Assert-Refused 1 'No label' '{{first}}:' --yes --label
 Assert-Refused 1 'usage'
+Assert-Refused 1 'sector size' '{{first}}:' --sectorsize 131072 --yes
+Assert-Refused 1 'sector size' '{{first}}:' --sectorsize 5000 --yes
+Assert-Refused 1 'node size' '{{first}}:' --nodesize 2048 --yes
+Assert-Refused 1 'node size' '{{first}}:' --sectorsize 32768 --nodesize 16384 --yes
 Assert-Refused 1 'recognize' 'disk{{disk}}x' --yes
 Assert-Refused 2 'nobody to ask' '{{first}}:' --label three
 Assert-Refused 2 'is in use' '{{second}}:' --label two --yes
@@ -59,6 +63,12 @@ $open.Close()
 
 if ([IO.File]::ReadAllText('{{first}}:\keep.txt') -ne 'kept') { throw 'mkbtrfs refused, but the files are gone' }
 if ([IO.File]::ReadAllText('{{second}}:\old.txt') -ne 'old') { throw 'mkbtrfs refused, but the open file is gone' }
+
+# sectors that are larger than the default size of a node
+Format-Btrfs '{{second}}:' two /sectorsize:32768
+Wait-Volume '{{second}}'
+[IO.File]::WriteAllText('{{second}}:\large.txt', 'large')
+if ([IO.File]::ReadAllText('{{second}}:\large.txt') -ne 'large') { throw 'large sectors: the file is wrong' }
 
 Format-Btrfs '{{second}}:' two /nodesize:32768
 Wait-Volume '{{second}}'

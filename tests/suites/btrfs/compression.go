@@ -4,10 +4,12 @@
 package btrfs
 
 import (
+	"os"
 	"strings"
 	"time"
 
 	"volume-drivers.test/internal/harness"
+	btrfsfs "volume-drivers.test/internal/targets/fs/btrfs"
 	"volume-drivers.test/suites/fs"
 )
 
@@ -48,4 +50,38 @@ func testCompression(c *harness.Ctx) {
 
 		verifyVolume(c, v, c.HashGuestTree(v.Letter+`:\`), "B11 "+mode)
 	}
+
+	for _, method := range []string{"zstd", "lzo"} {
+		checkCompressionFeature(c, method)
+	}
+}
+
+const writeSmallScript = `
+New-Item -ItemType Directory '{{l}}:\small' | Out-Null
+& C:\opt\volume-drivers\winbtrfs\bin\btrfs.exe property set '{{l}}:\small' compression {{method}}
+if ($LASTEXITCODE) { throw 'setting the property failed' }
+[IO.File]::WriteAllText('{{l}}:\small\a.txt', 'compress me ' * 100)`
+
+// checkCompressionFeature checks that the superblock mentions the compression if it was only used
+// for a file that's small enough to be part of the metadata. Older versions of Linux would
+// otherwise mount a filesystem that they can't read.
+func checkCompressionFeature(c *harness.Ctx, method string) {
+	v := c.NewVolume(harness.VolumeSpec{ID: "b11" + method, Size: 256 * mib})
+
+	c.MustRunPS(renderPS(writeSmallScript, v.Letter, "method", method), time.Minute)
+
+	want := c.HashGuestTree(v.Letter + `:\`)
+
+	v.Eject()
+
+	img := v.ExtractImage()
+
+	defer os.Remove(img)
+
+	features, err := btrfsfs.ReadFeatures(img)
+
+	c.Must(err, "reading the features")
+	c.Expect(strings.Contains(features, "COMPRESS_"+strings.ToUpper(method)+" "),
+		"B11 %s: the features don't mention the compression: %s", method, features)
+	v.LastVerify(want)
 }

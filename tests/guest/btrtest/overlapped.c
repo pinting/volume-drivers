@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2026 Dénes Tornyi
 
-// Reads a file with many unbuffered requests at once, as databases and benchmarks do.
+// Reads a file with many unbuffered requests at once, as databases and benchmarks do. Also reads a
+// file that can't be read.
 
 #include "btrtest.h"
 
-#define AT_ONCE 32
+#define AT_ONCE         32
+#define UNREADABLE_SIZE 0x20000 // one compressed extent
 
 typedef struct {
     OVERLAPPED o;
@@ -64,6 +66,33 @@ int run_overlapped(int argc, wchar_t** argv) {
     }
 
     printf("OVERLAPPED pages=%u failed=%u different=%u\nOVERLAPPED_OK\n", pages, failed, different);
+
+    return 0;
+}
+
+int run_unreadable(int argc, wchar_t** argv) {
+    HANDLE h = CreateFileW(argv[0], GENERIC_READ, SHARE_ALL, NULL, OPEN_EXISTING, FILE_FLAG_NO_BUFFERING, NULL);
+    uint8_t* buf = VirtualAlloc(NULL, UNREADABLE_SIZE, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    uint32_t error = 0, changed = 0;
+    DWORD got;
+
+    if (h == INVALID_HANDLE_VALUE)
+        die("opening the file");
+
+    if (!buf)
+        die("allocating memory");
+
+    memset(buf, 0xa5, UNREADABLE_SIZE);
+
+    if (!ReadFile(h, buf, UNREADABLE_SIZE, &got, NULL))
+        error = GetLastError();
+
+    for (uint32_t i = 0; i < UNREADABLE_SIZE; i++) {
+        if (buf[i] != 0xa5)
+            changed++;
+    }
+
+    printf("UNREADABLE error=%u changed=%u\nUNREADABLE_OK\n", error, changed);
 
     return 0;
 }

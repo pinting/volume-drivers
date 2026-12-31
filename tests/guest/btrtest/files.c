@@ -218,6 +218,57 @@ int run_reflink(int argc, wchar_t** argv) {
     return 0;
 }
 
+// Clones whole clusters to a file that ends within the last of them, and extends the file. What's behind
+// its old end has to be zeroes, not the other file's data.
+static DWORD clone_tail(HANDLE from, const wchar_t* path, uint64_t offset, uint64_t size) {
+    static uint8_t want[8 * SECTOR], got[8 * SECTOR];
+    HANDLE to = open_path(path, GENERIC_READ | GENERIC_WRITE, CREATE_ALWAYS);
+    uint64_t whole = (size + SECTOR - 1) & ~(uint64_t)(SECTOR - 1);
+    FILE_END_OF_FILE_INFO eof;
+    OVERLAPPED start = { 0 };
+    DWORD n, i, wrong = 0;
+
+    eof.EndOfFile.QuadPart = (LONGLONG)size;
+
+    if (!SetFileInformationByHandle(to, FileEndOfFileInfo, &eof, sizeof(eof)))
+        die("FileEndOfFileInfo");
+
+    check(clone_range(from, offset, to, offset, whole - offset), "FSCTL_DUPLICATE_EXTENTS_TO_FILE");
+
+    eof.EndOfFile.QuadPart = sizeof(got);
+
+    if (!SetFileInformationByHandle(to, FileEndOfFileInfo, &eof, sizeof(eof)))
+        die("extending the clone");
+
+    memset(want, 0, sizeof(want));
+    start.Offset = (DWORD)offset;
+
+    if (!ReadFile(from, want + offset, (DWORD)(size - offset), &n, &start) || n != size - offset)
+        die("reading the original");
+
+    start.Offset = 0;
+
+    if (!ReadFile(to, got, sizeof(got), &n, &start) || n != sizeof(got))
+        die("reading the clone");
+
+    for (i = 0; i < sizeof(got); i++)
+        wrong += got[i] != want[i];
+
+    CloseHandle(to);
+
+    return wrong;
+}
+
+int run_clonetail(int argc, wchar_t** argv) {
+    HANDLE from = open_path(argv[0], GENERIC_READ, OPEN_EXISTING);
+    DWORD whole = clone_tail(from, argv[1], 0, 4 * SECTOR + 100); // several clusters
+    DWORD last = clone_tail(from, argv[1], 4 * SECTOR, 4 * SECTOR + 100); // only the one with the end
+
+    printf("CLONETAIL whole=%lu last=%lu\nCLONETAIL_OK\n", whole, last);
+
+    return 0;
+}
+
 int run_symwrite(int argc, wchar_t** argv) {
     const wchar_t* path = argv[0];
     static const wchar_t target[] = L"reparse1";

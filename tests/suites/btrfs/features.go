@@ -104,6 +104,17 @@ $f.Close()`)
 	clear(clone[1000000:1500000])
 
 	f.want["clone.bin"] = image.HashBytes(clone)
+
+	// the original goes on after the clone's end, which mustn't show up when the clone is extended
+	out := f.runTool("clonetail", `{{l}}:\big.bin {{l}}:\tail.bin`)
+	f.c.Expect(strings.Contains(out, "whole=0 last=0"), "B4: the clone has data of the original behind its end: %s", out)
+
+	// the second clone replaced the first, and only has 100 bytes in its fifth cluster
+	tail := make([]byte, 8*4096)
+
+	copy(tail[4*4096:], f.files["big.bin"][4*4096:4*4096+100])
+
+	f.want["tail.bin"] = image.HashBytes(tail)
 }
 
 // checkCompression checks that a file in a directory with compression takes up less space. We can't

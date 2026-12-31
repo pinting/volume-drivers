@@ -24,12 +24,20 @@ var le = binary.LittleEndian
 // including the checksums of all data, and read using btrfs restore. We don't use chkdsk, although
 // WinBtrfs has a library for it.
 type Btrfs struct {
-	opts []string // additional options for mkfs.btrfs
+	opts  []string          // additional options for mkfs.btrfs
+	links map[string]string // symlinks to add when there are files, with their targets
 }
 
 // New returns Btrfs with additional options for mkfs.btrfs.
 func New(opts ...string) Btrfs {
 	return Btrfs{opts: opts}
+}
+
+// WithLinks returns b, but new filesystems with files also get these symlinks, given with their targets.
+func (b Btrfs) WithLinks(links map[string]string) Btrfs {
+	b.links = links
+
+	return b
 }
 
 func init() {
@@ -93,6 +101,12 @@ func (b Btrfs) Mkfs(img string, size int64, label string, sector int, files imag
 		}
 
 		defer os.RemoveAll(src)
+
+		for name, target := range b.links {
+			if err := os.Symlink(target, filepath.Join(src, name)); err != nil {
+				return err
+			}
+		}
 
 		args = append(args, "--rootdir", src)
 	}

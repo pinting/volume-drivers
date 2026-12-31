@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math/rand/v2"
+	"regexp"
 	"strings"
 	"time"
 
@@ -51,6 +52,8 @@ func (d *craftedDisk) editItems(tree uint64, edit func(key, data []byte) bool) {
 	d.c.Expect(changed, "B30: nothing was changed")
 }
 
+var unreadableRE = regexp.MustCompile(`UNREADABLE error=(\d+) changed=(\d+)`)
+
 // lie describes an extent which refers to something that isn't there.
 type lie struct {
 	what   string
@@ -58,6 +61,8 @@ type lie struct {
 	at     uint64 // offset of the extent in its file
 	size   uint64 // size of the file, or 0 to leave it unchanged
 	change func(key, extent []byte)
+
+	unreadable string // file which can be opened, but whose data can't be decompressed
 }
 
 // offsets in struct btrfs_file_extent_item
@@ -135,6 +140,22 @@ var lies = []lie{
 		},
 	},
 	{
+		what:  "zstd data that's said to be zlib",
+		which: isCompressed,
+		change: func(_, extent []byte) {
+			extent[extentCompression] = 1
+		},
+		unreadable: "c\\c.txt",
+	},
+	{
+		what:  "zstd data that's said to be LZO",
+		which: isCompressed,
+		change: func(_, extent []byte) {
+			extent[extentCompression] = 2
+		},
+		unreadable: "c\\c.txt",
+	},
+	{
 		what:  "extents that overlap",
 		which: isCompressed,
 		at:    0x20000,
@@ -170,8 +191,23 @@ func (d *craftedDisk) checkLyingExtents(files image.Tree) {
 		d.c.Expect(len(failed) == 1,
 			"B30: %s: %d files give an error, not one: %s", l.what, len(failed), strings.Join(failed, "; "))
 
+		if l.unreadable != "" {
+			d.checkBufferUntouched(l)
+		}
+
 		d.v.Eject()
 	}
+}
+
+// checkBufferUntouched checks that a read that fails doesn't return old contents of the kernel's
+// memory.
+func (d *craftedDisk) checkBufferUntouched(l lie) {
+	out := runTool(d.c, "unreadable", d.v.Path(l.unreadable))
+	found := unreadableRE.FindStringSubmatch(out)
+
+	d.c.Expect(found != nil, "B30: %s: unreadable says:\n%s", l.what, out)
+	d.c.Expect(found[1] != "0" && found[2] == "0",
+		"B30: %s: reading it gave error %s and changed %s bytes of the buffer", l.what, found[1], found[2])
 }
 
 // tellLie modifies the first extent that's suitable for this lie, and sets the size of its file

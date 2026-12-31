@@ -11,6 +11,8 @@
 //     nocow <dir>                        makes new files in it get written in place, without checksums
 //     info <file>                        "INFO subvol=N inode=N size=uncompressed/zlib/lzo/zstd"
 //     reflink <from> <to>                clones a file, sharing its extents
+//     clonetail <from> <to>              clones to a file that ends within a cluster and extends it, there must be zeroes
+//                                        behind the old end; "CLONETAIL whole=N last=N" are the numbers of wrong bytes
 //     scrub <letter>                     does a scrub; "SCRUB errors=N recovered=N"
 //     balance <letter> [convert to this metadata/data profile, e.g. single, dup or raid1c3]
 //     balusage <letter> <from> <to>      balances the chunks with this percentage in use; "BALUSAGE chunks=N"
@@ -45,6 +47,8 @@
 //                                        "UNALIGNED failed=N wrong=N"
 //     overlapped <file>                  reads the file with 32 unbuffered requests of 4 KiB at a time, then through the cache,
 //                                        and compares the two; "OVERLAPPED pages=N failed=N different=N"
+//     unreadable <file>                  does an uncached read of 128 KiB from a file whose data is damaged. The buffer mustn't
+//                                        contain anything afterwards that isn't from the file; "UNREADABLE error=N changed=N"
 //     reread <file> <times>              does many uncached reads of the file, during which the driver's nonpaged memory
 //                                        mustn't grow; "REREAD allocations=N to N"
 //     inode <file> <octal mode> <uid> <gid>  sets the attributes that only exist on Linux
@@ -86,6 +90,10 @@
 //                                        get deleted, and names with the same hash
 //     longpath <subvolume>               creates a directory with a path that's too long to be sent
 //     sendlong <subvolume>               checks that sending it fails because of this
+//     overwriting <file> <seconds>       threads overwrite the file while others read its extended attributes (B63);
+//                                        "OVERWRITING rounds=N queries=N wrong=N"
+//     snapcommit <letter> <blocks>       writes every block of a file on its own, takes a snapshot, and does so again; then
+//                                        measures the commit (B65), "SNAPCOMMIT plain=seconds shared=seconds"
 //     readers <file> <threads> <stop> [written]  makes a file, and reads it past the cache until the file <stop> exists.
 //                                        Another thread can write to the file <written> in the meantime.
 //     senddismount <letter> <subvolume>  dismounts the volume while sending, which then has to end with an error
@@ -120,9 +128,11 @@ static const command commands[] = {
     { L"fill", 1, run_fill },
     { L"stress", 4, run_stress },
     { L"fragcomp", 2, run_fragcomp },
+    { L"clonetail", 2, run_clonetail },
     { L"symwrite", 1, run_symwrite },
     { L"reread", 2, run_reread },
     { L"overlapped", 1, run_overlapped },
+    { L"unreadable", 1, run_unreadable },
     { L"rpointers", 1, run_rpointers },
     { L"fullstress", 1, run_fullstress },
     { L"inode", 4, run_inode },
@@ -152,6 +162,8 @@ static const command commands[] = {
     { L"crowd", 4, run_crowd },
     { L"longpath", 1, run_longpath },
     { L"sendlong", 1, run_sendlong },
+    { L"overwriting", 2, run_overwriting },
+    { L"snapcommit", 2, run_snapcommit },
     { L"readers", 3, run_readers },
 };
 
