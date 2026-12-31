@@ -21,7 +21,7 @@ func init() {
 		Name:    "btrfs-old-handles",
 		OnlyEnc: "none",
 		Run:     testOldHandles,
-		Title: "requests that Windows' own programs don't make: changes in a read-only subvolume through old handles, unknown inode flags, " +
+		Title: "requests that Windows' own programs don't make: changes in a read-only subvolume through old handles, handles from before the volume was dismounted, unknown inode flags, " +
 			"files without checksums, the data of a file with two names, data that become a stream and back; what each disk of a RAID0 holds, after one was added",
 	})
 }
@@ -65,6 +65,7 @@ func checkOddRequests(c *harness.Ctx, f *faults) {
 	f.try("streams", v.Letter)
 	v.Remount()
 	f.try("streamsagain", v.Letter)
+	f.try("oldmount", v.Letter)
 	runTool(c, "compress", v.Path("plain.bin")) // sets the flags, but the existing data still has no checksums
 	runTool(c, "compress", v.Path("other.bin"))
 	v.Eject()

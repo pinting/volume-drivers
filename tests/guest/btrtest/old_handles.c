@@ -162,3 +162,94 @@ int run_oldhandles(int argc, wchar_t** argv) {
 
     return 0;
 }
+
+// Changes that can't be saved any more have to be refused.
+static void check_lost_changes(HANDLE file, HANDLE dir) {
+    FILE_BASIC_INFO times = { .FileAttributes = FILE_ATTRIBUTE_HIDDEN };
+    FILE_ZERO_DATA_INFORMATION zeros = { .BeyondFinalZero.QuadPart = 1 << 16 };
+    FILE_DISPOSITION_INFO gone = { .DeleteFile = TRUE };
+    LARGE_INTEGER size = { .QuadPart = 1000 };
+    static uint8_t names[4096];
+    NTSTATUS status;
+
+    expect(!SetFilePointerEx(file, size, NULL, FILE_BEGIN) || !SetEndOfFile(file), "the size, by an old handle", 0);
+    expect(!SetFileInformationByHandle(file, FileBasicInfo, &times, sizeof(times)), "the attributes, by an old handle", 0);
+    expect(!SetFileInformationByHandle(file, FileDispositionInfo, &gone, sizeof(gone)), "a file deleted by an old handle", 0);
+    expect(!GetFileInformationByHandleEx(dir, FileIdBothDirectoryInfo, names, sizeof(names)), "a list of files by an old handle", 0);
+
+    status = set_ea(file, "ATTRIBUTE");
+    expect(status < 0, "an extended attribute, by an old handle", status);
+    status = ctl(file, FSCTL_SET_ZERO_DATA, &zeros, sizeof(zeros), NULL, 0);
+    expect(status < 0, "zeros written by an old handle", status);
+}
+
+// Checks that handles from before the volume was dismounted are refused wherever a request takes a
+// second handle.
+int run_oldmount(int argc, wchar_t** argv) {
+    enum { OLD, NEW };
+    wchar_t root[8], aged[16], source[24], target[24];
+    HANDLE roots[2], subvolumes[2], files[2], to[2];
+    NTSTATUS status;
+
+    swprintf(root, 8, L"%lc:\\", argv[0][0]);
+    swprintf(aged, 16, L"%lsaged", root);
+    swprintf(source, 24, L"%lsother.bin", root);
+    enable_manage_volume();
+    make_subvolume(root, L"aged");
+    set_read_only(aged, true);
+
+    for (int i = OLD; i <= NEW; i++) {
+        LARGE_INTEGER size = { .QuadPart = 1 << 20 };
+
+        if (i == NEW)
+            dismount(argv[0]);
+
+        swprintf(target, 24, L"%lstarget%d", root, i);
+
+        roots[i] = open_path(root, FILE_LIST_DIRECTORY | FILE_ADD_SUBDIRECTORY | FILE_TRAVERSE | SYNCHRONIZE, OPEN_EXISTING);
+        subvolumes[i] = open_path(aged, FILE_TRAVERSE | SYNCHRONIZE, OPEN_EXISTING);
+        files[i] = open_path(source, GENERIC_READ | SYNCHRONIZE, OPEN_EXISTING);
+        to[i] = open_path(target, GENERIC_READ | GENERIC_WRITE | DELETE | SYNCHRONIZE, CREATE_ALWAYS);
+
+        if (!SetFilePointerEx(to[i], size, NULL, FILE_BEGIN) || !SetEndOfFile(to[i]))
+            die("making the target of a clone");
+    }
+
+    for (int i = 0; i < 4; i++) {
+        int a = i & 1, b = i >> 1;
+        bool works = a == NEW && b == NEW;
+        wchar_t name[8];
+        char what[80];
+
+        swprintf(name, 8, L"copy%d", i);
+        status = snapshot_by_handle(roots[a], subvolumes[b], name);
+        sprintf(what, "a snapshot, folder %s, subvolume %s", a ? "new" : "old", b ? "new" : "old");
+        expect((status >= 0) == works, what, status);
+        status = clone_range(files[b], 0, to[a], 0, 1 << 20);
+        sprintf(what, "a clone, to %s, from %s", a ? "new" : "old", b ? "new" : "old");
+        expect((status >= 0) == works, what, status);
+
+        if (!works) {
+            status = send_by_handle(subvolumes[a], subvolumes[b], subvolumes[b]);
+            sprintf(what, "a send, subvolume %s, parent %s", a ? "new" : "old", b ? "new" : "old");
+            expect(status < 0, what, status);
+        }
+    }
+
+    check_lost_changes(to[OLD], roots[OLD]);
+
+    for (int i = OLD; i <= NEW; i++) {
+        CloseHandle(roots[i]);
+        CloseHandle(subvolumes[i]);
+        CloseHandle(files[i]);
+        CloseHandle(to[i]);
+    }
+
+    commit(argv[0]);
+    printf("OLDMOUNT %d faults\n", faults);
+
+    if (!faults)
+        printf("OLDMOUNT_OK\n");
+
+    return faults ? 2 : 0;
+}

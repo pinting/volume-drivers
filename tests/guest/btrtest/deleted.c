@@ -33,7 +33,7 @@ static void make_file(const wchar_t* path, unsigned seed) {
     VirtualFree(buf, 0, MEM_RELEASE);
 }
 
-static NTSTATUS send_by_handle(HANDLE subvol, HANDLE parent, HANDLE clone) {
+NTSTATUS send_by_handle(HANDLE subvol, HANDLE parent, HANDLE clone) {
     btrfs_send_subvol b = { 0 };
 
     b.parent = parent;

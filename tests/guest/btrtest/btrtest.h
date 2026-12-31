@@ -67,6 +67,9 @@ NTSTATUS set_xattr(HANDLE h, const char* name, const void* value, USHORT len);
 void make_subvolume(const wchar_t* dir, const wchar_t* name);
 NTSTATUS snapshot_by_handle(HANDLE dir, HANDLE subvol, const wchar_t* name);
 
+// deleted.c
+NTSTATUS send_by_handle(HANDLE subvol, HANDLE parent, HANDLE clone);
+
 // balance.c
 NTSTATUS wait_balance(HANDLE h, bool stop);
 void balance(const wchar_t* letter, const wchar_t* profile);
@@ -110,6 +113,7 @@ int run_byid(int argc, wchar_t** argv);
 int run_mknods(int argc, wchar_t** argv);
 int run_snapvolume(int argc, wchar_t** argv);
 int run_oldhandles(int argc, wchar_t** argv);
+int run_oldmount(int argc, wchar_t** argv);
 int run_usage(int argc, wchar_t** argv);
 int run_aclagain(int argc, wchar_t** argv);
 int run_streams(int argc, wchar_t** argv);

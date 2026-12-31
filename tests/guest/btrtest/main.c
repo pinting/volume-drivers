@@ -60,6 +60,8 @@
 //                                        and deletes a subvolume within a read-only one, sets unknown inode flags, and turns
 //                                        the data of a file with two names into a stream; "OLDHANDLES ..." and a line for
 //                                        each failure
+//     oldmount <letter>                  dismounts the volume while files are open. Handles from before can't be used for a
+//                                        snapshot, a clone or to send a subvolume afterwards, new ones can. Needs other.bin of 1 MiB
 //     usage <letter>                     checks that the parts of the chunks on all disks add up; "USAGE ..."
 //     aclagain <file or dir> <SDDL>      sets the ACL like btrfs receive, commits, removes it, and immediately sets it again
 //     send <stream> <dir> <subvolume> [parent|- [clone source]...]  sends a read-only subvolume to a file like btrfs send,
@@ -127,6 +129,7 @@ static const command commands[] = {
     { L"mknods", 2, run_mknods },
     { L"snapvolume", 1, run_snapvolume },
     { L"oldhandles", 1, run_oldhandles },
+    { L"oldmount", 1, run_oldmount },
     { L"usage", 1, run_usage },
     { L"aclagain", 2, run_aclagain },
     { L"streams", 1, run_streams },
