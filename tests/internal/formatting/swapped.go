@@ -18,7 +18,7 @@ import (
 )
 
 // CheckSwapped answers the program's question only after the device it asked about has been
-// replaced by another one with the same name. The other one mustn't be formatted.
+// replaced by another one with the same name, or used for something else. Neither may be formatted.
 func CheckSwapped(c *harness.Ctx, tool Tool) {
 	args := func(device string) string { return tool.command + device }
 
@@ -35,6 +35,7 @@ func CheckSwapped(c *harness.Ctx, tool Tool) {
 	checkMovedLetter(c, tool, args)
 	checkOpenedVolume(c, tool, args)
 	checkOpenedContainer(c, tool, args)
+	checkNewPartition(c, tool, args)
 }
 
 // checkSwappedDisk unplugs the disk and plugs in another one, which gets the same number.
@@ -142,7 +143,7 @@ func checkOpenedVolume(c *harness.Ctx, tool Tool, args func(device string) strin
 
 	defer os.Remove(img)
 
-	c.Must(ntfs.Mkfs(img, targetSize, "OPENED", sector, files), "making NTFS")
+	c.Must(ntfs.Mkfs(img, targetSize, "OPEN\rED", sector, files), "making NTFS")
 
 	offsets, err := image.CreateMBRDisk(path, []image.Part{{Source: img, Size: targetSize, MBR: 0x07}}, targetSize+2*mib, sector)
 
@@ -177,6 +178,8 @@ func checkOpenedVolume(c *harness.Ctx, tool Tool, args func(device string) strin
 	rc, out = c.RunAnsweringAfter(tool.program, args(fmt.Sprintf("disk%dp%d", disk, findNumber(c, disk, offsets[0]))), func() {})
 
 	c.Expect(rc == 0, "%s on an NTFS volume: exit code %d:\n%s", tool.Name, rc, out)
+	// a carriage return would hide the start of the line, which says what is going to be lost
+	c.Expect(strings.Contains(out, "OPEN?ED"), "%s: the volume's name isn't shown with a question mark: %q", tool.Name, out)
 	eject(c, "opened")
 	tool.checkResult(c, path, offsets[0], targetSize)
 	c.Must(os.Remove(path), "removing the disk")
@@ -210,4 +213,35 @@ func checkOpenedContainer(c *harness.Ctx, tool Tool, args func(device string) st
 	c.MustRunPS(fmt.Sprintf("Set-Disk -Number %d -IsOffline $true", disk), time.Minute)
 	c.Detach("asked")
 	c.Must(os.Remove(container.Path), "removing the disk")
+}
+
+// checkNewPartition creates a volume on the empty disk that the program is asking about.
+func checkNewPartition(c *harness.Ctx, tool Tool, args func(device string) string) {
+	path, letter := c.Path("empty.disk"), c.NextLetter()
+
+	c.Must(image.CreateSparse(path, 2*targetSize), "creating the disk")
+
+	disk := c.Attach("empty", path, harness.DiskOpts{})
+
+	rc, out := c.RunAnsweringAfter(tool.program, args(fmt.Sprintf("disk%d", disk)), func() {
+		c.MustRunPS(fmt.Sprintf(`$ErrorActionPreference = 'Stop'
+Initialize-Disk %[1]d -PartitionStyle GPT
+New-Partition -DiskNumber %[1]d -UseMaximumSize -DriveLetter %[2]s | Out-Null
+Format-Volume -DriveLetter %[2]s -FileSystem NTFS -Confirm:$false | Out-Null
+Set-Content %[2]s:\new.txt 'new'
+Write-VolumeCache %[2]s`, disk, letter), 2*time.Minute)
+	})
+
+	c.Logf("%s asked about disk%d, which got a partition: exit code %d, %s", tool.Name, disk, rc, strings.Join(strings.Fields(out), " "))
+	c.Expect(rc != 0, "%s has formatted a disk that got a partition while it was asking:\n%s", tool.Name, out)
+	c.EjectIdle("empty")
+	c.Detach("empty")
+	c.Attach("empty", path, harness.DiskOpts{})
+
+	got := strings.TrimSpace(c.RunPS(`foreach ($i in 1..20) { $f = Get-Volume | Where-Object DriveLetter | ForEach-Object { "$($_.DriveLetter):\new.txt" } | Where-Object { Test-Path $_ }; if ($f) { Get-Content $f; break }; Start-Sleep 1 }`, 2*time.Minute).Stdout)
+
+	c.Expect(got == "new", "the partition that was made while %s was asking is gone: %q", tool.Name, got)
+	c.EjectIdle("empty")
+	c.Detach("empty")
+	c.Must(os.Remove(path), "removing the disk")
 }

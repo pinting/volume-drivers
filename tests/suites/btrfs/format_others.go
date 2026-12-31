@@ -32,4 +32,11 @@ func init() {
 		OnlyEnc: "none",
 		Title:   "mkbtrfs after another disk has got the number, or another volume the drive letter, while it was asking: the other one isn't formatted",
 	})
+	register(harness.Test{
+		ID:      "B55",
+		Name:    "format-power-cuts",
+		Run:     func(c *harness.Ctx) { formatting.CheckPowerCuts(c, formatting.Mkbtrfs) },
+		OnlyEnc: "none",
+		Title:   "a power cut at any time while mkbtrfs is running: there's either no volume yet or one without errors, which stays once the program is done",
+	})
 }

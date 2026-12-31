@@ -29,4 +29,10 @@ func init() {
 		Run:   func(c *harness.Ctx) { formatting.CheckSwapped(c, formatting.Winluks) },
 		Title: "winluks format after another disk has got the number, or another volume the drive letter, while it was asking: the other one isn't formatted",
 	})
+	register(harness.Test{
+		ID:    "L20",
+		Name:  "format-power-cuts",
+		Run:   func(c *harness.Ctx) { formatting.CheckPowerCuts(c, formatting.Winluks) },
+		Title: "a power cut at any time while winluks format is running: there's either no volume yet or one without errors, which stays once the program is done",
+	})
 }
