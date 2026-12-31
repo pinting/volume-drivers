@@ -168,6 +168,11 @@ func (b *sectorTest) checkRound(what string) {
 	sectors := b.failSectors(b.rng, b.raid.faulty)
 	before := b.countFailedReads()
 
+	if what == "read" { // before anything else repairs the sectors
+		checkOverlapped(b.c, b.letter, "cow/large.bin", 0)
+		checkOverlapped(b.c, b.letter, "nocow/large.bin", 0)
+	}
+
 	if what != "scrubbed" {
 		b.checkFiles(b.want, when)
 	}

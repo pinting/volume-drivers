@@ -4,6 +4,7 @@
 package btrfs
 
 import (
+	"fmt"
 	"maps"
 	"os"
 	"regexp"
@@ -84,6 +85,17 @@ func readHashes(c *harness.Ctx, letter string, names image.Tree) map[string]stri
 	c.Expect(len(hashes) == len(names), "%s: reading the files:\n%s", c.Test.ID, report.Tail(out, 2000))
 
 	return hashes
+}
+
+// checkOverlapped reads a file of whole pages with many unbuffered requests at once, which takes
+// another way through the driver than reading it normally. As many pages as given have to fail, and
+// the others have to be right.
+func checkOverlapped(c *harness.Ctx, letter, name string, failed int) {
+	out := runTool(c, "overlapped", letter+`:\`+strings.ReplaceAll(name, "/", `\`))
+
+	c.Logf("%s: %s: %s", c.Test.ID, name, strings.TrimSpace(out))
+	c.Expect(strings.Contains(out, fmt.Sprintf(" failed=%d different=0", failed)),
+		"%s: overlapped reads of %s: %s", c.Test.ID, name, out)
 }
 
 // findDifferences returns the files in got that are different from want, sorted by name. If orError

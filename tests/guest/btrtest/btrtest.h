@@ -104,6 +104,7 @@ int run_stress(int argc, wchar_t** argv);
 int run_fragcomp(int argc, wchar_t** argv);
 int run_symwrite(int argc, wchar_t** argv);
 int run_reread(int argc, wchar_t** argv);
+int run_overlapped(int argc, wchar_t** argv);
 int run_rpointers(int argc, wchar_t** argv);
 int run_fullstress(int argc, wchar_t** argv);
 int run_inode(int argc, wchar_t** argv);

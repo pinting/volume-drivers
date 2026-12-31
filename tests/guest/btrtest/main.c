@@ -43,6 +43,8 @@
 //                                        the file; "CHANGING write_errors=N unreadable=N"
 //     unaligned <file>                   does uncached reads and writes with buffers that start in the middle of a page;
 //                                        "UNALIGNED failed=N wrong=N"
+//     overlapped <file>                  reads the file with 32 unbuffered requests of 4 KiB at a time, then through the cache,
+//                                        and compares the two; "OVERLAPPED pages=N failed=N different=N"
 //     reread <file> <times>              does many uncached reads of the file, during which the driver's nonpaged memory
 //                                        mustn't grow; "REREAD allocations=N to N"
 //     inode <file> <octal mode> <uid> <gid>  sets the attributes that only exist on Linux
@@ -120,6 +122,7 @@ static const command commands[] = {
     { L"fragcomp", 2, run_fragcomp },
     { L"symwrite", 1, run_symwrite },
     { L"reread", 2, run_reread },
+    { L"overlapped", 1, run_overlapped },
     { L"rpointers", 1, run_rpointers },
     { L"fullstress", 1, run_fullstress },
     { L"inode", 4, run_inode },

@@ -153,6 +153,7 @@ func checkDamagedData(disk *goodDisk, rng *rand.Rand, files image.Files) {
 	c.Expect(at > 0 && at%4096 == 0, "B5: the file's block isn't in the image")
 	disk.writeJunk(rng, int64(at), 1)
 	v.Insert()
+	checkOverlapped(c, v.Letter, "victim.bin", 1)
 
 	want := files.Hash()
 	got := readHashes(c, v.Letter, want)
