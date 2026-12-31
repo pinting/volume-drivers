@@ -27,6 +27,26 @@ NTSTATUS wait_balance(HANDLE h, bool stop) {
     }
 }
 
+static uint64_t find_profile(const wchar_t* name) {
+    static const struct {
+        const wchar_t* name;
+        uint64_t type;
+    } profiles[] = {
+        { L"raid0", 0x8 },    { L"raid1", 0x10 },  { L"dup", 0x20 },      { L"raid10", 0x40 },
+        { L"raid5", 0x80 },   { L"raid6", 0x100 }, { L"raid1c3", 0x200 }, { L"raid1c4", 0x400 },
+        { L"single", BTRFS_AVAIL_ALLOC_BIT_SINGLE },
+    };
+
+    for (size_t i = 0; i < ARRAYSIZE(profiles); i++) {
+        if (!wcscmp(name, profiles[i].name))
+            return profiles[i].type;
+    }
+
+    check(STATUS_INVALID_PARAMETER, "unknown profile");
+
+    return 0;
+}
+
 void balance(const wchar_t* letter, const wchar_t* profile) {
     HANDLE h = open_root(letter);
     btrfs_start_balance b = { 0 };
@@ -36,7 +56,7 @@ void balance(const wchar_t* letter, const wchar_t* profile) {
 
         if (profile) {
             b.opts[i].flags |= BTRFS_BALANCE_OPTS_CONVERT;
-            b.opts[i].convert = wcscmp(profile, L"dup") ? BTRFS_AVAIL_ALLOC_BIT_SINGLE : 0x20; // BLOCK_FLAG_DUPLICATE
+            b.opts[i].convert = find_profile(profile);
         }
     }
 

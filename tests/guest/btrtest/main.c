@@ -6,12 +6,13 @@
 //
 //     subvol <dir> <name>                creates a subvolume
 //     snapshot <subvolume> <dir> <name> [ro]  creates a snapshot of it
+//     newsnap <dir> <file> <name>       copies the file to new.bin in dir, and takes a snapshot of dir at once
 //     compress <file or dir>             enables compression
 //     nocow <dir>                        makes new files in it get written in place, without checksums
 //     info <file>                        "INFO subvol=N inode=N size=uncompressed/zlib/lzo/zstd"
 //     reflink <from> <to>                clones a file, sharing its extents
 //     scrub <letter>                     does a scrub; "SCRUB errors=N recovered=N"
-//     balance <letter> [convert to this metadata/data profile: single|dup]
+//     balance <letter> [convert to this metadata/data profile, e.g. single, dup or raid1c3]
 //     balusage <letter> <from> <to>      balances the chunks with this percentage in use; "BALUSAGE chunks=N"
 //     devices <letter>                   "DEVICE id=N size=N max=N disk=N missing=N", and what is allocated on each
 //     adddev <letter> <disk number>      adds an empty disk to the filesystem
@@ -53,6 +54,7 @@
 //                                        and normally, while the volume is being flushed. Only one can succeed for each
 //                                        name, none in a deleted directory, and the driver has to free them like any other
 //                                        file; "MKNODS ..."
+//     samenames <dir>                    creates files whose names have the same hash until there's no room for more
 //     snapvolume <letter>                checks that a snapshot of the volume's handle, which has no subvolume, is refused
 //     oldhandles <letter>                sets attributes using a handle from before the subvolume became read-only, renames
 //                                        and deletes a subvolume within a read-only one, sets unknown inode flags, and turns
@@ -97,6 +99,7 @@ typedef struct {
 static const command commands[] = {
     { L"subvol", 2, run_subvol },
     { L"snapshot", 3, run_snapshot },
+    { L"newsnap", 3, run_newsnap },
     { L"compress", 1, run_compress },
     { L"nocow", 1, run_nocow },
     { L"info", 1, run_info },
@@ -134,6 +137,7 @@ static const command commands[] = {
     { L"sendbusy", 1, run_sendbusy },
     { L"delsubvol", 2, run_delsubvol },
     { L"samehash", 2, run_samehash },
+    { L"samenames", 1, run_samenames },
     { L"commits", 2, run_commits },
     { L"nearfull", 3, run_nearfull },
     { L"changing", 1, run_changing },

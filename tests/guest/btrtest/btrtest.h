@@ -82,6 +82,7 @@ bool write_at(HANDLE h, uint64_t offset, const uint8_t* p, uint32_t n);
 // The commands, which are described in main.c. argv[0] is the first argument of the command.
 int run_subvol(int argc, wchar_t** argv);
 int run_snapshot(int argc, wchar_t** argv);
+int run_newsnap(int argc, wchar_t** argv);
 int run_compress(int argc, wchar_t** argv);
 int run_nocow(int argc, wchar_t** argv);
 int run_info(int argc, wchar_t** argv);
@@ -119,6 +120,7 @@ int run_senddismount(int argc, wchar_t** argv);
 int run_sendbusy(int argc, wchar_t** argv);
 int run_delsubvol(int argc, wchar_t** argv);
 int run_samehash(int argc, wchar_t** argv);
+int run_samenames(int argc, wchar_t** argv);
 int run_commits(int argc, wchar_t** argv);
 int run_nearfull(int argc, wchar_t** argv);
 int run_changing(int argc, wchar_t** argv);

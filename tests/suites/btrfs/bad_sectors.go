@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"math/rand/v2"
+	"strings"
 
 	"volume-drivers.test/internal/common/image"
 	"volume-drivers.test/internal/common/pattern"
@@ -100,17 +101,7 @@ func testBadSectors(c *harness.Ctx) {
 	rng := rand.New(rand.NewPCG(c.Seed, 7600))
 
 	for _, r := range redundant {
-		b := &sectorTest{
-			array: newArray(c, r.getID("b29"), r.profile, r.disks),
-			raid:  r,
-			rng:   rng,
-			want:  image.Tree{},
-		}
-
-		b.createNoCOW("nocow")
-		b.addFiles()
-		b.remount()
-		b.checkFiles(b.want, "nothing failing")
+		b := newSectorTest(c, "B29", r, rng)
 
 		for _, what := range []string{"scrubbed", "read", "written to"} {
 			b.checkRound(what)
@@ -120,13 +111,32 @@ func testBadSectors(c *harness.Ctx) {
 	}
 }
 
-// sectorTest is B29 for one profile.
+// sectorTest is B29 or B60 for one profile.
 type sectorTest struct {
 	*array
+	test    string
 	raid    raid
 	rng     *rand.Rand
 	want    image.Tree
 	changes uint64
+}
+
+// newSectorTest creates an array with the first files.
+func newSectorTest(c *harness.Ctx, test string, r raid, rng *rand.Rand) *sectorTest {
+	b := &sectorTest{
+		array: newArray(c, r.getID(strings.ToLower(test)), r.profile, r.disks),
+		test:  test,
+		raid:  r,
+		rng:   rng,
+		want:  image.Tree{},
+	}
+
+	b.createNoCOW("nocow")
+	b.addFiles()
+	b.remount()
+	b.checkFiles(b.want, "nothing failing")
+
+	return b
 }
 
 // addFiles adds files with and without checksums, two of which replace old ones.
@@ -171,14 +181,14 @@ func (b *sectorTest) checkRound(what string) {
 	errors, recovered := scrub(b.c, b.letter)
 	failed := b.countFailedReads() - before
 
-	b.c.Logf("B29 %s, %s: %d bad sectors, %d reads failed; the scrub found %d errors and repaired %d",
-		b.profile, when, sectors, failed, errors, recovered)
+	b.c.Logf("%s %s, %s: %d bad sectors, %d reads failed; the scrub found %d errors and repaired %d",
+		b.test, b.profile, when, sectors, failed, errors, recovered)
 
-	b.c.Expect(failed > 0, "B29 %s, %s: no read failed", b.profile, when)
+	b.c.Expect(failed > 0, "%s %s, %s: no read failed", b.test, b.profile, when)
 	b.c.Expect(errors == recovered,
-		"B29 %s, %s: the scrub repaired %d of %d errors", b.profile, when, recovered, errors)
+		"%s %s, %s: the scrub repaired %d of %d errors", b.test, b.profile, when, recovered, errors)
 
-	b.c.Expect(what != "scrubbed" || errors > 0, "B29 %s, %s: the scrub found no errors", b.profile, when)
+	b.c.Expect(what != "scrubbed" || errors > 0, "%s %s, %s: the scrub found no errors", b.test, b.profile, when)
 	checkClean(b.c, b.letter, b.profile+", "+when+", after a scrub")
 
 	if b.profile != "dup" {

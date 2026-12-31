@@ -36,7 +36,7 @@ func readChunks(c *harness.Ctx, devices ...string) []btrfsfs.Chunk {
 	chunks, err := btrfsfs.ReadChunks(devices...)
 
 	c.Must(err, "reading the chunk tree")
-	c.Expect(len(chunks) >= 3, "the chunk tree has only %d chunks", len(chunks))
+	c.Expect(len(chunks) >= 2, "the chunk tree has only %d chunks", len(chunks))
 
 	return chunks
 }

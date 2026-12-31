@@ -177,12 +177,12 @@ func (a *array) readChunks() []btrfsfs.Chunk {
 
 // findCopies returns where the first and the second copies are on the disk, for a filesystem on one
 // disk with one or two copies of everything. It only includes chunks whose type (e.g. METADATA|DUP)
-// contains kind.
+// begins with kind. Note that METADATA also contains DATA.
 func (a *array) findCopies(kind string) [2][]nbdcache.Range {
 	var sides [2][]nbdcache.Range
 
 	for _, chunk := range a.readChunks() {
-		if !strings.Contains(chunk.Kind, kind) {
+		if !strings.HasPrefix(chunk.Kind, kind) {
 			continue
 		}
 

@@ -60,6 +60,30 @@ int run_snapshot(int argc, wchar_t** argv) {
     return 0;
 }
 
+// If this took any longer, Windows would write the data itself before the snapshot.
+int run_newsnap(int argc, wchar_t** argv) {
+    HANDLE from = open_path(argv[1], GENERIC_READ | SYNCHRONIZE, OPEN_EXISTING), root, h;
+    DWORD size = GetFileSize(from, NULL), n = 0;
+    void* data = malloc(size);
+    wchar_t path[MAX_PATH];
+
+    if (!ReadFile(from, data, size, &n, NULL) || n != size)
+        check(STATUS_UNSUCCESSFUL, "reading the source");
+
+    swprintf(path, MAX_PATH, L"%ls\\new.bin", argv[0]);
+    root = open_path(argv[0], FILE_ADD_SUBDIRECTORY | FILE_TRAVERSE | SYNCHRONIZE, OPEN_EXISTING);
+    h = open_path(path, GENERIC_WRITE | SYNCHRONIZE, CREATE_ALWAYS);
+
+    if (!WriteFile(h, data, size, &n, NULL) || n != size)
+        check(STATUS_UNSUCCESSFUL, "writing the file");
+
+    CloseHandle(h);
+    check(snapshot_by_handle(root, root, argv[2]), "FSCTL_BTRFS_CREATE_SNAPSHOT");
+    printf("NEWSNAP_OK\n");
+
+    return 0;
+}
+
 int run_snapvolume(int argc, wchar_t** argv) {
     const wchar_t* letter = argv[0];
     wchar_t path[8];

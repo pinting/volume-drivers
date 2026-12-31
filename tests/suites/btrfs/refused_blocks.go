@@ -76,7 +76,7 @@ func (a *refusingArray) tryWrite(name string, seed uint64) (image.Tree, string) 
 func (a *refusingArray) writeFiles(name string, seed uint64) {
 	files, out := a.tryWrite(name, seed)
 
-	a.c.Expect(out == "copied=True FLUSH error=0 writable=True", "B21 %s, %s: %s", a.profile, name, out)
+	a.c.Expect(out == "copied=True FLUSH error=0 writable=True", "%s %s, %s: %s", a.c.Test.ID, a.profile, name, out)
 	maps.Copy(a.want, files)
 }
 

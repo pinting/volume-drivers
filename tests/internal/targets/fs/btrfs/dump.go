@@ -133,3 +133,22 @@ func parseOctal(text string) (byte, bool) {
 
 	return byte(value), err == nil
 }
+
+// ReadFeatures returns the names of the features that a system has to know to mount the filesystem,
+// each followed by a space.
+func ReadFeatures(img string) (string, error) {
+	r, err := hostexec.Must(nil, "btrfs", "inspect-internal", "dump-super", img)
+
+	if err != nil {
+		return "", err
+	}
+
+	_, rest, _ := strings.Cut(string(r.Stdout), "incompat_flags")
+	rest, _, found := strings.Cut(rest, ")")
+
+	if !found {
+		return "", fmt.Errorf("btrfs-progs' dump of the superblock isn't understood: %s", r.Stdout)
+	}
+
+	return strings.NewReplacer("|", " ", "\n", " ", "\t", " ").Replace(rest) + " ", nil
+}
