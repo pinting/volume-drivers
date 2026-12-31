@@ -15,15 +15,7 @@
 * [WinBtrfsFork](https://github.com/pinting/winbtrfsfork) (`btrfs`) reads and writes Btrfs. A fork of Mark Harmstone's
   [WinBtrfs](https://github.com/maharmstone/btrfs).
 
-**NTFS vs. LUKS + ext4 on Samsung SSD 970 EVO Plus 1TB NVMe**
-
-![Samsung SSD 970 EVO 1TB WinLUKS and WinExt4](screenshot2.png)
-
-**NTFS vs. LUKS + ext4 on Samsung SSD 870 EVO 1TB SATA3**
-
-![Samsung SSD 870 EVO 1TB WinLUKS and WinExt4](screenshot1.png)
-
-## Architecture
+## Projects
 
 None of this would be possible without the people credited in each part.
 
@@ -90,6 +82,12 @@ These are the most important ones. The READMEs of [WinLUKS](https://github.com/p
 * After a crash of Linux an ext4 or Btrfs volume can be read-only until Linux has mounted it once.
 * Files on ext4 are open to every user of the PC unless access rights were set in Windows.
 * WinLUKS only supports AES.
+
+## Performance
+
+**NTFS vs. LUKS + ext4 vs. LUKS + btrfs on Samsung SSD 970 EVO Plus 1TB NVMe**
+
+![NTFS vs. LUKS + ext4 vs. LUKS + btrfs](screenshot.png)
 
 ## Installing
 
