@@ -11,10 +11,14 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math/rand/v2"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -33,12 +37,42 @@ func NewClient(up context.Context, address string) *Client {
 		// that an existing one is dead when trying to use it.
 		DisableKeepAlives:     true,
 		ResponseHeaderTimeout: Silence,
+		DialContext:           dial,
 	}
 
 	return &Client{
 		up:   up,
 		base: "http://" + address,
 		http: &http.Client{Transport: transport},
+	}
+}
+
+// The ports that we connect from, below those that Linux picks by itself. QEMU uses the same number for
+// its connection to Windows, which remembers a closed connection for a few minutes. If its port is used
+// again in that time after a big upload, Windows ignores the new connection for a minute or longer. So
+// we go through all of them in turn.
+const (
+	firstPort = 12000
+	numPorts  = 20000
+)
+
+var lastPort atomic.Uint32
+
+func init() {
+	lastPort.Store(rand.Uint32N(numPorts))
+}
+
+func dial(ctx context.Context, network, address string) (net.Conn, error) {
+	for try := 0; ; try++ {
+		dialer := net.Dialer{LocalAddr: &net.TCPAddr{Port: firstPort + int(lastPort.Add(1)%numPorts)}}
+		conn, err := dialer.DialContext(ctx, network, address)
+
+		// another program is using this port
+		if try < 100 && (errors.Is(err, syscall.EADDRINUSE) || errors.Is(err, syscall.EADDRNOTAVAIL)) {
+			continue
+		}
+
+		return conn, err
 	}
 }
 
