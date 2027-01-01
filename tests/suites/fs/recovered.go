@@ -40,11 +40,13 @@ try {
 try { $f.Dispose() } catch { }
 "$result after $($watch.ElapsedMilliseconds) ms"`
 
-// windowsForgets returns whether Windows might not write a page to a disk that has just refused writes. With
-// Driver Verifier, it sometimes forgets that one of the pages was changed and leaves it out, although the call
-// succeeds. We don't know why. It also happens with NTFS if Driver Verifier watches ntfs.sys, and it has never
-// happened without Driver Verifier.
-func windowsForgets(c *harness.Ctx) bool { return len(c.Profile.Verify) > 0 }
+// windowsForgets returns whether Windows might not write a page to a disk that has just refused writes.
+// Windows' cache manager can forget to mark the first page of a 256 KiB view dirty after a failed flush
+// unless the file system purges the failed range. Our own drivers avoid this, while Windows' own drivers
+// still hit it under Driver Verifier.
+func windowsForgets(c *harness.Ctx) bool {
+	return len(c.Profile.Verify) > 0 && (c.FS.Name() == "ntfs" || c.FS.Name() == "exfat")
+}
 
 func testRecoveredWrites(c *harness.Ctx) {
 	const size = 512 * MiB
