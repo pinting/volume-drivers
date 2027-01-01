@@ -4,11 +4,9 @@
 > **Disclaimer:** This project is a mad and dangerous experiment! I wanted a way to access a LUKS encrypted disk from Windows without booting up a Linux kernel. So I have been doing what the kiddos did with that recently released triple A game: asking Claude to do it! And not merely asking: I put an agent in a sandbox with a VM and run it in an infinite loop so it can write and test drivers on its own.
 >
 > Everything is provided as is with no warranty of any kind! It may corrupt your file system! Use at your own risk!
->
-> **Under development!**
 
 > [!NOTE]
-> **Status:** So far the drivers have been tested for **over 340 hours**, they are stableish, but they are **still not recommended for daily use!**
+> **Status:** So far the drivers have been tested for **over 340 hours**, they are stableish, **use them at your own risk!**
 
 * [WinLUKS](https://github.com/pinting/winluks) (`luks`) opens LUKS1 and LUKS2 containers as Windows volumes.
 * [WinExt4](https://github.com/pinting/winext4) (`ext4`) reads and writes ext2, ext3 and ext4. A complete rewrite based on [Ext4Fsd](https://github.com/bobranten/Ext4Fsd).
@@ -87,10 +85,10 @@ These are the most important ones. The READMEs of [WinLUKS](https://github.com/p
 
 **NTFS vs. LUKS + ext4 vs. LUKS + btrfs on Samsung SSD 970 EVO Plus 1TB NVMe**
 
-Measured with volume-drivers [`648a3dc`](https://github.com/pinting/volume-drivers/commit/648a3dc): WinLUKS
-[`89cff64`](https://github.com/pinting/winluks/commit/89cff64), WinExt4
-[`6141f7b`](https://github.com/pinting/winext4/commit/6141f7b) and WinBtrfsFork
-[`70ce9e60`](https://github.com/pinting/winbtrfsfork/commit/70ce9e60).
+Measured with volume-drivers [`d6585f7`](https://github.com/pinting/volume-drivers/commit/d6585f7): WinLUKS
+[`5665b7d`](https://github.com/pinting/winluks/commit/5665b7d), WinExt4
+[`1762f26`](https://github.com/pinting/winext4/commit/1762f26) and WinBtrfsFork
+[`d7c710b9`](https://github.com/pinting/winbtrfsfork/commit/d7c710b9).
 
 ![NTFS vs. LUKS + ext4 vs. LUKS + btrfs](screenshot.png)
 
