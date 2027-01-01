@@ -8,7 +8,7 @@
 > **Under development!**
 
 > [!NOTE]
-> **Status:** So far the drivers have been tested for **over 320 hours**, they are stableish, but they are **still not recommended for daily use!**
+> **Status:** So far the drivers have been tested for **over 325 hours**, they are stableish, but they are **still not recommended for daily use!**
 
 * [WinLUKS](https://github.com/pinting/winluks) (`luks`) opens LUKS1 and LUKS2 containers as Windows volumes.
 * [WinExt4](https://github.com/pinting/winext4) (`ext4`) reads and writes ext2, ext3 and ext4. A complete rewrite based on [Ext4Fsd](https://github.com/bobranten/Ext4Fsd).
